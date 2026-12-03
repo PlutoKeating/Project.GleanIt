@@ -1817,6 +1817,8 @@ fn named_button_has_accessible_identity(
 fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     quetzalcoatl_desktop::style::install(morning);
     let theme = if morning { Theme::Morning } else { Theme::Dark };
+    let settings = gtk::Settings::default().expect("GTK settings available for design evidence");
+    settings.set_gtk_enable_animations(false);
     let home = quetzalcoatl_daemon::resolve_quetzalcoatl_home(None);
     let baseline_signed = Arc::new(AtomicBool::new(false));
     let revoked = Arc::new(AtomicBool::new(false));
@@ -1909,7 +1911,7 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     .expect("写契约探针配置");
     let state = app::build_desktop(DesktopOptions {
         home: home.clone(),
-        config_path: Some(config_path),
+        config_path: Some(config_path.clone()),
         self_test: false,
     });
     let window = state.borrow().window.clone();
@@ -1917,6 +1919,25 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     let mapped = app::pump_until_mapped(&window, 5_000);
     let shell = state.borrow().shell.clone();
     app::pump_events(200);
+    let capture_dir = shots_dir();
+    if let Some(dir) = &capture_dir {
+        let _ = fs::create_dir_all(dir);
+    }
+    let capture = |label: &str| {
+        capture_dir.as_ref().is_none_or(|dir| {
+            let path = dir.join(format!(
+                "gtk-{}-{label}.png",
+                if morning { "morning" } else { "dark" }
+            ));
+            if screenshot(&window, &path) {
+                true
+            } else {
+                app::pump_events(100);
+                screenshot(&window, &path)
+            }
+        })
+    };
+    let mut captures = true;
 
     shell.navigate(PageKey::SelfPage);
     let self_page = shell.page(PageKey::SelfPage).expect("他页").root();
@@ -1924,6 +1945,7 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     let mounted_interface_unavailable = interface_marker
         && visible_text(&self_page).contains("接口未就绪")
         && named_button_has_accessible_identity(&self_page, "situation-retry", "重试");
+    captures &= capture("interface-unavailable");
 
     shell.navigate(PageKey::Audit);
     let audit = shell.page(PageKey::Audit).expect("记录页").root();
@@ -1932,12 +1954,14 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
         && visible_text(&audit).contains("读取失败")
         && visible_text(&audit).contains("脊柱暂时读不出来")
         && named_button_has_accessible_identity(&audit, "situation-retry", "重试");
+    captures &= capture("read-failure");
 
     shell.navigate(PageKey::User);
     let user = shell.page(PageKey::User).expect("我页").root();
     let empty_marker = wait_for_any(&user, &["situation-user-empty"], 4_000);
     let mounted_empty_state =
         empty_marker && visible_text(&user).contains("他还没有记下关于你的事");
+    captures &= capture("empty");
 
     shell.navigate(PageKey::Devices);
     let devices = shell.page(PageKey::Devices).expect("设备页").root();
@@ -1960,6 +1984,7 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     let mounted_disabled_write = device_loaded
         && write_control_before
         && find_named(&devices, "device-revoke").is_some_and(|widget| !widget.is_sensitive());
+    captures &= capture("offline");
 
     shell.navigate(PageKey::Hosts);
     let hosts = shell.page(PageKey::Hosts).expect("宿主页").root();
@@ -2008,6 +2033,7 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
         && first_confirmed
         && failure_shown
         && find_named(&devices, "device-row-dev-old").is_some();
+    captures &= capture("write-failure");
     let write_failure = device_revoke_failed && shell.ctx.online();
     let cancelled = click_named(&window, "confirm-cancel");
     app::pump_events(100);
@@ -2029,14 +2055,28 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
             .iter()
             .all(|text| host_text.contains(text));
 
-    let theme_control = find_named(&window, "theme-choice")
-        .and_then(|widget| widget.downcast::<gtk::CheckButton>().ok())
+    let theme_button = find_named(&window, "theme-choice")
+        .and_then(|widget| widget.downcast::<gtk::CheckButton>().ok());
+    let theme_control = theme_button
+        .as_ref()
         .is_some_and(|button| button.is_active() == morning);
+    let focus = theme_button.as_ref().is_some_and(|button| {
+        button.grab_focus();
+        app::pump_events(50);
+        button.has_focus()
+    });
+    let theme_persistence = DesktopConfig::load_from(Some(&config_path)).theme == theme;
+    let reduced_motion = !settings.is_gtk_enable_animations();
+    captures &= capture("states");
     drop(server);
     serde_json::json!({
         "ok": mapped,
         "theme": if morning { "morning" } else { "dark" },
         "theme_control": theme_control,
+        "theme_persistence": theme_persistence,
+        "focus": focus,
+        "reduced_motion": reduced_motion,
+        "capture": captures,
         "mounted_requests_complete": requests.complete(),
         "mounted_daemon_unavailable": mounted_daemon_unavailable,
         "mounted_interface_unavailable": mounted_interface_unavailable,
@@ -2640,6 +2680,10 @@ fn required_governance_states_render_and_fail_closed_in_both_themes() {
         assert_eq!(report["ok"], true, "{mode}: {}", brief(&report));
         for marker in [
             "theme_control",
+            "theme_persistence",
+            "focus",
+            "reduced_motion",
+            "capture",
             "mounted_requests_complete",
             "mounted_daemon_unavailable",
             "mounted_interface_unavailable",

@@ -10,6 +10,7 @@ const PRODUCT_HEAD = "6fbb62b5efce3439f35d27133b32bade348a7b92";
 const ROLLBACK = "15a0a82ac7cf05805c414d6380d72b1e04cea669";
 const SOURCE = Object.freeze({ commit: "bee7e7bd17dbdf5f2da674034c3d5265c735d0a2", gitTree: "e08476f2e00d3a63790d2c29d8abe52e56b11964", fileSetSha256: "4f8b478bf2b5932ce537dddf7edf95182c5bbc062d6c5bd5662bcffaa06757c8" });
 const ARTIFACT = "qz-gleanit-1";
+const REVIEWED_HEAD = requireReviewedHead(process.argv.slice(2));
 const PLACEHOLDER_CASES = Object.freeze([
   ["runtime", "Linux runtime pending"],
   ["main_task", "main task not run"],
@@ -45,10 +46,17 @@ function assertCommitExists(commit, label) {
   execFileSync("git", ["cat-file", "-e", `${commit}^{commit}`], { cwd: ROOT, stdio: "pipe" });
 }
 
-function assertNoPrivateEvidence(value) {
+function requireReviewedHead(args) {
+  assert.equal(args.length, 2, "Task-6 reviewed head is required: --reviewed-head <git-sha>");
+  assert.equal(args[0], "--reviewed-head", "Task-6 reviewed head is required: --reviewed-head <git-sha>");
+  assert.match(args[1], /^[0-9a-f]{40}$/, "Task-6 reviewed head must be a full lowercase Git commit");
+  const actual = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
+  assert.equal(args[1], actual, `Task-6 reviewed head mismatch: current HEAD is ${actual}`);
+  return actual;
+}
+
+function assertNoCredentialMaterial(value) {
   const text = typeof value === "string" ? value : JSON.stringify(value);
-  assert.doesNotMatch(text, /(?:^|[\s"'(=:\[])\/(?:home|tmp|var|root|etc|run)(?:\/|(?=$))/i, "absolute filesystem path in ledger");
-  assert.doesNotMatch(text, /[A-Za-z]:[\\/]|\\{2,}[^\\\s"]+\\{1,}[^\\\s"]+|\bfile:\/\/[^\s"']+/i, "absolute filesystem path in ledger");
   assert.doesNotMatch(text, /(?:authorization\s*[:=]\s*(?:bearer|product)|\bbearer)\s+[A-Za-z0-9._~+\/-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/i, "credential material in ledger");
   assert.doesNotMatch(text, /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(?:proj-)?[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/, "credential material in ledger");
   assert.doesNotMatch(text, /(?:password|passwd|pwd|secret|client[_ -]?secret|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|id[_ -]?token|auth[_ -]?token|token)["']?\s*[:=]\s*["']?[^\s,"';}]{4,}/i, "credential material in ledger");
@@ -56,6 +64,27 @@ function assertNoPrivateEvidence(value) {
   assert.doesNotMatch(text, /"(?:sub|raw_sub|subject|user_content|transcript|prompt|jennifer_private(?:_memory|_persona)?|private_canary)"\s*:/i, "private evidence field in ledger");
   assert.doesNotMatch(text, /\bsub\s*[:=]\s*[^\s,;"}]+/i, "raw sub in ledger");
   assert.doesNotMatch(text, /Jennifer[^.\n]{0,80}(?:private|persona|memory|canary|hidden prompt)|(?:private|persona|memory|canary|hidden prompt)[^.\n]{0,80}Jennifer/i, "Jennifer private content in ledger");
+}
+
+function assertNoAbsoluteEvidencePath(value, key = "") {
+  if (typeof value === "string") {
+    if (key === "entrypoint") return;
+    assert.doesNotMatch(value, /(?:^|[\s"'(=:\[])(?:~\/|\/(?!\/))[^\s"'<>|,;})\]]+/i, "absolute filesystem path in ledger");
+    assert.doesNotMatch(value, /[A-Za-z]:[\\/]|\\{2,}[^\\\s"]+\\{1,}[^\\\s"]+|\bfile:\/\/[^\s"']+/i, "absolute filesystem path in ledger");
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) assertNoAbsoluteEvidencePath(item, key);
+    return;
+  }
+  if (value && typeof value === "object") {
+    for (const [childKey, child] of Object.entries(value)) assertNoAbsoluteEvidencePath(child, childKey);
+  }
+}
+
+function assertNoPrivateEvidence(value) {
+  assertNoCredentialMaterial(value);
+  assertNoAbsoluteEvidencePath(value);
 }
 
 function assertRealRuntimeEvidence(row) {
@@ -181,12 +210,20 @@ for (const [label, value] of [
   ["password", "password=hunter2"], ["secret", "secret=super-secret-value"], ["API key", "api-key=abcdef1234567890"], ["token assignment", "token=abcdef1234567890"], ["private key", "-----BEGIN PRIVATE KEY-----"],
   ["GitHub token", "ghp_abcdefghijklmnopqrstuvwxyz123456"], ["OpenAI token", "sk-proj-abcdefghijklmnopqrstuvwxyz123456"], ["raw sub", "sub=person-123"],
   ["Jennifer canary", "JENNIFER_PRIVATE_CANARY_ALPHA"], ["Jennifer private prose", "private memory belonging to Jennifer must stay hidden"],
+  ["srv path", "/srv/private/evidence.json"], ["macOS user path", "/Users/alice/private.json"],
+  ["opt path", "/opt/app/evidence.txt"], ["mounted drive path", "/mnt/c/secret.txt"],
+  ["workspace path", "/workspace/project/log.txt"], ["tilde path", "~/private"],
 ]) rejectsPrivate(label, value);
 assert.doesNotThrow(() => assertNoPrivateEvidence("Public metadata: token SHA-256 4f8b478bf2b5932c; artifact SHA-256 bee7e7bd17dbdf5f"));
+for (const route of ["/app", "/auth/verify", "/#/devices", "/docs/start/install"]) {
+  const fixture = validFixture();
+  fixture.surfaces[0].entrypoint = route;
+  assert.doesNotThrow(() => validateLedger(fixture, { checkGit: false }), `route entrypoint ${route}`);
+}
 
 const raw = readFileSync(LEDGER, "utf8");
-assertNoPrivateEvidence(raw);
+assertNoCredentialMaterial(raw);
 validateLedger(markedJson(raw));
 assert.match(raw, new RegExp("Candidate HEAD: `" + PRODUCT_HEAD + "`"), "Candidate HEAD prose is stale");
 assert.match(raw, new RegExp("Rollback commit: `" + ROLLBACK + "`"), "Rollback commit prose is stale");
-console.log(`validated ${Object.keys(REQUIRED).length} GleanIt design-baseline rows at ${PRODUCT_HEAD}`);
+console.log(`validated ${Object.keys(REQUIRED).length} GleanIt design-baseline rows design_commit=${PRODUCT_HEAD} reviewed_head=${REVIEWED_HEAD}`);
