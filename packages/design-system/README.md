@@ -8,6 +8,124 @@
 
 `SHA256SUMS` 覆盖 GleanIt 实际使用的入口、全部 CSS、脚本、字体及字体许可证。在本目录执行 `sha256sum -c SHA256SUMS` 核对该提交的文件。
 
+## 发布来源清单
+
+Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964` 是 Git 对象 ID，不是 SHA-256。2026-11-28 的历史导入提交是 `52c6cd5b3e49cf34481a4f807ae0a9dfe65a484b`；发布来源仍是完整的 `bee7e7bd17dbdf5f2da674034c3d5265c735d0a2`。当前 GleanIt 制品明确包含产品例外：`components/components.css`、`styles.css`、`tokens/base.css`、`tokens/colors.css`、`tokens/optics.css` 是治理面扩展，`scripts/theme.js` 与 `tokens/product.css` 是新增产品文件。其余列出的上游文件保持获批字节。下面的 `fileSetSha256` 锁定含这些已记录例外的本地发布制品，按排序后的 `path\0sha256\n` 行计算。
+
+<!-- design-source-v1 -->
+```json
+{
+  "schemaVersion": 1,
+  "repository": "profile-readme",
+  "directory": "Quetzalcoatl design system",
+  "commit": "bee7e7bd17dbdf5f2da674034c3d5265c735d0a2",
+  "gitTree": "e08476f2e00d3a63790d2c29d8abe52e56b11964",
+  "fileSetSha256": "e136c86390c354839336244502642bf4f7b8df5bf5c769069ab3b302faa2af47",
+  "files": [
+    {
+      "path": "components/components.css",
+      "bytes": 70235,
+      "sha256": "23c9d5cc02d8e19b460463f4672966c528a75bf22ab8fc1434765a9e6ef82a05"
+    },
+    {
+      "path": "fonts/LICENSE-jetbrains-mono.txt",
+      "bytes": 4524,
+      "sha256": "403581b69dac5cff4079205e01c6b467e56af449ecbd7247693ddb1baafa005b"
+    },
+    {
+      "path": "fonts/LICENSE-sora.txt",
+      "bytes": 4382,
+      "sha256": "1ec9623d38c445eb4dfe5fcc783e0f0ee728cc97ca157ce1f8cb2b3bf9d9b0d9"
+    },
+    {
+      "path": "fonts/jetbrains-mono-latin-400-normal.woff2",
+      "bytes": 21168,
+      "sha256": "14425ba9c695763c1547f48a206b7aa60350a33ae23de09f0407877f3fcd89eb"
+    },
+    {
+      "path": "fonts/jetbrains-mono-latin-500-normal.woff2",
+      "bytes": 21832,
+      "sha256": "cb182feeed4d798ff6961d3c79f7026279448fca0676438aaecb21f3fc39553a"
+    },
+    {
+      "path": "fonts/sora-latin-400-normal.woff2",
+      "bytes": 14724,
+      "sha256": "98141d7eaa6e9ee35e0827d279018cd33c3e59c6650541ec7de1c692efd93942"
+    },
+    {
+      "path": "fonts/sora-latin-500-normal.woff2",
+      "bytes": 15056,
+      "sha256": "edd010ebf2f4940b52d8b98296a499c0a783d838e427fa301c67f80959c1f441"
+    },
+    {
+      "path": "fonts/sora-latin-600-normal.woff2",
+      "bytes": 15000,
+      "sha256": "fa9ab76f30510ad92153c6d6d72d0508884b85e9f0148abdfa963231b2a4845a"
+    },
+    {
+      "path": "scripts/optics.js",
+      "bytes": 3132,
+      "sha256": "b21884f9c5f202e1d0a9f63861393845bde64e30318a1ffde5d4010de9ab701c"
+    },
+    {
+      "path": "scripts/theme.js",
+      "bytes": 1057,
+      "sha256": "4e501360cdc6f6b48eed1efcdad0f74a6cf6401674b295cb45c2682e32f87653"
+    },
+    {
+      "path": "styles.css",
+      "bytes": 374,
+      "sha256": "d4f5e28acfba3dba3a1909716c26ae3c6ade728f8bed78b3dccd7b6fb9e7e8fa"
+    },
+    {
+      "path": "tokens/base.css",
+      "bytes": 1349,
+      "sha256": "7a73b6ea28fb3a3f0311fa2f31ba0c0355587826ee94aecdb64433796f4dfd2a"
+    },
+    {
+      "path": "tokens/colors.css",
+      "bytes": 5514,
+      "sha256": "c84169e42e6f9a995cf935a5d087c973f8955ae4a7500bfa052bc8ec874aa593"
+    },
+    {
+      "path": "tokens/dusk.css",
+      "bytes": 819,
+      "sha256": "edb53b36a5e00b89f946340eb1aa2c6d9bbbfd2f7ffd2e4fd230722f96784947"
+    },
+    {
+      "path": "tokens/fonts.css",
+      "bytes": 1297,
+      "sha256": "b1dcebd3a4953df3d4c5e9da528e33ca0bb79a1374d80deb533c5d7ec972b2f9"
+    },
+    {
+      "path": "tokens/morning.css",
+      "bytes": 2653,
+      "sha256": "56a234580856929b53aa727e4732160fdc7e04cedd176b28cda0429cd75c32c5"
+    },
+    {
+      "path": "tokens/optics.css",
+      "bytes": 4724,
+      "sha256": "411e767f5ec93dd38a95800cb16ea6c45baf5013c99f5d4c58a46615dcd6e316"
+    },
+    {
+      "path": "tokens/product.css",
+      "bytes": 727,
+      "sha256": "a8ae8b97b652ac3b1ee3cef59e300e5b382ab14fc35d28de3847111074a030b3"
+    },
+    {
+      "path": "tokens/scale.css",
+      "bytes": 3832,
+      "sha256": "fe2b36c7e7ae6f22f00a455526cdf7c245d2f0856842e3e2cbe02dd3382b8c77"
+    },
+    {
+      "path": "tokens/typography.css",
+      "bytes": 2602,
+      "sha256": "812f06b237b80927f3cf5ca5837de384c1a0b0ef6a98d4aea4ff84170a8f100d"
+    }
+  ]
+}
+```
+
 > **本目录是 Quetzalcoatl 产品仓库里设计系统的唯一副本。** 界面改动先改这里，再由官网与各端引用；不在产品代码里重述数值。
 
 Quetzalcoatl 是我们的企业品牌设计系统。它的全部视觉语言来自一句话：**在纯黑的背景上，存在一层不扎眼的光——像自然阳光照在一块 OLED 屏幕上衍射出来的光晕。**
