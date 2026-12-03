@@ -1,6 +1,6 @@
 // Host 与 CORS 是两道独立边界：Host 决定请求能到哪个产品，CORS 决定哪些网页能读响应。
 // 生产只接受 ALLOWED_HOSTS；localhost/127.0.0.1 仅在 APP_ENV 显式为 development 时放行。
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { makeApp } from "../src/app";
@@ -188,5 +188,9 @@ describe("wrangler 配置", () => {
     for (const path of ["/", "/apiary", "/dlx", "/healthcheck", "/install", "/download"]) {
       expect(ownsWorkerPath(path), path).toBe(false);
     }
+  });
+
+  it("uses the production manifest for executable topology tests", () => {
+    expect(existsSync(fileURLToPath(new URL("fixtures/wrangler.pages-worker-contract.jsonc", import.meta.url)))).toBe(false);
   });
 });
