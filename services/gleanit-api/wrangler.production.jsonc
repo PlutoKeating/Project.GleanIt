@@ -7,9 +7,9 @@
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
-    { "pattern": "https://gleanit.plutokeating.beer/health", "zone_name": "plutokeating.beer" },
-    { "pattern": "https://gleanit.plutokeating.beer/api/*", "zone_name": "plutokeating.beer" },
-    { "pattern": "https://gleanit.plutokeating.beer/dl/*", "zone_name": "plutokeating.beer" }
+    { "pattern": "gleanit.plutokeating.beer/api*", "zone_name": "plutokeating.beer" },
+    { "pattern": "gleanit.plutokeating.beer/dl*", "zone_name": "plutokeating.beer" },
+    { "pattern": "gleanit.plutokeating.beer/health*", "zone_name": "plutokeating.beer" }
   ],
   "r2_buckets": [{ "binding": "RELEASES", "bucket_name": "gleanit-releases" }],
   "d1_databases": [{ "binding": "DB", "database_name": "gleanit", "database_id": "681b6ae5-7874-4091-a39b-141efc817202", "migrations_dir": "migrations" }],
