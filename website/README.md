@@ -24,7 +24,7 @@ GleanIt 的静态官网与发布镜像。Pages 官网独立构建；现有发布
 
 唯一的视觉语言是 `../packages/design-system`（「五彩斑斓的黑」）。官网不另存副本：
 
-所有页面共用页首的亮点、下载、语言直链和日/月按钮。官网默认深色，按钮原地切换深浅色；中英文页面共享同源选择，旧 `morning` 存储在首次读取时迁移为 `light`。`vite.config.ts` 仅取共享浅色样式的调色变量，保留深色版式及光效结构，不影响其他应用。页脚的 About Us、Terms & Conditions、Privacy Policy 分别指向本语言的 `/about`、`/terms`、`/privacy` 页面。
+所有页面共用页首的亮点、下载、语言直链和日/月按钮。官网默认深色，按钮原地切换 `dark | morning`；中英文页面共享官网来源下的选择，与回环治理面和 GTK 配置互不影响。旧 `light` 首次读取后迁移为 `morning`，系统外观不覆盖显式选择。`vite.config.ts` 仅取共享晨光样式的调色变量，保留深色版式及光效结构，不影响其他应用。页脚的 About Us、Terms & Conditions、Privacy Policy 分别指向本语言的 `/about`、`/terms`、`/privacy` 页面。
 
 - 样式：`app/root.tsx` 直接引入设计系统的 `styles.css`（tokens 与全部 `.qz-*` 组件）。
 - 字体与光学脚本：构建时由 Vite 从设计系统目录取进产物，`postbuild` 逐字节比对。

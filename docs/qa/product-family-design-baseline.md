@@ -13,7 +13,7 @@ This ledger freezes source provenance and release support classes. The formal pr
 - Auxiliary boundary: the website provides installation and reference material; loopback Web and GTK only read or sign through local governance interfaces. Runtime tests reject conversation inputs, non-`sea_*` RPC methods and non-loopback requests.
 - Theme contract: `dark | morning`, default `dark`. `light` is a one-read legacy alias rewritten to `morning`; explicit choice ignores OS appearance. Website origin, loopback governance origin and GTK desktop config are independent namespaces.
 - Shared state contract: daemon unavailable, interface unavailable, read failure, empty state, write failure, disabled writes, baseline signing, device revoke and four-part host status keep the same meaning across auxiliary governance surfaces.
-- Automated evidence at the Task 4 candidate: design checksums 20/20; Web unit tests 149/149 and Playwright 47/47; Web production build passed; Linux desktop unit tests 9/9 and integration tests 16/16 passed under Xvfb (3 child probes are intentionally ignored because their parent tests execute them). `surfaces/web/e2e/theme.spec.ts` records `devices-dark` and `devices-light`, blocks foreign requests and exercises independent origins; Web governance tests cover state and write paths; `surfaces/linux/tests/dynamic_link_and_ui.rs` exercises real GTK widgets and a real daemon under Xvfb.
+- Automated evidence at the Task 4 fix candidate: website tests 96/96, production build, and browser QA across 16 route/viewport combinations; design checksums 20/20; loopback Web unit tests 149/149 and Playwright 47/47; Web production build; Linux desktop unit tests 9/9 and integration tests 17/17 under Xvfb (3 child probes are intentionally ignored because their parent tests execute them). `surfaces/web/e2e/theme.spec.ts` uses an explicit static/auth/`sea_*` RPC allowlist and proves fetch, XHR, beacon and WebSocket violations are caught. `surfaces/linux/tests/dynamic_link_and_ui.rs` renders every required state in both themes, including failed and successful device revoke.
 - Deferred evidence: a visible-session Linux capture and the full formal install/host flow remain Task 5 real-runtime acceptance; this Task does not claim them.
 
 <!-- surface-ledger-v1 -->
@@ -35,11 +35,11 @@ This ledger freezes source provenance and release support classes. The formal pr
       "platform": "Web",
       "class": "auxiliary",
       "owner_task": "Task 4 / Task 5",
-      "state": "pending_runtime_evidence",
+      "state": "verified_auxiliary",
       "evidence": {
-        "platform": "browser/version pending",
-        "runtime": "website docs/download run pending",
-        "verification": "pending Task 5 real-runtime acceptance"
+        "platform": "Playwright Chromium on Linux",
+        "runtime": "dark/morning browser QA across 16 route/viewport combinations",
+        "verification": "Task 4 website check, production build and theme-browser runtime passed"
       },
       "source_commit": "bee7e7bd17dbdf5f2da674034c3d5265c735d0a2",
       "design_commit": "11fa73894758286c30c8ee0293f6b7d0ffe7c07d",
@@ -52,11 +52,11 @@ This ledger freezes source provenance and release support classes. The formal pr
       "platform": "Local loopback Web",
       "class": "auxiliary",
       "owner_task": "Task 4 / Task 5",
-      "state": "pending_runtime_evidence",
+      "state": "verified_auxiliary",
       "evidence": {
-        "platform": "browser/version pending",
-        "runtime": "local governance runtime run pending",
-        "verification": "pending Task 5 real-runtime acceptance"
+        "platform": "Playwright Chromium on Linux",
+        "runtime": "real-daemon loopback read plus mock-daemon governance writes and strict network allowlist",
+        "verification": "Task 4 Web 149 unit and 47 browser tests passed"
       },
       "source_commit": "bee7e7bd17dbdf5f2da674034c3d5265c735d0a2",
       "design_commit": "11fa73894758286c30c8ee0293f6b7d0ffe7c07d",
@@ -69,11 +69,11 @@ This ledger freezes source provenance and release support classes. The formal pr
       "platform": "Linux / Rust GTK",
       "class": "auxiliary",
       "owner_task": "Task 4 / Task 5",
-      "state": "pending_runtime_evidence",
+      "state": "verified_auxiliary",
       "evidence": {
-        "platform": "distribution/desktop/GTK pending",
-        "runtime": "governance binary run pending",
-        "verification": "pending Task 5 real-runtime acceptance"
+        "platform": "Linux 7.0.0-43-generic; GTK 4.22.4; libadwaita 1.9.1; Xvfb",
+        "runtime": "both-theme GTK state contract, real daemon read/write and desktop binary smoke",
+        "verification": "Task 4 GTK 9 unit and 17 integration tests passed; visible-session capture remains Task 5"
       },
       "source_commit": "bee7e7bd17dbdf5f2da674034c3d5265c735d0a2",
       "design_commit": "11fa73894758286c30c8ee0293f6b7d0ffe7c07d",

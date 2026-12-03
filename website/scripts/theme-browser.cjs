@@ -3,6 +3,8 @@ const { chromium } = require('playwright');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const assert = require('node:assert/strict');
 const [origin, output] = process.argv.slice(2);
+const THEME_KEY = 'gleanit.website.theme';
+const LEGACY_THEME_KEY = 'gleanit.theme';
 
 function inspect() {
   const nodes = [...document.querySelectorAll('html,body,body *:not(script)')];
@@ -47,6 +49,7 @@ function inspect() {
         await page.evaluate(() => { window.darkTheme = window.inspectTheme(); });
         await button.click();
         const light = await read();
+        assert.equal(await page.evaluate(key => localStorage.getItem(key), THEME_KEY), 'morning');
         const diff = await page.evaluate(() => {
           const current = window.inspectTheme();
           const diffs = [];
@@ -73,10 +76,24 @@ function inspect() {
         results.push({ name, compared: diff.rows, dark, light });
         console.log(name, diff.rows, 'computed snapshots match');
       }
-      await page.evaluate(() => localStorage.setItem('gleanit.theme', 'morning'));
+      await page.evaluate(({ key, legacyKey }) => {
+        localStorage.removeItem(key);
+        localStorage.setItem(legacyKey, 'light');
+      }, { key: THEME_KEY, legacyKey: LEGACY_THEME_KEY });
       await page.goto(`${origin}/docs/start/install`, { waitUntil: 'networkidle' });
       await page.evaluate(() => document.fonts.ready);
-      assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem('gleanit.theme')]), ['light', 'light']);
+      assert.deepEqual(await page.evaluate(({ key, legacyKey }) => [
+        document.documentElement.dataset.theme,
+        localStorage.getItem(key),
+        localStorage.getItem(legacyKey),
+        localStorage.getItem('gleanit.loopback-governance.theme'),
+      ], { key: THEME_KEY, legacyKey: LEGACY_THEME_KEY }), ['light', 'morning', null, null]);
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await page.reload({ waitUntil: 'networkidle' });
+      assert.deepEqual(await page.evaluate(key => [
+        document.documentElement.dataset.theme,
+        localStorage.getItem(key),
+      ], THEME_KEY), ['light', 'morning']);
       // Current pages have no editable field; exercise the retained-focus/input contract explicitly.
       const before = await page.evaluate(() => {
         const input = document.createElement('input'); document.querySelector('main').append(input);

@@ -135,16 +135,74 @@ test("深浅主题之间只改变颜色、阴影与日月 glyph", async ({ page 
 
 test("辅助治理面只经回环 sea 接口读取且没有对话输入", async ({ page, baseURL }) => {
   const origin = new URL(baseURL!).origin;
-  const foreign: string[] = [];
-  const methods: string[] = [];
+  await page.addInitScript(() => {
+    const attempts: Array<{ transport: string; url: string }> = [];
+    Object.defineProperty(window, "__gleanitNetworkAttempts", { value: attempts });
+    const record = (transport: string, value: string | URL): void => {
+      attempts.push({ transport, url: new URL(String(value), location.href).href });
+    };
+    const nativeFetch = window.fetch;
+    window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      record("fetch", input instanceof Request ? input.url : input);
+      return nativeFetch(input, init);
+    }) as typeof window.fetch;
+    const nativeOpen = XMLHttpRequest.prototype.open;
+    const instrumentedOpen = function (this: XMLHttpRequest, ...args: unknown[]): void {
+      record("xhr", String(args[1]));
+      Reflect.apply(nativeOpen, this, args);
+    };
+    XMLHttpRequest.prototype.open = instrumentedOpen as typeof nativeOpen;
+    const nativeBeacon = navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon = (url, data) => {
+      record("beacon", url);
+      return nativeBeacon(url, data);
+    };
+    const NativeWebSocket = window.WebSocket;
+    window.WebSocket = new Proxy(NativeWebSocket, {
+      construct(target, args) {
+        record("websocket", String(args[0]));
+        return Reflect.construct(target, args);
+      },
+    });
+  });
+  const seaReads = new Set([
+    "sea_overview",
+    "sea_self",
+    "sea_user",
+    "sea_us",
+    "sea_memories",
+    "sea_memory",
+    "sea_baseline",
+    "sea_hosts",
+    "sea_devices",
+    "sea_audit",
+  ]);
+  const violations: string[] = [];
   page.on("request", request => {
     const url = new URL(request.url());
-    if (url.protocol !== "data:" && url.origin !== origin) foreign.push(request.url());
-    if (url.pathname === "/rpc") {
-      const body = request.postDataJSON() as { method?: unknown };
-      if (typeof body.method === "string") methods.push(body.method);
+    if (url.protocol === "data:") return;
+    const staticResource =
+      request.method() === "GET" &&
+      (url.pathname === "/" ||
+        /^\/assets\/(?:app|theme|optics)\.js$/u.test(url.pathname) ||
+        url.pathname === "/assets/styles.css" ||
+        /^\/assets\/fonts\/(?:[a-z0-9-]+\.woff2|LICENSE-[a-z0-9-]+\.txt)$/u.test(url.pathname));
+    if (url.origin === origin && staticResource) return;
+    if (url.origin === origin && url.pathname === "/auth/local" && request.method() === "POST") return;
+    if (url.origin === origin && url.pathname === "/rpc" && request.method() === "POST") {
+      const body = request.postDataJSON() as { method?: unknown; params?: unknown };
+      const keys = Object.keys(body).sort();
+      if (
+        typeof body.method === "string" &&
+        seaReads.has(body.method) &&
+        keys.every(key => key === "method" || key === "params")
+      ) {
+        return;
+      }
     }
+    violations.push(`request:${request.method()}:${request.url()}`);
   });
+  page.on("websocket", socket => violations.push(`websocket:${socket.url()}`));
 
   await page.goto("/#/devices");
   for (const view of ["self", "user", "us", "memories", "baseline", "hosts", "devices", "audit"]) {
@@ -154,10 +212,56 @@ test("辅助治理面只经回环 sea 接口读取且没有对话输入", async 
     await expect(page.locator(`#app[data-view="${view}"]`)).toBeVisible();
   }
 
-  expect(methods.length).toBeGreaterThan(8);
-  expect(methods.every(method => method.startsWith("sea_"))).toBe(true);
-  expect(methods.some(method => /chat|model|message|payload/iu.test(method))).toBe(false);
+  expect(violations).toEqual([]);
+  const initialAttempts = await page.evaluate(
+    () =>
+      (window as unknown as Window & { __gleanitNetworkAttempts: Array<{ transport: string; url: string }> })
+        .__gleanitNetworkAttempts,
+  );
+  expect(initialAttempts.length).toBeGreaterThan(8);
+  expect(
+    initialAttempts.every(
+      attempt =>
+        attempt.transport === "fetch" &&
+        new URL(attempt.url).origin === origin &&
+        ["/auth/local", "/rpc"].includes(new URL(attempt.url).pathname),
+    ),
+  ).toBe(true);
   await expect(page.getByRole("textbox", { name: /聊天|消息|发给|对话/u })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "晨光主题" })).toHaveAttribute("aria-pressed", /^(?:true|false)$/u);
-  expect(foreign).toEqual([]);
+
+  await page.route("**/__network-probe/**", route => route.abort());
+  await page.evaluate(probeOrigin => {
+    void fetch(`${probeOrigin}/__network-probe/fetch`).catch(() => undefined);
+    void fetch("https://example.invalid/__network-probe/cross-origin").catch(() => undefined);
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET", `${probeOrigin}/__network-probe/xhr`);
+    xhr.send();
+    navigator.sendBeacon(`${probeOrigin}/__network-probe/beacon`, "synthetic");
+    const wsOrigin = probeOrigin.replace(/^http/u, "ws");
+    const socket = new WebSocket(`${wsOrigin}/__network-probe/websocket`);
+    socket.addEventListener("error", () => undefined, { once: true });
+  }, origin);
+  await expect
+    .poll(() => violations.map(entry => entry.replace(origin, "<origin>")).sort())
+    .toEqual([
+      "request:GET:<origin>/__network-probe/fetch",
+      "request:GET:<origin>/__network-probe/xhr",
+      "request:POST:<origin>/__network-probe/beacon",
+      "websocket:ws://127.0.0.1:43117/__network-probe/websocket",
+    ]);
+  const probes = await page.evaluate(
+    () =>
+      (window as unknown as Window & { __gleanitNetworkAttempts: Array<{ transport: string; url: string }> })
+        .__gleanitNetworkAttempts.filter(attempt => attempt.url.includes("/__network-probe/"))
+        .map(attempt => `${attempt.transport}:${attempt.url}`)
+        .sort(),
+  );
+  expect(probes).toEqual([
+    `beacon:${origin}/__network-probe/beacon`,
+    `fetch:${origin}/__network-probe/fetch`,
+    "fetch:https://example.invalid/__network-probe/cross-origin",
+    `websocket:${origin.replace(/^http/u, "ws")}/__network-probe/websocket`,
+    `xhr:${origin}/__network-probe/xhr`,
+  ]);
 });
