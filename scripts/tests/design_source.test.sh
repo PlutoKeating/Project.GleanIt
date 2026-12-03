@@ -54,9 +54,10 @@ assert.ok(paths.every((path) => !path.startsWith("/") && !/^[A-Za-z]:[\\/]/.test
 const sums = readFileSync("packages/design-system/SHA256SUMS", "utf8").trim().split("\n").map((line) => {
   const match = line.match(/^([0-9a-f]{64})  (.+)$/);
   assert.ok(match, `invalid SHA256SUMS row: ${line}`);
-  return { sha256: match[1], path: match[2] };
+  assert.match(match[2], /^packages\/design-system\//, `checksum path must be repository-relative: ${match[2]}`);
+  return { sha256: match[1], path: match[2].slice("packages/design-system/".length) };
 }).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-assert.deepEqual(paths, sums.map(({ path }) => path));
+assert.deepEqual(sums, source.files.map(({ path, sha256 }) => ({ path, sha256 })));
 for (const file of source.files) {
   const bytes = readFileSync(resolve("packages/design-system", file.path));
   assert.equal(bytes.length, file.bytes, file.path);
@@ -77,3 +78,5 @@ assert.equal(ledger.verifier_command, "sha256sum -c packages/design-system/SHA25
 
 console.log(`verified ${source.files.length} design files and ${ledger.surfaces.length} GleanIt surfaces`);
 EOF
+
+sha256sum -c packages/design-system/SHA256SUMS
