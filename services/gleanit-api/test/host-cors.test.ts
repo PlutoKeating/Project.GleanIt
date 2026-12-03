@@ -131,4 +131,52 @@ describe("wrangler 配置", () => {
     expect(config).toMatch(/"DEVICE_METADATA_ENABLED":\s*"0"/);
     expect(config).not.toMatch(/"(?:d1_databases|durable_objects|migrations)"\s*:/);
   });
+
+  it("test_route_matrix_covers_bare_query_and_trailing_slash", () => {
+    const matrix = JSON.parse(
+      readFileSync(fileURLToPath(new URL("../route-candidate.json", import.meta.url)), "utf8"),
+    ) as { host: string; workerPaths: string[] };
+    const families = ["/api", "/dl", "/health"];
+    expect(matrix.workerPaths).toEqual(families.flatMap((path) => [path, `${path}/*`]));
+
+    const manifest = JSON.parse(
+      readFileSync(fileURLToPath(new URL("../wrangler.production.jsonc", import.meta.url)), "utf8"),
+    ) as { routes: Array<{ pattern: string; zone_name: string }> };
+    expect(manifest.routes).toEqual(
+      families.map((path) => ({ pattern: `${matrix.host}${path}*`, zone_name: "plutokeating.beer" })),
+    );
+    for (const path of families) {
+      const pattern = `${matrix.host}${path}*`;
+      expect(manifest.routes).toContainEqual({ pattern, zone_name: "plutokeating.beer" });
+      for (const target of [`${matrix.host}${path}`, `${matrix.host}${path}?q=1`, `${matrix.host}${path}/`]) {
+        expect(target.startsWith(pattern.slice(0, -1)), target).toBe(true);
+      }
+    }
+  });
+
+  it("test_route_matrix_names_actual_pages_projects", () => {
+    const matrix = JSON.parse(
+      readFileSync(fileURLToPath(new URL("../route-candidate.json", import.meta.url)), "utf8"),
+    );
+    expect(matrix).toMatchObject({
+      pagesProject: "gleanit-site",
+      worker: "gleanit-api",
+      host: "gleanit.plutokeating.beer",
+    });
+  });
+
+  it("test_production_manifest_has_no_whole_domain_route", () => {
+    const matrix = JSON.parse(
+      readFileSync(fileURLToPath(new URL("../route-candidate.json", import.meta.url)), "utf8"),
+    );
+    const manifest = JSON.parse(
+      readFileSync(fileURLToPath(new URL("../wrangler.production.jsonc", import.meta.url)), "utf8"),
+    );
+    expect(manifest.name).toBe(matrix.worker);
+    expect(manifest.workers_dev).toBe(false);
+    expect(manifest.preview_urls).toBe(false);
+    expect(manifest.routes).toHaveLength(3);
+    expect(manifest.routes.every((route: object) => !Object.hasOwn(route, "custom_domain"))).toBe(true);
+    expect(manifest.routes.map((route: { pattern: string }) => route.pattern)).not.toContain(`${matrix.host}/*`);
+  });
 });

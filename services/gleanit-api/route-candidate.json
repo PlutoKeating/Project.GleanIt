@@ -1,0 +1,10 @@
+{
+  "pagesProject": "gleanit-site",
+  "worker": "gleanit-api",
+  "host": "gleanit.plutokeating.beer",
+  "workerPaths": [
+    "/api", "/api/*",
+    "/dl", "/dl/*",
+    "/health", "/health/*"
+  ]
+}
