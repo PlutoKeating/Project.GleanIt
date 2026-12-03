@@ -39,7 +39,9 @@ const TITLE = "GleanIt";
 const SUN_PATH = "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5";
 const MOON_PATH = "M20.5 14.3A9 9 0 0 1 9.7 3.5a9 9 0 1 0 10.8 10.8Z";
 
-function themeIcon(light: boolean): SVGSVGElement {
+export type ThemeChoice = "dark" | "morning";
+
+function themeIcon(morning: boolean): SVGSVGElement {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("width", "20");
@@ -52,7 +54,7 @@ function themeIcon(light: boolean): SVGSVGElement {
   svg.setAttribute("stroke-linejoin", "round");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   path.dataset["role"] = "theme-glyph";
-  path.setAttribute("d", light ? MOON_PATH : SUN_PATH);
+  path.setAttribute("d", morning ? MOON_PATH : SUN_PATH);
   svg.append(path);
   return svg;
 }
@@ -162,18 +164,23 @@ export class GovernanceApp {
   }
 
   async start(): Promise<void> {
-    const light = document.documentElement.dataset.theme === "light";
+    const themeChoice: ThemeChoice =
+      document.documentElement.dataset["themeChoice"] === "morning" ||
+      document.documentElement.dataset.theme === "light"
+        ? "morning"
+        : "dark";
+    const morning = themeChoice === "morning";
     const theme = h(
       "button",
       {
         type: "button",
         class: "qz-theme-choice qz-btn-text",
-        "aria-label": "浅色主题",
-        "aria-pressed": light,
+        "aria-label": "晨光主题",
+        "aria-pressed": morning,
         "data-role": "theme-toggle",
         "data-gleanit-theme": "",
       },
-      themeIcon(light),
+      themeIcon(morning),
     );
     this.#root.replaceChildren(
       h("a", { class: "qz-skip-link", href: "#sea-main", "data-role": "skip-link" }, "跳到正文"),

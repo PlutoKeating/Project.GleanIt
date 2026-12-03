@@ -19,7 +19,7 @@
 
 页、动作与状态与 Web 治理面同构；视觉 token 来自 `packages/design-system`。
 
-标题栏的「晨光主题」改变本进程所有窗口（含 GTK 托盘菜单与对话框），选择保存在桌面外观配置中。独立 StatusNotifier 项的菜单由系统面板绘制。
+标题栏的「晨光主题」改变本进程所有窗口（含 GTK 托盘菜单与对话框），选择以 `dark | morning` 保存在独立的桌面外观配置中，系统外观不会覆盖；旧 `light` 首次读取后改写为 `morning`。独立 StatusNotifier 项的菜单由系统面板绘制。
 
 ## 2. 数据路径
 

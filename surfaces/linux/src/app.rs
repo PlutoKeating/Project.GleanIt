@@ -97,6 +97,8 @@ pub fn build_desktop(options: DesktopOptions) -> Rc<RefCell<Desktop>> {
     let header = adw::HeaderBar::new();
     header.add_css_class("qz-header");
     let theme = gtk::CheckButton::with_label("晨光主题");
+    theme.set_widget_name("theme-choice");
+    crate::a11y::set_label(&theme, "晨光主题");
     theme.set_active(config.theme == Theme::Morning);
     header.pack_start(&theme);
     // 窗口标题随页走；标题区不放任何东西，让出一整条安静的细线。

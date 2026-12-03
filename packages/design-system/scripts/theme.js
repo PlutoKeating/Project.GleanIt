@@ -2,9 +2,12 @@
 (() => {
   const key = 'gleanit.theme';
   function apply(value) {
-    const morning = value === 'morning';
+    const morning = value === 'morning' || value === 'light';
     document.documentElement.dataset.theme = morning ? 'morning' : 'dark';
     for (const input of document.querySelectorAll('input[data-gleanit-morning]')) input.checked = morning;
+    if (value === 'light') {
+      try { localStorage.setItem(key, 'morning'); } catch { /* Storage can be blocked. */ }
+    }
   }
   let saved;
   try { saved = localStorage.getItem(key); } catch { /* Storage can be blocked. */ }

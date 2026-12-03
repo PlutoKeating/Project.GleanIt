@@ -46,13 +46,27 @@ describe("页面骨架按设计系统的规范", () => {
     expect(page.body.children).toHaveLength(3);
   });
 
-  it("首屏默认深色，浅色只由显式选择开启", () => {
+  it("首屏默认深色，晨光只由显式选择开启", () => {
     expect(page.documentElement.dataset.theme).toBe("dark");
     expect(page.querySelector('meta[name="color-scheme"]')?.getAttribute("content")).toBe("dark light");
     const build = read(join(WEB, "build.mjs"));
     expect(build).toContain('html[data-theme="light"]');
     expect(build).toContain('tokens/morning.css');
     expect(build).not.toContain("prefers-color-scheme");
+  });
+
+  it("共享首屏脚本把旧 light 偏好一次迁移为 morning", () => {
+    document.documentElement.dataset.theme = "dark";
+    document.body.innerHTML = '<input data-gleanit-morning />';
+    localStorage.setItem("gleanit.theme", "light");
+
+    window.eval(read(join(DESIGN, "scripts/theme.js")));
+
+    expect(document.documentElement.dataset.theme).toBe("morning");
+    expect(localStorage.getItem("gleanit.theme")).toBe("morning");
+    expect(document.querySelector<HTMLInputElement>("[data-gleanit-morning]")?.checked).toBe(true);
+    localStorage.removeItem("gleanit.theme");
+    document.body.replaceChildren();
   });
 
   it("没有内联脚本、内联样式和远程依赖", () => {

@@ -337,7 +337,7 @@ describe("产品不变量", () => {
         expect(ALLOWED_INPUTS.has(control.dataset["role"] ?? ""), `${hash}: ${control.outerHTML}`).toBe(true);
       }
       const theme = ui.q<HTMLButtonElement>('[data-role="theme-toggle"]');
-      expect(theme.matches('button[type="button"][aria-label="浅色主题"]')).toBe(true);
+      expect(theme.matches('button[type="button"][aria-label="晨光主题"]')).toBe(true);
       expect(theme.getAttribute("aria-pressed")).toMatch(/^(?:true|false)$/u);
       expect(theme.querySelectorAll('svg [data-role="theme-glyph"]')).toHaveLength(1);
       // 没有发送按钮，没有对话记录。

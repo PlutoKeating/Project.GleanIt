@@ -33,6 +33,7 @@ use gtk::glib;
 use libadwaita as adw;
 use quetzalcoatl_daemon::{DaemonConfig, IpcClient, IpcRequest, IpcResponse, QuetzalcoatlDaemon};
 use quetzalcoatl_desktop::app::{self, DesktopOptions};
+use quetzalcoatl_desktop::config::{DesktopConfig, Theme};
 use quetzalcoatl_desktop::routes::{PAGES, PageKey};
 use uuid::Uuid;
 
@@ -146,6 +147,27 @@ fn headless_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
         .env_remove("GSETTINGS_SCHEMA_DIR")
         .env_remove("GTK_MODULES");
     command
+}
+
+#[test]
+fn legacy_light_theme_is_loaded_once_and_rewritten_as_morning() {
+    let dir = TempDir::new("legacy_light_theme");
+    let path = dir.path().join("desktop.json");
+    fs::write(
+        &path,
+        r#"{"theme":"light","width":810,"height":610,"page":"devices"}"#,
+    )
+    .expect("写入旧桌面配置");
+
+    let config = DesktopConfig::load_from(Some(&path));
+
+    assert_eq!(config.theme, Theme::Morning);
+    assert_eq!(config.width, 810);
+    assert_eq!(config.page, "devices");
+    let rewritten: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).expect("读取迁移后的桌面配置"))
+            .expect("迁移后的配置仍是 JSON");
+    assert_eq!(rewritten["theme"], "morning");
 }
 
 fn wait_for_daemon_runtime(home: &Path) {
@@ -1100,6 +1122,16 @@ fn probe_read(out: &Path) -> serde_json::Value {
     app::pump_events(400);
     let shell = state.borrow().shell.clone();
     let width = window.width();
+    let theme_choice = find_named(&window, "theme-choice")
+        .and_then(|widget| widget.downcast::<gtk::CheckButton>().ok())
+        .map(|button| {
+            serde_json::json!({
+                "label": button.label().map(|label| label.to_string()),
+                "active": button.is_active(),
+                "role": format!("{:?}", button.accessible_role()),
+            })
+        })
+        .unwrap_or(serde_json::Value::Null);
 
     // 快捷键必须是 GAction + accelerator（布局无关），而不是裸 keyval 匹配。
     let app = adw_application();
@@ -1222,6 +1254,7 @@ fn probe_read(out: &Path) -> serde_json::Value {
         "accels_installed": accels_installed,
         "accel_navigates": accel_navigates,
         "css_errors": css_parse_errors(),
+        "theme_choice": theme_choice,
         "pages": pages,
         "memory_detail": memory_detail,
         "erase_clicked": erase_clicked,
@@ -1682,6 +1715,19 @@ fn assert_governance_read(report: &serde_json::Value, narrow: bool) {
     assert_eq!(
         report["accel_navigates"],
         serde_json::Value::Bool(true),
+        "{}",
+        brief(report)
+    );
+    assert_eq!(
+        report["theme_choice"]["label"],
+        "晨光主题",
+        "{}",
+        brief(report)
+    );
+    assert_eq!(report["theme_choice"]["active"], false, "{}", brief(report));
+    assert_eq!(
+        report["theme_choice"]["role"],
+        "Checkbox",
         "{}",
         brief(report)
     );

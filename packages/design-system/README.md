@@ -2,7 +2,9 @@
 
 > 五彩斑斓的黑。
 
-官网与本机治理面共享 `styles.css`、本地字体、光效和 `scripts/theme.js`。默认深色；用户勾选「晨光主题」后按浏览器来源保存，系统外观不会改变选择。下文的纯黑规范描述默认主题。
+正式产品入口是 Linux 上的 `qz`、`quetzalcoatld` 与 Coding Agent 宿主接入；官网、回环 Web 与 Linux GTK 只提供安装说明和低频治理，不承担对话、模型调用或远程明文数据访问。
+
+官网与本机治理面共享 `styles.css`、本地字体、光效和 `scripts/theme.js`。外观选择只有 `dark | morning`，默认 `dark`；用户显式选择后，系统外观不会覆盖。旧版本存下的 `light` 只在首次读取时作为 `morning` 的别名并立即改写。官网、回环治理 Web 的浏览器来源及 Linux GTK 的桌面配置互不共享偏好。下文的纯黑规范描述默认主题。
 
 来源锁定 `profile-readme@bee7e7bd17dbdf5f2da674034c3d5265c735d0a2`，目录 `Quetzalcoatl design system/` 的 Git tree 摘要 `e08476f2e00d3a63790d2c29d8abe52e56b11964`。产品组件、复制控件、主题偏好与原生映射随 GleanIt 提交版本锁定；回退基线 `15a0a82a`。见[逐面验收用例](THEME-QA.md)。
 
@@ -20,7 +22,7 @@ Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964` 是 Git 对象 ID�
   "directory": "Quetzalcoatl design system",
   "commit": "bee7e7bd17dbdf5f2da674034c3d5265c735d0a2",
   "gitTree": "e08476f2e00d3a63790d2c29d8abe52e56b11964",
-  "fileSetSha256": "e136c86390c354839336244502642bf4f7b8df5bf5c769069ab3b302faa2af47",
+  "fileSetSha256": "4f8b478bf2b5932ce537dddf7edf95182c5bbc062d6c5bd5662bcffaa06757c8",
   "files": [
     {
       "path": "components/components.css",
@@ -69,8 +71,8 @@ Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964` 是 Git 对象 ID�
     },
     {
       "path": "scripts/theme.js",
-      "bytes": 1057,
-      "sha256": "4e501360cdc6f6b48eed1efcdad0f74a6cf6401674b295cb45c2682e32f87653"
+      "bytes": 1205,
+      "sha256": "e6c5dc065cb156494a36a9a42983d8ca59e7304578b7a00c6bd814e3aec0afbb"
     },
     {
       "path": "styles.css",
