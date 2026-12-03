@@ -6,7 +6,7 @@
 
 来源锁定 `profile-readme@bee7e7bd17dbdf5f2da674034c3d5265c735d0a2`，目录 `Quetzalcoatl design system/` 的 Git tree 摘要 `e08476f2e00d3a63790d2c29d8abe52e56b11964`。产品组件、复制控件、主题偏好与原生映射随 GleanIt 提交版本锁定；回退基线 `15a0a82a`。见[逐面验收用例](THEME-QA.md)。
 
-`SHA256SUMS` 覆盖 GleanIt 实际使用的入口、全部 CSS、脚本、字体及字体许可证。在本目录执行 `sha256sum -c SHA256SUMS` 核对该提交的文件。
+`SHA256SUMS` 覆盖 GleanIt 实际使用的入口、全部 CSS、脚本、字体及字体许可证。它的路径相对仓库根目录；从仓库根执行 `sha256sum -c packages/design-system/SHA256SUMS` 核对该提交的文件。
 
 ## 发布来源清单
 
