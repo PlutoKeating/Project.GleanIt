@@ -37,6 +37,8 @@ export default {
       if (contentType === 'application/x-www-form-urlencoded') leaked = [...new URLSearchParams(text).keys()].some(key => sensitive.test(key) || /token/i.test(key));
       else if (contentType === 'application/json') {
         try { leaked = jsonHasSensitiveKey(JSON.parse(text)); } catch { leaked = true; }
+      } else if (contentType === 'multipart/form-data') {
+        leaked = [...text.matchAll(/name="([^"]+)"/g)].some(([, key]) => key.split(/[^a-z0-9_-]+/i).some(part => sensitive.test(part) || /token/i.test(part)));
       } else leaked = /(?:^|[?&{\s,"'])(?:code|state|verifier|code_verifier|authorization|password|secret|client_secret|[^\s=:&"']*token[^\s=:&"']*)\s*(?:=|:)/i.test(text);
     }
     if (leaked) return Response.json({ leaked: true }, { status: 599, headers: { 'x-preview-origin': 'pages-leak' } });
