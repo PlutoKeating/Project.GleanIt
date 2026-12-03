@@ -20,7 +20,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// 显式配置目录覆盖（测试与便携安装使用）。
 pub const CONFIG_DIR_ENV: &str = "QUETZALCOATL_DESKTOP_CONFIG_DIR";
@@ -36,13 +36,25 @@ fn default_page() -> String {
     String::from("overview")
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
     Morning,
     #[default]
-    #[serde(other)]
     Dark,
+}
+
+impl<'de> Deserialize<'de> for Theme {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Ok(match value.as_str() {
+            "morning" | "light" => Self::Morning,
+            _ => Self::Dark,
+        })
+    }
 }
 
 /// 桌面端配置（向后兼容：缺失字段一律取默认值）。
@@ -107,8 +119,24 @@ impl DesktopConfig {
         let Ok(raw) = fs::read(path) else {
             return Self::default();
         };
+        let legacy_light = serde_json::from_slice::<serde_json::Value>(&raw)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("theme")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            })
+            .as_deref()
+            == Some("light");
         match serde_json::from_slice::<Self>(&raw) {
-            Ok(config) => config.sanitized(),
+            Ok(config) => {
+                let config = config.sanitized();
+                if legacy_light {
+                    let _ = config.save_to(Some(path));
+                }
+                config
+            }
             Err(_) => Self::default(),
         }
     }

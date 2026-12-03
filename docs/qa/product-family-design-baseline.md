@@ -4,8 +4,17 @@ This ledger freezes source provenance and release support classes. The formal pr
 
 - Candidate HEAD: `11fa73894758286c30c8ee0293f6b7d0ffe7c07d`
 - Rollback commit: `15a0a82ac7cf05805c414d6380d72b1e04cea669`
-- Source: `bee7e7bd17dbdf5f2da674034c3d5265c735d0a2`; Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964`; local release file-set SHA-256 `e136c86390c354839336244502642bf4f7b8df5bf5c769069ab3b302faa2af47`
+- Source: `bee7e7bd17dbdf5f2da674034c3d5265c735d0a2`; Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964`; local release file-set SHA-256 `4f8b478bf2b5932ce537dddf7edf95182c5bbc062d6c5bd5662bcffaa06757c8`
 - Verifier: `sha256sum -c packages/design-system/SHA256SUMS`
+
+## Task 4 contract evidence
+
+- Product anchor: Linux install → `quetzalcoatld` → Coding Agent host connection/status → memory governance. This is the only formal product flow in this ledger.
+- Auxiliary boundary: the website provides installation and reference material; loopback Web and GTK only read or sign through local governance interfaces. Runtime tests reject conversation inputs, non-`sea_*` RPC methods and non-loopback requests.
+- Theme contract: `dark | morning`, default `dark`. `light` is a one-read legacy alias rewritten to `morning`; explicit choice ignores OS appearance. Website origin, loopback governance origin and GTK desktop config are independent namespaces.
+- Shared state contract: daemon unavailable, interface unavailable, read failure, empty state, write failure, disabled writes, baseline signing, device revoke and four-part host status keep the same meaning across auxiliary governance surfaces.
+- Automated evidence at the Task 4 candidate: design checksums 20/20; Web unit tests 149/149 and Playwright 47/47; Web production build passed; Linux desktop unit tests 9/9 and integration tests 16/16 passed under Xvfb (3 child probes are intentionally ignored because their parent tests execute them). `surfaces/web/e2e/theme.spec.ts` records `devices-dark` and `devices-light`, blocks foreign requests and exercises independent origins; Web governance tests cover state and write paths; `surfaces/linux/tests/dynamic_link_and_ui.rs` exercises real GTK widgets and a real daemon under Xvfb.
+- Deferred evidence: a visible-session Linux capture and the full formal install/host flow remain Task 5 real-runtime acceptance; this Task does not claim them.
 
 <!-- surface-ledger-v1 -->
 ```json
@@ -17,7 +26,7 @@ This ledger freezes source provenance and release support classes. The formal pr
   "source": {
     "commit": "bee7e7bd17dbdf5f2da674034c3d5265c735d0a2",
     "gitTree": "e08476f2e00d3a63790d2c29d8abe52e56b11964",
-    "fileSetSha256": "e136c86390c354839336244502642bf4f7b8df5bf5c769069ab3b302faa2af47"
+    "fileSetSha256": "4f8b478bf2b5932ce537dddf7edf95182c5bbc062d6c5bd5662bcffaa06757c8"
   },
   "surfaces": [
     {

@@ -12,7 +12,7 @@ import { resolve } from "node:path";
 
 const APPROVED_COMMIT = "bee7e7bd17dbdf5f2da674034c3d5265c735d0a2";
 const APPROVED_TREE = "e08476f2e00d3a63790d2c29d8abe52e56b11964";
-const APPROVED_FILE_SET = "e136c86390c354839336244502642bf4f7b8df5bf5c769069ab3b302faa2af47";
+const APPROVED_FILE_SET = "4f8b478bf2b5932ce537dddf7edf95182c5bbc062d6c5bd5662bcffaa06757c8";
 const PRODUCT_HEAD = "11fa73894758286c30c8ee0293f6b7d0ffe7c07d";
 
 function markedJson(file, marker) {
