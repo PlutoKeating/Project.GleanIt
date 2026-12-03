@@ -35,25 +35,32 @@ function assertCommitExists(commit, label) {
   execFileSync("git", ["cat-file", "-e", `${commit}^{commit}`], { cwd: ROOT, stdio: "pipe" });
 }
 
-function assertNoPrivateEvidence(text) {
-  assert.doesNotMatch(text, /(?:\/home\/|\/tmp\/|\/Users\/|[A-Za-z]:[\\/])/, "absolute filesystem path in ledger");
-  assert.doesNotMatch(text, /(?:authorization\s*[:=]\s*bearer|bearer\s+[A-Za-z0-9._-]{8,}|access[_ -]?token\s*[:=]|refresh[_ -]?token\s*[:=]|client[_ -]?secret\s*[:=]|api[_ -]?key\s*[:=]|-----BEGIN [A-Z ]*PRIVATE KEY-----)/i, "credential material in ledger");
-  assert.doesNotMatch(text, /[?&](?:code|state)=[^\s"'&]+/i, "OAuth query value in ledger");
+function assertNoPrivateEvidence(value) {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  assert.doesNotMatch(text, /(?:^|[\s"'(=:\[])\/(?:home|tmp|var|root|etc|run)(?:\/|(?=$))/i, "absolute filesystem path in ledger");
+  assert.doesNotMatch(text, /[A-Za-z]:[\\/]|\\{2,}[^\\\s"]+\\{1,}[^\\\s"]+|\bfile:\/\/[^\s"']+/i, "absolute filesystem path in ledger");
+  assert.doesNotMatch(text, /(?:authorization\s*[:=]\s*(?:bearer|product)|\bbearer)\s+[A-Za-z0-9._~+\/-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/i, "credential material in ledger");
+  assert.doesNotMatch(text, /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(?:proj-)?[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/, "credential material in ledger");
+  assert.doesNotMatch(text, /(?:password|passwd|pwd|secret|client[_ -]?secret|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|id[_ -]?token|auth[_ -]?token|token)["']?\s*[:=]\s*["']?[^\s,"';}]{4,}/i, "credential material in ledger");
+  assert.doesNotMatch(text, /[?&](?:code|state|code_verifier|verifier)=[^\s"'&]+|\b(?:oauth[_ -]?(?:code|state|verifier)|code[_ -]?verifier)\s*[:=]\s*[^\s,"';&]+/i, "OAuth query value in ledger");
   assert.doesNotMatch(text, /"(?:sub|raw_sub|subject|user_content|transcript|prompt|jennifer_private(?:_memory|_persona)?|private_canary)"\s*:/i, "private evidence field in ledger");
-  assert.doesNotMatch(text, /\bsub\s*=\s*[^\s,;]+/i, "raw sub in ledger");
-  assert.doesNotMatch(text, /Jennifer[^.\n]{0,48}(?:private|persona|memory|canary)/i, "Jennifer private content in ledger");
+  assert.doesNotMatch(text, /\bsub\s*[:=]\s*[^\s,;"}]+/i, "raw sub in ledger");
+  assert.doesNotMatch(text, /Jennifer[^.\n]{0,80}(?:private|persona|memory|canary|hidden prompt)|(?:private|persona|memory|canary|hidden prompt)[^.\n]{0,80}Jennifer/i, "Jennifer private content in ledger");
 }
 
 function assertRealRuntimeEvidence(row) {
   const evidence = row.evidence?.real_runtime;
   assert.equal(typeof evidence, "object", `${row.surface_id} verified without real_runtime evidence`);
-  for (const key of ["runtime", "main_task", "negative_task", "artifact_digest", "command", "result", "accessibility"]) {
+  for (const key of ["runtime", "main_task", "negative_task", "command", "accessibility"]) {
     assert.equal(typeof evidence?.[key], "string", `${row.surface_id} real_runtime.${key} is required`);
     assert.ok(evidence[key].trim(), `${row.surface_id} real_runtime.${key} is empty`);
+    assert.doesNotMatch(evidence[key].trim(), /^(?:pending|failed|failure|unknown|none|null|n\/?a|not(?: yet)? run|todo|tbd|placeholder)(?:\b.*)?$/i, `${row.surface_id} real_runtime.${key} is a placeholder`);
   }
+  assert.match(evidence.artifact_digest, /^[0-9a-f]{64}$/i, `${row.surface_id} artifact digest must be 64 hex`);
+  assert.equal(evidence.result, "passed", `${row.surface_id} result must be passed`);
   assert.deepEqual(evidence.themes, ["dark", "morning"], `${row.surface_id} needs both themes`);
-  assert.equal(typeof evidence.screenshots?.dark, "string", `${row.surface_id} needs a dark screenshot digest`);
-  assert.equal(typeof evidence.screenshots?.morning, "string", `${row.surface_id} needs a morning screenshot digest`);
+  assert.match(evidence.screenshots?.dark, /^[0-9a-f]{64}$/i, `${row.surface_id} dark screenshot digest must be 64 hex`);
+  assert.match(evidence.screenshots?.morning, /^[0-9a-f]{64}$/i, `${row.surface_id} morning screenshot digest must be 64 hex`);
 }
 
 function validateLedger(ledger, { checkGit = true } = {}) {
@@ -62,6 +69,7 @@ function validateLedger(ledger, { checkGit = true } = {}) {
   assert.equal(ledger.product_head, PRODUCT_HEAD, "stale GleanIt product_head");
   assert.deepEqual(ledger.source, SOURCE, "source provenance drift");
   assert.equal(ledger.verifier_command, "sha256sum -c packages/design-system/SHA256SUMS", "verifier command drift");
+  assertNoPrivateEvidence(ledger);
   const rows = ledger.surfaces;
   assert.ok(Array.isArray(rows), "surfaces must be an array");
   const ids = rows.map((row) => row.surface_id);
@@ -82,6 +90,12 @@ function validateLedger(ledger, { checkGit = true } = {}) {
     for (const key of ["platform", "runtime", "verification"]) {
       assert.equal(typeof row.evidence[key], "string", `${row.surface_id} evidence.${key} is required`);
       assert.ok(row.evidence[key].trim(), `${row.surface_id} evidence.${key} is empty`);
+    }
+    if (Object.hasOwn(row, "formal_support")) assert.equal(typeof row.formal_support, "boolean", `${row.surface_id} formal_support must be boolean`);
+    if (row.formal_support === true) {
+      assert.equal(row.class, "formal", `${row.surface_id} non-formal row cannot satisfy formal support`);
+      assert.equal(row.state, "verified", `${row.surface_id} formal_support requires verified state`);
+      assertRealRuntimeEvidence(row);
     }
     if (row.class === "formal") {
       assert.equal(row.owner_task, expected[2], `${row.surface_id} missing downstream apps-design owner`);
@@ -108,6 +122,14 @@ function rejects(label, mutate, pattern) {
   assert.throws(() => validateLedger(candidate, { checkGit: false }), pattern, label);
 }
 
+function verifiedRow() {
+  return { surface_id: "formal-fixture", class: "formal", state: "verified", formal_support: true, evidence: { real_runtime: { runtime: "Linux 7 x86_64 on physical hardware", main_task: "main product flow passed", negative_task: "offline isolation passed", artifact_digest: "a".repeat(64), command: "run-formal-acceptance", result: "passed", accessibility: "keyboard and accessible names passed", themes: ["dark", "morning"], screenshots: { dark: "b".repeat(64), morning: "c".repeat(64) } } } };
+}
+
+function rejectsPrivate(label, value) {
+  rejects(label, (x) => { x.surfaces[0].evidence.runtime = value; }, /absolute|credential|OAuth|private|raw sub/i);
+}
+
 rejects("duplicate rows", (x) => x.surfaces.push(x.surfaces[0]), /duplicate/);
 rejects("missing rows", (x) => x.surfaces.pop(), /missing or unexpected/);
 rejects("class drift", (x) => { x.surfaces[3].class = "auxiliary"; }, /class drift/);
@@ -119,10 +141,30 @@ rejects("source verifier drift", (x) => { x.verifier_command = "true"; }, /verif
 rejects("missing evidence metadata", (x) => { delete x.surfaces[0].evidence.platform; }, /evidence\.platform/);
 rejects("auxiliary substitution", (x) => { x.surfaces[0].formal_support = true; }, /cannot satisfy formal/);
 rejects("false verified", (x) => { x.surfaces[3].state = "verified"; }, /unsupported state|real_runtime/);
-assert.throws(() => assertRealRuntimeEvidence({ surface_id: "formal", evidence: {} }), /real_runtime/);
-assert.throws(() => assertNoPrivateEvidence("evidence: /home/person/private.json"), /absolute/);
-assert.throws(() => assertNoPrivateEvidence("Authorization: Bearer secret-value"), /credential/);
-assert.throws(() => assertNoPrivateEvidence('{"user_content":"private"}'), /private evidence/);
+for (const [index, row] of validFixture().surfaces.entries()) {
+  if (row.class === "formal") rejects(`${row.surface_id} pending formal support`, (x) => { x.surfaces[index].formal_support = true; }, /formal_support requires verified/);
+}
+assert.doesNotThrow(() => assertRealRuntimeEvidence(verifiedRow()));
+for (const [label, mutate, pattern] of [
+  ["empty dark screenshot", (x) => { x.evidence.real_runtime.screenshots.dark = ""; }, /dark screenshot digest/],
+  ["invalid morning screenshot digest", (x) => { x.evidence.real_runtime.screenshots.morning = "not-a-digest"; }, /morning screenshot digest/],
+  ["invalid artifact digest", (x) => { x.evidence.real_runtime.artifact_digest = "abc"; }, /artifact digest/],
+  ["failed result", (x) => { x.evidence.real_runtime.result = "failed"; }, /result must be passed/],
+  ["pending result", (x) => { x.evidence.real_runtime.result = "pending"; }, /result must be passed/],
+  ["placeholder runtime", (x) => { x.evidence.real_runtime.runtime = "pending runtime"; }, /runtime is a placeholder/],
+  ["empty command", (x) => { x.evidence.real_runtime.command = ""; }, /command is empty/],
+  ["placeholder accessibility", (x) => { x.evidence.real_runtime.accessibility = "not run"; }, /accessibility is a placeholder/],
+]) { const row = verifiedRow(); mutate(row); assert.throws(() => assertRealRuntimeEvidence(row), pattern, label); }
+for (const [label, value] of [
+  ["home path", "/home/person/private.json"], ["tmp path", "/tmp/private.json"], ["var path", "/var/lib/private.json"], ["root path", "/root/private.json"], ["etc path", "/etc/private.conf"], ["run path", "/run/user/1000/private.sock"],
+  ["Windows path", "C:\\Users\\person\\private.json"], ["UNC path", "\\\\server\\share\\private.json"], ["file URI", "file:///srv/private.json"],
+  ["Bearer authorization", "Authorization: Bearer abcdefghijklmnop"], ["Product authorization", "Authorization: Product abcdefghijklmnop"],
+  ["JWT", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwZXJzb24ifQ.signaturevalue"], ["OAuth code", "callback?code=secret-value"], ["OAuth state", "callback?state=secret-value"], ["OAuth verifier", "code_verifier=verifier-secret-value"], ["OAuth named verifier", "oauth_verifier=verifier-secret-value"],
+  ["password", "password=hunter2"], ["secret", "secret=super-secret-value"], ["API key", "api-key=abcdef1234567890"], ["token assignment", "token=abcdef1234567890"], ["private key", "-----BEGIN PRIVATE KEY-----"],
+  ["GitHub token", "ghp_abcdefghijklmnopqrstuvwxyz123456"], ["OpenAI token", "sk-proj-abcdefghijklmnopqrstuvwxyz123456"], ["raw sub", "sub=person-123"],
+  ["Jennifer canary", "JENNIFER_PRIVATE_CANARY_ALPHA"], ["Jennifer private prose", "private memory belonging to Jennifer must stay hidden"],
+]) rejectsPrivate(label, value);
+assert.doesNotThrow(() => assertNoPrivateEvidence("Public metadata: token SHA-256 4f8b478bf2b5932c; artifact SHA-256 bee7e7bd17dbdf5f"));
 
 const raw = readFileSync(LEDGER, "utf8");
 assertNoPrivateEvidence(raw);
