@@ -26,6 +26,11 @@ function rawHasSensitiveAssignment(text: string): boolean {
   return /(?:^|[?&{\s,"'])(?:code|state|verifier|code_verifier|authorization|password|secret|client_secret|[^\s=:&"']*token[^\s=:&"']*)\s*(?:=|:)/i.test(text);
 }
 
+function multipartHasSensitiveField(form: FormData): boolean {
+  return [...form.keys()].some((key) => sensitiveKey(key)
+    || key.split(/[^a-z0-9_-]+/i).filter(Boolean).some(sensitiveKey));
+}
+
 async function boundedBody(request: Request): Promise<Uint8Array | null> {
   if (!request.body) return new Uint8Array();
   const declared = Number(request.headers.get("content-length"));
@@ -59,6 +64,9 @@ async function hasSensitiveFallbackData(request: Request, url: URL): Promise<boo
   if (contentType === "application/x-www-form-urlencoded") return [...new URLSearchParams(text).keys()].some(sensitiveKey);
   if (contentType === "application/json" || contentType?.endsWith("+json")) {
     try { return jsonHasSensitiveKey(JSON.parse(text)); } catch { return true; }
+  }
+  if (contentType === "multipart/form-data") {
+    try { return multipartHasSensitiveField(await request.clone().formData()); } catch { return true; }
   }
   return rawHasSensitiveAssignment(text);
 }

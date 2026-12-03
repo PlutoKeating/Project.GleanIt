@@ -50,6 +50,11 @@ const call = (path: string, init: RequestInit = {}) => harness.fetch(
   `https://${host}${path}`,
   init as unknown as Parameters<TestHarness["fetch"]>[1],
 );
+async function multipartInit(form: FormData): Promise<{ init: RequestInit; bytes: Uint8Array }> {
+  const encoded = new Request("https://fixture.invalid/", { method: "POST", body: form });
+  const bytes = new Uint8Array(await encoded.arrayBuffer());
+  return { bytes, init: { method: "POST", body: bytes, headers: { "content-type": encoded.headers.get("content-type")! } } };
+}
 
 describe("prebuilt Worker and built Pages request matrix", () => {
   it("test_worker_falls_through_near_miss_without_credential_leak", async () => {
@@ -68,6 +73,16 @@ describe("prebuilt Worker and built Pages request matrix", () => {
       expect(response.headers.get("x-origin-body-sha256"), path).toBe(digest(expectedBody));
       if (init.method !== "HEAD") expect(digest(new Uint8Array(await response.arrayBuffer())), path).toBe(siteDigest);
     }
+
+    const cleanMultipart = new FormData();
+    cleanMultipart.append("note", "preserve multipart");
+    cleanMultipart.append("attachment", new Blob([new Uint8Array([0, 1, 2, 255])]), "clean.bin");
+    const cleanMultipartEncoded = await multipartInit(cleanMultipart);
+    const cleanMultipartDigest = digest(cleanMultipartEncoded.bytes);
+    const cleanMultipartResponse = await call("/apiary?keep=multipart", cleanMultipartEncoded.init);
+    expect(cleanMultipartResponse.status).toBe(200);
+    expect(cleanMultipartResponse.headers.get("x-preview-origin")).toBe("pages");
+    expect(cleanMultipartResponse.headers.get("x-origin-body-sha256")).toBe(cleanMultipartDigest);
 
     for (const [label, body, contentType] of ([
       ["form", "code=body-canary&state=body-canary", "application/x-www-form-urlencoded"],
@@ -95,16 +110,58 @@ describe("prebuilt Worker and built Pages request matrix", () => {
       expect(response.headers.get("x-preview-origin"), path).toBeNull();
       expect(await response.json(), path).toEqual({ detail: "not found" });
     }
+
+    for (const field of ["code", "state", "code_verifier", "Authorization", "refresh_token", "password", "client_secret", "profile[code]"]) {
+      const form = new FormData();
+      form.append(field, "multipart-canary");
+      const response = await call(`/apiary?multipart=${encodeURIComponent(field)}`, (await multipartInit(form)).init);
+      expect(response.status, field).toBe(404);
+      expect(response.headers.get("x-preview-origin"), field).toBeNull();
+      expect(await response.json(), field).toEqual({ detail: "not found" });
+    }
+    const malformed = await call("/apiary?multipart=malformed", { method: "POST", body: "--broken", headers: { "content-type": "multipart/form-data; boundary=missing" } });
+    expect(malformed.status).toBe(404);
+    expect(malformed.headers.get("x-preview-origin")).toBeNull();
+    const oversized = new FormData();
+    oversized.append("note", "x".repeat(65537));
+    const oversizedResponse = await call("/apiary?multipart=oversized", (await multipartInit(oversized)).init);
+    expect(oversizedResponse.status).toBe(404);
+    expect(oversizedResponse.headers.get("x-preview-origin")).toBeNull();
   });
 
   it("keeps every exact dynamic variant on the prebuilt Worker", async () => {
-    for (const family of ["/api", "/dl", "/health"]) {
+    for (const family of ["/api", "/health"]) {
       for (const path of [family, `${family}?q=1`, `${family}/`, `${family}/?q=1`, `${family}/missing`, `${family}/missing?q=1`, `${family}/missing/`, `${family}/missing/?q=1`]) {
         const response = await call(path, { headers: { accept: "application/json" } });
         expect(response.headers.get("x-preview-origin"), path).toBeNull();
-        if (family !== "/dl") expect(response.headers.get("content-type"), path).toMatch(/^application\/json\b/);
-        else expect(response.status, path).not.toBe(200);
+        expect(response.headers.get("content-type"), path).toMatch(/^application\/json\b/);
       }
+    }
+  });
+
+  it("matches the real /dl release handler contract for every exact variant", async () => {
+    for (const [path, status] of [
+      ["/dl", 404], ["/dl?q=1", 404], ["/dl/", 404], ["/dl/?q=1", 404],
+      ["/dl/missing", 404], ["/dl/missing?q=1", 404], ["/dl/missing/", 404], ["/dl/missing/?q=1", 404],
+      ["/dl/v0.0.0/missing.tar.gz", 503], ["/dl/v0.0.0/missing.tar.gz?q=1", 503],
+      ["/dl/v0.0.0/missing.tar.gz/", 404], ["/dl/v0.0.0/missing.tar.gz/?q=1", 404],
+    ] as const) {
+      for (const method of ["GET", "HEAD"] as const) {
+        const response = await call(path, { method });
+        expect(response.status, `${method} ${path}`).toBe(status);
+        expect(response.headers.get("x-preview-origin"), `${method} ${path}`).toBeNull();
+        expect(response.headers.get("content-type"), `${method} ${path}`).toBeNull();
+        expect(response.headers.get("cache-control"), `${method} ${path}`).toBe("private, no-store");
+        expect(response.headers.get("x-content-type-options"), `${method} ${path}`).toBe("nosniff");
+        expect((await response.arrayBuffer()).byteLength, `${method} ${path}`).toBe(0);
+      }
+    }
+    for (const path of ["/dl", "/dl/", "/dl/v0.0.0/missing.tar.gz"]) {
+      const response = await call(path, { method: "POST" });
+      expect(response.status, `POST ${path}`).toBe(405);
+      expect(response.headers.get("content-type"), `POST ${path}`).toBeNull();
+      expect(response.headers.get("cache-control"), `POST ${path}`).toBe("private, no-store");
+      expect((await response.arrayBuffer()).byteLength, `POST ${path}`).toBe(0);
     }
   });
 
