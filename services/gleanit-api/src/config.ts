@@ -1,5 +1,7 @@
 /** Worker 绑定与公开配置。 */
 export interface Env {
+  /** Test harness only: local Pages-origin worker. Production uses private-origin fetch. */
+  PAGES_ORIGIN?: Pick<Fetcher, "fetch">;
   DEVICE_METADATA_ENABLED?: string;
   /** D1：账号索引、设备登记、删除墓碑与回执。生产必须绑定。 */
   DB?: D1Database;
