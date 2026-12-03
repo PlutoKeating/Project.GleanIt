@@ -10,6 +10,16 @@ const PRODUCT_HEAD = "6fbb62b5efce3439f35d27133b32bade348a7b92";
 const ROLLBACK = "15a0a82ac7cf05805c414d6380d72b1e04cea669";
 const SOURCE = Object.freeze({ commit: "bee7e7bd17dbdf5f2da674034c3d5265c735d0a2", gitTree: "e08476f2e00d3a63790d2c29d8abe52e56b11964", fileSetSha256: "4f8b478bf2b5932ce537dddf7edf95182c5bbc062d6c5bd5662bcffaa06757c8" });
 const ARTIFACT = "qz-gleanit-1";
+const PLACEHOLDER_CASES = Object.freeze([
+  ["runtime", "Linux runtime pending"],
+  ["main_task", "main task not run"],
+  ["negative_task", "status unverified"],
+  ["accessibility", "accessibility TODO later"],
+  ["runtime", "not-run"],
+  ["main_task", "Main   Task   NoT   RuN"],
+  ["negative_task", "status-UnVeRiFiEd-after retry"],
+]);
+const PLACEHOLDER_STATUS = /(?:\bpending\b|\bfailed\b|\bfailure\b|\bunknown\b|\bnone\b|\bnull\b|\bn\/?a\b|\bnot(?:[\s-]+yet)?[\s-]+run\b|\btodo\b|\btbd\b|\bplaceholder\b|\bunverified\b)/i;
 const REQUIRED = Object.freeze({
   "gleanit-website": ["auxiliary", "verified_auxiliary", null],
   "gleanit-loopback-web-governance": ["auxiliary", "verified_auxiliary", null],
@@ -54,7 +64,7 @@ function assertRealRuntimeEvidence(row) {
   for (const key of ["runtime", "main_task", "negative_task", "command", "accessibility"]) {
     assert.equal(typeof evidence?.[key], "string", `${row.surface_id} real_runtime.${key} is required`);
     assert.ok(evidence[key].trim(), `${row.surface_id} real_runtime.${key} is empty`);
-    assert.doesNotMatch(evidence[key].trim(), /^(?:pending|failed|failure|unknown|none|null|n\/?a|not(?: yet)? run|todo|tbd|placeholder)(?:\b.*)?$/i, `${row.surface_id} real_runtime.${key} is a placeholder`);
+    assert.doesNotMatch(evidence[key].trim(), PLACEHOLDER_STATUS, `${row.surface_id} real_runtime.${key} is a placeholder`);
   }
   assert.match(evidence.artifact_digest, /^[0-9a-f]{64}$/i, `${row.surface_id} artifact digest must be 64 hex`);
   assert.equal(evidence.result, "passed", `${row.surface_id} result must be passed`);
@@ -155,6 +165,14 @@ for (const [label, mutate, pattern] of [
   ["empty command", (x) => { x.evidence.real_runtime.command = ""; }, /command is empty/],
   ["placeholder accessibility", (x) => { x.evidence.real_runtime.accessibility = "not run"; }, /accessibility is a placeholder/],
 ]) { const row = verifiedRow(); mutate(row); assert.throws(() => assertRealRuntimeEvidence(row), pattern, label); }
+for (const [key, value] of PLACEHOLDER_CASES) {
+  const row = verifiedRow();
+  row.evidence.real_runtime[key] = value;
+  assert.throws(() => assertRealRuntimeEvidence(row), new RegExp(`${key} is a placeholder`), `${key}: ${value}`);
+}
+const legitimateEvidence = verifiedRow();
+legitimateEvidence.evidence.real_runtime.runtime = "Public artifact release-client-x86_64; token SHA-256 recorded";
+assert.doesNotThrow(() => assertRealRuntimeEvidence(legitimateEvidence));
 for (const [label, value] of [
   ["home path", "/home/person/private.json"], ["tmp path", "/tmp/private.json"], ["var path", "/var/lib/private.json"], ["root path", "/root/private.json"], ["etc path", "/etc/private.conf"], ["run path", "/run/user/1000/private.sock"],
   ["Windows path", "C:\\Users\\person\\private.json"], ["UNC path", "\\\\server\\share\\private.json"], ["file URI", "file:///srv/private.json"],
