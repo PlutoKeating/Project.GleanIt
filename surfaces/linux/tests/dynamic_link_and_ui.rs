@@ -24,13 +24,21 @@
 //! 因此 `deny.toml` 的许可证白名单不需要为 LGPL 开口子。
 
 use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use gtk::glib;
 use libadwaita as adw;
+use quetzalcoatl_daemon::sea_governance::{
+    Baseline, BaselineSigned, Device, DeviceSummary, DevicesView, HostCheck, HostView, HostsView,
+    HubSummary,
+};
 use quetzalcoatl_daemon::{DaemonConfig, IpcClient, IpcRequest, IpcResponse, QuetzalcoatlDaemon};
 use quetzalcoatl_desktop::app::{self, DesktopOptions};
 use quetzalcoatl_desktop::config::{DesktopConfig, Theme};
@@ -147,6 +155,111 @@ fn headless_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
         .env_remove("GSETTINGS_SCHEMA_DIR")
         .env_remove("GTK_MODULES");
     command
+}
+
+struct ScriptedIpc {
+    address: std::net::SocketAddr,
+    stop: Arc<AtomicBool>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for ScriptedIpc {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        let _ = TcpStream::connect(self.address);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn read_ipc_request(stream: &mut TcpStream) -> Option<IpcRequest> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let (body_start, content_length) = loop {
+        let read = stream.read(&mut chunk).ok()?;
+        if read == 0 {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk[..read]);
+        let Some(header_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
+            continue;
+        };
+        let header = String::from_utf8_lossy(&bytes[..header_end]);
+        let length = header.lines().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())
+                .flatten()
+        })?;
+        break (header_end + 4, length);
+    };
+    while bytes.len() < body_start + content_length {
+        let read = stream.read(&mut chunk).ok()?;
+        if read == 0 {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk[..read]);
+    }
+    serde_json::from_slice(&bytes[body_start..body_start + content_length]).ok()
+}
+
+fn scripted_ipc(
+    home: &Path,
+    reply: impl Fn(IpcRequest) -> IpcResponse + Send + Sync + 'static,
+) -> ScriptedIpc {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("绑定脚本 IPC");
+    listener.set_nonblocking(true).expect("脚本 IPC 非阻塞");
+    let address = listener.local_addr().expect("脚本 IPC 地址");
+    let run = home.join("run");
+    fs::create_dir_all(&run).expect("创建脚本 IPC 运行目录");
+    fs::write(run.join("daemon.token"), "synthetic-token\n").expect("写脚本 IPC token");
+    fs::write(
+        run.join("daemon.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "pid": std::process::id(),
+            "agent_id": Uuid::new_v4(),
+            "device_id": Uuid::new_v4(),
+            "ipc_http_addr": address,
+            "unix_socket_path": null,
+            "gateway_addr": "127.0.0.1:9",
+            "started_ms": 1,
+        }))
+        .expect("序列化脚本 IPC 运行信息"),
+    )
+    .expect("写脚本 IPC 运行信息");
+    let reply = Arc::new(reply);
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker_stop = stop.clone();
+    let worker = thread::spawn(move || {
+        while !worker_stop.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let Some(request) = read_ipc_request(&mut stream) else {
+                        continue;
+                    };
+                    let body = serde_json::to_vec(&reply(request)).expect("序列化脚本 IPC 答复");
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    stream.write_all(head.as_bytes()).expect("写脚本 IPC 头");
+                    stream.write_all(&body).expect("写脚本 IPC 答复");
+                    stream.flush().expect("刷新脚本 IPC 答复");
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => return,
+            }
+        }
+    });
+    ScriptedIpc {
+        address,
+        stop,
+        worker: Some(worker),
+    }
 }
 
 #[test]
@@ -1592,6 +1705,264 @@ fn probe_outage(out: &Path) -> serde_json::Value {
     })
 }
 
+fn contract_hosts() -> HostsView {
+    HostsView {
+        hosts: vec![HostView {
+            host: String::from("opencode"),
+            name: String::from("OpenCode"),
+            installed: true,
+            version: Some(String::from("2.4.1")),
+            connected: true,
+            checks: vec![
+                HostCheck {
+                    key: String::from("core"),
+                    ok: true,
+                    detail: String::from("核心已送入"),
+                },
+                HostCheck {
+                    key: String::from("recall"),
+                    ok: true,
+                    detail: String::from("往事可召回"),
+                },
+                HostCheck {
+                    key: String::from("signal"),
+                    ok: false,
+                    detail: String::from("重新运行 qz connect"),
+                },
+                HostCheck {
+                    key: String::from("compaction"),
+                    ok: true,
+                    detail: String::from("压缩后核心仍在"),
+                },
+            ],
+        }],
+    }
+}
+
+fn contract_devices(revoked: bool) -> DevicesView {
+    let this = Device {
+        id: String::from("dev-this"),
+        name: String::from("这台测试机"),
+        added_ms: 1,
+        last_seen_ms: Some(2),
+        holds_control: true,
+    };
+    let mut devices = vec![this.clone()];
+    if !revoked {
+        devices.push(Device {
+            id: String::from("dev-old"),
+            name: String::from("待吊销设备"),
+            added_ms: 1,
+            last_seen_ms: Some(1),
+            holds_control: false,
+        });
+    }
+    DevicesView {
+        this_device: DeviceSummary {
+            id: this.id,
+            name: this.name,
+            added_ms: this.added_ms,
+        },
+        devices,
+        hub: HubSummary {
+            url: Some(String::from("https://hub.invalid")),
+            connected: true,
+        },
+    }
+}
+
+fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
+    quetzalcoatl_desktop::style::install(morning);
+    let theme = if morning { Theme::Morning } else { Theme::Dark };
+    let home = quetzalcoatl_daemon::resolve_quetzalcoatl_home(None);
+    let baseline_signed = Arc::new(AtomicBool::new(false));
+    let revoked = Arc::new(AtomicBool::new(false));
+    let revoke_attempts = Arc::new(AtomicUsize::new(0));
+    let server = scripted_ipc(&home, {
+        let baseline_signed = baseline_signed.clone();
+        let revoked = revoked.clone();
+        let revoke_attempts = revoke_attempts.clone();
+        move |request| match request {
+            IpcRequest::SeaBaseline => IpcResponse::SeaBaseline(Baseline {
+                signed: baseline_signed.load(Ordering::Acquire),
+                signed_at_ms: baseline_signed.load(Ordering::Acquire).then_some(2),
+                directives: Vec::new(),
+                deployment: Vec::new(),
+            }),
+            IpcRequest::SeaBaselineSign { .. } => {
+                baseline_signed.store(true, Ordering::Release);
+                IpcResponse::SeaBaselineSign(BaselineSigned { signed_at_ms: 2 })
+            }
+            IpcRequest::SeaDevices => {
+                IpcResponse::SeaDevices(contract_devices(revoked.load(Ordering::Acquire)))
+            }
+            IpcRequest::SeaDeviceRevoke { .. }
+                if revoke_attempts.fetch_add(1, Ordering::AcqRel) == 0 =>
+            {
+                IpcResponse::Error {
+                    code: String::from("STORAGE_ERROR"),
+                    detail: String::from("脊柱暂时写不进去。"),
+                }
+            }
+            IpcRequest::SeaDeviceRevoke { .. } => {
+                revoked.store(true, Ordering::Release);
+                IpcResponse::SeaDeviceRevoke(contract_devices(true))
+            }
+            IpcRequest::SeaHosts => IpcResponse::SeaHosts(contract_hosts()),
+            _ => IpcResponse::Error {
+                code: String::from("UNKNOWN_METHOD"),
+                detail: String::from("合成接口未提供"),
+            },
+        }
+    });
+
+    let config_path = out.with_extension("desktop.json");
+    DesktopConfig {
+        theme,
+        ..DesktopConfig::default()
+    }
+    .save_to(Some(&config_path))
+    .expect("写契约探针配置");
+    let state = app::build_desktop(DesktopOptions {
+        home: home.clone(),
+        config_path: Some(config_path),
+        self_test: false,
+    });
+    let window = state.borrow().window.clone();
+    window.present();
+    let mapped = app::pump_until_mapped(&window, 5_000);
+    let shell = state.borrow().shell.clone();
+    app::pump_events(200);
+
+    let render_error = |error: quetzalcoatl_desktop::api::ApiError, marker: &str, text: &str| {
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        quetzalcoatl_desktop::pages::unavailable(&body, &error, std::rc::Rc::new(|| {}));
+        find_named(&body, marker).is_some() && visible_text(&body).contains(text)
+    };
+    let daemon_unavailable = render_error(
+        quetzalcoatl_desktop::api::ApiError::Unreachable(String::from("synthetic")),
+        "situation-unreachable",
+        "qz up",
+    );
+    let interface_unavailable = render_error(
+        quetzalcoatl_desktop::api::ApiError::Remote {
+            code: String::from("UNKNOWN_METHOD"),
+            detail: String::from("合成接口未提供"),
+        },
+        "situation-not-ready",
+        "接口未就绪",
+    );
+    let read_failure = render_error(
+        quetzalcoatl_desktop::api::ApiError::Remote {
+            code: String::from("STORAGE_ERROR"),
+            detail: String::from("脊柱暂时读不出来。"),
+        },
+        "situation-failed",
+        "读取失败",
+    );
+    let empty = quetzalcoatl_desktop::pages::compact_empty(
+        "contract-empty",
+        "还没有",
+        "这里还是空的",
+        "内容出现以后会列在这里。",
+    );
+    let empty_state = find_named(&empty, "situation-contract-empty").is_some()
+        && visible_text(&empty).contains("这里还是空的");
+    let disabled_ctx = quetzalcoatl_desktop::ctx::Ctx::new(
+        quetzalcoatl_desktop::api::Api::new(home.clone()),
+        gtk::Box::new(gtk::Orientation::Vertical, 0),
+    );
+    disabled_ctx.note::<()>(&Err(quetzalcoatl_desktop::api::ApiError::Unreachable(
+        String::from("synthetic"),
+    )));
+    let disabled_write = !disabled_ctx.guard(gtk::Button::new()).is_sensitive();
+
+    shell.navigate(PageKey::Baseline);
+    let baseline = shell.page(PageKey::Baseline).expect("底线页").root();
+    let baseline_empty = wait_for_any(&baseline, &["situation-baseline-empty"], 4_000);
+    let clause_add = click_named(&baseline, "clause-add");
+    app::pump_events(100);
+    let title_set = set_editable(&baseline, "clause-title", "合成底线");
+    let text_set = set_text_view(
+        &baseline,
+        "clause-text",
+        "这是一条用于 GTK 契约探针的底线。",
+    );
+    let clause_done = click_named(&baseline, "clause-done");
+    app::pump_events(100);
+    let pass_set = set_editable(&baseline, "sign-passphrase", "synthetic-passphrase");
+    let repeat_set = set_editable(&baseline, "sign-passphrase-repeat", "synthetic-passphrase");
+    let sign_clicked = click_named(&baseline, "sign-button");
+    let baseline_signed_ui = app::pump_until(5_000, || visible_text(&baseline).contains("起生效"));
+    let baseline_signed = baseline_empty
+        && clause_add
+        && title_set
+        && text_set
+        && clause_done
+        && pass_set
+        && repeat_set
+        && sign_clicked
+        && baseline_signed_ui;
+
+    shell.navigate(PageKey::Devices);
+    let devices = shell.page(PageKey::Devices).expect("设备页").root();
+    let device_loaded = wait_for_any(&devices, &["device-row-dev-old"], 4_000);
+    let revoke_clicked = click_named(&devices, "device-revoke");
+    app::pump_until(2_000, || find_named(&window, "confirm-ok").is_some());
+    let secret_set = set_editable(&window, "confirm-passphrase", "synthetic-passphrase");
+    let first_confirmed = click_named(&window, "confirm-ok");
+    let failure_shown =
+        app::pump_until(4_000, || visible_text(&window).contains("脊柱暂时写不进去"));
+    let device_revoke_failed = device_loaded
+        && revoke_clicked
+        && secret_set
+        && first_confirmed
+        && failure_shown
+        && find_named(&devices, "device-row-dev-old").is_some();
+    let write_failure = device_revoke_failed && shell.ctx.online();
+    let cancelled = click_named(&window, "confirm-cancel");
+    app::pump_events(100);
+    let second_clicked = click_named(&devices, "device-revoke");
+    app::pump_until(2_000, || find_named(&window, "confirm-ok").is_some());
+    let second_secret = set_editable(&window, "confirm-passphrase", "synthetic-passphrase");
+    let second_confirmed = click_named(&window, "confirm-ok");
+    let removed = app::pump_until(4_000, || {
+        find_named(&devices, "device-row-dev-old").is_none()
+            && visible_text(&shell.ctx.aside.root).contains("刚刚由你吊销")
+    });
+    let device_revoke_succeeded =
+        cancelled && second_clicked && second_secret && second_confirmed && removed;
+
+    shell.navigate(PageKey::Hosts);
+    let hosts = shell.page(PageKey::Hosts).expect("宿主页").root();
+    let host_loaded = wait_for_any(&hosts, &["host-checks"], 4_000);
+    let host_text = visible_text(&hosts);
+    let host_status = host_loaded
+        && ["送核心", "送往事", "收信号", "压缩后不丢", "通", "不通"]
+            .iter()
+            .all(|text| host_text.contains(text));
+
+    let theme_control = find_named(&window, "theme-choice")
+        .and_then(|widget| widget.downcast::<gtk::CheckButton>().ok())
+        .is_some_and(|button| button.is_active() == morning);
+    drop(server);
+    serde_json::json!({
+        "ok": mapped,
+        "theme": if morning { "morning" } else { "dark" },
+        "theme_control": theme_control,
+        "daemon_unavailable": daemon_unavailable,
+        "interface_unavailable": interface_unavailable,
+        "read_failure": read_failure,
+        "empty_state": empty_state && baseline_empty,
+        "write_failure": write_failure,
+        "disabled_write": disabled_write,
+        "baseline_signed": baseline_signed,
+        "device_revoke_failed": device_revoke_failed,
+        "device_revoke_succeeded": device_revoke_succeeded,
+        "host_status": host_status,
+    })
+}
+
 #[test]
 #[ignore = "由父测试以子进程方式驱动（xvfb）；无环境变量时不做任何断言"]
 fn governance_child_probe() {
@@ -1611,6 +1982,8 @@ fn governance_child_probe() {
         "write" => probe_write(&out_path),
         "offline" => probe_offline(&out_path),
         "outage" => probe_outage(&out_path),
+        "contract-dark" => probe_contract(&out_path, false),
+        "contract-morning" => probe_contract(&out_path, true),
         other => serde_json::json!({ "ok": false, "error": format!("未知模式 {other}") }),
     };
     fs::write(&out_path, report.to_string()).expect("写入治理面探针报告");
@@ -2158,6 +2531,42 @@ fn an_outage_keeps_the_last_content_and_switches_every_write_off() {
         "从没读过的页是联系不上的状态版面: {}",
         brief(&report)
     );
+}
+
+#[test]
+fn required_governance_states_render_and_fail_closed_in_both_themes() {
+    for mode in ["contract-dark", "contract-morning"] {
+        let home = TempDir::new(mode);
+        let (report, output) = run_gov_child(mode, 1440, &home.path().join("h"), None);
+        assert!(
+            output.status.success(),
+            "{mode}: stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(report["ok"], true, "{mode}: {}", brief(&report));
+        for marker in [
+            "theme_control",
+            "daemon_unavailable",
+            "interface_unavailable",
+            "read_failure",
+            "empty_state",
+            "write_failure",
+            "disabled_write",
+            "baseline_signed",
+            "device_revoke_failed",
+            "device_revoke_succeeded",
+            "host_status",
+        ] {
+            assert_eq!(
+                report[marker],
+                true,
+                "{mode} 缺少 {marker}: {}",
+                brief(&report)
+            );
+        }
+        assert_eq!(report["theme"], mode.trim_start_matches("contract-"));
+    }
 }
 
 // ---------------------------------------------------------------------------
