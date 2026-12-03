@@ -13,7 +13,7 @@ import { resolve } from "node:path";
 const APPROVED_COMMIT = "bee7e7bd17dbdf5f2da674034c3d5265c735d0a2";
 const APPROVED_TREE = "e08476f2e00d3a63790d2c29d8abe52e56b11964";
 const APPROVED_FILE_SET = "4f8b478bf2b5932ce537dddf7edf95182c5bbc062d6c5bd5662bcffaa06757c8";
-const PRODUCT_HEAD = "11fa73894758286c30c8ee0293f6b7d0ffe7c07d";
+const PRODUCT_HEAD = "6fbb62b5efce3439f35d27133b32bade348a7b92";
 
 function markedJson(file, marker) {
   const text = readFileSync(file, "utf8");
