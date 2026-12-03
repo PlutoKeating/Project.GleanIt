@@ -3,7 +3,7 @@
   "name": "gleanit-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "global_fetch_private_origin"],
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
