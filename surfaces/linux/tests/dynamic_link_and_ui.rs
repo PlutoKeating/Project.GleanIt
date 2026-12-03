@@ -37,7 +37,7 @@ use gtk::glib;
 use libadwaita as adw;
 use quetzalcoatl_daemon::sea_governance::{
     Baseline, BaselineSigned, Device, DeviceSummary, DevicesView, HostCheck, HostView, HostsView,
-    HubSummary,
+    HubSummary, SeaUser,
 };
 use quetzalcoatl_daemon::{DaemonConfig, IpcClient, IpcRequest, IpcResponse, QuetzalcoatlDaemon};
 use quetzalcoatl_desktop::app::{self, DesktopOptions};
@@ -207,7 +207,7 @@ fn read_ipc_request(stream: &mut TcpStream) -> Option<IpcRequest> {
 
 fn scripted_ipc(
     home: &Path,
-    reply: impl Fn(IpcRequest) -> IpcResponse + Send + Sync + 'static,
+    reply: impl Fn(IpcRequest) -> Option<IpcResponse> + Send + Sync + 'static,
 ) -> ScriptedIpc {
     let listener = TcpListener::bind("127.0.0.1:0").expect("绑定脚本 IPC");
     listener.set_nonblocking(true).expect("脚本 IPC 非阻塞");
@@ -239,7 +239,10 @@ fn scripted_ipc(
                     let Some(request) = read_ipc_request(&mut stream) else {
                         continue;
                     };
-                    let body = serde_json::to_vec(&reply(request)).expect("序列化脚本 IPC 答复");
+                    let Some(response) = reply(request) else {
+                        continue;
+                    };
+                    let body = serde_json::to_vec(&response).expect("序列化脚本 IPC 答复");
                     let head = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                         body.len()
@@ -1771,6 +1774,46 @@ fn contract_devices(revoked: bool) -> DevicesView {
     }
 }
 
+#[derive(Default)]
+struct ContractRequests {
+    interface: AtomicUsize,
+    read_failure: AtomicUsize,
+    empty: AtomicUsize,
+    unreachable: AtomicUsize,
+    baseline_read: AtomicUsize,
+    baseline_sign: AtomicUsize,
+    devices_read: AtomicUsize,
+    device_revoke: AtomicUsize,
+    hosts: AtomicUsize,
+}
+
+impl ContractRequests {
+    fn complete(&self) -> bool {
+        self.interface.load(Ordering::Acquire) >= 1
+            && self.read_failure.load(Ordering::Acquire) >= 1
+            && self.empty.load(Ordering::Acquire) >= 1
+            && self.unreachable.load(Ordering::Acquire) >= 1
+            && self.baseline_read.load(Ordering::Acquire) >= 2
+            && self.baseline_sign.load(Ordering::Acquire) >= 1
+            && self.devices_read.load(Ordering::Acquire) >= 1
+            && self.device_revoke.load(Ordering::Acquire) >= 2
+            && self.hosts.load(Ordering::Acquire) >= 1
+    }
+}
+
+fn named_button_has_accessible_identity(
+    root: &impl IsA<gtk::Widget>,
+    name: &str,
+    label: &str,
+) -> bool {
+    find_named(root, name)
+        .and_then(|widget| widget.downcast::<gtk::Button>().ok())
+        .is_some_and(|button| {
+            button.label().as_deref() == Some(label)
+                && button.accessible_role() == gtk::AccessibleRole::Button
+        })
+}
+
 fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     quetzalcoatl_desktop::style::install(morning);
     let theme = if morning { Theme::Morning } else { Theme::Dark };
@@ -1778,41 +1821,82 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     let baseline_signed = Arc::new(AtomicBool::new(false));
     let revoked = Arc::new(AtomicBool::new(false));
     let revoke_attempts = Arc::new(AtomicUsize::new(0));
+    let requests = Arc::new(ContractRequests::default());
     let server = scripted_ipc(&home, {
         let baseline_signed = baseline_signed.clone();
         let revoked = revoked.clone();
         let revoke_attempts = revoke_attempts.clone();
+        let requests = requests.clone();
         move |request| match request {
-            IpcRequest::SeaBaseline => IpcResponse::SeaBaseline(Baseline {
-                signed: baseline_signed.load(Ordering::Acquire),
-                signed_at_ms: baseline_signed.load(Ordering::Acquire).then_some(2),
-                directives: Vec::new(),
-                deployment: Vec::new(),
-            }),
+            IpcRequest::SeaSelf => {
+                requests.interface.fetch_add(1, Ordering::AcqRel);
+                Some(IpcResponse::Error {
+                    code: String::from("UNKNOWN_METHOD"),
+                    detail: String::from("合成接口未提供"),
+                })
+            }
+            IpcRequest::SeaAudit { .. } => {
+                requests.read_failure.fetch_add(1, Ordering::AcqRel);
+                Some(IpcResponse::Error {
+                    code: String::from("STORAGE_ERROR"),
+                    detail: String::from("脊柱暂时读不出来。"),
+                })
+            }
+            IpcRequest::SeaUser => {
+                requests.empty.fetch_add(1, Ordering::AcqRel);
+                Some(IpcResponse::SeaUser(SeaUser {
+                    preferences: Vec::new(),
+                    facts: Vec::new(),
+                }))
+            }
+            IpcRequest::SeaUs => {
+                requests.unreachable.fetch_add(1, Ordering::AcqRel);
+                None
+            }
+            IpcRequest::SeaBaseline => {
+                requests.baseline_read.fetch_add(1, Ordering::AcqRel);
+                Some(IpcResponse::SeaBaseline(Baseline {
+                    signed: baseline_signed.load(Ordering::Acquire),
+                    signed_at_ms: baseline_signed.load(Ordering::Acquire).then_some(2),
+                    directives: Vec::new(),
+                    deployment: Vec::new(),
+                }))
+            }
             IpcRequest::SeaBaselineSign { .. } => {
+                requests.baseline_sign.fetch_add(1, Ordering::AcqRel);
                 baseline_signed.store(true, Ordering::Release);
-                IpcResponse::SeaBaselineSign(BaselineSigned { signed_at_ms: 2 })
+                Some(IpcResponse::SeaBaselineSign(BaselineSigned {
+                    signed_at_ms: 2,
+                }))
             }
             IpcRequest::SeaDevices => {
-                IpcResponse::SeaDevices(contract_devices(revoked.load(Ordering::Acquire)))
+                requests.devices_read.fetch_add(1, Ordering::AcqRel);
+                Some(IpcResponse::SeaDevices(contract_devices(
+                    revoked.load(Ordering::Acquire),
+                )))
             }
             IpcRequest::SeaDeviceRevoke { .. }
                 if revoke_attempts.fetch_add(1, Ordering::AcqRel) == 0 =>
             {
-                IpcResponse::Error {
+                requests.device_revoke.fetch_add(1, Ordering::AcqRel);
+                Some(IpcResponse::Error {
                     code: String::from("STORAGE_ERROR"),
                     detail: String::from("脊柱暂时写不进去。"),
-                }
+                })
             }
             IpcRequest::SeaDeviceRevoke { .. } => {
+                requests.device_revoke.fetch_add(1, Ordering::AcqRel);
                 revoked.store(true, Ordering::Release);
-                IpcResponse::SeaDeviceRevoke(contract_devices(true))
+                Some(IpcResponse::SeaDeviceRevoke(contract_devices(true)))
             }
-            IpcRequest::SeaHosts => IpcResponse::SeaHosts(contract_hosts()),
-            _ => IpcResponse::Error {
+            IpcRequest::SeaHosts => {
+                requests.hosts.fetch_add(1, Ordering::AcqRel);
+                Some(IpcResponse::SeaHosts(contract_hosts()))
+            }
+            _ => Some(IpcResponse::Error {
                 code: String::from("UNKNOWN_METHOD"),
                 detail: String::from("合成接口未提供"),
-            },
+            }),
         }
     });
 
@@ -1834,48 +1918,55 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     let shell = state.borrow().shell.clone();
     app::pump_events(200);
 
-    let render_error = |error: quetzalcoatl_desktop::api::ApiError, marker: &str, text: &str| {
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        quetzalcoatl_desktop::pages::unavailable(&body, &error, std::rc::Rc::new(|| {}));
-        find_named(&body, marker).is_some() && visible_text(&body).contains(text)
-    };
-    let daemon_unavailable = render_error(
-        quetzalcoatl_desktop::api::ApiError::Unreachable(String::from("synthetic")),
-        "situation-unreachable",
-        "qz up",
-    );
-    let interface_unavailable = render_error(
-        quetzalcoatl_desktop::api::ApiError::Remote {
-            code: String::from("UNKNOWN_METHOD"),
-            detail: String::from("合成接口未提供"),
-        },
-        "situation-not-ready",
-        "接口未就绪",
-    );
-    let read_failure = render_error(
-        quetzalcoatl_desktop::api::ApiError::Remote {
-            code: String::from("STORAGE_ERROR"),
-            detail: String::from("脊柱暂时读不出来。"),
-        },
-        "situation-failed",
-        "读取失败",
-    );
-    let empty = quetzalcoatl_desktop::pages::compact_empty(
-        "contract-empty",
-        "还没有",
-        "这里还是空的",
-        "内容出现以后会列在这里。",
-    );
-    let empty_state = find_named(&empty, "situation-contract-empty").is_some()
-        && visible_text(&empty).contains("这里还是空的");
-    let disabled_ctx = quetzalcoatl_desktop::ctx::Ctx::new(
-        quetzalcoatl_desktop::api::Api::new(home.clone()),
-        gtk::Box::new(gtk::Orientation::Vertical, 0),
-    );
-    disabled_ctx.note::<()>(&Err(quetzalcoatl_desktop::api::ApiError::Unreachable(
-        String::from("synthetic"),
-    )));
-    let disabled_write = !disabled_ctx.guard(gtk::Button::new()).is_sensitive();
+    shell.navigate(PageKey::SelfPage);
+    let self_page = shell.page(PageKey::SelfPage).expect("他页").root();
+    let interface_marker = wait_for_any(&self_page, &["situation-not-ready"], 4_000);
+    let mounted_interface_unavailable = interface_marker
+        && visible_text(&self_page).contains("接口未就绪")
+        && named_button_has_accessible_identity(&self_page, "situation-retry", "重试");
+
+    shell.navigate(PageKey::Audit);
+    let audit = shell.page(PageKey::Audit).expect("记录页").root();
+    let read_marker = wait_for_any(&audit, &["situation-failed"], 4_000);
+    let mounted_read_failure = read_marker
+        && visible_text(&audit).contains("读取失败")
+        && visible_text(&audit).contains("脊柱暂时读不出来")
+        && named_button_has_accessible_identity(&audit, "situation-retry", "重试");
+
+    shell.navigate(PageKey::User);
+    let user = shell.page(PageKey::User).expect("我页").root();
+    let empty_marker = wait_for_any(&user, &["situation-user-empty"], 4_000);
+    let mounted_empty_state =
+        empty_marker && visible_text(&user).contains("他还没有记下关于你的事");
+
+    shell.navigate(PageKey::Devices);
+    let devices = shell.page(PageKey::Devices).expect("设备页").root();
+    let device_loaded = wait_for_any(&devices, &["device-row-dev-old"], 4_000);
+    let write_control_before = find_named(&devices, "device-revoke")
+        .and_then(|widget| widget.downcast::<gtk::Button>().ok())
+        .is_some_and(|button| {
+            button.is_sensitive()
+                && button.label().as_deref() == Some("吊销")
+                && button.accessible_role() == gtk::AccessibleRole::Button
+        });
+
+    shell.navigate(PageKey::Us);
+    let us = shell.page(PageKey::Us).expect("我们页").root();
+    let unavailable_marker = wait_for_any(&us, &["situation-unreachable"], 4_000);
+    app::pump_events(100);
+    let mounted_daemon_unavailable = unavailable_marker
+        && visible_text(&us).contains("qz up")
+        && named_button_has_accessible_identity(&us, "situation-retry", "重试");
+    let mounted_disabled_write = device_loaded
+        && write_control_before
+        && find_named(&devices, "device-revoke").is_some_and(|widget| !widget.is_sensitive());
+
+    shell.navigate(PageKey::Hosts);
+    let hosts = shell.page(PageKey::Hosts).expect("宿主页").root();
+    let host_loaded = wait_for_any(&hosts, &["host-checks"], 4_000);
+    app::pump_events(100);
+    let write_control_restored =
+        find_named(&devices, "device-revoke").is_some_and(|widget| widget.is_sensitive());
 
     shell.navigate(PageKey::Baseline);
     let baseline = shell.page(PageKey::Baseline).expect("底线页").root();
@@ -1905,8 +1996,6 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
         && baseline_signed_ui;
 
     shell.navigate(PageKey::Devices);
-    let devices = shell.page(PageKey::Devices).expect("设备页").root();
-    let device_loaded = wait_for_any(&devices, &["device-row-dev-old"], 4_000);
     let revoke_clicked = click_named(&devices, "device-revoke");
     app::pump_until(2_000, || find_named(&window, "confirm-ok").is_some());
     let secret_set = set_editable(&window, "confirm-passphrase", "synthetic-passphrase");
@@ -1934,8 +2023,6 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
         cancelled && second_clicked && second_secret && second_confirmed && removed;
 
     shell.navigate(PageKey::Hosts);
-    let hosts = shell.page(PageKey::Hosts).expect("宿主页").root();
-    let host_loaded = wait_for_any(&hosts, &["host-checks"], 4_000);
     let host_text = visible_text(&hosts);
     let host_status = host_loaded
         && ["送核心", "送往事", "收信号", "压缩后不丢", "通", "不通"]
@@ -1950,12 +2037,18 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
         "ok": mapped,
         "theme": if morning { "morning" } else { "dark" },
         "theme_control": theme_control,
-        "daemon_unavailable": daemon_unavailable,
-        "interface_unavailable": interface_unavailable,
-        "read_failure": read_failure,
-        "empty_state": empty_state && baseline_empty,
+        "mounted_requests_complete": requests.complete(),
+        "mounted_daemon_unavailable": mounted_daemon_unavailable,
+        "mounted_interface_unavailable": mounted_interface_unavailable,
+        "mounted_read_failure": mounted_read_failure,
+        "mounted_empty_state": mounted_empty_state,
+        "mounted_disabled_write": mounted_disabled_write,
+        "daemon_unavailable": mounted_daemon_unavailable,
+        "interface_unavailable": mounted_interface_unavailable,
+        "read_failure": mounted_read_failure,
+        "empty_state": mounted_empty_state && baseline_empty,
         "write_failure": write_failure,
-        "disabled_write": disabled_write,
+        "disabled_write": mounted_disabled_write && write_control_restored,
         "baseline_signed": baseline_signed,
         "device_revoke_failed": device_revoke_failed,
         "device_revoke_succeeded": device_revoke_succeeded,
@@ -2547,6 +2640,12 @@ fn required_governance_states_render_and_fail_closed_in_both_themes() {
         assert_eq!(report["ok"], true, "{mode}: {}", brief(&report));
         for marker in [
             "theme_control",
+            "mounted_requests_complete",
+            "mounted_daemon_unavailable",
+            "mounted_interface_unavailable",
+            "mounted_read_failure",
+            "mounted_empty_state",
+            "mounted_disabled_write",
             "daemon_unavailable",
             "interface_unavailable",
             "read_failure",
