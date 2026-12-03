@@ -5,6 +5,7 @@ import { fileURLToPath, URL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { makeApp } from "../src/app";
 import type { Env } from "../src/config";
+import { ownsWorkerPath } from "../src/dispatch";
 
 const production = {
   APP_ENV: "production",
@@ -178,5 +179,14 @@ describe("wrangler 配置", () => {
     expect(manifest.routes).toHaveLength(3);
     expect(manifest.routes.every((route: object) => !Object.hasOwn(route, "custom_domain"))).toBe(true);
     expect(manifest.routes.map((route: { pattern: string }) => route.pattern)).not.toContain(`${matrix.host}/*`);
+  });
+
+  it("classifies exact dynamic segments after broad zone matches", () => {
+    for (const path of ["/api", "/api/", "/api/auth/events", "/dl", "/dl/", "/health", "/health/"]) {
+      expect(ownsWorkerPath(path), path).toBe(true);
+    }
+    for (const path of ["/", "/apiary", "/dlx", "/healthcheck", "/install", "/download"]) {
+      expect(ownsWorkerPath(path), path).toBe(false);
+    }
   });
 });
