@@ -1,0 +1,12 @@
+{
+  "name": "gleanit-pages-origin",
+  "main": "pages-origin.mjs",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "../../../../website/pages-build/client",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "not_found_handling": "404-page",
+    "html_handling": "drop-trailing-slash"
+  }
+}
