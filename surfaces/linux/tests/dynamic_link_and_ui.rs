@@ -1920,24 +1920,26 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     let shell = state.borrow().shell.clone();
     app::pump_events(200);
     let capture_dir = shots_dir();
+    let capture_requested = capture_dir.is_some();
     if let Some(dir) = &capture_dir {
         let _ = fs::create_dir_all(dir);
     }
     let capture = |label: &str| {
-        capture_dir.as_ref().is_none_or(|dir| {
-            let path = dir.join(format!(
-                "gtk-{}-{label}.png",
-                if morning { "morning" } else { "dark" }
-            ));
-            if screenshot(&window, &path) {
-                true
-            } else {
-                app::pump_events(100);
-                screenshot(&window, &path)
-            }
-        })
+        let Some(dir) = &capture_dir else {
+            return false;
+        };
+        let path = dir.join(format!(
+            "gtk-{}-{label}.png",
+            if morning { "morning" } else { "dark" }
+        ));
+        if screenshot(&window, &path) {
+            true
+        } else {
+            app::pump_events(100);
+            screenshot(&window, &path)
+        }
     };
-    let mut captures = true;
+    let mut captures = capture_requested;
 
     shell.navigate(PageKey::SelfPage);
     let self_page = shell.page(PageKey::SelfPage).expect("他页").root();
@@ -2683,7 +2685,6 @@ fn required_governance_states_render_and_fail_closed_in_both_themes() {
             "theme_persistence",
             "focus",
             "reduced_motion",
-            "capture",
             "mounted_requests_complete",
             "mounted_daemon_unavailable",
             "mounted_interface_unavailable",
@@ -2708,6 +2709,12 @@ fn required_governance_states_render_and_fail_closed_in_both_themes() {
                 brief(&report)
             );
         }
+        assert_eq!(
+            report["capture"],
+            serde_json::Value::Bool(std::env::var_os(SHOT_DIR_ENV).is_some()),
+            "{mode} capture status must match whether evidence output was requested: {}",
+            brief(&report)
+        );
         assert_eq!(report["theme"], mode.trim_start_matches("contract-"));
     }
 }
