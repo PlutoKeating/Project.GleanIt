@@ -22,6 +22,10 @@ function jsonHasSensitiveKey(value: unknown): boolean {
   return Object.entries(value).some(([key, child]) => sensitiveKey(key) || jsonHasSensitiveKey(child));
 }
 
+function rawHasSensitiveAssignment(text: string): boolean {
+  return /(?:^|[?&{\s,"'])(?:code|state|verifier|code_verifier|authorization|password|secret|client_secret|[^\s=:&"']*token[^\s=:&"']*)\s*(?:=|:)/i.test(text);
+}
+
 async function boundedBody(request: Request): Promise<Uint8Array | null> {
   if (!request.body) return new Uint8Array();
   const declared = Number(request.headers.get("content-length"));
@@ -56,7 +60,7 @@ async function hasSensitiveFallbackData(request: Request, url: URL): Promise<boo
   if (contentType === "application/json" || contentType?.endsWith("+json")) {
     try { return jsonHasSensitiveKey(JSON.parse(text)); } catch { return true; }
   }
-  return true;
+  return rawHasSensitiveAssignment(text);
 }
 
 export async function dispatch(

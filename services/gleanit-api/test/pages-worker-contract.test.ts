@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,9 +26,17 @@ beforeAll(async () => {
   expect(built.status, built.stderr).toBe(0);
   expect(digest(readFileSync(join(sandbox, "index.js")))).toMatch(/^[0-9a-f]{64}$/);
 
+  const production = JSON.parse(readFileSync(join(root, "wrangler.production.jsonc"), "utf8"));
+  delete production.$schema;
+  production.main = join(root, "src/index.ts");
+  production.d1_databases[0].migrations_dir = join(root, "migrations");
+  production.services = [{ binding: "PAGES_ORIGIN", service: "gleanit-pages-origin" }];
+  const runtimeConfig = join(sandbox, "wrangler.production.contract.jsonc");
+  writeFileSync(runtimeConfig, JSON.stringify(production));
+
   harness = createTestHarness({ root, workers: [
     { configPath: "test/fixtures/wrangler.pages-origin.jsonc" },
-    { configPath: "test/fixtures/wrangler.pages-worker-contract.jsonc", prebuiltWorkerDir: sandbox },
+    { configPath: runtimeConfig, prebuiltWorkerDir: sandbox },
   ] });
   await harness.listen();
 }, 30_000);
@@ -50,8 +58,9 @@ describe("prebuilt Worker and built Pages request matrix", () => {
       ["/dlx/", { method: "HEAD" }, ""],
       ["/healthcheck?keep=1", { method: "POST", body: "note=preserve-this-body&kind=clean", headers: { "content-type": "application/x-www-form-urlencoded" } }, "note=preserve-this-body&kind=clean"],
       ["/dlx/clean?keep=json", { method: "POST", body: JSON.stringify({ note: "preserve-this-json", kind: "clean" }), headers: { "content-type": "application/json" } }, JSON.stringify({ note: "preserve-this-json", kind: "clean" })],
+      ["/apiary?keep=binary", { method: "POST", body: new Uint8Array([0, 1, 2, 127, 255]), headers: { "content-type": "application/octet-stream" } }, new Uint8Array([0, 1, 2, 127, 255])],
       ["/?keep=1", { headers: { accept: "text/html" } }, ""],
-    ] satisfies Array<[string, RequestInit, string]>) {
+    ] satisfies Array<[string, RequestInit, string | Uint8Array]>) {
       const response = await call(path, init);
       expect(response.status, path).toBe(200);
       expect(response.headers.get("x-preview-origin"), path).toBe("pages");
@@ -67,13 +76,44 @@ describe("prebuilt Worker and built Pages request matrix", () => {
       ["json-token", JSON.stringify({ refresh_token: "body-canary" }), "application/json"],
       ["json-password", JSON.stringify({ password: "body-canary" }), "application/json"],
       ["json-secret", JSON.stringify({ client_secret: "body-canary" }), "application/json"],
-      ["unsupported", "body-canary", "application/octet-stream"],
+      ["unsupported-sensitive", "client_secret=body-canary", "application/octet-stream"],
       ["oversized", `note=${"x".repeat(65537)}`, "application/x-www-form-urlencoded"],
     ] satisfies Array<[string, string, string]>)) {
       const response = await call(`/apiary?case=${label}`, { method: "POST", body, headers: { "content-type": contentType } });
       expect(response.status, label).toBe(404);
       expect(response.headers.get("x-preview-origin"), label).toBeNull();
       expect(await response.json(), label).toEqual({ detail: "not found" });
+    }
+
+    for (const [path, init] of [
+      ["/apiary?header=authorization", { headers: { authorization: "Bearer header-canary" } }],
+      ["/dlx/?header=cookie", { headers: { cookie: "session=header-canary" } }],
+      ["/healthcheck?code=query-canary&state=query-canary", {}],
+    ] satisfies Array<[string, RequestInit]>) {
+      const response = await call(path, init);
+      expect(response.status, path).toBe(404);
+      expect(response.headers.get("x-preview-origin"), path).toBeNull();
+      expect(await response.json(), path).toEqual({ detail: "not found" });
+    }
+  });
+
+  it("keeps every exact dynamic variant on the prebuilt Worker", async () => {
+    for (const family of ["/api", "/dl", "/health"]) {
+      for (const path of [family, `${family}?q=1`, `${family}/`, `${family}/?q=1`, `${family}/missing`, `${family}/missing?q=1`, `${family}/missing/`, `${family}/missing/?q=1`]) {
+        const response = await call(path, { headers: { accept: "application/json" } });
+        expect(response.headers.get("x-preview-origin"), path).toBeNull();
+        if (family !== "/dl") expect(response.headers.get("content-type"), path).toMatch(/^application\/json\b/);
+        else expect(response.status, path).not.toBe(200);
+      }
+    }
+  });
+
+  it("serves static and lexical near-miss routes from built Pages", async () => {
+    for (const path of ["/", "/install", "/docs", "/download", "/apiary", "/apiary/", "/dlx", "/dlx/", "/healthcheck", "/healthcheck/"]) {
+      const response = await call(path);
+      expect(response.status, path).toBe(200);
+      expect(response.headers.get("x-preview-origin"), path).toBe("pages");
+      expect(digest(new Uint8Array(await response.arrayBuffer())), path).toBe(siteDigest);
     }
   });
 
