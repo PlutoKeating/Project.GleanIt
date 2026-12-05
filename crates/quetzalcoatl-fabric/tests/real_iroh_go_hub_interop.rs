@@ -104,9 +104,10 @@ async fn available_bootstrap_relay_cannot_carry_data_rpc() -> TestResult {
         .await?;
     tokio::time::timeout(Duration::from_secs(8), trap.online()).await?;
     node.wait_online(Duration::from_secs(8)).await?;
-    assert!(
+    assert_eq!(
         node.direct_objects_enabled(),
-        "negative acceptance requires the object path enabled"
+        cfg!(feature = "direct-objects"),
+        "relay isolation must hold in both feature modes"
     );
     assert_eq!(
         node.endpoint_addr()?.relay_urls().count(),
@@ -501,6 +502,7 @@ struct NodeRuntimeHarness {
     lease_coord: Arc<Mutex<FencedLeaseCoordinator<StdMonotonicClock>>>,
     hub_client: HubClient,
     worker_pool: Arc<Mutex<RemoteWorkerPool>>,
+    object_rpc_calls: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl FabricRpcHandler for NodeRuntimeHarness {
@@ -509,6 +511,16 @@ impl FabricRpcHandler for NodeRuntimeHarness {
         authenticated_peer_device: DeviceId,
         req: FabricRpcRequest,
     ) -> FabricRpcResponse {
+        if matches!(
+            req,
+            FabricRpcRequest::PushPackfiles { .. }
+                | FabricRpcRequest::PullPackfiles { .. }
+                | FabricRpcRequest::VoluntaryLeaseHandoff { .. }
+                | FabricRpcRequest::ExecuteRemoteWorkerTask { .. }
+        ) {
+            self.object_rpc_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         match req {
             FabricRpcRequest::Ping { .. } => FabricRpcResponse::Pong {
                 responder_device_id: authenticated_peer_device,
@@ -670,9 +682,21 @@ impl FabricRpcHandler for NodeRuntimeHarness {
     }
 }
 
+#[cfg(feature = "direct-objects")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_iroh_go_hub_qad_holepunch_pairing_zero_plaintext_sync_fast_handoff_and_worker_pool()
 -> TestResult {
+    assert_real_iroh_go_hub_feature_contract().await
+}
+
+#[cfg(not(feature = "direct-objects"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn real_iroh_go_hub_qad_pairing_hub_sync_and_direct_object_denial_without_feature()
+-> TestResult {
+    assert_real_iroh_go_hub_feature_contract().await
+}
+
+async fn assert_real_iroh_go_hub_feature_contract() -> TestResult {
     assert_eq!(FABRIC_ALPN, b"/quetzalcoatl/fabric/data/2");
 
     let hub = RunningGoHub::spawn().await?;
@@ -790,6 +814,8 @@ async fn real_iroh_go_hub_qad_holepunch_pairing_zero_plaintext_sync_fast_handoff
 
     let pool_a = Arc::new(Mutex::new(RemoteWorkerPool::new()));
     let pool_b = Arc::new(Mutex::new(RemoteWorkerPool::new()));
+    let object_calls_a = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let object_calls_b = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
     let relay_settings = FabricRelaySettings {
         relay_url: hub.https_url.clone(),
@@ -827,6 +853,7 @@ async fn real_iroh_go_hub_qad_holepunch_pairing_zero_plaintext_sync_fast_handoff
             lease_coord: Arc::clone(&lease_a),
             hub_client: hub_a.clone(),
             worker_pool: Arc::clone(&pool_a),
+            object_rpc_calls: Arc::clone(&object_calls_a),
         })),
         true,
     )
@@ -848,6 +875,7 @@ async fn real_iroh_go_hub_qad_holepunch_pairing_zero_plaintext_sync_fast_handoff
             lease_coord: Arc::clone(&lease_b),
             hub_client: hub_b.clone(),
             worker_pool: Arc::clone(&pool_b),
+            object_rpc_calls: Arc::clone(&object_calls_b),
         })),
         true,
     )
@@ -1008,70 +1036,165 @@ async fn real_iroh_go_hub_qad_holepunch_pairing_zero_plaintext_sync_fast_handoff
         );
     }
 
-    // 8. 验证 `<100ms` 主动合盖/挂起 `Router` 租约移交（Node A `epoch=1` -> Node B `epoch=2`）
-    {
-        let mut ka = kernel_a.lock().map_err(|_| "lock ka")?;
-        let mut lca = lease_a.lock().map_err(|_| "lock lca")?;
-        let posture = lca
-            .tick_and_reconcile(
-                &mut ka,
-                &mut sync_a,
-                &hub_a,
-                &hub_a,
-                now_ms + 500,
-                |_, _, _, _| Ok(()),
+    // Default builds still run the legacy encrypted Hub sync above. On the already
+    // authenticated DirectIp connection, object RPCs must fail before the handler.
+    if !cfg!(feature = "direct-objects") {
+        assert!(!node_a.direct_objects_enabled());
+        assert!(!node_b.direct_objects_enabled());
+        let (events_before, packs_before, posture_before) = {
+            let kb = kernel_b.lock().map_err(|_| "lock kb")?;
+            (
+                kb.spine().store().list_all_events()?.len(),
+                kb.spine().store().list_packfiles()?,
+                kb.lease_posture(),
+            )
+        };
+        let packs = kernel_a
+            .lock()
+            .map_err(|_| "lock ka")?
+            .spine()
+            .store()
+            .list_packfiles()?;
+        assert!(!packs.is_empty());
+        for req in [
+            FabricRpcRequest::PushPackfiles {
+                agent_id,
+                sender_device_id: device_a.device_id(),
+                packs: packs.clone(),
+            },
+            FabricRpcRequest::PullPackfiles {
+                agent_id,
+                sender_device_id: device_a.device_id(),
+                known_heads: vec![],
+            },
+            FabricRpcRequest::VoluntaryLeaseHandoff {
+                agent_id,
+                from_device_id: device_a.device_id(),
+                released_epoch: 1,
+                latest_packs: packs,
+            },
+            FabricRpcRequest::ExecuteRemoteWorkerTask {
+                agent_id,
+                requester_device_id: device_a.device_id(),
+                witness_epoch: 1,
+                task: RemoteWorkerTaskSpec {
+                    run_id: RunId::new_v4(),
+                    title: "default-object-denial".into(),
+                    required_tags: vec![],
+                    worker_shell_script: "printf 'MUST_NOT_RUN' > denied-marker".into(),
+                    workspace_files: BTreeMap::new(),
+                    verifier_suite_files: BTreeMap::new(),
+                    verifier_shell_cmd: None,
+                },
+            },
+        ] {
+            // send_rpc evicts its pooled connection on any error. Establish and
+            // authenticate a working control RPC before each independent denial.
+            let pong = node_a
+                .send_rpc(
+                    node_b.endpoint_addr()?,
+                    &FabricRpcRequest::Ping {
+                        agent_id,
+                        sender_device_id: device_a.device_id(),
+                    },
+                )
+                .await?;
+            assert!(matches!(pong, FabricRpcResponse::Pong { .. }));
+            assert!(matches!(
+                node_a
+                    .peer_statuses()
+                    .iter()
+                    .find(|p| p.device_id == device_b.device_id())
+                    .map(|p| &p.path),
+                Some(PeerPathKind::DirectIp { .. })
+            ));
+            let result = tokio::time::timeout(
+                Duration::from_secs(8),
+                node_a.send_rpc(node_b.endpoint_addr()?, &req),
             )
             .await?;
-        assert_eq!(
-            posture,
-            LeasePosture::Witnessed {
-                witness_epoch: Epoch::new(1)
-            }
-        );
-
-        // 在移交前写入一条最新事件，验证移交时连同最新检查点一并秒级同步给接班节点 B
-        let _ = ka.spine_mut().append_event(
-            PackCompartment::Core,
-            r#"{"handoff_marker":"before_lid_close_v1"}"#,
-            now_ms + 550,
-        )?;
+            assert!(
+                matches!(
+                    result,
+                    Err(quetzalcoatl_types::QuetzalcoatlError::PermissionDenied { .. })
+                ),
+                "expected precise object denial, got {result:?}"
+            );
+        }
+        assert_eq!(object_calls_a.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(object_calls_b.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let kb = kernel_b.lock().map_err(|_| "lock kb")?;
+        assert_eq!(kb.spine().store().list_all_events()?.len(), events_before);
+        assert_eq!(kb.spine().store().list_packfiles()?, packs_before);
+        assert_eq!(kb.lease_posture(), posture_before);
     }
 
-    let handoff_begin = Instant::now();
-    let new_epoch_on_b = {
-        let mut ka = kernel_a.lock().map_err(|_| "lock ka")?;
-        let mut lca = lease_a.lock().map_err(|_| "lock lca")?;
-        lca.voluntary_handoff(
-            &mut ka,
-            &hub_a,
-            Some((&node_a, node_b.endpoint_addr()?)),
-            now_ms + 600,
-        )
-        .await?
-    };
-    let handoff_elapsed = handoff_begin.elapsed();
-    assert_eq!(new_epoch_on_b, 2);
-    assert!(
-        handoff_elapsed < Duration::from_millis(100),
-        "合盖主动释放 + 远端节点接班耗时必须 < 100ms，实际耗时: {:?}",
-        handoff_elapsed
-    );
+    // 8. 验证 `<100ms` 主动合盖/挂起 `Router` 租约移交（Node A `epoch=1` -> Node B `epoch=2`）
+    if cfg!(feature = "direct-objects") {
+        {
+            let mut ka = kernel_a.lock().map_err(|_| "lock ka")?;
+            let mut lca = lease_a.lock().map_err(|_| "lock lca")?;
+            let posture = lca
+                .tick_and_reconcile(
+                    &mut ka,
+                    &mut sync_a,
+                    &hub_a,
+                    &hub_a,
+                    now_ms + 500,
+                    |_, _, _, _| Ok(()),
+                )
+                .await?;
+            assert_eq!(
+                posture,
+                LeasePosture::Witnessed {
+                    witness_epoch: Epoch::new(1)
+                }
+            );
 
-    {
-        let kb = kernel_b.lock().map_err(|_| "lock kb")?;
-        assert_eq!(
-            kb.lease_posture(),
-            LeasePosture::Witnessed {
-                witness_epoch: Epoch::new(2)
-            }
-        );
-        let events_b = kb.spine().store().list_all_events()?;
+            // 在移交前写入一条最新事件，验证移交时连同最新检查点一并秒级同步给接班节点 B
+            let _ = ka.spine_mut().append_event(
+                PackCompartment::Core,
+                r#"{"handoff_marker":"before_lid_close_v1"}"#,
+                now_ms + 550,
+            )?;
+        }
+
+        let handoff_begin = Instant::now();
+        let new_epoch_on_b = {
+            let mut ka = kernel_a.lock().map_err(|_| "lock ka")?;
+            let mut lca = lease_a.lock().map_err(|_| "lock lca")?;
+            lca.voluntary_handoff(
+                &mut ka,
+                &hub_a,
+                Some((&node_a, node_b.endpoint_addr()?)),
+                now_ms + 600,
+            )
+            .await?
+        };
+        let handoff_elapsed = handoff_begin.elapsed();
+        assert_eq!(new_epoch_on_b, 2);
         assert!(
-            events_b
-                .iter()
-                .any(|(ev, _)| ev.payload_utf8.contains("before_lid_close_v1")),
-            "接班后的 Node B 必须已同步合盖前的最终检查点事件"
+            handoff_elapsed < Duration::from_millis(100),
+            "合盖主动释放 + 远端节点接班耗时必须 < 100ms，实际耗时: {:?}",
+            handoff_elapsed
         );
+
+        {
+            let kb = kernel_b.lock().map_err(|_| "lock kb")?;
+            assert_eq!(
+                kb.lease_posture(),
+                LeasePosture::Witnessed {
+                    witness_epoch: Epoch::new(2)
+                }
+            );
+            let events_b = kb.spine().store().list_all_events()?;
+            assert!(
+                events_b
+                    .iter()
+                    .any(|(ev, _)| ev.payload_utf8.contains("before_lid_close_v1")),
+                "接班后的 Node B 必须已同步合盖前的最终检查点事件"
+            );
+        }
     }
 
     // 9. 验证跨节点 `RemoteWorkerPool` 异构能力广播与远程沙箱 + 洁净室 `Verifier` 派发！
@@ -1098,7 +1221,7 @@ async fn real_iroh_go_hub_qad_holepunch_pairing_zero_plaintext_sync_fast_handoff
         let kb = kernel_b.lock().map_err(|_| "lock kb")?;
         kb.sandbox().probe()?
     };
-    if sandbox_probe_b.available {
+    if cfg!(feature = "direct-objects") && sandbox_probe_b.available {
         let mut peer_addrs = BTreeMap::new();
         peer_addrs.insert(device_b.device_id(), node_b.endpoint_addr()?);
 
