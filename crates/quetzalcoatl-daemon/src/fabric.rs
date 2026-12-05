@@ -1033,6 +1033,9 @@ impl DaemonFabricRuntime {
             return Ok(());
         }
         let inflight = TickInflightGuard(&self.tick_inflight);
+        let mut diagnostic =
+            quetzalcoatl_fabric::endpoint::SyncDiagnostic::new("TICK", "EARLY_RETURN");
+        diagnostic.stage("HUB_META");
         self.refresh_hub_meta();
         // 低于 Hub 要求的最低版本时暂停同步，直到升级。
         if matches!(
@@ -1049,6 +1052,7 @@ impl DaemonFabricRuntime {
         let hub = BoundedHub::new(self.hub_client(Some(&token))?);
         let wall = now_unix_ms();
 
+        diagnostic.stage("SNAPSHOT");
         let mut lease = lock_or_storage(&self.lease)?;
         let mut sync = lock_or_storage(&self.sync)?;
 
@@ -1080,11 +1084,13 @@ impl DaemonFabricRuntime {
         }
 
         // Discovery supplies hints only. Every dial target comes from local authorized membership.
+        diagnostic.stage("DISCOVERY");
         let discovered = self
             .rt
             .block_on(hub.list_fabric_peers(snapshot.agent_id))
             .unwrap_or_default();
         let targets = self.node.mesh_targets(&discovered)?;
+        diagnostic.counts([targets.len(), 0, 0, 0]);
         let expected = snapshot
             .peer_plan
             .known_heads
@@ -1093,6 +1099,7 @@ impl DaemonFabricRuntime {
             .count();
         let complete = AtomicBool::new(false);
         let partial = Mutex::new(Vec::new());
+        diagnostic.stage("WITNESS");
         let report = self.rt.block_on(lease.witness_tick(
             snapshot.agent_id,
             snapshot.local_device,
@@ -1104,10 +1111,15 @@ impl DaemonFabricRuntime {
                 let snapshot = &snapshot;
                 let complete = &complete;
                 let partial = &partial;
+                let diagnostic = &diagnostic;
                 async move {
                     let mut packs = Vec::new();
                     let mut missing = targets.len() != expected;
+                    let mut counts = [targets.len(), 0, 0, 0];
                     for addr in targets {
+                        counts[1] += 1;
+                        diagnostic.counts(counts);
+                        diagnostic.stage("EXCHANGE");
                         let exchange = SpineSyncActor::exchange_with_peer(
                             &self.node,
                             addr.clone(),
@@ -1116,9 +1128,25 @@ impl DaemonFabricRuntime {
                             &snapshot.peer_plan,
                         );
                         match tokio::time::timeout(Duration::from_secs(5), exchange).await {
-                            Ok(Ok(outcome)) => packs.extend(outcome.pulled_packs),
-                            _ => missing = true,
+                            Ok(Ok(outcome)) => {
+                                counts[2] += 1;
+                                packs.extend(outcome.pulled_packs);
+                                diagnostic.stage("EXCHANGE_OK");
+                            }
+                            Ok(Err(error)) => {
+                                counts[2] += 1;
+                                missing = true;
+                                diagnostic.stage(error.code().as_str());
+                            }
+                            Err(_) => {
+                                counts[3] += 1;
+                                missing = true;
+                                diagnostic.stage("EXCHANGE_TIMEOUT");
+                                diagnostic.counts(counts);
+                                quetzalcoatl_fabric::endpoint::SyncDiagnostic::snapshot();
+                            }
                         }
+                        diagnostic.counts(counts);
                     }
                     complete.store(!missing && !targets.is_empty(), Ordering::SeqCst);
                     if missing {
@@ -1132,6 +1160,7 @@ impl DaemonFabricRuntime {
                 }
             },
         ));
+        diagnostic.stage("APPLY");
         // 阶段 2：短锁合入远端包、落定姿态并准备 Outbox 投递计划。
         let plan = {
             let mut state = lock_or_storage(&core.state)?;
@@ -1192,6 +1221,7 @@ impl DaemonFabricRuntime {
             self.last_sync_ok_ms.store(now_unix_ms(), Ordering::SeqCst);
         }
         self.last_sync_failed.store(!synced, Ordering::SeqCst);
+        diagnostic.end(if synced { "SYNCED" } else { "WAITING_DIRECT" });
         Ok(())
     }
 

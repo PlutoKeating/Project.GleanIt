@@ -268,6 +268,10 @@ cargo test -p quetzalcoatl-fabric --features product-test-support --test sayit_r
 bash scripts/tests/docs_links.test.sh
 ```
 
+首次直连同步的本地阶段采样：在隔离测试环境设置 `QUETZALCOATL_SYNC_DIAGNOSTIC=stages`，运行
+`cargo test -p quetzalcoatl-daemon --test fabric_membership_and_shutdown graceful_shutdown_hands_lease_off_to_online_peer -- --exact --nocapture --test-threads=1`。
+仅 debug 构建输出安全阶段与计数到测试 stderr，细节见 [Fabric 诊断边界](docs/ARCHITECTURE.md#首次直连同步阶段采样)。单次通过不替代完整 workspace 门禁。
+
 Go Hub：
 
 ```bash

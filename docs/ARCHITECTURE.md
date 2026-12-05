@@ -189,6 +189,17 @@ sequenceDiagram
 - 单物理主机唯一脊柱持有者：GUI 与 `qz` 检测到 `quetzalcoatld` 在线时只走 IPC；离线时才允许
   独立只读操作，绝不双写。
 
+### 首次直连同步阶段采样
+
+debug 构建显式设置 `QUETZALCOATL_SYNC_DIAGNOSTIC=stages` 后，沿用本地测试 stderr 输出
+`sync-stage` / `sync-end` / `sync-tick`。进程内单调序号只标识采样操作，不标识设备；tick 记录目标、进入、
+完成（含错误）和取消数。RPC、反向 scoped GET、grant 查询、前缀校验和 fixture handler 各自在实际边界采样。
+异步交换取消时记录最后阶段；5s exchange timeout 和测试 20s deadline 还打印当前 inflight 操作及 tick 计数。
+`EARLY_RETURN_OR_CANCELLED` 表示该外层尚不能区分提前返回与任务取消，不能当成网络根因。
+仅记录固定阶段、类型化错误码、计数与布尔值，不记录错误正文、地址、身份、hash、密钥或协议内容；
+未识别的 fixture 错误标为 `UNTYPED_FIXTURE_ERROR`。不新增落盘格式、网络权限或运行时依赖，不调整原超时、授权或租约行为。
+本地采样通过仅说明该次路径完成；未复现的偶发失败及完整 workspace 门禁继续保留。
+
 ## 10. 群组
 
 `crates/quetzalcoatl-group` 与 `hub/internal/groupds` 共同实现：

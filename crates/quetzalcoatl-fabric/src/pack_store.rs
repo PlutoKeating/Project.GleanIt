@@ -260,79 +260,99 @@ impl ObjectPlane {
         conn: &Connection,
         mut wire: Wire<T>,
     ) -> Result<T> {
-        let epoch = self.scope(conn)?;
-        if wire.rpc.requires_objects() && !self.enabled {
-            return Err(refused());
-        }
-        if wire.objects.len() > MAX_REFS
-            || wire
-                .objects
-                .iter()
-                .try_fold(0u64, |n, r| n.checked_add(r.bytes))
-                .is_none_or(|n| n > MAX_BATCH)
-        {
-            return Err(refused());
-        }
-        match wire.rpc.packs() {
-            Some(list) => {
-                if !list.is_empty() {
-                    return Err(refused());
-                } // Never accept inline packs on v2 wire.
-                #[cfg(not(feature = "direct-objects"))]
-                if !wire.objects.is_empty() {
-                    return Err(refused());
-                }
-                #[cfg(feature = "direct-objects")]
-                let mut pending: Option<SealedPackfile> = None;
-                #[cfg(feature = "direct-objects")]
-                for object in wire.objects {
-                    if object.epoch != epoch
-                        || !(33..=(CHUNK_BYTES as u64 + 32)).contains(&object.bytes)
-                        || (object.header
-                            && (object.bytes > HEADER_BYTES as u64 + 32 || object.end))
-                        || (!object.header
-                            && !object.end
-                            && object.bytes != CHUNK_BYTES as u64 + 32)
-                    {
+        let mut diagnostic = SyncDiagnostic::new("OBJECT_DECODE", "CANCELLED");
+        let result = async {
+            diagnostic.stage("SCOPE");
+            let epoch = self.scope(conn)?;
+            if wire.rpc.requires_objects() && !self.enabled {
+                return Err(refused());
+            }
+            if wire.objects.len() > MAX_REFS
+                || wire
+                    .objects
+                    .iter()
+                    .try_fold(0u64, |n, r| n.checked_add(r.bytes))
+                    .is_none_or(|n| n > MAX_BATCH)
+            {
+                return Err(refused());
+            }
+            match wire.rpc.packs() {
+                Some(list) => {
+                    if !list.is_empty() {
+                        return Err(refused());
+                    } // Never accept inline packs on v2 wire.
+                    #[cfg(not(feature = "direct-objects"))]
+                    if !wire.objects.is_empty() {
                         return Err(refused());
                     }
-                    if object.header == pending.is_some() {
-                        return Err(refused());
-                    }
-                    let mut metadata = Vec::new();
-                    let output = match pending.as_mut() {
-                        Some(pack) => &mut pack.ciphertext,
-                        None => &mut metadata,
-                    };
-                    tokio::time::timeout(
-                        Duration::from_secs(30),
-                        self.fetch(conn, &object, output),
-                    )
-                    .await
-                    .map_err(|_| refused())??;
-                    if object.header {
-                        pending = Some(self.decode_header(&metadata)?);
-                    }
-                    if object.end {
-                        let pack = pending.take().ok_or_else(refused)?;
-                        if pack.pack_id.as_bytes() != blake3::hash(&pack.ciphertext).as_bytes() {
+                    #[cfg(feature = "direct-objects")]
+                    let mut pending: Option<SealedPackfile> = None;
+                    #[cfg(feature = "direct-objects")]
+                    for object in wire.objects {
+                        diagnostic.stage("OBJECT_VALIDATE");
+                        if SyncDiagnostic::enabled() {
+                            eprintln!("sync-object epoch_match={}", object.epoch == epoch);
+                        }
+                        if object.epoch != epoch {
+                            diagnostic.stage("OBJECT_EPOCH_MISMATCH");
+                        }
+                        if object.epoch != epoch
+                            || !(33..=(CHUNK_BYTES as u64 + 32)).contains(&object.bytes)
+                            || (object.header
+                                && (object.bytes > HEADER_BYTES as u64 + 32 || object.end))
+                            || (!object.header
+                                && !object.end
+                                && object.bytes != CHUNK_BYTES as u64 + 32)
+                        {
                             return Err(refused());
                         }
-                        list.push(pack);
+                        if object.header == pending.is_some() {
+                            return Err(refused());
+                        }
+                        let mut metadata = Vec::new();
+                        let output = match pending.as_mut() {
+                            Some(pack) => &mut pack.ciphertext,
+                            None => &mut metadata,
+                        };
+                        diagnostic.stage("GET");
+                        tokio::time::timeout(
+                            Duration::from_secs(30),
+                            self.fetch(conn, &object, output),
+                        )
+                        .await
+                        .map_err(|_| {
+                            diagnostic.stage("GET_TIMEOUT");
+                            refused()
+                        })??;
+                        diagnostic.stage("PACK_VERIFY");
+                        if object.header {
+                            pending = Some(self.decode_header(&metadata)?);
+                        }
+                        if object.end {
+                            let pack = pending.take().ok_or_else(refused)?;
+                            if pack.pack_id.as_bytes() != blake3::hash(&pack.ciphertext).as_bytes()
+                            {
+                                return Err(refused());
+                            }
+                            list.push(pack);
+                        }
+                    }
+                    #[cfg(feature = "direct-objects")]
+                    if pending.is_some() {
+                        return Err(refused());
                     }
                 }
-                #[cfg(feature = "direct-objects")]
-                if pending.is_some() {
-                    return Err(refused());
-                }
+                None if !wire.objects.is_empty() => return Err(refused()),
+                None => (),
             }
-            None if !wire.objects.is_empty() => return Err(refused()),
-            None => (),
+            if self.scope(conn)? != epoch {
+                return Err(refused());
+            }
+            Ok(wire.rpc)
         }
-        if self.scope(conn)? != epoch {
-            return Err(refused());
-        }
-        Ok(wire.rpc)
+        .await;
+        diagnostic.finish(&result);
+        result
     }
     #[cfg(feature = "direct-objects")]
     fn prefix(&self, epoch: u64, recipient: EndpointId, body: &[u8]) -> Result<[u8; 32]> {
@@ -352,53 +372,68 @@ impl ObjectPlane {
     #[cfg(feature = "direct-objects")]
     async fn fetch(&self, rpc: &Connection, r: &PackRef, output: &mut Vec<u8>) -> Result<()> {
         use iroh_blobs::{Hash, get::fsm, protocol::GetRequest};
-        let PeerPathKind::DirectIp { addr, .. } = inspect_connection_best_path(rpc) else {
-            return Err(refused());
-        };
-        // Never consume a ticket URL or endpoint from the peer. Use the TLS identity
-        // and selected data socket of *this* RPC, and only our relay-disabled endpoint.
-        let conn = self
-            .endpoint
-            .connect(EndpointAddr::new(rpc.remote_id()).with_ip_addr(addr), ALPN)
+        let mut diagnostic = SyncDiagnostic::new("GET_REVERSE_OUTBOUND", "CANCELLED");
+        let result = async {
+            diagnostic.stage("DIRECT_PATH_CHECK");
+            let PeerPathKind::DirectIp { addr, .. } = inspect_connection_best_path(rpc) else {
+                diagnostic.stage("DIRECT_PATH_UNAVAILABLE");
+                return Err(refused());
+            };
+            // Never consume a ticket URL or endpoint from the peer. Use the TLS identity
+            // and selected data socket of *this* RPC, and only our relay-disabled endpoint.
+            diagnostic.stage("GET_CONNECT_RPC_DIRECT_IP");
+            let conn = self
+                .endpoint
+                .connect(EndpointAddr::new(rpc.remote_id()).with_ip_addr(addr), ALPN)
+                .await
+                .map_err(|_| refused())?;
+            diagnostic.stage("GET_WAIT_DIRECT_IP");
+            self.await_selected(&conn).await?;
+            diagnostic.stage("GET_SCOPE");
+            if self.scope(&conn)? != r.epoch {
+                diagnostic.stage("OBJECT_EPOCH_MISMATCH");
+                return Err(refused());
+            }
+            diagnostic.stage("GET_TRANSFER");
+            let linked = fsm::start(
+                conn.clone(),
+                GetRequest::blob(Hash::from_bytes(r.hash)),
+                Default::default(),
+            )
+            .next()
             .await
             .map_err(|_| refused())?;
-        self.await_selected(&conn).await?;
-        if self.scope(&conn)? != r.epoch {
-            return Err(refused());
+            let fsm::ConnectedNext::StartRoot(root) = linked.next().await.map_err(|_| refused())?
+            else {
+                return Err(refused());
+            };
+            let (content, size) = root.next().next().await.map_err(|_| refused())?;
+            if size != r.bytes {
+                return Err(refused());
+            }
+            let (end, bytes) = content
+                .concatenate_into_vec()
+                .await
+                .map_err(|_| refused())?;
+            let fsm::EndBlobNext::Closing(closing) = end.next() else {
+                return Err(refused());
+            };
+            closing.next().await.map_err(|_| refused())?;
+            if self.scope(&conn)? != r.epoch {
+                return Err(refused());
+            }
+            let (prefix, body) = bytes.split_at_checked(32).ok_or_else(refused)?;
+            diagnostic.stage("PREFIX_VERIFY");
+            if prefix != self.prefix(r.epoch, self.endpoint.id(), body)? {
+                diagnostic.stage("OBJECT_PREFIX_MISMATCH");
+                return Err(refused());
+            }
+            output.extend_from_slice(body);
+            Ok(())
         }
-        let linked = fsm::start(
-            conn.clone(),
-            GetRequest::blob(Hash::from_bytes(r.hash)),
-            Default::default(),
-        )
-        .next()
-        .await
-        .map_err(|_| refused())?;
-        let fsm::ConnectedNext::StartRoot(root) = linked.next().await.map_err(|_| refused())?
-        else {
-            return Err(refused());
-        };
-        let (content, size) = root.next().next().await.map_err(|_| refused())?;
-        if size != r.bytes {
-            return Err(refused());
-        }
-        let (end, bytes) = content
-            .concatenate_into_vec()
-            .await
-            .map_err(|_| refused())?;
-        let fsm::EndBlobNext::Closing(closing) = end.next() else {
-            return Err(refused());
-        };
-        closing.next().await.map_err(|_| refused())?;
-        if self.scope(&conn)? != r.epoch {
-            return Err(refused());
-        }
-        let (prefix, body) = bytes.split_at_checked(32).ok_or_else(refused)?;
-        if prefix != self.prefix(r.epoch, self.endpoint.id(), body)? {
-            return Err(refused());
-        }
-        output.extend_from_slice(body);
-        Ok(())
+        .await;
+        diagnostic.finish(&result);
+        result
     }
 
     #[cfg(feature = "direct-objects")]
@@ -435,9 +470,13 @@ impl ObjectPlane {
                 protocol::{GetRequest, Request},
                 provider::{StreamPair, events::EventSender, handle_get},
             };
+            let mut diagnostic = SyncDiagnostic::new("GET_INBOUND", "CANCELLED");
             let transfer = async {
+                diagnostic.stage("GET_WAIT_DIRECT_IP");
                 self.await_selected(&conn).await?;
+                diagnostic.stage("GET_SCOPE");
                 let epoch = self.scope(&conn)?;
+                diagnostic.stage("GET_REQUEST_READ");
                 let mut pair = StreamPair::accept(&conn, EventSender::DEFAULT)
                     .await
                     .map_err(|_| refused())?;
@@ -448,14 +487,29 @@ impl ObjectPlane {
                     return Err(refused());
                 }
                 let key = (conn.remote_id(), epoch, *get.hash.as_bytes());
+                diagnostic.stage("GRANT_LOOKUP");
                 let (store, expires) = {
                     let grants = self.grants.lock().map_err(|_| refused())?;
+                    if SyncDiagnostic::enabled() {
+                        let grant = grants.get(&key);
+                        eprintln!(
+                            "sync-grant exists={} expired={}",
+                            grant.is_some(),
+                            grant.is_some_and(|g| g.expires <= Instant::now())
+                        );
+                        if grant.is_none() {
+                            diagnostic.stage("GRANT_MISSING");
+                        } else if grant.is_some_and(|g| g.expires <= Instant::now()) {
+                            diagnostic.stage("GRANT_EXPIRED");
+                        }
+                    }
                     let grant = grants
                         .get(&key)
                         .filter(|g| g.expires > Instant::now())
                         .ok_or_else(refused)?;
                     (grant.store.clone(), grant.expires)
                 };
+                diagnostic.stage("GET_TRANSFER");
                 handle_get(pair, store.into(), get)
                     .await
                     .map_err(|_| refused())?;
@@ -468,10 +522,12 @@ impl ObjectPlane {
                 }
                 Ok::<(), QuetzalcoatlError>(())
             };
-            if matches!(
-                tokio::time::timeout(Duration::from_secs(30), transfer).await,
-                Ok(Ok(()))
-            ) {
+            let result = tokio::time::timeout(Duration::from_secs(30), transfer).await;
+            match &result {
+                Ok(result) => diagnostic.finish(result),
+                Err(_) => diagnostic.end("GET_TIMEOUT"),
+            }
+            if matches!(result, Ok(Ok(()))) {
                 conn.closed().await;
                 return;
             }
