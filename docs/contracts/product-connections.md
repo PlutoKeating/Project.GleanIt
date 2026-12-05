@@ -98,3 +98,19 @@ bash scripts/tests/docs_links.test.sh
 负例覆盖错字段、缺失 null 范围、错代次、过期/单位错、跨 key replay、redirect 不泄露凭据、超限、超时重试保留 key。
 rustdoc compile-fail 覆盖全部四种 secret-bearing 类型的 Debug / Clone / Serialize / Deserialize 禁用。
 这些验证不连接生产服务，不验证浏览器授权、用户在场或 vault 原子发布。
+
+### 验证恢复状态（2026-12-05）
+
+`peer_only_sync` 按编译 feature 验证两份合同：默认构建真实返回 `PermissionDenied`，
+节点 B 无新增事件或 Packfile；启用 `direct-objects` 后保留同步、解密、幂等、Packfile
+身份与撤销后的拒绝断言。两种模式各 1 个测试通过，没有放宽生产权限或默认 feature。
+
+```sh
+cargo test --offline -j 1 -p quetzalcoatl-fabric --test peer_only_sync
+cargo test --offline -j 1 -p quetzalcoatl-fabric --features direct-objects --test peer_only_sync
+```
+
+隔离 HOME/XDG、离线依赖、仅 loopback 的网络命名空间内，串行 Go relay-negative
+测试通过，daemon `fabric_integration --no-run` 链接通过。另一 Go interop 测试越过构建，
+在等待 QAD `global_v4` 时超时（8 秒）；尚未判定根因。完整 fabric 两种模式与 workspace
+门禁仍未通过，本轮按单目标先恢复的顺序未继续执行它们。不得据此宣称 transport 已接线或发布可用。

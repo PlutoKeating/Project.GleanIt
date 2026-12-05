@@ -2,7 +2,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
 //! Fix Round 1 / Important #5（前半）：在**完全没有 Hub**（`relay: None`）的情况下，
-//! 仅经 `iroh` 直连 QUIC 的 P2P 分阶段 Packfile 同步路径必须真实可用：
+//! 启用 `direct-objects` 时，仅经 `iroh` 直连 QUIC 的 P2P 分阶段 Packfile 同步路径必须真实可用；
+//! 默认构建必须真实拒绝对象交换，且接收端不新增事件。
 //! `collect_peer_sync_plan` → `exchange_with_peer`（零内核锁网络）→ `apply_peer_sync`（短锁合入）。
 
 use std::collections::BTreeMap;
@@ -135,8 +136,19 @@ impl FabricRpcHandler for IngestHandler {
     }
 }
 
+#[cfg(not(feature = "direct-objects"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn peer_only_staged_sync_denies_objects_without_feature() -> TestResult {
+    assert_peer_only_feature_contract().await
+}
+
+#[cfg(feature = "direct-objects")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn peer_only_staged_sync_works_without_any_hub_relay() -> TestResult {
+    assert_peer_only_feature_contract().await
+}
+
+async fn assert_peer_only_feature_contract() -> TestResult {
     let tmp = TempDirGuard::new("qz_peer_only_sync")?;
     let home_a = tmp.path().join("node_a");
     let home_b = tmp.path().join("node_b");
@@ -194,6 +206,14 @@ async fn peer_only_staged_sync_works_without_any_hub_relay() -> TestResult {
     .await?;
 
     // 1. 节点 A 追加并密封一条事件（不含任何 Hub 上传）。
+    assert_eq!(
+        node_a.direct_objects_enabled(),
+        cfg!(feature = "direct-objects")
+    );
+    assert_eq!(
+        node_b.direct_objects_enabled(),
+        cfg!(feature = "direct-objects")
+    );
     let marker = "PEER_ONLY_CANARY_4471";
     {
         let mut ka = kernel_a.lock().map_err(|_| "lock ka")?;
@@ -228,72 +248,92 @@ async fn peer_only_staged_sync_works_without_any_hub_relay() -> TestResult {
         ),
     )
     .await
-    .map_err(|_| "peer exchange timed out")??;
-    assert_eq!(outcome.uploaded_packs, 1);
-    let PeerSyncOutcome {
-        pulled_packs: _,
-        uploaded_packs: _,
-    } = outcome.clone();
+    .map_err(|_| "peer exchange timed out")?;
+    if cfg!(feature = "direct-objects") {
+        let outcome = outcome?;
+        assert_eq!(outcome.uploaded_packs, 1);
+        let PeerSyncOutcome {
+            pulled_packs: _,
+            uploaded_packs: _,
+        } = outcome.clone();
 
-    // 3. 远端 handler 已真实合入（PushPackfiles 分支）→ 事件数必须增加且含 canary 明文（本地解密）。
-    let (events_b_after, has_marker) = {
+        // 3. 远端 handler 已真实合入（PushPackfiles 分支）→ 事件数必须增加且含 canary 明文（本地解密）。
+        let (events_b_after, has_marker) = {
+            let kb = kernel_b.lock().map_err(|_| "lock kb")?;
+            let events = kb.spine().store().list_all_events()?;
+            let has = events
+                .iter()
+                .any(|(ev, _)| ev.payload_utf8.contains(marker));
+            (events.len(), has)
+        };
+        assert!(
+            events_b_after > events_b_before,
+            "无 Hub 的纯 P2P 同步必须让节点 B 收到新事件"
+        );
+        assert!(has_marker, "节点 B 应以本机纪元密钥解密出远端事件明文");
+
+        // 4. apply_peer_sync 对空结果幂等（零重复合入）。
+        let (ingested, _) = {
+            let mut kb = kernel_b.lock().map_err(|_| "lock kb")?;
+            SpineSyncActor::apply_peer_sync(
+                &mut kb,
+                &PeerSyncOutcome {
+                    uploaded_packs: 0,
+                    pulled_packs: Vec::new(),
+                },
+                NOW_MS + 20,
+            )?
+        };
+        assert_eq!(ingested, 0);
+
+        // Keep the original v2 identity; transport addressing must not rewrite storage.
+        assert!(
+            kernel_b
+                .lock()
+                .map_err(|_| "lock kb")?
+                .spine()
+                .store()
+                .list_packfiles()?
+                .iter()
+                .any(|p| p == &plan.local_packs[0])
+        );
+        // A already has a pooled direct connection. Revoke on B only: stale A is
+        // not trusted to tear down its own connection or discard old references.
+        ring.revoke_device(&root_key, device_a.device_id())?;
+        node_b.sync_membership(&ring);
+        assert!(
+            tokio::time::timeout(
+                Duration::from_secs(8),
+                node_a.send_rpc(
+                    node_b.endpoint_addr()?,
+                    &FabricRpcRequest::PullPackfiles {
+                        agent_id,
+                        sender_device_id: device_a.device_id(),
+                        known_heads: vec![]
+                    }
+                )
+            )
+            .await?
+            .is_err()
+        );
+    } else {
+        assert!(
+            matches!(
+                outcome,
+                Err(quetzalcoatl_types::QuetzalcoatlError::PermissionDenied { .. })
+            ),
+            "默认构建必须拒绝真实对象交换，实际为: {outcome:?}"
+        );
         let kb = kernel_b.lock().map_err(|_| "lock kb")?;
         let events = kb.spine().store().list_all_events()?;
-        let has = events
-            .iter()
-            .any(|(ev, _)| ev.payload_utf8.contains(marker));
-        (events.len(), has)
-    };
-    assert!(
-        events_b_after > events_b_before,
-        "无 Hub 的纯 P2P 同步必须让节点 B 收到新事件"
-    );
-    assert!(has_marker, "节点 B 应以本机纪元密钥解密出远端事件明文");
-
-    // 4. apply_peer_sync 对空结果幂等（零重复合入）。
-    let (ingested, _) = {
-        let mut kb = kernel_b.lock().map_err(|_| "lock kb")?;
-        SpineSyncActor::apply_peer_sync(
-            &mut kb,
-            &PeerSyncOutcome {
-                uploaded_packs: 0,
-                pulled_packs: Vec::new(),
-            },
-            NOW_MS + 20,
-        )?
-    };
-    assert_eq!(ingested, 0);
-
-    // Keep the original v2 identity; transport addressing must not rewrite storage.
-    assert!(
-        kernel_b
-            .lock()
-            .map_err(|_| "lock kb")?
-            .spine()
-            .store()
-            .list_packfiles()?
-            .iter()
-            .any(|p| p == &plan.local_packs[0])
-    );
-    // A already has a pooled direct connection. Revoke on B only: stale A is
-    // not trusted to tear down its own connection or discard old references.
-    ring.revoke_device(&root_key, device_a.device_id())?;
-    node_b.sync_membership(&ring);
-    assert!(
-        tokio::time::timeout(
-            Duration::from_secs(8),
-            node_a.send_rpc(
-                node_b.endpoint_addr()?,
-                &FabricRpcRequest::PullPackfiles {
-                    agent_id,
-                    sender_device_id: device_a.device_id(),
-                    known_heads: vec![]
-                }
-            )
-        )
-        .await?
-        .is_err()
-    );
+        assert_eq!(events.len(), events_b_before, "拒绝后节点 B 不得新增事件");
+        assert!(
+            !events
+                .iter()
+                .any(|(ev, _)| ev.payload_utf8.contains(marker))
+        );
+        assert!(kb.spine().store().list_packfiles()?.is_empty());
+    }
 
     node_a.shutdown().await;
     node_b.shutdown().await;
