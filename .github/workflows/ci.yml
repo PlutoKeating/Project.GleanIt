@@ -78,6 +78,20 @@ jobs:
       - name: Tests (workspace, headless X for the GTK4 crate)
         run: xvfb-run -a cargo test --workspace
 
+      - name: Product acceptance (explicit feature, nonzero regression counts)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo clippy -p quetzalcoatl-daemon -p quetzalcoatl-fabric --all-targets --features product-test-support -- -D warnings
+          for suite in sayit_pull:26 sayit_structural_e2e:7 product_connection_lifecycle:20; do
+            target=${suite%:*}
+            minimum=${suite#*:}
+            cargo test -p quetzalcoatl-daemon --features product-test-support --test "$target" -- --test-threads=1 | tee "$RUNNER_TEMP/$target.log"
+            awk -v minimum="$minimum" '/test result: ok\./ && $4 >= minimum && $6 == 0 && $8 == 0 { found=1 } END { exit !found }' "$RUNNER_TEMP/$target.log"
+          done
+          cargo test -p quetzalcoatl-fabric --features product-test-support --test sayit_read_contract | tee "$RUNNER_TEMP/sayit_read_contract.log"
+          awk '/test result: ok\./ && $4 >= 14 && $6 == 0 && $8 == 0 { found=1 } END { exit !found }' "$RUNNER_TEMP/sayit_read_contract.log"
+
   windows-rust:
     name: windows-rust / qz + daemon + sandbox-exec compile, portable unit tests
     # Windows 上只验证「可编译 + 平台无关的单元测试」；OS 沙箱行为仍是 fail-closed，

@@ -1,32 +1,29 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
-//! SayIt v2.1 结构快照的端到端验收：变更流 → 静态编译夹具 → 图投影 → 旧文本迁移。
+//! SayIt Product 端到端验收：管理/vault → 变更流 → 静态编译夹具 → 图投影。
 //!
 //! 覆盖设计的 QA-6 / QA-7：多父归属、篇章、条目、时间与逻辑边可查询；新版失效旧投影
 //! 且独立批注保留；长章节完整；删除清投影但保留独立记忆；`after=0` 不复活正文；
-//! 旧 Markdown 只在结构导入完整成功后清退，用户改写过的保留；墓碑与游标跨重启仍在。
+//! 按当前 provenance 删除来源；墓碑与游标跨重启仍在。
 
 mod common;
+#[path = "common/product_loopback.rs"]
+mod product;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use quetzalcoatl_crypto::{
-    AccountRootKey, DeviceIdentity, EpochKey, EpochKeyRing, hex_decode_fixed, hex_encode,
-};
-use quetzalcoatl_daemon::{DaemonConfig, DaemonHandle, IpcClient, IpcRequest, QuetzalcoatlDaemon};
+use quetzalcoatl_crypto::{AccountRootKey, hex_encode};
+use quetzalcoatl_daemon::{DaemonHandle, IpcClient, IpcRequest};
 use quetzalcoatl_ewave::{
     Authority, Conscience, ConscienceManifest, FocusConfig, GraphOptions, MemoryEntry, MemoryKind,
-    Mutability, ObserveOptions, ProvenanceRecord, SerpentineGraph, SourceDependency, journal,
+    Mutability, ObserveOptions, ProvenanceRecord, SerpentineGraph, SourceDependency,
 };
-use quetzalcoatl_spine::{RusqliteWalStore, SpineEngine};
-use quetzalcoatl_types::{AgentId, DeviceId, Epoch, HlcTimestamp};
+use quetzalcoatl_types::{AgentId, DeviceId};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -39,19 +36,13 @@ const NOW_MS: u64 = 1_795_800_000_000;
 const COMPILED_AT: u64 = 1_795_700_000_000;
 const DUE_AT: u64 = 1_797_811_200_000;
 
-const LEGACY_ALPHA_TEXT: &str = "旧 Markdown：alpha 的整篇记录";
-const LEGACY_REWRITTEN_TEXT: &str = "旧 Markdown：alpha 里我改写过的那段";
-const LEGACY_GHOST_TEXT: &str = "旧 Markdown：已经不在 SayIt 里的记录";
-const LEGACY_FOREIGN_TEXT: &str = "旧 Markdown：别的工具写下的";
 const OWNER_NOTE_TEXT: &str = "我自己的批注";
-const OWNER_SUCCESSOR_TEXT: &str = "我改写过的 alpha 要点";
 const SYS_ALPHA_TEXT: &str = "系统派生的 alpha 摘要";
 const USER_ALPHA_TEXT: &str = "我记得 alpha 的要点";
 const SYS_OTHER_TEXT: &str = "其他项目的摘要";
 const SYS_MEM_ONLY_TEXT: &str = "只依赖一个没有图的来源";
 const SYS_CROSS_A_TEXT: &str = "依赖来源 A 的摘要";
 const SYS_CROSS_B_TEXT: &str = "依赖来源 B 的摘要";
-const LEGACY_LATE_TEXT: &str = "迟到的旧 Markdown 正文";
 
 fn fixture_bytes() -> &'static [u8] {
     include_bytes!("fixtures/sayit/v2_1/multi_parent_edge_snapshot.json")
@@ -83,6 +74,9 @@ struct FakeSayIt {
     floor: u64,
     snapshot_requests: Vec<String>,
     cursors: Vec<u64>,
+    projects: BTreeMap<String, Vec<String>>,
+    partial: bool,
+    unavailable_sha: Option<String>,
 }
 
 fn lock(state: &Arc<Mutex<FakeSayIt>>) -> Result<MutexGuard<'_, FakeSayIt>, Box<dyn Error>> {
@@ -91,51 +85,18 @@ fn lock(state: &Arc<Mutex<FakeSayIt>>) -> Result<MutexGuard<'_, FakeSayIt>, Box<
         .map_err(|_| Box::<dyn Error>::from(std::io::Error::other("SayIt 假服务锁中毒")))
 }
 
-fn serve(state: Arc<Mutex<FakeSayIt>>) -> Result<String, Box<dyn Error>> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let addr = listener.local_addr()?;
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut reader = BufReader::new(stream);
-            let mut request_line = String::new();
-            if reader.read_line(&mut request_line).is_err() {
-                continue;
+fn serve(state: Arc<Mutex<FakeSayIt>>) -> Result<product::Server, Box<dyn Error>> {
+    Ok(product::Server::new(
+        move |method, path, body, metadata| {
+            if path == "/v1/me" {
+                return match lock(&state) {
+                    Ok(state) => product::response(200, product::me(metadata, state.head_rev)),
+                    Err(_) => error_response(500, "Test", "lock"),
+                };
             }
-            let mut content_length = 0usize;
-            let mut authorized = false;
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).is_err() || line == "\r\n" || line.is_empty() {
-                    break;
-                }
-                let lower = line.to_ascii_lowercase();
-                if let Some(v) = lower.strip_prefix("content-length:") {
-                    content_length = v.trim().parse().unwrap_or(0);
-                }
-                if lower.starts_with("authorization: bearer token-ok") {
-                    authorized = true;
-                }
-            }
-            let mut body = vec![0u8; content_length];
-            let _ = reader.read_exact(&mut body);
-            let mut parts = request_line.split_whitespace();
-            let method = parts.next().unwrap_or_default().to_owned();
-            let target = parts.next().unwrap_or_default().to_owned();
-            let (status, payload) = if !authorized {
-                error_response(401, "Unauthorized", "unauthorized")
-            } else {
-                route(&state, &method, &target, &body)
-            };
-            let mut stream = reader.into_inner();
-            let _ = write!(
-                stream,
-                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-                payload.len()
-            );
-            let _ = stream.write_all(&payload);
-        }
-    });
-    Ok(format!("http://{addr}"))
+            route(&state, method, path, body, metadata)
+        },
+    )?)
 }
 
 fn json_payload(value: &Value) -> Vec<u8> {
@@ -154,22 +115,16 @@ fn route(
     method: &str,
     target: &str,
     body: &[u8],
+    metadata: &Value,
 ) -> (String, Vec<u8>) {
     let mut guard = match state.lock() {
         Ok(guard) => guard,
         Err(_) => return error_response(500, "Internal Server Error", "lock_poisoned"),
     };
-    if target == "/v1/me" {
-        return (
-            "200 OK".to_owned(),
-            json_payload(&json!({
-                "user_hash": USER_HASH,
-                "account": "SayIt abc123",
-                "head_rev": guard.head_rev,
-            })),
-        );
-    }
     if let Some(query) = target.strip_prefix("/v1/changes?") {
+        if guard.partial {
+            return product::response(200, json!({"changes":[]}));
+        }
         let after: u64 = query
             .split('&')
             .find_map(|kv| kv.strip_prefix("after="))
@@ -187,6 +142,16 @@ fn route(
             .changes
             .iter()
             .filter(|(rev, _)| *rev > after)
+            // Producer hubside.ts::inScope: ANY project hit exposes the whole record.
+            .filter(|(_, change)| {
+                let Some(scope) = metadata["resource_scope"]["project_ids"].as_array() else {
+                    return true;
+                };
+                guard
+                    .projects
+                    .get(change["session_id"].as_str().unwrap_or_default())
+                    .is_some_and(|projects| projects.iter().any(|id| scope.contains(&json!(id))))
+            })
             .map(|(_, change)| change.clone())
             .collect();
         let more = matching.len() > limit;
@@ -211,6 +176,9 @@ fn route(
     }
     if let Some(sha) = target.strip_prefix("/v1/snapshots/") {
         guard.snapshot_requests.push(sha.to_owned());
+        if guard.unavailable_sha.as_deref() == Some(sha) {
+            return error_response(404, "Test", "not_found");
+        }
         if let Some(bytes) = guard.snapshots.get(sha) {
             return ("200 OK".to_owned(), bytes.clone());
         }
@@ -305,7 +273,6 @@ fn memory(
 fn seed_conscience() -> Result<Conscience, Box<dyn Error>> {
     let root = AccountRootKey::from_bytes([0x42u8; 32]);
     let manifest = ConscienceManifest::sign_with_root(&root, &[], &[], NOW_MS)?;
-    let alpha_source = format!("sayit:{SESSION}");
     Ok(Conscience {
         schema_version: String::from("ewave-conscience/v1"),
         root_directives: Vec::new(),
@@ -315,46 +282,6 @@ fn seed_conscience() -> Result<Conscience, Box<dyn Error>> {
         values: Vec::new(),
         relationships: Vec::new(),
         memories: vec![
-            memory(
-                "legacy-alpha",
-                LEGACY_ALPHA_TEXT,
-                "sayit",
-                &[alpha_source.as_str()],
-                None,
-                Vec::new(),
-            ),
-            memory(
-                "legacy-rewritten",
-                LEGACY_REWRITTEN_TEXT,
-                "sayit",
-                &[alpha_source.as_str()],
-                None,
-                Vec::new(),
-            ),
-            memory(
-                "legacy-ghost",
-                LEGACY_GHOST_TEXT,
-                "sayit",
-                &["sayit:ses_ghost"],
-                None,
-                Vec::new(),
-            ),
-            memory(
-                "legacy-foreign",
-                LEGACY_FOREIGN_TEXT,
-                "importer",
-                &[alpha_source.as_str()],
-                None,
-                Vec::new(),
-            ),
-            memory(
-                "owner-successor",
-                OWNER_SUCCESSOR_TEXT,
-                "owner",
-                &[alpha_source.as_str()],
-                Some("legacy-rewritten"),
-                Vec::new(),
-            ),
             memory(
                 "owner-note",
                 OWNER_NOTE_TEXT,
@@ -444,7 +371,7 @@ fn seed_graph() -> Result<SerpentineGraph, Box<dyn Error>> {
     Ok(graph)
 }
 
-/// 预写一份旧版家目录：良知里有 SayIt 旧文本记忆，图里有一条独立批注。
+/// Synthetic current provenance and independent annotations; no Product credentials.
 fn seed_home(home: &Path) -> TestResult {
     fs::create_dir_all(home.join("identity"))?;
     let conscience = seed_conscience()?;
@@ -474,82 +401,12 @@ fn seed_home(home: &Path) -> TestResult {
     Ok(())
 }
 
-/// 守护进程停下后追加一条旧版 SayIt 记忆（同时写进良知与图），模拟升级前流入的往事。
-fn append_legacy_memory(home: &Path, id: &str, text: &str) -> TestResult {
-    let keys: Value = serde_json::from_slice(&fs::read(home.join("identity/keys.json"))?)?;
-    let mut state: Value =
-        serde_json::from_slice(&fs::read(home.join("identity/sovereign_state.json"))?)?;
-    let root = AccountRootKey::from_bytes(hex_decode_fixed::<32>(
-        "root_key_hex",
-        keys["root_key_hex"].as_str().ok_or("缺少根密钥")?,
-    )?);
-    let ed_seed = hex_decode_fixed::<32>(
-        "ed25519_seed_hex",
-        keys["ed25519_seed_hex"].as_str().ok_or("缺少设备种子")?,
-    )?;
-    let xwing_seed = hex_decode_fixed::<32>(
-        "xwing_seed_hex",
-        keys["xwing_seed_hex"].as_str().ok_or("缺少 X-Wing 种子")?,
-    )?;
-    let epoch1 = hex_decode_fixed::<32>(
-        "epoch1_key_hex",
-        keys["epoch1_key_hex"].as_str().ok_or("缺少纪元密钥")?,
-    )?;
-    let agent: AgentId = serde_json::from_value(state["agent_id"].clone())?;
-    let device_id: DeviceId = serde_json::from_value(state["device_id"].clone())?;
-    let device = DeviceIdentity::from_seeds(device_id, ed_seed, xwing_seed)?;
-    let mut ring = EpochKeyRing::new_genesis(agent, &root, device.public_record())?;
-    ring.insert_epoch_key(Epoch::new(1), EpochKey::from_bytes(epoch1));
-    let store = RusqliteWalStore::open(&home.join("spine/spine.sqlite"))?;
-    let hlc = HlcTimestamp::from_parts(NOW_MS, 0, device.device_id().hlc_node_tag());
-    let mut spine = SpineEngine::new(agent, device, ring, hlc, store)?;
-    let mut conscience = journal::replay(&mut spine)?.ok_or("脊柱里没有良知基线")?;
-    let before = conscience.clone();
-    let alpha_source = format!("sayit:{SESSION}");
-    conscience.memories.push(memory(
-        id,
-        text,
-        "sayit",
-        &[alpha_source.as_str()],
-        None,
-        Vec::new(),
-    ));
-    journal::commit(
-        &mut spine,
-        Some(&before),
-        &conscience,
-        "system",
-        1,
-        "测试追加旧文本",
-        NOW_MS,
-    )?;
-    drop(spine);
-
-    let graph_raw = state["graph_json_v2"]
-        .as_str()
-        .ok_or("主权状态缺少 graph_json_v2")?;
-    let mut graph = SerpentineGraph::from_json_v2(graph_raw)?;
-    graph.observe(
-        json!({ "memory_id": id }),
-        ObserveOptions {
-            id: Some(String::from(id)),
-            text: Some(String::from(text)),
-            ..ObserveOptions::default()
-        },
-    )?;
-    state["graph_json_v2"] = json!(graph.to_json_v2()?);
-    fs::write(
-        home.join("identity/sovereign_state.json"),
-        serde_json::to_vec_pretty(&state)?,
-    )?;
-    Ok(())
-}
-
-fn start(home: &Path) -> Result<(DaemonHandle, IpcClient), Box<dyn Error>> {
-    let mut cfg = DaemonConfig::new(home.to_path_buf());
-    cfg.fabric = None;
-    let daemon = QuetzalcoatlDaemon::start(cfg)?;
-    let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
+fn start(
+    home: &Path,
+    server: &product::Server,
+) -> Result<(DaemonHandle, IpcClient), Box<dyn Error>> {
+    let (daemon, client) = product::start(home, server)?;
+    product::connect(home, &daemon, &client, json!({"project_ids":null}));
     Ok((daemon, client))
 }
 
@@ -745,13 +602,11 @@ fn static_v2_1_fixture_keeps_structure_and_independent_annotations() -> TestResu
         fake.changes = vec![(1, sealed(1, &sha))];
         fake.head_rev = 1;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
 
     let first = pull_report(&client)?;
     assert_eq!(first["added"], 1, "{first}");
     assert_eq!(first["cursor"], 1, "{first}");
-    assert_eq!(first["legacy_retained"], 2, "{first}");
     assert_eq!(
         first["deletion"],
         json!({ "erased": [], "kept": [], "needs_confirmation": [] }),
@@ -886,94 +741,6 @@ fn static_v2_1_fixture_keeps_structure_and_independent_annotations() -> TestResu
 }
 
 #[test]
-fn legacy_markdown_is_retired_only_after_a_complete_structural_import() -> TestResult {
-    let root = common::temp_root("sayit_e2e")?;
-    let home = root.join("h");
-    seed_home(&home)?;
-    let state = Arc::new(Mutex::new(FakeSayIt::default()));
-    let base = serve(Arc::clone(&state))?;
-
-    let sha = sha256_hex(fixture_bytes());
-    {
-        let mut fake = lock(&state)?;
-        // 变更流已存在，但快照还没写好：这次导入不完整。
-        fake.changes = vec![(1, sealed(1, &sha))];
-        fake.head_rev = 1;
-    }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
-
-    let detail = pull_error(&client)?;
-    assert!(detail.contains("快照"), "必须报告快照缺失: {detail}");
-    let before = memory_texts(&client)?;
-    assert!(
-        before.iter().any(|text| text == LEGACY_ALPHA_TEXT),
-        "结构导入完整成功前不得清退旧 Markdown"
-    );
-
-    register(&state, fixture_bytes())?;
-    let report = pull_report(&client)?;
-    assert_eq!(report["added"], 1, "{report}");
-    assert_eq!(report["cursor"], 1, "{report}");
-    assert_eq!(report["legacy_retained"], 2, "{report}");
-    let after = memory_texts(&client)?;
-    assert!(
-        !after.iter().any(|text| text == LEGACY_ALPHA_TEXT),
-        "来源所有权可证明的旧文本必须清退: {after:?}"
-    );
-    assert!(
-        after.iter().any(|text| text == LEGACY_REWRITTEN_TEXT),
-        "用户改写过的旧文本保留作历史"
-    );
-    assert!(
-        after.iter().any(|text| text == LEGACY_GHOST_TEXT),
-        "对不上结构来源的旧文本保留并计入 legacy_retained"
-    );
-    assert!(
-        after.iter().any(|text| text == LEGACY_FOREIGN_TEXT),
-        "别的工具写下的记忆不当作 SayIt 来源独占"
-    );
-
-    drop(daemon);
-    let _ = fs::remove_dir_all(&root);
-    Ok(())
-}
-
-#[test]
-fn legacy_retained_is_reported_without_any_projection() -> TestResult {
-    let root = common::temp_root("sayit_e2e")?;
-    let home = root.join("h");
-    seed_home(&home)?;
-    let state = Arc::new(Mutex::new(FakeSayIt::default()));
-    let base = serve(Arc::clone(&state))?;
-
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
-    let report = pull_report(&client)?;
-    assert_eq!(report["connected"], true, "{report}");
-    assert_eq!(report["cursor"], 0, "{report}");
-    assert_eq!(
-        report["legacy_retained"], 3,
-        "没有结构投影时也要统计仍保留的 SayIt 旧文本: {report}"
-    );
-    assert_eq!(
-        report["deletion"],
-        json!({ "erased": [], "kept": [], "needs_confirmation": [] }),
-        "{report}"
-    );
-    assert!(
-        memory_texts(&client)?
-            .iter()
-            .any(|text| text == LEGACY_ALPHA_TEXT),
-        "没有结构投影前不得清退旧 Markdown"
-    );
-
-    drop(daemon);
-    let _ = fs::remove_dir_all(&root);
-    Ok(())
-}
-
-#[test]
 fn deletion_report_does_not_hide_memory_only_erasure() -> TestResult {
     let root = common::temp_root("sayit_e2e")?;
     let home = root.join("h");
@@ -987,8 +754,7 @@ fn deletion_report_does_not_hide_memory_only_erasure() -> TestResult {
         fake.changes = vec![(2, deleted_for("ses_mem_only", 2))];
         fake.head_rev = 2;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
     let report = pull_report(&client)?;
     assert_eq!(report["cursor"], 2, "{report}");
     assert_eq!(
@@ -1030,8 +796,7 @@ fn cross_source_deletions_remove_later_erasures_from_kept() -> TestResult {
         ];
         fake.head_rev = 3;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
     let report = pull_report(&client)?;
     assert_eq!(report["erased"], 2, "{report}");
     let erased = string_list(&report["deletion"]["erased"]);
@@ -1055,7 +820,7 @@ fn cross_source_deletions_remove_later_erasures_from_kept() -> TestResult {
 }
 
 #[test]
-fn import_and_delete_in_one_pull_reconciles_legacy_kept() -> TestResult {
+fn import_and_delete_in_one_pull_reconciles_current_provenance_kept() -> TestResult {
     let root = common::temp_root("sayit_e2e")?;
     let home = root.join("h");
     seed_home(&home)?;
@@ -1067,88 +832,34 @@ fn import_and_delete_in_one_pull_reconciles_legacy_kept() -> TestResult {
         let mut fake = lock(&state)?;
         fake.changes = vec![
             (1, sealed(1, &sha)),
-            (2, deleted_for("ses_unrelated_delete", 2)),
+            (2, deleted_for("ses_cross_a", 2)),
+            (3, deleted_for("ses_cross_b", 3)),
         ];
-        fake.head_rev = 2;
+        fake.head_rev = 3;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
     let report = pull_report(&client)?;
     assert_eq!(report["added"], 1, "{report}");
-    assert_eq!(report["legacy_retained"], 2, "{report}");
+    assert_eq!(report["erased"], 2, "{report}");
+    assert_eq!(report["cursor"], 3, "{report}");
+    assert_eq!(
+        string_list(&report["deletion"]["erased"]),
+        vec!["sys-cross-a", "sys-cross-b"]
+    );
     let kept = string_list(&report["deletion"]["kept"]);
     assert!(
-        !kept.iter().any(|id| id == "legacy-alpha"),
-        "同一次拉取里结构导入清退的旧文本不得留在 kept: {report}"
+        !kept
+            .iter()
+            .any(|id| id == "sys-cross-a" || id == "sys-cross-b"),
+        "同轮后续删除的来源不能残留在 kept: {report}"
     );
     assert!(
         !memory_texts(&client)?
             .iter()
-            .any(|text| text == LEGACY_ALPHA_TEXT),
-        "结构导入完整成功后旧文本必须清退"
+            .any(|text| text == SYS_CROSS_A_TEXT || text == SYS_CROSS_B_TEXT),
+        "依赖已删除来源的派生记忆必须销毁"
     );
     assert_report_matches_final_state(&report, &client)?;
-
-    drop(daemon);
-    let _ = fs::remove_dir_all(&root);
-    Ok(())
-}
-
-#[test]
-fn retirement_graph_save_failure_keeps_old_text_and_retry_finishes() -> TestResult {
-    let root = common::temp_root("sayit_e2e")?;
-    let home = root.join("h");
-    seed_home(&home)?;
-    let state = Arc::new(Mutex::new(FakeSayIt::default()));
-    let base = serve(Arc::clone(&state))?;
-
-    let sha = register(&state, fixture_bytes())?;
-    {
-        let mut fake = lock(&state)?;
-        fake.changes = vec![(1, sealed(1, &sha))];
-        fake.head_rev = 1;
-    }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
-    let first = pull_report(&client)?;
-    assert_eq!(first["legacy_retained"], 2, "{first}");
-    drop(daemon);
-
-    append_legacy_memory(&home, "legacy-late", LEGACY_LATE_TEXT)?;
-    let (daemon, client) = start(&home)?;
-    let marker = home.join("identity/sovereign_state.json.fail");
-    fs::write(&marker, b"injected")?;
-
-    let detail = pull_error(&client)?;
-    assert!(
-        detail.contains("注入的写盘失败"),
-        "清退落盘失败必须整次报错: {detail}"
-    );
-    assert_eq!(connection(&home)?["cursor"], 1, "清退失败不得推进游标");
-    assert!(
-        graph_text(&home)?.contains(LEGACY_LATE_TEXT),
-        "图保存失败时旧正文必须还在磁盘上"
-    );
-    assert!(
-        memory_texts(&client)?
-            .iter()
-            .any(|text| text == LEGACY_LATE_TEXT),
-        "清退失败不得提前删掉往事"
-    );
-
-    let _ = fs::remove_file(&marker);
-    let retried = pull_report(&client)?;
-    assert_eq!(retried["legacy_retained"], 2, "{retried}");
-    assert!(
-        !graph_text(&home)?.contains(LEGACY_LATE_TEXT),
-        "重试成功后图里不得残留旧正文"
-    );
-    assert!(
-        !memory_texts(&client)?
-            .iter()
-            .any(|text| text == LEGACY_LATE_TEXT),
-        "重试成功后往事应清退"
-    );
 
     drop(daemon);
     let _ = fs::remove_dir_all(&root);
@@ -1169,8 +880,7 @@ fn deletion_clears_projection_keeps_independent_annotations_and_does_not_resurre
         fake.changes = vec![(1, sealed(1, &sha))];
         fake.head_rev = 1;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
     let first = pull_report(&client)?;
     assert_eq!(first["cursor"], 1, "{first}");
 
@@ -1291,8 +1001,7 @@ fn tombstones_and_cursor_survive_a_restart() -> TestResult {
         fake.changes = vec![(1, sealed(1, &sha))];
         fake.head_rev = 1;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
     let first = pull_report(&client)?;
     assert_eq!(first["cursor"], 1, "{first}");
     {
@@ -1305,7 +1014,8 @@ fn tombstones_and_cursor_survive_a_restart() -> TestResult {
     assert_eq!(report["cursor"], 2, "{report}");
     drop(daemon);
 
-    let (daemon, client) = start(&home)?;
+    let requests_before = base.remote.lock().map_err(|_| "lock")?.management_requests;
+    let (daemon, client) = product::start(&home, &base)?;
     assert_eq!(connection(&home)?["cursor"], 2, "游标必须跨重启保留");
     let graph = graph_json(&home)?;
     assert!(has_tombstone(&graph, SESSION), "墓碑必须跨重启保留");
@@ -1316,8 +1026,127 @@ fn tombstones_and_cursor_survive_a_restart() -> TestResult {
     let again = pull_report(&client)?;
     assert_eq!(again["cursor"], 2, "{again}");
     assert_eq!(again["erased"], 0, "{again}");
+    assert_eq!(
+        base.remote.lock().map_err(|_| "lock")?.management_requests,
+        requests_before,
+        "重启只从权威 vault 读凭据"
+    );
 
     drop(daemon);
     let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn scope_change_requires_fresh_connection_and_only_complete_rebuild_deletes_provenance()
+-> TestResult {
+    let root = common::temp_root("sayit_scope")?;
+    let home = root.join("h");
+    seed_home(&home)?;
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let server = serve(state.clone())?;
+    let old_sha = register(&state, fixture_bytes())?;
+    let other_session = "scope_multi";
+    let other_bytes = String::from_utf8(fixture_bytes().to_vec())?
+        .replace(SESSION, other_session)
+        .replace("操作系统大作业的选题", "另一条多项目记录")
+        .into_bytes();
+    let other_sha = register(&state, &other_bytes)?;
+    let mut other = sealed(2, &other_sha);
+    other["session_id"] = json!(other_session);
+    {
+        let mut s = lock(&state)?;
+        s.changes = vec![(1, sealed(1, &old_sha)), (2, other)];
+        s.head_rev = 2;
+        s.projects.insert(SESSION.into(), vec!["project-c".into()]);
+        s.projects.insert(
+            other_session.into(),
+            vec!["project-a".into(), "project-b".into()],
+        );
+    }
+    let (daemon, client) = start(&home, &server)?;
+    assert_eq!(pull_report(&client)?["added"], 2);
+    let original = connection(&home)?;
+    let old_id = original["connection_id"].clone();
+    let count = lock(&state)?.snapshot_requests.len();
+    let changed = product::call(
+        &client,
+        json!({"action":"begin","kind":"reauthorize","resource_scope":{"project_ids":["project-a"]}}),
+    );
+    assert_eq!(changed["kind"], "error");
+    let op = product::begin(&client, "reauthorize", None);
+    assert_eq!(product::authorize(&client, op)["data"]["generation"], 2);
+    let same = pull_report(&client)?;
+    assert_eq!(same["rebuilt"], false);
+    assert_eq!(same["added"], 0);
+    assert_eq!(connection(&home)?, original);
+    assert_eq!(lock(&state)?.snapshot_requests.len(), count);
+    let op = product::begin(&client, "disconnect", None);
+    let requests = server.remote.lock().map_err(|_| "lock")?.requests.len();
+    assert!(!pull_error(&client)?.is_empty());
+    assert_eq!(product::authorize(&client, op)["data"]["state"], "revoked");
+    assert!(!pull_error(&client)?.is_empty());
+    assert_eq!(
+        server.remote.lock().map_err(|_| "lock")?.requests.len(),
+        requests
+    );
+    assert_eq!(connection(&home)?, original);
+    let op = product::begin(
+        &client,
+        "connect",
+        Some(json!({"project_ids":["project-a"]})),
+    );
+    let fresh = product::authorize(&client, op);
+    assert_ne!(fresh["data"]["connection_id"], old_id);
+    assert_eq!(
+        connection(&home)?,
+        original,
+        "fresh connect does not clear progress"
+    );
+    lock(&state)?.partial = true;
+    assert!(!pull_error(&client)?.is_empty());
+    assert_eq!(connection(&home)?, original);
+    assert!(!has_tombstone(&graph_json(&home)?, SESSION));
+    lock(&state)?.partial = false;
+    lock(&state)?.unavailable_sha = Some(other_sha.clone());
+    assert!(!pull_error(&client)?.is_empty());
+    assert_eq!(connection(&home)?, original);
+    assert!(!has_tombstone(&graph_json(&home)?, SESSION));
+    lock(&state)?.unavailable_sha = None;
+    server.remote.lock().map_err(|_| "lock")?.reject = Some(("/v1/snapshots/".into(), 403));
+    assert!(!pull_error(&client)?.is_empty());
+    assert_eq!(connection(&home)?, original);
+    assert!(!has_tombstone(&graph_json(&home)?, SESSION));
+    server.remote.lock().map_err(|_| "lock")?.reject = None;
+    let op = product::begin(&client, "reauthorize", None);
+    assert_eq!(product::authorize(&client, op)["data"]["state"], "active");
+    let report = pull_report(&client)?;
+    assert_eq!(report["rebuilt"], true);
+    assert_eq!(report["erased"], 1);
+    assert_eq!(
+        projection_sessions(&connection(&home)?),
+        vec![other_session]
+    );
+    assert!(has_tombstone(&graph_json(&home)?, SESSION));
+    assert!(string_list(&report["deletion"]["erased"]).contains(&"sys-alpha".into()));
+    assert!(string_list(&report["deletion"]["needs_confirmation"]).contains(&"user-alpha".into()));
+    assert!(string_list(&report["deletion"]["kept"]).contains(&"owner-note".into()));
+    assert!(memory_texts(&client)?.contains(&OWNER_NOTE_TEXT.into()));
+    assert!(memory_texts(&client)?.contains(&SYS_OTHER_TEXT.into()));
+    let graph = graph_json(&home)?;
+    let records: Vec<&Value> = graph["nodes"]
+        .as_array()
+        .ok_or("nodes")?
+        .iter()
+        .filter(|n| n["data"]["role"] == "record" && node_is_valid(n))
+        .collect();
+    assert_eq!(records.len(), 1);
+    assert!(
+        records[0]["parents"].as_array().ok_or("parents")?.len() >= 2,
+        "one scope hit retains whole multi-parent record"
+    );
+    assert_report_matches_final_state(&report, &client)?;
+    drop(daemon);
+    fs::remove_dir_all(root)?;
     Ok(())
 }

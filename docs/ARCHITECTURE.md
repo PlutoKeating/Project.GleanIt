@@ -181,7 +181,7 @@ sequenceDiagram
   禁止 redirect、隐式重试与错误泄密。daemon 的 `product_connections.rs` 经 master IPC 接收 CLI
   管理操作，先设备密封 immutable intent，再完成独立 owner/业务 PKCE 和目标管理请求；网络期间
   不持全局 state 锁。返回后复核 owner pin 与操作，一次 SQLite 事务发布 token、manifest、权威 tuple
-  和完成记录。Product 数据 pull 尚未接通。字段合同、失败分类与验证入口见
+  和完成记录。SayIt Product pull 经该权威记录加载 vault；JellIt 数据消费仍未接通。字段合同、失败分类与验证入口见
   [Product connections](contracts/product-connections.md)。
 - `iroh 1.5` 负责 QUIC 打洞；公网反射地址发现完全依赖 Hub 的 UDP `:7842` QAD（ALPN `/iroh-qad/0`）。
 - `witness_epoch` 允许全量外部通道写；断网超宽限期进入 `PartitionLocal`：本地对话与紧急本地告警
@@ -232,12 +232,17 @@ sequenceDiagram
 - 同时可同源托管 Web 客户端静态资源（`QUETZALCOATL_WEB_DIR`），不额外开端口。
 - 回环模型网关：不改写 `system[0]`、保留 `anthropic-beta`/`anthropic-version`、`cache_control`
   归一化到 ≤4、Codex WebSocket 升级返回 `426` 降级、`zstd` 请求解压、Gemini 双变量握手透传。
-- SayIt 个人令牌连接与自动拉取入口（`sayit_pull.rs`）已硬停；Product 数据 pull 尚未接通。
-  管理命令不能回退到这些入口，不读取、迁移或改写连接 JSON。
+- SayIt `sayit_pull.rs` 接入现有后台调度与 master IPC：从设备密封管理 record 推导完整 vault tuple，
+  固定 origin 用 Product header 读取 me/changes/snapshot，上报管理 metadata 中的派生 consumer。
+  PAT 入口仍硬停，不加载或迁移旧连接 JSON；新进度文件只含安全绑定、来源账本、游标与最后成功消费的目标和范围。
+  同一连接的管理与拉取共用 gate；所有 HTTP 都不持全局状态锁，发布、清理与 ack 前复核 pin 和完整管理 record。
 - 来源投影按 `(user_hash, slice_id, session_id)` 记在连接文件里，按 `snapshot_sha256` 幂等替换；
   删除只清来源独占节点与边并留无正文墓碑，`after=0` 重建不会复活。删除报告按往事编号区分
   `erased`（系统派生、已销毁）、`kept`（不依赖该来源）与 `needs_confirmation`（本人显式引用）。
 - Product 连接失效或断开时不删除投影、来源账本或游标；管理记录保留稳定的本地数据绑定。
+  同连接 rotate 保留进度；改项目范围必须 disconnect 后 fresh connect，从零完整重建成功后才清理消失来源。
+  四类 HTTP 的 401/403 均持久标记 needs_reauth，ack 被拒也保留已提交数据；临时 ack 失败在下次空拉取时仍重试。
+  图、进度和远端 ack 依次提交，不是一笔事务；重建同时读取图的已落盘 provenance，覆盖图成功而进度失败的窗口。
 - Product token vault（`product_tokens.rs`）：SayIt 的 `gleanit_structure` 与 JellIt 的 `behavior` /
   `feedback` 令牌按 `(target, agent_id, connection_id, purpose, generation)` 建立版本化名称，使用当前
   设备的 X-Wing 公钥与既有 `device-sealed-secret` AAD 封存后写入 `private_blobs`。当前代次索引也由

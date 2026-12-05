@@ -20,7 +20,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 type TestResult = std::result::Result<(), Box<dyn Error + Send + Sync>>;
 
-const TOKEN: &str = "sayit_pat_test";
+const TOKEN: &str = "PRODUCT_CANARY_contract";
 
 struct MockResponse {
     status: u16,
@@ -61,7 +61,7 @@ impl MockResponse {
 
 type Handler = Arc<dyn Fn(&str) -> MockResponse + Send + Sync + 'static>;
 
-async fn start_mock(handler: Handler) -> std::io::Result<String> {
+async fn start_mock(handler: Handler) -> std::io::Result<std::net::SocketAddr> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let addr = listener.local_addr()?;
     tokio::spawn(async move {
@@ -75,7 +75,7 @@ async fn start_mock(handler: Handler) -> std::io::Result<String> {
             });
         }
     });
-    Ok(format!("http://{addr}"))
+    Ok(addr)
 }
 
 fn reason(status: u16) -> &'static str {
@@ -103,6 +103,7 @@ async fn serve_conn(mut stream: TcpStream, handler: Handler) -> std::io::Result<
         }
     }
     let request = String::from_utf8_lossy(&head);
+    assert!(request.contains(&format!("authorization: Product {TOKEN}\r\n")));
     let target = request.split_whitespace().nth(1).unwrap_or("/").to_owned();
     let resp = handler(&target);
 
@@ -137,6 +138,129 @@ fn sha_hex(bytes: &[u8]) -> String {
 }
 
 #[tokio::test]
+async fn product_me_requires_all_seven_fields_including_nullable_projects() -> TestResult {
+    // SayIt e97caf92 hubside.ts::me Product branch (not PAT/account metadata).
+    let valid = serde_json::json!({"connection_id":"id","consumer_id":"gsi_test","agent_id":"agent","generation":1,
+        "scopes":["sayit.cursor.write","sayit.records.read"],"project_ids":null,"head_rev":7});
+    for field in [
+        "connection_id",
+        "consumer_id",
+        "agent_id",
+        "generation",
+        "scopes",
+        "project_ids",
+        "head_rev",
+    ] {
+        let mut value = valid.clone();
+        value.as_object_mut().ok_or("object")?.remove(field);
+        let body = value.to_string();
+        let addr = start_mock(Arc::new(move |_| MockResponse::json(200, &body))).await?;
+        assert!(
+            SayItClient::for_loopback(addr, TOKEN)?.me().await.is_err(),
+            "missing {field}"
+        );
+    }
+    let body = valid.to_string();
+    let addr = start_mock(Arc::new(move |_| MockResponse::json(200, &body))).await?;
+    let me = SayItClient::for_loopback(addr, TOKEN)?.me().await?;
+    assert_eq!(me.head_rev, 7);
+    assert_eq!(me.project_ids, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_changes_cannot_be_treated_as_a_complete_empty_rebuild() -> TestResult {
+    let addr = start_mock(Arc::new(|_| {
+        MockResponse::json(200, r#"{"next":7,"head_rev":7}"#)
+    }))
+    .await?;
+    assert!(
+        SayItClient::for_loopback(addr, TOKEN)?
+            .changes(0, 200)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn all_four_operations_reject_credentials_and_never_echo_errors() -> TestResult {
+    for status in [401, 403] {
+        let addr = start_mock(Arc::new(move |_| {
+            MockResponse::json(status, r#"{"error":"RESPONSE_CANARY_contract"}"#)
+        }))
+        .await?;
+        let client = SayItClient::for_loopback(addr, TOKEN)?;
+        let errors = [
+            client.me().await.map(|_| ()),
+            client.changes(0, 200).await.map(|_| ()).map_err(Into::into),
+            client
+                .snapshot(&"0".repeat(64))
+                .await
+                .map(|_| ())
+                .map_err(Into::into),
+            client.put_cursor("gsi_test", 1).await,
+        ];
+        for error in errors {
+            assert!(matches!(
+                error,
+                Err(QuetzalcoatlError::CredentialRejected { .. })
+            ));
+            assert!(!format!("{error:?}").contains("CANARY"));
+        }
+    }
+    for body in [
+        r#"{"error":"RESPONSE_CANARY_contract"}"#,
+        r#"{"head_rev":"RESPONSE_CANARY_contract"}"#,
+    ] {
+        for status in [200, 500] {
+            let addr = start_mock(Arc::new(move |_| MockResponse::json(status, body))).await?;
+            let error = SayItClient::for_loopback(addr, TOKEN)?.me().await;
+            assert!(error.is_err());
+            assert!(!format!("{error:?}").contains("CANARY"));
+        }
+    }
+    assert!(SayItClient::for_loopback("192.0.2.1:80".parse()?, TOKEN).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn redirect_is_not_followed_or_retried_and_bounds_apply_to_me_and_ack() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let target = TcpListener::bind("127.0.0.1:0").await?;
+    let target_addr = target.local_addr()?;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let server = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            count.fetch_add(1, Ordering::SeqCst);
+            let mut bytes = [0; 4096];
+            let _ = stream.read(&mut bytes).await;
+            let _ = stream.write_all(format!("HTTP/1.1 302 Found\r\nLocation: http://{target_addr}/RESPONSE_CANARY_contract\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await;
+        }
+    });
+    let client = SayItClient::for_loopback(addr, TOKEN)?;
+    assert!(client.me().await.is_err());
+    assert!(client.put_cursor("gsi_test", 0).await.is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(30), target.accept())
+            .await
+            .is_err()
+    );
+    server.abort();
+    let addr = start_mock(Arc::new(|_| {
+        MockResponse::raw(200, vec![b'x'; 32769]).chunked()
+    }))
+    .await?;
+    let client = SayItClient::for_loopback(addr, TOKEN)?;
+    assert!(client.me().await.is_err());
+    assert!(client.put_cursor("gsi_test", 0).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn changes_decodes_five_ops_and_unknown() -> TestResult {
     let body = r#"{
         "changes": [
@@ -152,7 +276,7 @@ async fn changes_decodes_five_ops_and_unknown() -> TestResult {
     }"#;
     let handler: Handler = Arc::new(|_target| MockResponse::json(200, body));
     let base = start_mock(handler).await?;
-    let client = SayItClient::new(&base, TOKEN)?;
+    let client = SayItClient::for_loopback(base, TOKEN)?;
 
     let page: SayItChangesPage = client.changes(0, 100).await?;
     assert_eq!(page.head_rev, 18423);
@@ -218,7 +342,7 @@ async fn changes_410_cursor_too_old_maps_to_cursor_too_old() -> TestResult {
         )
     });
     let base = start_mock(handler).await?;
-    let client = SayItClient::new(&base, TOKEN)?;
+    let client = SayItClient::for_loopback(base, TOKEN)?;
 
     let result = client.changes(7, 100).await;
     assert!(
@@ -233,7 +357,7 @@ async fn changes_410_with_other_code_is_not_cursor_too_old() -> TestResult {
     let handler: Handler =
         Arc::new(|_target| MockResponse::json(410, r#"{"error":"gone_for_other_reason"}"#));
     let base = start_mock(handler).await?;
-    let client = SayItClient::new(&base, TOKEN)?;
+    let client = SayItClient::for_loopback(base, TOKEN)?;
 
     let result = client.changes(7, 100).await;
     assert!(
@@ -258,7 +382,7 @@ async fn changes_401_and_403_map_to_credential_rejected() -> TestResult {
         }
     });
     let base = start_mock(handler).await?;
-    let client = SayItClient::new(&base, TOKEN)?;
+    let client = SayItClient::for_loopback(base, TOKEN)?;
 
     for after in [1_u64, 2_u64] {
         let result = client.changes(after, 100).await;
@@ -286,7 +410,7 @@ async fn snapshot_returns_exact_bytes_and_accepts_case_insensitive_sha() -> Test
         MockResponse::raw(200, served.clone())
     });
     let base = start_mock(handler).await?;
-    let client = SayItClient::new(&base, TOKEN)?;
+    let client = SayItClient::for_loopback(base, TOKEN)?;
 
     let bytes = client.snapshot(&sha).await?;
     assert_eq!(bytes, body, "必须原样返回快照字节");
@@ -302,7 +426,7 @@ async fn snapshot_sha_mismatch_is_integrity_violation() -> TestResult {
     let served = body.clone();
     let handler: Handler = Arc::new(move |_target| MockResponse::raw(200, served.clone()));
     let base = start_mock(handler).await?;
-    let client = SayItClient::new(&base, TOKEN)?;
+    let client = SayItClient::for_loopback(base, TOKEN)?;
 
     let result = client.snapshot(&wrong_sha).await;
     assert!(
@@ -334,7 +458,7 @@ async fn snapshot_declared_content_length_over_limit_is_rejected_without_truncat
     let handler: Handler =
         Arc::new(move |_target| MockResponse::json(200, "").declared_length(oversized));
     let base = start_mock(handler).await?;
-    let client = SayItClient::new(&base, TOKEN)?;
+    let client = SayItClient::for_loopback(base, TOKEN)?;
 
     let result = client.snapshot(&"0".repeat(64)).await;
     assert!(
@@ -354,7 +478,7 @@ async fn snapshot_actual_chunked_body_over_limit_is_rejected_without_truncation(
     let handler: Handler =
         Arc::new(move |_target| MockResponse::raw(200, vec![b'x'; oversized]).chunked());
     let base = start_mock(handler).await?;
-    let client = SayItClient::new(&base, TOKEN)?;
+    let client = SayItClient::for_loopback(base, TOKEN)?;
 
     let result = client.snapshot(&"0".repeat(64)).await;
     assert!(
@@ -383,7 +507,7 @@ async fn snapshot_404_is_retryable() -> TestResult {
         }
     });
     let base = start_mock(handler).await?;
-    let client = SayItClient::new(&base, TOKEN)?;
+    let client = SayItClient::for_loopback(base, TOKEN)?;
 
     let first = client.snapshot(&sha).await;
     assert!(

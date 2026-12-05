@@ -318,12 +318,21 @@ Product 管理方法为 master-only `product_connection`，参数含 `purpose` �
 SayIt connect 必须显式提供 `{project_ids:null|string[]}`；后续操作沿用固定范围。
 `operation` 是 begin 返回的当前 Agent/root/owner hash/local ID/operation key，不提供访问令牌。
 authorize request 的 proof 用 redacted Debug 和清零缓冲；reply 只有安全元数据，
-包含 `data_pull:"not_connected"`。此方法不在 Web RPC allowlist，也不进入宿主工具通道。
+SayIt 包含 `data_pull:"available"`（表示消费链路已接通，不表示连接当前可用），JellIt 仍为 `not_connected`。
+此方法不在 Web RPC allowlist，也不进入宿主工具通道。
 status 同时返回 `target_attempt:null|not_attempted|may_have_reached_target` 与 `cancellable`。
 只有当前 pending connect 且 not_attempted 才能 cancel；其 key/intent 保留为 cancelled 记录，
 之后明确 connect 创建新 key。目标请求前先设备密封提交 may_have_reached_target，失败则零目标请求；
 任何未知结果或 HTTP 拒绝都不能降级 marker 或解除原 key/范围约束。
 恢复时重新取得两段用户在场 PKCE 并复用原 key；不从 JWT、manifest 或最大 blob key 推导代次。
+
+SayIt master IPC `say_it_pull` 与后台调度使用相同的 Product 拉取实现。数据面的 `/v1/me` 必须包含
+`connection_id,consumer_id,agent_id,generation,scopes,project_ids,head_rev` 七字段；`project_ids:null`
+必须显式出现，缺失字段直接拒绝。没有 PAT 的 `user_hash/account` 字段；来源 hash 只来自授权 changes。
+me 只核对绑定，不更新权威管理元数据。所有请求使用 `Authorization: Product …`，不跟随 redirect，
+不使用环境代理或自动重试；错误不转发上游正文。四类 401/403 均返回 `CREDENTIAL_REJECTED` 并持久停止请求。
+连接文件仅存数据进度，不含 token、任意 origin 或 generation；图落盘、进度落盘、派生 cursor ack 按此顺序执行。
+原有 CLI 手动 pull 分支仍停用；此片不扩展 CLI 管理命令。
 
 - 传输：POSIX `0600` Unix Domain Socket；Windows 回退 `127.0.0.1` 回环 TCP。
 - 校验：严格 `Host` 白名单（`127.0.0.1` / `localhost` / `[::1]`），拒绝任何外部 `Origin` 的写请求。

@@ -5,7 +5,8 @@
 `Zeroizing` Product token。典型用途是超时后保留同一操作，向目标取回同一 generation 的结果。
 
 管理入口已经接到 CLI → master IPC → 独立 owner/业务 PKCE → 目标 HTTP → 本设备 vault。
-**Product 数据 pull 尚未接通**；原 PAT / 专用 reader 入口硬停，不回退或改写其连接文件。
+SayIt Product 数据 pull 已接现有后台调度与 master IPC；JellIt 数据消费仍未接通。
+原 PAT / 专用 reader 入口硬停，不回退或迁移旧连接文件。
 
 ```sh
 qz sayit connect --projects project-a,project-b # 或显式 --all-projects
@@ -52,7 +53,7 @@ token 或 callback 参数。CLI 打开系统浏览器并从隐藏输入接收准
   再记 revoked。cleanup 中断后由下一次管理操作继续，不再要求授权。断网和失败不会恢复凭据使用。
 - revoked 后只有明确 connect 才 fresh create；保留 stable local ID，不清投影、账本或游标。
   旧密封代次即使存在也不能通过当前 expected tuple 被选中；精确 revoke 会删除整族。
-- IPC reply/status 只有安全 metadata，含 `target_attempt`、`cancellable`，始终标明 `data_pull:"not_connected"`；active 仅表示本机已发布，
+- IPC reply/status 只有安全 metadata，含 `target_attempt`、`cancellable`；SayIt 标明 `data_pull:"available"`，JellIt 仍为 `not_connected`；active 仅表示本机已发布，
   不表示刚探测过远端在线状态。管理方法不在 Web allowlist。
 
 ## 已核对的目标生产者
@@ -156,5 +157,35 @@ daemon 集成测试使用真实 IPC/reqwest/SQLite、PTY 隐藏输入及浏览�
 UP 的非 loopback veth。按 `-j 1` 串行构建并监控空间。默认构建和非默认测试 feature 分开验证，
 局部测试不能代替完整 workspace gate。
 
-当前 SayIt 的两组既有集成测试仍要求 PAT connect/pull 成功，与硬停入口的现行合同冲突；
-没有放宽、删除这些断言或添加测试专用旧凭据通道。该测试合同未收敛前不能声称全量门禁通过。
+## SayIt Product 数据消费
+
+- 生产者锁定同一 SayIt `e97caf92` 的 `hubside.ts::me/changes/snapshotKey/putCursor` 与路由 allowlist。
+  Product me 精确七字段：`connection_id,consumer_id,agent_id,generation,scopes,project_ids,head_rev`。
+  缺少 nullable 的 `project_ids` 也拒绝；不接受旧 PAT `user_hash/account`。数据 me 只核对管理绑定。
+- secret 只能由密封管理 record 提供完整 family/generation，再经 `vault.load_expected` 取得。
+  拉取上下文没有 Debug/serde；JSON 进度不能选择 authority、generation、token 或 origin。
+- 单个 SayIt 连接同时持有 records.read/cursor.write；读取与 ack 共用连接 gate，管理竞争立即 busy。
+  HTTP 前后、写图/删除/写进度和 ack 前都短锁复核完整 record 与 Agent/root/owner pin；网络无全局锁。
+- 固定 SayIt origin、敏感 Product header、无 redirect/proxy/隐式重试；me/ack 32 KiB、snapshot 32 MiB，
+  changes 有界且所有分页字段必填。快照 SHA256 校验后再解析；只有确切 `410 cursor_too_old` 才从零重建。
+- 来源 hash 来自 changes，不混用本机 owner hash 或管理 consumer 派生用的 Product subject hash。
+  Product 不提供词表；兼容未知 op 的测试只验证忽略非来源消息，不声称 producer 会发送词表。
+- rotate 同范围保留进度；缩范围须 disconnect → fresh connect。fresh target 从零重建，完整分页和必要快照
+  全部成功后才按 provenance 删除缺失来源，独立批注/其他来源保留，用户显式依赖进入待确认。
+  多项目记录按 producer 的「任一项目命中即整条可见」保留，不在客户端裁切结构。
+- 图 → 来源账本/游标 → ack 顺序可重试，非跨文件事务。图已存而进度失败的来源也从图 provenance 纳入后续重建清理。
+  ack 只推进管理 consumer；服务端只增，较低请求不能让它回退。临时 ack 失败明确返回错误，下次无新变更也重试。
+- me/changes/snapshot/ack 的 401/403 都持久标记当前代 needs_reauth、保留已提交数据；旧结果不能污染新 binding。
+  重新授权方可继续，不能以授权失败伪报拉取成功。
+
+两组原 29 项测试中，23 项数据/结构行为保留、2 项按新 owner/provenance 合同改写、4 项纯历史迁移取消，
+取消不计通过。所有 Product E2E 凭据均经真实 Begin/Authorize、HTTP 和 vault 发布，未伪造 Active 或直接写 token。
+测试入口必须显式启用 feature（默认 workspace 不包含这些 required-feature 目标）：
+
+```sh
+cargo test -p quetzalcoatl-daemon --features product-test-support --test sayit_pull --test sayit_structural_e2e --test product_connection_lifecycle
+cargo test -p quetzalcoatl-fabric --features product-test-support --test sayit_read_contract
+```
+
+CI 分别核对 suite 最小计数，禁止隐藏成零测试成功。真实 Worker/D1/JWT issuer、生产账号与桌面授权未在合成 loopback 验收内；
+CLI 手动 pull 入口不在本片边界，仍停用。

@@ -92,6 +92,7 @@ enum Phase {
     Pending,
     Cancelled,
     Active,
+    NeedsReauth,
     Cleanup,
     Revoked,
 }
@@ -112,6 +113,42 @@ struct Record {
     metadata: Option<Metadata>,
 }
 
+/// Data progress binding only; never a credential or a source of authority.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SayItBinding {
+    agent_id: AgentId,
+    root: String,
+    owner_hash: String,
+    local_id: String,
+}
+
+/// Snapshot of the sealed management record plus an exact vault load. No Debug/serde.
+pub(crate) struct SayItContext {
+    record: Record,
+    pub(crate) token: ProductToken,
+    pub(crate) binding: SayItBinding,
+    pub(crate) connection_id: String,
+    pub(crate) consumer_id: String,
+    pub(crate) scope: wire::ResourceScope,
+}
+
+impl SayItContext {
+    pub(crate) fn check_me(&self, me: &quetzalcoatl_fabric::sayit::SayItAccount) -> Result<()> {
+        let metadata = self.record.metadata.as_ref().ok_or_else(storage)?;
+        if me.connection_id != metadata.id
+            || me.consumer_id != self.consumer_id
+            || me.agent_id != self.binding.agent_id.to_string()
+            || me.generation != metadata.generation
+            || me.scopes != wire::Purpose::GleanItStructure.scopes()
+            || me.project_ids.as_deref() != self.scope.project_ids()
+        {
+            return Err(denied("SayIt Product me 与权威管理绑定不一致"));
+        }
+        Ok(())
+    }
+}
+
 impl Record {
     fn cancellable(&self) -> bool {
         self.phase == Phase::Pending
@@ -130,7 +167,7 @@ fn storage() -> QuetzalcoatlError {
 }
 fn transport(e: wire::TransportError) -> QuetzalcoatlError {
     QuetzalcoatlError::CredentialRejected {
-        detail: format!("Product: {e}; 操作已保留，重新运行同一命令授权即可继续；数据拉取尚未接通"),
+        detail: format!("Product: {e}; 操作已保留，重新运行同一命令授权即可继续"),
     }
 }
 
@@ -214,6 +251,7 @@ fn view(purpose: Purpose, record: Option<&Record>) -> View {
             Phase::Pending if r.kind == Kind::Disconnect => "pending_revoke",
             Phase::Pending => "pending",
             Phase::Cancelled => "cancelled",
+            Phase::NeedsReauth => "needs_reauth",
             Phase::Cleanup => "revocation_confirmed_cleanup_pending",
             Phase::Revoked => "revoked",
             Phase::Active if metadata.is_some_and(|m| m.expires_at_ms <= now_unix_ms()) => {
@@ -231,7 +269,12 @@ fn view(purpose: Purpose, record: Option<&Record>) -> View {
         expires_at_ms: metadata.map(|m| m.expires_at_ms),
         consumer_id: metadata.and_then(|m| m.consumer_id.clone()),
         resource_scope: record.and_then(|r| r.resource_scope.clone()),
-        data_pull: "not_connected".into(),
+        data_pull: if purpose == Purpose::GleanItStructure {
+            "available"
+        } else {
+            "not_connected"
+        }
+        .into(),
         target_attempt: record.map(|r| r.target_attempt),
         cancellable: record.is_some_and(Record::cancellable),
     }
@@ -312,6 +355,80 @@ fn reject_mismatched_grant(token: &str, subject: &str, purpose: Purpose) -> Resu
 }
 
 impl SharedDaemonCore {
+    pub(crate) fn sayit_context(
+        &self,
+        state: &mut DaemonMutableState,
+    ) -> Result<Option<SayItContext>> {
+        let Some(record) = self.product_record(state, Purpose::GleanItStructure)? else {
+            return Ok(None);
+        };
+        if record.phase != Phase::Active {
+            return Err(denied("SayIt Product 连接不可拉取；数据保持不变"));
+        }
+        let metadata = record.metadata.as_ref().ok_or_else(storage)?;
+        if metadata.expires_at_ms <= now_unix_ms() {
+            return Err(QuetzalcoatlError::CredentialRejected {
+                detail: "SayIt Product 已过期，请重新授权".into(),
+            });
+        }
+        let tuple = family(&record)?.at_generation(metadata.generation)?;
+        let device = state.kernel.spine().local_device().clone();
+        let token = ProductTokenVault::new(
+            state.kernel.spine_mut().store_mut(),
+            record.binding.agent_id,
+            &device,
+        )
+        .load_expected(&tuple)?;
+        Ok(Some(SayItContext {
+            binding: SayItBinding {
+                agent_id: record.binding.agent_id,
+                root: record.binding.root.clone(),
+                owner_hash: record.binding.owner_hash.clone(),
+                local_id: record.binding.local_id.clone(),
+            },
+            connection_id: metadata.id.clone(),
+            consumer_id: metadata.consumer_id.clone().ok_or_else(storage)?,
+            scope: record.resource_scope.clone().ok_or_else(storage)?,
+            record,
+            token,
+        }))
+    }
+
+    pub(crate) fn sayit_fence(
+        &self,
+        state: &mut DaemonMutableState,
+        context: &SayItContext,
+    ) -> Result<()> {
+        if self
+            .product_record(state, Purpose::GleanItStructure)?
+            .as_ref()
+            != Some(&context.record)
+            || context
+                .record
+                .metadata
+                .as_ref()
+                .ok_or_else(storage)?
+                .expires_at_ms
+                <= now_unix_ms()
+        {
+            return Err(denied("SayIt 拉取期间 Product 绑定发生变化，结果未发布"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn sayit_rejected(
+        &self,
+        state: &mut DaemonMutableState,
+        context: &SayItContext,
+    ) -> Result<()> {
+        // Old errors cannot poison a replacement generation or changed owner pin.
+        self.sayit_fence(state, context)?;
+        let mut record = context.record.clone();
+        record.phase = Phase::NeedsReauth;
+        let device = state.kernel.spine().local_device().clone();
+        save(state.kernel.spine_mut().store_mut(), &device, &record)
+    }
+
     fn product_pin(&self, state: &DaemonMutableState) -> Result<(AgentId, String, String)> {
         let agent = state.kernel.spine().agent_id();
         if agent != self.runtime_info.agent_id {
@@ -415,7 +532,9 @@ impl SharedDaemonCore {
                 {
                     return Ok(view(purpose, prior.as_ref()));
                 }
-                let active = prior.as_ref().is_some_and(|r| r.phase == Phase::Active);
+                let active = prior
+                    .as_ref()
+                    .is_some_and(|r| matches!(r.phase, Phase::Active | Phase::NeedsReauth));
                 if (kind == Kind::Connect && active) || (kind != Kind::Connect && !active) {
                     return Err(denied("Product 连接状态与操作不匹配"));
                 }
