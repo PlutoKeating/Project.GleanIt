@@ -5,12 +5,13 @@
 `Zeroizing` Product token。典型用途是超时后保留同一操作，向目标取回同一 generation 的结果。
 
 管理入口已经接到 CLI → master IPC → 独立 owner/业务 PKCE → 目标 HTTP → 本设备 vault。
-SayIt Product 数据 pull 已接现有后台调度与 master IPC；JellIt 数据消费仍未接通。
+SayIt Product 数据 pull 已接 CLI、现有后台调度与 master IPC；JellIt 数据消费仍未接通。
 原 PAT / 专用 reader 入口硬停，不回退或迁移旧连接文件。
 
 ```sh
 qz sayit connect --projects project-a,project-b # 或显式 --all-projects
 qz sayit status
+qz sayit pull                             # 可选 --home DIR，只输出安全计数摘要
 qz sayit reauthorize
 qz sayit disconnect
 qz sayit cancel                           # 取消尚未向目标发请求的新连接
@@ -187,5 +188,9 @@ cargo test -p quetzalcoatl-daemon --features product-test-support --test sayit_p
 cargo test -p quetzalcoatl-fabric --features product-test-support --test sayit_read_contract
 ```
 
-CI 分别核对 suite 最小计数，禁止隐藏成零测试成功。真实 Worker/D1/JWT issuer、生产账号与桌面授权未在合成 loopback 验收内；
-CLI 手动 pull 入口不在本片边界，仍停用。
+CI 分别核对 suite 最小计数，禁止隐藏成零测试成功。真实 Worker/D1/JWT issuer、生产账号与桌面授权未在合成 loopback 验收内。
+
+CLI `qz sayit pull [--home DIR]` 只向选定的已运行 daemon 发送 SayItPull，不接收 token、origin 或项目参数。
+成功输出 connected/added/updated/erased/cursor/rebuilt/needs_confirmation 计数摘要；错误映射 IPC code，
+非零退出且不打印成功摘要。真实 qz 子进程测试覆盖显式 --home 优先于隔离环境、无 --home 使用环境、
+实际 graph/cursor/ack、四类接口的 401/403、needs_reauth 零追加请求、非法参数与 JellIt pull 零请求。

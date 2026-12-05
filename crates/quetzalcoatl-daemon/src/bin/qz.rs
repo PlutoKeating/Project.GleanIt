@@ -65,7 +65,7 @@ Commands:
   nodes       List fabric peers, path kind, Router holder and witness_epoch
   group       openmls 群组：create | invite | join | leave | list | send | members | revoke-steward
   channel     七大通道族：list | enable <name> | disable <name> | status | send <name> --text <...>
-  sayit       Product: connect --projects id,id (or --all-projects) | reauthorize | status | disconnect | cancel
+  sayit       Product: connect --projects id,id (or --all-projects) | reauthorize | status | disconnect | cancel | pull [--home DIR]
   jellit      Product: connect | reauthorize | status | disconnect | cancel; --purpose behavior|feedback
               Product data pull is not connected in this build.
   webhook     零知识 Webhook 入站：pull [--limit N] | status | register | rotate
@@ -2485,11 +2485,11 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
     let usage = || {
         QuetzalcoatlError::invalid_id(
             "Product",
-            "connect | reauthorize | status | disconnect | cancel（仅取消尚未请求目标的新连接）；SayIt connect 必须 --projects id,id 或 --all-projects；JellIt 必须 --purpose behavior|feedback",
+            "connect | reauthorize | status | disconnect | cancel（仅取消尚未请求目标的新连接）；SayIt pull 仅接受可选 --home DIR；SayIt connect 必须 --projects id,id 或 --all-projects；JellIt 必须 --purpose behavior|feedback",
         )
     };
     let action = args.first().map(String::as_str).ok_or_else(usage)?;
-    if action == "pull" {
+    if action == "pull" && !sayit {
         return quetzalcoatl_daemon::product_connections::data_unavailable();
     }
     let (mut home, mut scope, mut purpose) = (
@@ -2543,6 +2543,26 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
     }
     let client =
         require_daemon(&resolve_quetzalcoatl_home(home))?.with_timeout(Duration::from_secs(300));
+    if action == "pull" {
+        return match client.call(&IpcRequest::SayItPull)? {
+            IpcResponse::SayItPull(report) => {
+                // Counts only: no source IDs, payload or credential metadata in the summary.
+                println!(
+                    "connected={} added={} updated={} erased={} cursor={} rebuilt={} needs_confirmation={}",
+                    report.connected,
+                    report.added,
+                    report.updated,
+                    report.erased,
+                    report.cursor,
+                    report.rebuilt,
+                    report.deletion.needs_confirmation.len(),
+                );
+                Ok(())
+            }
+            IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),
+            _ => Err(usage()),
+        };
+    }
     let call = |command| -> Result<quetzalcoatl_daemon::product_connections::View> {
         match client.call(&IpcRequest::ProductConnection { purpose, command })? {
             IpcResponse::ProductConnection(view) => Ok(view),
@@ -2572,7 +2592,11 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
         return print_json(&started);
     }
     let operation = started.operation.ok_or_else(usage)?;
-    eprintln!("当前 Agent: {}；数据拉取尚未接通。", operation.agent_id);
+    if sayit {
+        eprintln!("当前 Agent: {}", operation.agent_id);
+    } else {
+        eprintln!("当前 Agent: {}；数据拉取尚未接通。", operation.agent_id);
+    }
     let consent = match purpose {
         Purpose::GleanItStructure => WirePurpose::GleanItStructure,
         Purpose::Behavior => WirePurpose::Behavior,

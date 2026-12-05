@@ -332,7 +332,10 @@ SayIt master IPC `say_it_pull` 与后台调度使用相同的 Product 拉取实�
 me 只核对绑定，不更新权威管理元数据。所有请求使用 `Authorization: Product …`，不跟随 redirect，
 不使用环境代理或自动重试；错误不转发上游正文。四类 401/403 均返回 `CREDENTIAL_REJECTED` 并持久停止请求。
 连接文件仅存数据进度，不含 token、任意 origin 或 generation；图落盘、进度落盘、派生 cursor ack 按此顺序执行。
-原有 CLI 手动 pull 分支仍停用；此片不扩展 CLI 管理命令。
+CLI `qz sayit pull [--home DIR]` 调用同一 master IPC SayItPull，要求目标 daemon 已运行；
+只输出连接状态、导入/更新/删除数量、cursor、重建标记与待确认数量，不输出来源 ID、正文或凭据。
+只接受一个可选 --home，非法参数在任何请求前拒绝。401/403 与持久 needs_reauth 返回非零退出码，
+不输出成功摘要；JellIt pull 仍拒绝，不回退旧凭据入口。
 
 - 传输：POSIX `0600` Unix Domain Socket；Windows 回退 `127.0.0.1` 回环 TCP。
 - 校验：严格 `Host` 白名单（`127.0.0.1` / `localhost` / `[::1]`），拒绝任何外部 `Origin` 的写请求。
