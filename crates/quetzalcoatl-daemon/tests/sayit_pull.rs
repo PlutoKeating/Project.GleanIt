@@ -1787,3 +1787,227 @@ fn first_progress_write_failure_then_fresh_scope_does_not_orphan_graph_sources()
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+fn cli_pull(home: &Path, default_home: &Path) -> Result<std::process::Output, Box<dyn Error>> {
+    Ok(std::process::Command::new(env!("CARGO_BIN_EXE_qz"))
+        .args(["sayit", "pull", "--home"])
+        .arg(home)
+        .env("QUETZALCOATL_HOME", default_home)
+        .output()?)
+}
+
+fn assert_cli_private(output: &std::process::Output) {
+    for bytes in [&output.stdout, &output.stderr] {
+        let text = String::from_utf8_lossy(bytes);
+        for needle in [
+            product::SECRET,
+            "ACCESS_CANARY",
+            "VERIFIER_CANARY",
+            product::ERROR_CANARY,
+            "CLI_PAYLOAD_CANARY",
+            "CLI_ARGUMENT_CANARY",
+        ] {
+            assert!(
+                !text.contains(needle),
+                "CLI output contains a private canary"
+            );
+        }
+    }
+}
+
+#[test]
+fn real_cli_sayit_pull_uses_exact_home_and_commits_graph_cursor_and_ack() -> TestResult {
+    let root = common::temp_root("sayit_cli")?;
+    let home = root.join("h");
+    let default_home = root.join("d");
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let server = serve(state.clone())?;
+    let (daemon, _client) = start(&home, &server)?;
+    let decoy_state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let decoy_server = serve(decoy_state.clone())?;
+    let (decoy, _decoy_client) = start(&default_home, &decoy_server)?;
+    let snapshot = snapshot_for("cli", "CLI_PAYLOAD_CANARY")?;
+    register(&snapshot, &state)?;
+    {
+        let mut s = lock(&state)?;
+        s.changes = vec![(1, sealed("cli", 1, &snapshot.0))];
+        s.head_rev = 1;
+    }
+    let output = cli_pull(&home, &default_home)?;
+    assert_cli_private(&output);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(
+        stdout.contains("added=1") && stdout.contains("cursor=1"),
+        "{stdout}"
+    );
+    assert!(graph_text(&home)?.contains("CLI_PAYLOAD_CANARY"));
+    assert_eq!(projection_sessions(&connection(&home)?), vec!["cli"]);
+    assert_eq!(connection(&home)?["cursor"], 1);
+    assert_eq!(server.remote.lock().map_err(|_| "lock")?.cursor, 1);
+    assert!(
+        decoy_server
+            .remote
+            .lock()
+            .map_err(|_| "lock")?
+            .requests
+            .is_empty()
+    );
+    assert!(!graph_text(&default_home)?.contains("CLI_PAYLOAD_CANARY"));
+
+    {
+        let mut s = lock(&state)?;
+        s.changes.push((2, deleted("cli", 2)));
+        s.head_rev = 2;
+    }
+    let output = cli_pull(&home, &default_home)?;
+    assert_cli_private(&output);
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("erased=1"));
+    assert!(!graph_text(&home)?.contains("CLI_PAYLOAD_CANARY"));
+    assert_eq!(connection(&home)?["cursor"], 2);
+    assert_eq!(lock(&state)?.cursors, vec![1, 2]);
+
+    // Omitted --home follows the isolated environment, not the prior invocation.
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_qz"))
+        .args(["sayit", "pull"])
+        .env("QUETZALCOATL_HOME", &default_home)
+        .output()?;
+    assert_cli_private(&output);
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("cursor=0"));
+    assert_eq!(lock(&decoy_state)?.cursors, vec![0]);
+    assert_eq!(connection(&home)?["cursor"], 2);
+    drop(decoy);
+    drop(daemon);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn real_cli_sayit_pull_rejects_all_credential_failures_and_needs_reauth_without_success()
+-> TestResult {
+    for path in ["/v1/me", "/v1/changes", "/v1/snapshots/", "/v1/consumers/"] {
+        for status in [401, 403] {
+            let root = common::temp_root("sayit_cli_auth")?;
+            let home = root.join("h");
+            let state = Arc::new(Mutex::new(FakeSayIt::default()));
+            let server = serve(state.clone())?;
+            let (daemon, client) = start(&home, &server)?;
+            let first = snapshot_for("first", "已提交 CLI 正文")?;
+            let next = snapshot_for("next", "CLI_PAYLOAD_CANARY")?;
+            register(&first, &state)?;
+            register(&next, &state)?;
+            {
+                let mut s = lock(&state)?;
+                s.changes = vec![(1, sealed("first", 1, &first.0))];
+                s.head_rev = 1;
+            }
+            let output = cli_pull(&home, &home)?;
+            assert_cli_private(&output);
+            assert!(output.status.success());
+            {
+                let mut s = lock(&state)?;
+                s.changes.push((2, sealed("next", 2, &next.0)));
+                s.head_rev = 2;
+            }
+            server.remote.lock().map_err(|_| "lock")?.reject = Some((path.into(), status));
+            let output = cli_pull(&home, &home)?;
+            assert_cli_private(&output);
+            assert!(!output.status.success(), "{path} {status}");
+            assert!(
+                output.stdout.is_empty(),
+                "failure cannot print a success summary"
+            );
+            assert!(!output.stderr.is_empty());
+            assert_eq!(
+                product::call(&client, json!({"action":"status"}))["data"]["state"],
+                "needs_reauth"
+            );
+            let cursor = if path == "/v1/consumers/" { 2 } else { 1 };
+            assert_eq!(connection(&home)?["cursor"], cursor);
+            assert!(graph_text(&home)?.contains("已提交 CLI 正文"));
+            assert_eq!(
+                graph_text(&home)?.contains("CLI_PAYLOAD_CANARY"),
+                cursor == 2
+            );
+            let requests = server.remote.lock().map_err(|_| "lock")?.requests.len();
+            let output = cli_pull(&home, &home)?;
+            assert_cli_private(&output);
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            assert_eq!(
+                server.remote.lock().map_err(|_| "lock")?.requests.len(),
+                requests
+            );
+            drop(daemon);
+            fs::remove_dir_all(root)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn real_cli_sayit_pull_invalid_arguments_and_jellit_pull_send_no_requests() -> TestResult {
+    let root = common::temp_root("sayit_cli_args")?;
+    let home = root.join("h");
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let server = serve(state.clone())?;
+    let (daemon, client) = start(&home, &server)?;
+    let before = product::call(&client, json!({"action":"status"}));
+    let graph = graph_json(&home)?;
+    for args in [
+        vec!["sayit", "pull", "--token", "CLI_ARGUMENT_CANARY"],
+        vec!["sayit", "pull", "--base-url", "CLI_ARGUMENT_CANARY"],
+        vec!["sayit", "pull", "--projects", "CLI_ARGUMENT_CANARY"],
+        vec!["sayit", "pull", "--all-projects"],
+        vec!["sayit", "pull", "--purpose", "behavior"],
+        vec!["sayit", "pull", "--home"],
+        vec![
+            "sayit",
+            "pull",
+            "--home",
+            "ignored",
+            "--home",
+            "ignored-again",
+        ],
+        vec!["sayit", "pull", "CLI_ARGUMENT_CANARY"],
+        vec!["jellit", "pull", "--purpose", "behavior"],
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_qz"))
+            .args(args)
+            .env("QUETZALCOATL_HOME", &home)
+            .output()?;
+        assert_cli_private(&output);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(!output.stderr.is_empty());
+        assert!(
+            server
+                .remote
+                .lock()
+                .map_err(|_| "lock")?
+                .requests
+                .is_empty()
+        );
+        assert_eq!(
+            server
+                .remote
+                .lock()
+                .map_err(|_| "lock")?
+                .management_requests,
+            1
+        );
+        assert_eq!(server.remote.lock().map_err(|_| "lock")?.oauth_requests, 2);
+        assert_eq!(product::call(&client, json!({"action":"status"})), before);
+        assert_eq!(graph_json(&home)?, graph);
+        assert!(!home.join("sayit/connection.json").exists());
+    }
+    drop(daemon);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
