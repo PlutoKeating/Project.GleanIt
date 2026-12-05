@@ -12,10 +12,12 @@ qz sayit connect --projects project-a,project-b # 或显式 --all-projects
 qz sayit status
 qz sayit reauthorize
 qz sayit disconnect
+qz sayit cancel                           # 取消尚未向目标发请求的新连接
 qz jellit connect --purpose behavior           # feedback 独立授权、独立连接
 qz jellit status --purpose behavior
 qz jellit reauthorize --purpose behavior
 qz jellit disconnect --purpose behavior
+qz jellit cancel --purpose behavior
 ```
 
 daemon 必须已经运行，当前 Agent/root 必须有唯一已确认 owner pin。命令不接收 Agent 切换参数、
@@ -28,6 +30,14 @@ token 或 callback 参数。CLI 打开系统浏览器并从隐藏输入接收准
 - 每个 Agent 的三个用途分别有一个操作 gate；网络期间释放 daemon 全局 state 锁。
 - `begin` 先设备密封 intent：Agent、root、owner hash、stable local ID、operation key、动作、
   prior ID/generation 和资源范围。待完成操作不能换 key、动作或范围。
+- 新 intent 的密封 `target_attempt` 为 `not_attempted`。浏览器不可用、用户否决或 OAuth 核身失败时，
+  若尚未向产品目标尝试请求，`cancel` 可明确取消该新连接，再用正确范围重新 connect。
+  cancel 经 master IPC 核对当前 pin 与完整 operation 引用，持久化 cancelled，保留 stable local ID；
+  新 connect 才产生新 key。它不取消 rotate/revoke，也不删除 payload 或 token family。
+- 兑换业务 grant 并完成本地校验后，daemon **先提交** `may_have_reached_target`，然后才调用目标。
+  marker 提交失败时目标请求数为零。该 marker 表示可能触达目标，不表示已成功提交；进程中断、
+  超时、丢响应和任何 HTTP 错误都不能把它降回 not_attempted，恢复必须继续原 key/intent。
+  当前 transport 的 403 分类不足以证明没有远端效果，因此本片不提供 HTTP 拒绝后的取消。
 - owner 请求 `openid` 并经固定 `/userinfo` 核身；独立业务 PKCE 仅请求精确 purpose scopes，
   两者使用 `gleanit-runtime` 与 `xyz.causally.gleanit://auth`。不请求 audience/offline_access，
   不持久化 code/verifier/access/refresh。decoded 业务 claims 只用于拒绝不同 subject 或 scope。
@@ -42,7 +52,7 @@ token 或 callback 参数。CLI 打开系统浏览器并从隐藏输入接收准
   再记 revoked。cleanup 中断后由下一次管理操作继续，不再要求授权。断网和失败不会恢复凭据使用。
 - revoked 后只有明确 connect 才 fresh create；保留 stable local ID，不清投影、账本或游标。
   旧密封代次即使存在也不能通过当前 expected tuple 被选中；精确 revoke 会删除整族。
-- IPC reply/status 只有安全 metadata，始终标明 `data_pull:"not_connected"`；active 仅表示本机已发布，
+- IPC reply/status 只有安全 metadata，含 `target_attempt`、`cancellable`，始终标明 `data_pull:"not_connected"`；active 仅表示本机已发布，
   不表示刚探测过远端在线状态。管理方法不在 Web allowlist。
 
 ## 已核对的目标生产者

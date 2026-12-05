@@ -163,6 +163,9 @@ flowchart LR
    decoded access claims 只用于拒绝不一致；Product 目标验证同一 Bearer 成功后才发布。
    value、manifest、密封 expected tuple 和完成记录通过同一原子私有 blob 事务提交。
    超时和提交失败保留同 key 与 prior tuple；不持久化未提交的 observed response 或普通登录凭据。
+   新连接的 not_attempted 状态可由 master IPC 显式 cancel；发出目标请求前先持久化
+   may_have_reached_target。该转换失败则不发送，转换成功后不根据超时或 403 猜测“目标未执行”，
+   不能取消并重建 key。取消不会触及 vault、来源数据或 rotate/revoke 的停用状态。
 8. CLI 只把一次性非秘密 loopback 地址交给浏览器启动器，由内存 HTTP redirect 传递授权 URL，
    PKCE state/verifier/code 不进入 argv、文件或终端输出。准确 callback 从隐藏输入读取。
    master IPC proof 和应用层 HTTP/IPC body 用清零缓冲，错误不转述授权响应正文或 JSON 输入。

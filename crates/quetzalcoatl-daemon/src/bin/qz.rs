@@ -65,8 +65,8 @@ Commands:
   nodes       List fabric peers, path kind, Router holder and witness_epoch
   group       openmls 群组：create | invite | join | leave | list | send | members | revoke-steward
   channel     七大通道族：list | enable <name> | disable <name> | status | send <name> --text <...>
-  sayit       Product: connect --projects id,id (or --all-projects) | reauthorize | status | disconnect
-  jellit      Product: connect | reauthorize | status | disconnect; --purpose behavior|feedback
+  sayit       Product: connect --projects id,id (or --all-projects) | reauthorize | status | disconnect | cancel
+  jellit      Product: connect | reauthorize | status | disconnect | cancel; --purpose behavior|feedback
               Product data pull is not connected in this build.
   webhook     零知识 Webhook 入站：pull [--limit N] | status | register | rotate
   domain      五大首发领域包：list | show <id> | use <id>
@@ -2485,7 +2485,7 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
     let usage = || {
         QuetzalcoatlError::invalid_id(
             "Product",
-            "connect | reauthorize | status | disconnect；SayIt connect 必须 --projects id,id 或 --all-projects；JellIt 必须 --purpose behavior|feedback",
+            "connect | reauthorize | status | disconnect | cancel（仅取消尚未请求目标的新连接）；SayIt connect 必须 --projects id,id 或 --all-projects；JellIt 必须 --purpose behavior|feedback",
         )
     };
     let action = args.first().map(String::as_str).ok_or_else(usage)?;
@@ -2552,6 +2552,11 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
     };
     if action == "status" {
         return print_json(&call(ProductCommand::Status)?);
+    }
+    if action == "cancel" {
+        let current = call(ProductCommand::Status)?;
+        let operation = current.operation.ok_or_else(usage)?;
+        return print_json(&call(ProductCommand::Cancel { operation })?);
     }
     let kind = match action {
         "connect" => Kind::Connect,

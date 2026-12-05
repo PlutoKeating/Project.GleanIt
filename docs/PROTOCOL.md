@@ -314,11 +314,15 @@ Hub 端 `POST /v1/groups/{group_id}/commits` 请求体：
 Product 管理方法为 master-only `product_connection`，参数含 `purpose` 与 `command`。
 用途为 `glean_it_structure` / `behavior` / `feedback`；动作是 `status`、
 `begin {kind:connect|reauthorize|disconnect,resource_scope?}` 与
-`authorize {operation,owner:{code,verifier},grant:{code,verifier}}`。
+`authorize {operation,owner:{code,verifier},grant:{code,verifier}}`，以及 `cancel {operation}`。
 SayIt connect 必须显式提供 `{project_ids:null|string[]}`；后续操作沿用固定范围。
 `operation` 是 begin 返回的当前 Agent/root/owner hash/local ID/operation key，不提供访问令牌。
 authorize request 的 proof 用 redacted Debug 和清零缓冲；reply 只有安全元数据，
 包含 `data_pull:"not_connected"`。此方法不在 Web RPC allowlist，也不进入宿主工具通道。
+status 同时返回 `target_attempt:null|not_attempted|may_have_reached_target` 与 `cancellable`。
+只有当前 pending connect 且 not_attempted 才能 cancel；其 key/intent 保留为 cancelled 记录，
+之后明确 connect 创建新 key。目标请求前先设备密封提交 may_have_reached_target，失败则零目标请求；
+任何未知结果或 HTTP 拒绝都不能降级 marker 或解除原 key/范围约束。
 恢复时重新取得两段用户在场 PKCE 并复用原 key；不从 JWT、manifest 或最大 blob key 推导代次。
 
 - 传输：POSIX `0600` Unix Domain Socket；Windows 回退 `127.0.0.1` 回环 TCP。

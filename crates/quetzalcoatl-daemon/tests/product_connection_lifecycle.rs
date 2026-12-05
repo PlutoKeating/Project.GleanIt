@@ -381,6 +381,205 @@ mod lifecycle {
         call(client, json!({"action":"status"}))["data"].clone()
     }
 
+    fn cancel(client: &IpcClient, operation: Value) -> Value {
+        call(client, json!({"action":"cancel", "operation":operation}))
+    }
+
+    #[test]
+    fn headless_cli_can_cancel_unsent_typo_correct_scope_and_authorize_after_restart() {
+        let home = Home::new();
+        let server = Server::new();
+        let (mut daemon, client) = start(&home, &server);
+        pin(&home, &daemon);
+        let cli = |args: &[&str]| {
+            std::process::Command::new(env!("CARGO_BIN_EXE_qz"))
+                .args(args)
+                .arg("--home")
+                .arg(&home.0)
+                .env("QZ_NO_BROWSER", "1")
+                .output()
+                .unwrap()
+        };
+        let blocked = cli(&["sayit", "connect", "--projects", "project-typo"]);
+        assert!(!blocked.status.success());
+        assert!(String::from_utf8_lossy(&blocked.stderr).contains("交互被阻塞"));
+        let first =
+            call_for(&client, "glean_it_structure", json!({"action":"status"}))["data"].clone();
+        assert_eq!(first["target_attempt"], "not_attempted");
+        assert_eq!(first["cancellable"], true);
+        let changed = cli(&["sayit", "connect", "--projects", "project-correct"]);
+        assert!(!changed.status.success());
+        assert_eq!(
+            call_for(&client, "glean_it_structure", json!({"action":"status"}))["data"],
+            first
+        );
+        daemon.shutdown().unwrap();
+        let (mut daemon, client) = start(&home, &server);
+        let cancelled = cli(&["sayit", "cancel"]);
+        assert!(
+            cancelled.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cancelled.stderr)
+        );
+        let cancelled: Value = serde_json::from_slice(&cancelled.stdout).unwrap();
+        assert_eq!(cancelled["state"], "cancelled");
+        assert_eq!(cancelled["operation"], first["operation"]);
+        assert_eq!(server.state.lock().unwrap().oauth_requests, 0);
+        assert!(server.state.lock().unwrap().requests.is_empty());
+        assert!(
+            !cli(&["sayit", "connect", "--projects", "project-correct"])
+                .status
+                .success()
+        );
+        let corrected =
+            call_for(&client, "glean_it_structure", json!({"action":"status"}))["data"].clone();
+        assert_ne!(corrected["operation"]["key"], first["operation"]["key"]);
+        assert_eq!(
+            corrected["operation"]["local_id"],
+            first["operation"]["local_id"]
+        );
+        assert_eq!(
+            corrected["resource_scope"],
+            json!({"project_ids":["project-correct"]})
+        );
+        assert_eq!(
+            call_for(
+                &client,
+                "glean_it_structure",
+                json!({"action":"cancel","operation":first["operation"]})
+            )["kind"],
+            "error",
+            "stale cancellation cannot cancel the corrected intent"
+        );
+        daemon.shutdown().unwrap();
+        let (mut daemon, client) = start(&home, &server);
+        assert_eq!(
+            call_for(&client, "glean_it_structure", json!({"action":"status"}))["data"],
+            corrected
+        );
+        let accepted = call_for(
+            &client,
+            "glean_it_structure",
+            json!({"action":"authorize","operation":corrected["operation"],"owner":{"code":"owner","verifier":"VERIFIER_CANARY_task2b3"},"grant":{"code":"structure","verifier":"VERIFIER_CANARY_task2b3"}}),
+        );
+        assert_eq!(accepted["data"]["generation"], 1, "{accepted}");
+        assert_eq!(server.state.lock().unwrap().requests.len(), 1);
+        assert_eq!(
+            server.state.lock().unwrap().requests[0].2["resource_scope"],
+            corrected["resource_scope"]
+        );
+        daemon.shutdown().unwrap();
+        scan_canaries(&home.0);
+    }
+
+    #[test]
+    fn target_attempt_marker_failure_sends_zero_target_requests_and_remains_cancellable() {
+        let home = Home::new();
+        let server = Server::new();
+        let (mut daemon, client) = start(&home, &server);
+        pin(&home, &daemon);
+        let op = begin(&client, "connect");
+        let before = rows(&home);
+        let db = rusqlite::Connection::open(home.0.join("spine/spine.sqlite")).unwrap();
+        db.execute_batch("CREATE TRIGGER fail_attempt BEFORE UPDATE ON private_blobs WHEN NEW.blob_key LIKE 'product-connection/%' BEGIN SELECT RAISE(ABORT,'attempt marker fault'); END;").unwrap();
+        assert_eq!(authorize(&client, op.clone())["kind"], "error");
+        assert_eq!(rows(&home), before);
+        assert!(server.state.lock().unwrap().requests.is_empty());
+        assert_eq!(server.state.lock().unwrap().oauth_requests, 2);
+        assert_eq!(status(&client)["target_attempt"], "not_attempted");
+        assert_eq!(cancel(&client, op.clone())["kind"], "error");
+        assert_eq!(
+            rows(&home),
+            before,
+            "failed cancellation must not replace the original intent"
+        );
+        db.execute_batch("DROP TRIGGER fail_attempt").unwrap();
+        assert_eq!(cancel(&client, op)["data"]["state"], "cancelled");
+        daemon.shutdown().unwrap();
+    }
+
+    #[test]
+    fn unknown_target_outcome_then_forbidden_cannot_cancel_or_replace_intent() {
+        let home = Home::new();
+        let server = Server::new();
+        let (mut daemon, client) = start(&home, &server);
+        pin(&home, &daemon);
+        let op = begin(&client, "connect");
+        server.state.lock().unwrap().drop_reply = true;
+        assert_eq!(authorize(&client, op.clone())["kind"], "error");
+        assert_eq!(status(&client)["target_attempt"], "may_have_reached_target");
+        assert_eq!(cancel(&client, op.clone())["kind"], "error");
+        daemon.shutdown().unwrap();
+        let (mut daemon, client) = start(&home, &server);
+        server.state.lock().unwrap().forbidden = true;
+        assert_eq!(authorize(&client, op.clone())["kind"], "error");
+        assert_eq!(cancel(&client, op.clone())["kind"], "error");
+        assert_eq!(begin(&client, "connect"), op);
+        assert_eq!(
+            call(&client, json!({"action":"begin","kind":"disconnect"}))["kind"],
+            "error"
+        );
+        assert_eq!(status(&client)["cancellable"], false);
+        server.state.lock().unwrap().forbidden = false;
+        assert_eq!(authorize(&client, op)["data"]["generation"], 1);
+        assert_eq!(server.state.lock().unwrap().generation, 1);
+        daemon.shutdown().unwrap();
+    }
+
+    #[test]
+    fn unknown_sayit_create_cannot_replace_scope_or_key_after_restart() {
+        let home = Home::new();
+        let server = Server::new();
+        let (mut daemon, client) = start(&home, &server);
+        pin(&home, &daemon);
+        let create = json!({"action":"begin","kind":"connect","resource_scope":{"project_ids":["project-a"]}});
+        let op =
+            call_for(&client, "glean_it_structure", create.clone())["data"]["operation"].clone();
+        let proof = json!({"action":"authorize","operation":op,"owner":{"code":"owner","verifier":"VERIFIER_CANARY_task2b3"},"grant":{"code":"structure","verifier":"VERIFIER_CANARY_task2b3"}});
+        server.state.lock().unwrap().drop_reply = true;
+        assert_eq!(
+            call_for(&client, "glean_it_structure", proof.clone())["kind"],
+            "error"
+        );
+        daemon.shutdown().unwrap();
+        let (mut daemon, client) = start(&home, &server);
+        let before = rows(&home);
+        assert_eq!(
+            call_for(
+                &client,
+                "glean_it_structure",
+                json!({"action":"cancel","operation":op})
+            )["kind"],
+            "error"
+        );
+        assert_eq!(
+            call_for(
+                &client,
+                "glean_it_structure",
+                json!({"action":"begin","kind":"connect","resource_scope":{"project_ids":["project-b"]}})
+            )["kind"],
+            "error"
+        );
+        assert_eq!(
+            call_for(&client, "glean_it_structure", create)["data"]["operation"],
+            op
+        );
+        assert_eq!(rows(&home), before);
+        assert_eq!(
+            call_for(&client, "glean_it_structure", proof)["data"]["generation"],
+            1
+        );
+        let remote = server.state.lock().unwrap();
+        assert_eq!(remote.requests.len(), 2);
+        assert_eq!(
+            remote.requests[0], remote.requests[1],
+            "recovery must use the same path, key and exact project scope"
+        );
+        assert_eq!(remote.generation, 1);
+        drop(remote);
+        daemon.shutdown().unwrap();
+    }
+
     #[test]
     fn target_commit_response_loss_restarts_with_the_same_key_then_rotates_and_revokes() {
         let home = Home::new();
@@ -462,11 +661,15 @@ mod lifecycle {
         db.prepare("SELECT blob_key,payload_json FROM private_blobs WHERE blob_key LIKE 'product-%' ORDER BY blob_key").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
     }
 
-    fn opened_record(home: &Home, daemon: &DaemonHandle) -> Value {
+    fn opened_record(home: &Home) -> Value {
         let keys: Value =
             serde_json::from_slice(&fs::read(home.0.join("identity/keys.json")).unwrap()).unwrap();
+        let identity: Value = serde_json::from_slice(
+            &fs::read(home.0.join("identity/sovereign_state.json")).unwrap(),
+        )
+        .unwrap();
         let device = quetzalcoatl_crypto::DeviceIdentity::from_seeds(
-            daemon.runtime_info().device_id,
+            identity["device_id"].as_str().unwrap().parse().unwrap(),
             hex_decode_fixed::<32>("ed", keys["ed25519_seed_hex"].as_str().unwrap()).unwrap(),
             hex_decode_fixed::<32>("xwing", keys["xwing_seed_hex"].as_str().unwrap()).unwrap(),
         )
@@ -477,13 +680,33 @@ mod lifecycle {
             .unwrap();
         let sealed = serde_json::from_str(&payload).unwrap();
         let bytes = quetzalcoatl_crypto::open_for_device(
-            daemon.runtime_info().agent_id,
+            identity["agent_id"].as_str().unwrap().parse().unwrap(),
             &device,
             &name,
             &sealed,
         )
         .unwrap();
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn assert_only_attempt_advanced(home: &Home, before: &[(String, String)], mut intent: Value) {
+        let tokens = |rows: &[(String, String)]| {
+            rows.iter()
+                .filter(|(key, _)| key.starts_with("product-token/"))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            tokens(&rows(home)),
+            tokens(before),
+            "vault value and manifest must remain byte-identical"
+        );
+        intent["target_attempt"] = json!("may_have_reached_target");
+        assert_eq!(
+            opened_record(home),
+            intent,
+            "only the durable attempt marker may advance; expected tuple, phase, key, prior and scope must not change"
+        );
     }
 
     #[test]
@@ -495,10 +718,10 @@ mod lifecycle {
         let create = begin(&client, "connect");
         assert_eq!(authorize(&client, create)["data"]["generation"], 1);
         let rotate = begin(&client, "reauthorize");
-        let pending = opened_record(&home, &daemon);
+        let pending = opened_record(&home);
         assert_eq!(pending["prior_metadata"]["generation"], 1);
         assert_eq!(authorize(&client, rotate)["data"]["generation"], 2);
-        let completed = opened_record(&home, &daemon);
+        let completed = opened_record(&home);
         assert_eq!(completed["prior_metadata"], pending["prior_metadata"]);
         assert_eq!(completed["metadata"]["generation"], 2);
         assert_eq!(completed["binding"], pending["binding"]);
@@ -518,14 +741,12 @@ mod lifecycle {
             }
             let op = begin(&client, kind);
             let before = rows(&home);
+            let intent = opened_record(&home);
             let db = rusqlite::Connection::open(home.0.join("spine/spine.sqlite")).unwrap();
-            db.execute_batch("CREATE TRIGGER fail_metadata BEFORE UPDATE ON private_blobs WHEN NEW.blob_key LIKE 'product-connection/%' BEGIN SELECT RAISE(ABORT, 'publication fault'); END;").unwrap();
+            let generation = if kind == "connect" { 1 } else { 2 };
+            db.execute_batch(&format!("CREATE TRIGGER fail_metadata BEFORE UPDATE ON private_blobs WHEN NEW.blob_key LIKE 'product-connection/%' AND EXISTS(SELECT 1 FROM private_blobs WHERE blob_key LIKE 'product-token/v1/value/%/{generation}') BEGIN SELECT RAISE(ABORT, 'publication fault'); END;")).unwrap();
             assert_eq!(authorize(&client, op.clone())["kind"], "error");
-            assert_eq!(
-                rows(&home),
-                before,
-                "value, manifest and authoritative metadata must all roll back"
-            );
+            assert_only_attempt_advanced(&home, &before, intent);
             assert_eq!(status(&client)["state"], "pending");
             daemon.shutdown().unwrap();
             db.execute_batch("DROP TRIGGER fail_metadata").unwrap();
@@ -554,11 +775,17 @@ mod lifecycle {
         pin(&home, &daemon);
         let op = begin(&client, "connect");
         let before = rows(&home);
+        let intent = opened_record(&home);
         server.state.lock().unwrap().forbidden = true;
         let response = authorize(&client, op.clone());
         assert_eq!(response["kind"], "error");
         assert!(!response.to_string().contains("ACCESS_CANARY"));
-        assert_eq!(rows(&home), before);
+        assert_only_attempt_advanced(&home, &before, intent);
+        assert_eq!(
+            cancel(&client, op.clone())["kind"],
+            "error",
+            "an HTTP status alone is not proof that the intent never reached the target"
+        );
         assert_eq!(begin(&client, "connect"), op);
         assert_eq!(server.state.lock().unwrap().requests.len(), 1);
         daemon.shutdown().unwrap();
@@ -670,7 +897,8 @@ mod lifecycle {
                     .unwrap();
                 }
             }
-            assert_eq!(authorize(&client, op)["kind"], "error");
+            assert_eq!(authorize(&client, op.clone())["kind"], "error");
+            assert_eq!(cancel(&client, op)["kind"], "error");
             assert_eq!(rows(&home), before);
             assert_eq!(server.state.lock().unwrap().oauth_requests, 0);
             assert!(server.state.lock().unwrap().requests.is_empty());
@@ -753,6 +981,7 @@ mod lifecycle {
         pin(&home, &daemon);
         let op = begin(&client, "connect");
         let before = rows(&home);
+        let intent = opened_record(&home);
         server.pause.store(true, Ordering::Relaxed);
         let other = IpcClient::connect_from_home(&home.0).unwrap().unwrap();
         let copied = op.clone();
@@ -770,7 +999,8 @@ mod lifecycle {
             IpcResponse::Status(_)
         ));
         assert_eq!(status(&immediate)["state"], "pending");
-        assert_eq!(authorize(&immediate, op)["kind"], "error");
+        assert_eq!(authorize(&immediate, op.clone())["kind"], "error");
+        assert_eq!(cancel(&immediate, op)["kind"], "error");
         assert_eq!(
             server.state.lock().unwrap().oauth_requests,
             2,
@@ -781,11 +1011,7 @@ mod lifecycle {
             .unwrap();
         server.pause.store(false, Ordering::Relaxed);
         assert_eq!(pending.join().unwrap()["kind"], "error");
-        assert_eq!(
-            rows(&home),
-            before,
-            "late result cannot cross owner pin changes"
-        );
+        assert_only_attempt_advanced(&home, &before, intent);
         daemon.shutdown().unwrap();
     }
 
@@ -823,7 +1049,7 @@ os.chmod(root+'/bin/xdg-open',0o700)
 listener=socket.socket(socket.AF_UNIX); listener.bind(root+'/cb'); listener.listen()
 env=dict(os.environ,PATH=root+'/bin:'+os.environ['PATH'],DISPLAY=':synthetic',CALLBACK_SOCKET=root+'/cb')
 env.pop('QZ_NO_BROWSER',None)
-captures=[]; secrets=[]
+captures=[]; secrets=[]; cancelled_key=None
 for deny in [True,False]:
  master,slave=pty.openpty()
  # rpassword reads /dev/tty: make the pty the child's controlling terminal.
@@ -866,12 +1092,21 @@ for deny in [True,False]:
   assert (p.returncode!=0) if deny else (p.returncode==0),output.decode()
   assert handled==(1 if deny else 2)
   captures.append(output)
+  if deny:
+   current=subprocess.run([binary,'jellit','status','--purpose','behavior','--home',home],capture_output=True,env=env)
+   pending=json.loads(current.stdout)
+   assert pending['cancellable'] and pending['target_attempt']=='not_attempted'
+   cancelled_key=pending['operation']['key']
+   cancelled=subprocess.run([binary,'jellit','cancel','--purpose','behavior','--home',home],capture_output=True,env=env)
+   assert cancelled.returncode==0 and json.loads(cancelled.stdout)['state']=='cancelled'
+   captures.extend([current.stdout,current.stderr,cancelled.stdout,cancelled.stderr])
  finally:
   if p.poll() is None:p.kill();p.wait()
   os.close(master);os.close(slave)
 result=subprocess.run([binary,'jellit','status','--purpose','behavior','--home',home],capture_output=True,env=env)
 assert result.returncode==0
 value=json.loads(result.stdout); assert value['generation']==1 and value['state']=='active'
+assert value['operation']['key']!=cancelled_key
 captures.extend([result.stdout,result.stderr])
 all_output=b''.join(captures)
 for secret in secrets+[b'ACCESS_CANARY',b'PRODUCT_CANARY',b'VERIFIER_CANARY']:
@@ -1077,6 +1312,7 @@ print('CLI deny/accept/status: hidden callback, fixed scope, output canaries abs
             let client = IpcClient::connect_from_home(&home.0).unwrap().unwrap();
             let op = begin(&client, "connect");
             let before = rows(&home);
+            let intent = opened_record(&home);
             let db = rusqlite::Connection::open(home.0.join("spine/spine.sqlite")).unwrap();
             db.busy_timeout(std::time::Duration::ZERO).unwrap();
             let mut request_thread = None;
@@ -1090,7 +1326,7 @@ print('CLI deny/accept/status: hidden callback, fixed scope, output canaries abs
                     // This trigger is reached only after value + manifest have been
                     // inserted in the publication transaction. It holds that real
                     // transaction open until the parent sends SIGKILL.
-                    db.execute_batch("CREATE TRIGGER hold_publication BEFORE UPDATE ON private_blobs WHEN NEW.blob_key LIKE 'product-connection/%' BEGIN SELECT sum(x) FROM (WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x<1000000000) SELECT x FROM seq); END;").unwrap();
+                    db.execute_batch("CREATE TRIGGER hold_publication BEFORE UPDATE ON private_blobs WHEN NEW.blob_key LIKE 'product-connection/%' AND EXISTS(SELECT 1 FROM private_blobs WHERE blob_key LIKE 'product-token/v1/value/%/1') BEGIN SELECT sum(x) FROM (WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x<1000000000) SELECT x FROM seq); END;").unwrap();
                     let request = request(
                         json!({"purpose":"behavior","command":{"action":"authorize","operation":op,"owner":{"code":"owner","verifier":"VERIFIER_CANARY_task2b3"},"grant":{"code":"business","verifier":"VERIFIER_CANARY_task2b3"}}}),
                     );
@@ -1114,7 +1350,7 @@ print('CLI deny/accept/status: hidden callback, fixed scope, output canaries abs
                         );
                         thread::sleep(std::time::Duration::from_millis(2));
                     }
-                    assert_eq!(rows(&home), before, "uncommitted rows must be invisible");
+                    assert_only_attempt_advanced(&home, &before, intent.clone());
                 }
                 _ => assert_eq!(authorize(&client, op.clone())["data"]["generation"], 1),
             }
@@ -1133,12 +1369,18 @@ print('CLI deny/accept/status: hidden callback, fixed scope, output canaries abs
                 db.execute_batch("DROP TRIGGER hold_publication").unwrap();
             }
             drop(db);
-            if stage != "complete" {
+            if stage == "journal" {
                 assert_eq!(rows(&home), before);
+            } else if stage != "complete" {
+                assert_only_attempt_advanced(&home, &before, intent);
             }
             let (mut daemon, client) = start(&home, &server);
             if stage != "complete" {
                 assert_eq!(begin(&client, "connect"), op);
+                if stage != "journal" {
+                    assert_eq!(cancel(&client, op.clone())["kind"], "error");
+                    assert_eq!(status(&client)["cancellable"], false);
+                }
                 assert_eq!(authorize(&client, op)["data"]["generation"], 1);
             }
             assert_eq!(status(&client)["generation"], 1);

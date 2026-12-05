@@ -7,6 +7,7 @@ qz jellit connect --purpose behavior
 qz jellit status --purpose behavior
 qz jellit reauthorize --purpose behavior
 qz jellit disconnect --purpose behavior
+qz jellit cancel --purpose behavior # 仅取消尚未尝试目标请求的新连接
 ```
 
 `feedback` 使用另一条独立连接，将命令中的 `behavior` 换成 `feedback`。不请求 handoff 权限。
@@ -19,6 +20,8 @@ qz jellit disconnect --purpose behavior
 Product token 是 opaque 值，只在本设备密封 vault 中保存，不进入 IPC reply、导出或日志。
 
 CLI 自动打开浏览器，用隐藏输入接收完整回调。无浏览器时明确阻塞，不打印含 state 的授权 URL。
+尚未发起目标请求的新连接可显式 cancel；取消状态设备密封，随后 connect 使用新 key。
+目标请求前必须先持久化 attempt marker；一旦可能触达目标，即使后续返回 403 也不能取消或换 key。
 目标超时或本机提交失败保留原操作；重新运行同一命令完成实际授权后，用相同 key 重放。
 断开先落盘停用，再请求远端 revoke；失败不恢复凭据使用。确切 revoke/gone 后清理精确 token family，
 保留本地数据绑定、投影、账本和游标。再次连接执行 fresh create。

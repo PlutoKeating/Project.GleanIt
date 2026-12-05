@@ -42,6 +42,9 @@ pub struct OperationRef {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Status,
+    Cancel {
+        operation: OperationRef,
+    },
     Begin {
         kind: Kind,
         resource_scope: Option<wire::ResourceScope>,
@@ -64,6 +67,16 @@ pub struct View {
     pub consumer_id: Option<String>,
     pub resource_scope: Option<wire::ResourceScope>,
     pub data_pull: String,
+    pub target_attempt: Option<TargetAttempt>,
+    pub cancellable: bool,
+}
+
+/// Durable uncertainty boundary; this is not a claim that the target committed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetAttempt {
+    NotAttempted,
+    MayHaveReachedTarget,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +90,7 @@ struct Metadata {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum Phase {
     Pending,
+    Cancelled,
     Active,
     Cleanup,
     Revoked,
@@ -91,10 +105,19 @@ struct Record {
     resource_scope: Option<wire::ResourceScope>,
     kind: Kind,
     phase: Phase,
+    target_attempt: TargetAttempt,
     // Immutable PRE-operation tuple. Completion never rewrites the original intent.
     prior_metadata: Option<Metadata>,
     // Only a validated target reply may replace the authoritative expected tuple.
     metadata: Option<Metadata>,
+}
+
+impl Record {
+    fn cancellable(&self) -> bool {
+        self.phase == Phase::Pending
+            && self.kind == Kind::Connect
+            && self.target_attempt == TargetAttempt::NotAttempted
+    }
 }
 
 fn denied(detail: &str) -> QuetzalcoatlError {
@@ -190,6 +213,7 @@ fn view(purpose: Purpose, record: Option<&Record>) -> View {
         Some(r) => match r.phase {
             Phase::Pending if r.kind == Kind::Disconnect => "pending_revoke",
             Phase::Pending => "pending",
+            Phase::Cancelled => "cancelled",
             Phase::Cleanup => "revocation_confirmed_cleanup_pending",
             Phase::Revoked => "revoked",
             Phase::Active if metadata.is_some_and(|m| m.expires_at_ms <= now_unix_ms()) => {
@@ -208,6 +232,8 @@ fn view(purpose: Purpose, record: Option<&Record>) -> View {
         consumer_id: metadata.and_then(|m| m.consumer_id.clone()),
         resource_scope: record.and_then(|r| r.resource_scope.clone()),
         data_pull: "not_connected".into(),
+        target_attempt: record.map(|r| r.target_attempt),
+        cancellable: record.is_some_and(Record::cancellable),
     }
 }
 
@@ -350,6 +376,23 @@ impl SharedDaemonCore {
             .try_lock()
             .map_err(|_| denied("此 Product 连接正在处理授权，请等待当前操作结束"))?;
         match command {
+            Command::Cancel {
+                operation: expected,
+            } => {
+                let mut state = self.state.lock().map_err(|_| storage())?;
+                let mut record = self
+                    .product_record(&mut state, purpose)?
+                    .ok_or_else(storage)?;
+                if record.binding != expected || !record.cancellable() {
+                    return Err(denied(
+                        "只能取消尚未尝试目标请求的新连接；已可能触达目标的操作必须保留原 key 和范围",
+                    ));
+                }
+                record.phase = Phase::Cancelled;
+                let device = state.kernel.spine().local_device().clone();
+                save(state.kernel.spine_mut().store_mut(), &device, &record)?;
+                Ok(view(purpose, Some(&record)))
+            }
             Command::Begin {
                 kind,
                 resource_scope,
@@ -404,6 +447,7 @@ impl SharedDaemonCore {
                     resource_scope: scope,
                     kind,
                     phase: Phase::Pending,
+                    target_attempt: TargetAttempt::NotAttempted,
                     prior_metadata: if kind == Kind::Connect {
                         None
                     } else {
@@ -438,13 +482,16 @@ impl SharedDaemonCore {
                 owner,
                 grant,
             } => {
-                let record = {
+                let mut record = {
                     let mut state = self.state.lock().map_err(|_| storage())?;
                     let mut r = self
                         .product_record(&mut state, purpose)?
                         .ok_or_else(storage)?;
                     if r.binding != expected {
                         return Err(denied("Product 授权不属于当前操作"));
+                    }
+                    if r.phase == Phase::Cancelled {
+                        return Err(denied("此 Product 连接操作已取消"));
                     }
                     if r.phase == Phase::Cleanup {
                         self.cleanup_product(&mut state, &mut r)?;
@@ -469,15 +516,23 @@ impl SharedDaemonCore {
                         .redeem(Consent::Product(wire_purpose(purpose)), &grant)
                         .await?;
                     reject_mismatched_grant(&token, &subject, purpose)?;
-                    // Recheck pins after OAuth before sending the target any request.
+                    let op = operation(&record, &subject)?;
+                    let access = wire::AccessToken::new(token).map_err(transport)?;
+                    // Commit uncertainty BEFORE any target I/O. Failed writes leave the
+                    // unsent intent cancellable; unknown results can never reset it.
                     {
                         let mut state = self.state.lock().map_err(|_| storage())?;
                         if self.product_record(&mut state, purpose)?.as_ref() != Some(&record) {
                             return Err(denied("授权期间 Product 操作发生变化"));
                         }
+                        if record.target_attempt == TargetAttempt::NotAttempted {
+                            let mut attempting = record.clone();
+                            attempting.target_attempt = TargetAttempt::MayHaveReachedTarget;
+                            let device = state.kernel.spine().local_device().clone();
+                            save(state.kernel.spine_mut().store_mut(), &device, &attempting)?;
+                            record = attempting;
+                        }
                     }
-                    let op = operation(&record, &subject)?;
-                    let access = wire::AccessToken::new(token).map_err(transport)?;
                     Ok(http.execute(&op, &access).await)
                 })?;
                 let mut state = self.state.lock().map_err(|_| storage())?;
