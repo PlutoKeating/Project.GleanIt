@@ -234,6 +234,11 @@ sequenceDiagram
   `erased`（系统派生、已销毁）、`kept`（不依赖该来源）与 `needs_confirmation`（本人显式引用）。
 - 每次成功拉取都会统计 `legacy_retained`；有结构投影时，另清退 `written_by=sayit`、来源标记命中
   本次投影、未被用户改写的旧 Markdown 往事。还没有结构投影时只统计、不清退。
+- Product token vault（`product_tokens.rs`）：SayIt 的 `gleanit_structure` 与 JellIt 的 `behavior` /
+  `feedback` 令牌按 `(target, agent_id, connection_id, purpose, generation)` 建立版本化名称，使用当前
+  设备的 X-Wing 公钥与既有 `device-sealed-secret` AAD 封存后写入 `private_blobs`。当前代次索引也由
+  同一设备封存；轮换先写新代次、再切换索引、最后删除旧密文，吊销只删除精确令牌族。该命名空间
+  不进入脊柱事件、Packfile、设备钥匙同步或导出恢复包；新设备必须重新授权。
 
 ## 14. 客户端
 

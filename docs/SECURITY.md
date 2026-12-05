@@ -13,6 +13,7 @@ GleanIt 是公开产品名；Quetzalcoatl 是内部运行时与版本代号。�
 | 长期记忆与关系 | `$QUETZALCOATL_HOME/spine.sqlite` + E2EE Packfile | 不可逆隐私损失 |
 | 良知 `ROOT`/`OPERATOR` 指令 | 签名清单 + 受保护指令 | 行为被远程劫持 |
 | OAuth `refresh_token` | 仅 `quetzalcoatld` 进程内存 / 家目录受控文件 | 账号被长期接管 |
+| SayIt / JellIt Product token | 本机 `private_blobs` 中当前设备 X-Wing 密封的 JSON | 对应产品授权被冒用 |
 | 设备与纪元密钥 | 本机钥匙串或加密文件；Hub 仅存包裹密文 | 历史密文可解 |
 | 通道凭据 | 进程内存；`ChannelIngressKey` 槽 | 冒充身份发信 |
 | 发布产物 | GitHub Release + 镜像 | 供应链投毒 |
@@ -148,6 +149,13 @@ flowchart LR
 3. 运行态数据只写 `QUETZALCOATL_HOME`；临时目录优先 `/var/tmp`，避免 `bwrap --tmpfs /tmp` 抹除
    OAuth 存根。
 4. 导出归档同时包含可读 Markdown 与密文脊柱；分享前须自行确认不含敏感正文。
+5. Product token 只接受固定产品与用途组合，并绑定
+   `(target, agent_id, device_id, connection_id, purpose, generation)`：完整产品元组进入版本化 blob 名称，
+   既有设备密封再把 Agent、设备与该名称绑定进 HPKE AAD。令牌值在 API 两端均由不实现
+   `Clone` / `Debug` / serde 的 `Zeroizing` 包装持有。
+6. Product token 与设备绑定，不进入连接 JSON、签名事件、Packfile/P2P、设备钥匙同步、恢复包、
+   状态、Debug、IPC 或日志。轮换后只有密封索引指出的新代次可读；断开连接删除精确令牌族。新设备
+   即使同步了同一片海也拿不到旧设备的令牌，必须向 SayIt / JellIt 重新授权。
 
 ## 11. 已知限制与延后项
 
