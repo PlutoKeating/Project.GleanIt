@@ -582,6 +582,9 @@ impl FabricRpcHandler for HandoffProbe {
                 capability: None,
             },
             FabricRpcRequest::PushPackfiles { packs, .. } => {
+                if quetzalcoatl_fabric::endpoint::SyncDiagnostic::enabled() {
+                    eprintln!("sync-handler op=PUSH stage=ENTER packs={}", packs.len());
+                }
                 let result = (|| -> Result<_, BoxError> {
                     let mut kernel = self
                         .kernel
@@ -603,13 +606,19 @@ impl FabricRpcHandler for HandoffProbe {
                         );
                         FabricRpcResponse::PackfilesAck { ingested_events }
                     }
-                    Err(error) => FabricRpcResponse::Error {
-                        code: String::from("STORAGE_ERROR"),
-                        detail: error.to_string(),
-                    },
+                    Err(error) => {
+                        sample_probe_error("PUSH", error.as_ref());
+                        FabricRpcResponse::Error {
+                            code: String::from("STORAGE_ERROR"),
+                            detail: error.to_string(),
+                        }
+                    }
                 }
             }
             FabricRpcRequest::PullPackfiles { known_heads, .. } => {
+                if quetzalcoatl_fabric::endpoint::SyncDiagnostic::enabled() {
+                    eprintln!("sync-handler op=PULL stage=ENTER");
+                }
                 let result = (|| -> Result<_, BoxError> {
                     let kernel = self
                         .kernel
@@ -632,10 +641,13 @@ impl FabricRpcHandler for HandoffProbe {
                         eprintln!("handoff probe: accepted sync pull packs={}", packs.len());
                         FabricRpcResponse::PackfilesBatch { packs }
                     }
-                    Err(error) => FabricRpcResponse::Error {
-                        code: String::from("STORAGE_ERROR"),
-                        detail: error.to_string(),
-                    },
+                    Err(error) => {
+                        sample_probe_error("PULL", error.as_ref());
+                        FabricRpcResponse::Error {
+                            code: String::from("STORAGE_ERROR"),
+                            detail: error.to_string(),
+                        }
+                    }
                 }
             }
             _ => FabricRpcResponse::Error {
@@ -643,6 +655,15 @@ impl FabricRpcHandler for HandoffProbe {
                 detail: String::from("unsupported op in handoff probe"),
             },
         }
+    }
+}
+
+fn sample_probe_error(operation: &'static str, error: &(dyn std::error::Error + 'static)) {
+    if quetzalcoatl_fabric::endpoint::SyncDiagnostic::enabled() {
+        let code = error
+            .downcast_ref::<quetzalcoatl_types::QuetzalcoatlError>()
+            .map_or("UNTYPED_FIXTURE_ERROR", |error| error.code().as_str());
+        eprintln!("sync-handler op={operation} stage=ERR code={code}");
     }
 }
 
@@ -1060,6 +1081,14 @@ fn graceful_shutdown_hands_lease_off_to_online_peer() -> TestResult {
             && status.lease == "witnessed"
         {
             break status;
+        }
+        if Instant::now() >= sync_deadline {
+            quetzalcoatl_fabric::endpoint::SyncDiagnostic::snapshot();
+            eprintln!(
+                "sync-deadline pushes={} pulls={}",
+                sync_pushes.load(Ordering::SeqCst),
+                sync_pulls.load(Ordering::SeqCst)
+            );
         }
         assert!(
             Instant::now() < sync_deadline,

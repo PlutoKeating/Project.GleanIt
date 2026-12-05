@@ -15,7 +15,7 @@ use quetzalcoatl_kernel::BlindKernel;
 use quetzalcoatl_spine::MaterializedStore;
 use quetzalcoatl_types::{AgentId, ArtifactId, DeviceId, Epoch, QuetzalcoatlError, Result};
 
-use crate::endpoint::{FabricNode, FabricRpcRequest, FabricRpcResponse, HubClient};
+use crate::endpoint::{FabricNode, FabricRpcRequest, FabricRpcResponse, HubClient, SyncDiagnostic};
 
 /// Packfile 同步统计报告。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -214,60 +214,74 @@ impl SpineSyncActor {
         sender_device_id: DeviceId,
         plan: &PeerSyncPlan,
     ) -> Result<PeerSyncOutcome> {
-        let mut uploaded_packs = 0usize;
-        if !plan.local_packs.is_empty() {
-            let push_resp = fabric
+        let mut diagnostic = SyncDiagnostic::new("EXCHANGE", "CANCELLED");
+        let result = async {
+            let mut uploaded_packs = 0usize;
+            if !plan.local_packs.is_empty() {
+                diagnostic.stage("PUSH");
+                if SyncDiagnostic::enabled() {
+                    eprintln!("sync-push packs={}", plan.local_packs.len());
+                }
+                let push_resp = fabric
+                    .send_rpc(
+                        peer_addr.clone(),
+                        &FabricRpcRequest::PushPackfiles {
+                            agent_id,
+                            sender_device_id,
+                            packs: plan.local_packs.clone(),
+                        },
+                    )
+                    .await?;
+                match push_resp {
+                    FabricRpcResponse::PackfilesAck { .. } => (),
+                    FabricRpcResponse::Error { detail, .. } => {
+                        return Err(QuetzalcoatlError::StorageError { detail });
+                    }
+                    _ => {
+                        return Err(QuetzalcoatlError::SerializationError {
+                            detail: String::from("expected PackfilesAck"),
+                        });
+                    }
+                }
+                uploaded_packs = plan.local_packs.len();
+            }
+
+            diagnostic.stage("PULL");
+            let pull_resp = fabric
                 .send_rpc(
-                    peer_addr.clone(),
-                    &FabricRpcRequest::PushPackfiles {
+                    peer_addr,
+                    &FabricRpcRequest::PullPackfiles {
                         agent_id,
                         sender_device_id,
-                        packs: plan.local_packs.clone(),
+                        known_heads: plan.known_heads.clone(),
                     },
                 )
                 .await?;
-            match push_resp {
-                FabricRpcResponse::PackfilesAck { .. } => (),
+            let pulled_packs = match pull_resp {
+                FabricRpcResponse::PackfilesBatch { packs } => packs,
                 FabricRpcResponse::Error { detail, .. } => {
                     return Err(QuetzalcoatlError::StorageError { detail });
                 }
-                _ => {
+                other => {
                     return Err(QuetzalcoatlError::SerializationError {
-                        detail: String::from("expected PackfilesAck"),
+                        detail: format!(
+                            "unexpected PullPackfiles response: {:?}",
+                            std::mem::discriminant(&other)
+                        ),
                     });
                 }
+            };
+            if SyncDiagnostic::enabled() {
+                eprintln!("sync-pull packs={}", pulled_packs.len());
             }
-            uploaded_packs = plan.local_packs.len();
+            Ok(PeerSyncOutcome {
+                uploaded_packs,
+                pulled_packs,
+            })
         }
-
-        let pull_resp = fabric
-            .send_rpc(
-                peer_addr,
-                &FabricRpcRequest::PullPackfiles {
-                    agent_id,
-                    sender_device_id,
-                    known_heads: plan.known_heads.clone(),
-                },
-            )
-            .await?;
-        let pulled_packs = match pull_resp {
-            FabricRpcResponse::PackfilesBatch { packs } => packs,
-            FabricRpcResponse::Error { detail, .. } => {
-                return Err(QuetzalcoatlError::StorageError { detail });
-            }
-            other => {
-                return Err(QuetzalcoatlError::SerializationError {
-                    detail: format!(
-                        "unexpected PullPackfiles response: {:?}",
-                        std::mem::discriminant(&other)
-                    ),
-                });
-            }
-        };
-        Ok(PeerSyncOutcome {
-            uploaded_packs,
-            pulled_packs,
-        })
+        .await;
+        diagnostic.finish(&result);
+        result
     }
 
     /// 按 Hub 发现的 `endpoint_id_hex` + Relay 基址主动拨号并完成一次直连 Packfile 交换。

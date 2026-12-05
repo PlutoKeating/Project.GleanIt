@@ -57,6 +57,100 @@ const BOOTSTRAP_ALPN: &[u8] = b"/quetzalcoatl/fabric/candidates/1";
 const MAX_FABRIC_RPC_BYTES: usize = 32 * 1024 * 1024;
 const OPAQUE_DEFAULT_CONTEXT: &[u8] = b"Quetzalcoatl-OPAQUE-Slot4-v1";
 
+// Local test diagnostics only: no protocol fields or error Display values enter this registry.
+type SyncStageSample = (&'static str, &'static str, [usize; 4]);
+static SYNC_STAGES: Mutex<BTreeMap<u64, SyncStageSample>> = Mutex::new(BTreeMap::new());
+static SYNC_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Opt-in, in-memory stage sampling for the direct-sync acceptance test.
+#[doc(hidden)]
+pub struct SyncDiagnostic {
+    id: Option<u64>,
+    unfinished: &'static str,
+}
+
+impl SyncDiagnostic {
+    pub fn enabled() -> bool {
+        cfg!(debug_assertions)
+            && std::env::var("QUETZALCOATL_SYNC_DIAGNOSTIC").as_deref() == Ok("stages")
+    }
+
+    pub fn new(operation: &'static str, unfinished: &'static str) -> Self {
+        let id = Self::enabled()
+            .then(|| SYNC_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
+        if let Some(id) = id
+            && let Ok(mut stages) = SYNC_STAGES.lock()
+        {
+            stages.insert(id, (operation, "ENTER", [0; 4]));
+            eprintln!("sync-stage id={id} op={operation} stage=ENTER");
+        }
+        Self { id, unfinished }
+    }
+
+    pub fn stage(&self, stage: &'static str) {
+        if let Some(id) = self.id
+            && let Ok(mut stages) = SYNC_STAGES.lock()
+            && let Some((op, current, _)) = stages.get_mut(&id)
+        {
+            *current = stage;
+            eprintln!("sync-stage id={id} op={op} stage={stage}");
+        }
+    }
+
+    // Tick counts: targets, entered, completed (including errors), cancelled.
+    pub fn counts(&self, counts: [usize; 4]) {
+        if let Some(id) = self.id
+            && let Ok(mut stages) = SYNC_STAGES.lock()
+            && let Some((_, _, current)) = stages.get_mut(&id)
+        {
+            *current = counts;
+            eprintln!(
+                "sync-tick id={id} targets={} entered={} completed={} cancelled={}",
+                counts[0], counts[1], counts[2], counts[3]
+            );
+        }
+    }
+
+    pub fn finish<T>(&mut self, result: &Result<T>) {
+        self.end(match result {
+            Ok(_) => "OK",
+            Err(error) => error.code().as_str(),
+        });
+    }
+
+    pub fn end(&mut self, outcome: &'static str) {
+        if let Some(id) = self.id.take()
+            && let Ok(mut stages) = SYNC_STAGES.lock()
+            && let Some((op, stage, counts)) = stages.remove(&id)
+        {
+            eprintln!(
+                "sync-end id={id} op={op} stage={stage} outcome={outcome} targets={} entered={} completed={} cancelled={}",
+                counts[0], counts[1], counts[2], counts[3]
+            );
+        }
+    }
+
+    pub fn snapshot() {
+        if Self::enabled()
+            && let Ok(stages) = SYNC_STAGES.lock()
+        {
+            eprintln!("sync-deadline inflight={}", stages.len());
+            for (id, (op, stage, counts)) in stages.iter() {
+                eprintln!(
+                    "sync-inflight id={id} op={op} stage={stage} targets={} entered={} completed={} cancelled={}",
+                    counts[0], counts[1], counts[2], counts[3]
+                );
+            }
+        }
+    }
+}
+
+impl Drop for SyncDiagnostic {
+    fn drop(&mut self) {
+        self.end(self.unfinished);
+    }
+}
+
 /// 解析 PEM 或原始 DER 格式的自定义根证书/固定服务端证书字节。
 pub fn parse_ca_certs_pem_or_der(raw: &[u8]) -> Result<Vec<Vec<u8>>> {
     if let Ok(text) = std::str::from_utf8(raw)
@@ -924,6 +1018,9 @@ impl FabricNode {
                         let objects = objects.clone();
 
                         tokio::spawn(async move {
+                            let mut diagnostic =
+                                SyncDiagnostic::new("RPC_INBOUND", "EARLY_RETURN_OR_CANCELLED");
+                            diagnostic.stage("RPC_READ");
                             let mut len_buf = [0u8; 4];
                             if recv.read_exact(&mut len_buf).await.is_err() {
                                 return;
@@ -973,13 +1070,19 @@ impl FabricNode {
                             {
                                 return;
                             }
-                            let Ok(req) = objects.decode(&stream_conn, wire).await else {
-                                return;
+                            diagnostic.stage("OBJECT_DECODE");
+                            let req = match objects.decode(&stream_conn, wire).await {
+                                Ok(req) => req,
+                                Err(error) => {
+                                    diagnostic.end(error.code().as_str());
+                                    return;
+                                }
                             };
 
                             if require_direct(&stream_conn).is_err() {
                                 return;
                             }
+                            diagnostic.stage("HANDLER");
                             let resp = match extract_sender_device_from_req(agent_id, &req) {
                                 Ok((req_agent, claimed_dev))
                                     if req_agent == agent_id && claimed_dev == peer_device_id =>
@@ -1059,8 +1162,14 @@ impl FabricNode {
                                 },
                             };
 
-                            if let Ok(wire) = objects.encode(&stream_conn, resp).await {
-                                let _ = write_rpc_frame(&mut send, &wire).await;
+                            diagnostic.stage("OBJECT_ENCODE");
+                            match objects.encode(&stream_conn, resp).await {
+                                Ok(wire) => {
+                                    diagnostic.stage("RESPONSE_WRITE");
+                                    let result = write_rpc_frame(&mut send, &wire).await;
+                                    diagnostic.finish(&result);
+                                }
+                                Err(error) => diagnostic.end(error.code().as_str()),
                             }
                         });
                     }
@@ -1211,23 +1320,39 @@ impl FabricNode {
     }
 
     async fn data_connection(&self, peer_addr: EndpointAddr) -> Result<Connection> {
-        tokio::time::timeout(Duration::from_secs(4), self.dial_data(peer_addr))
+        let mut diagnostic = SyncDiagnostic::new("DIAL_OUTBOUND", "CANCELLED");
+        let result = tokio::time::timeout(Duration::from_secs(4), self.dial_data(peer_addr))
             .await
-            .map_err(|_| waiting_direct())?
+            .map_err(|_| {
+                diagnostic.stage("DIAL_TIMEOUT");
+                waiting_direct()
+            })
+            .and_then(|result| result);
+        diagnostic.finish(&result);
+        result
     }
 
     async fn dial_data(&self, peer_addr: EndpointAddr) -> Result<Connection> {
+        let mut diagnostic =
+            SyncDiagnostic::new("DIAL_SOURCE_OUTBOUND", "EARLY_RETURN_OR_CANCELLED");
         let remote_id = peer_addr.id;
         if let Ok(pool) = self.pooled_conns.lock()
             && let Some(existing) = pool.get(&remote_id)
             && existing.close_reason().is_none()
         {
+            diagnostic.stage(match inspect_connection_best_path(existing) {
+                PeerPathKind::DirectIp { .. } => "POOL_DIRECT_IP",
+                PeerPathKind::Disconnected => "POOL_DISCONNECTED",
+                PeerPathKind::Relay { .. } => "POOL_NOT_DIRECT",
+            });
+            diagnostic.end("OK");
             return Ok(existing.clone());
         }
         let mut data_addr = peer_addr
             .ip_addrs()
             .fold(EndpointAddr::new(remote_id), |a, ip| a.with_ip_addr(*ip));
         if data_addr.ip_addrs().next().is_none() && peer_addr.relay_urls().next().is_some() {
+            diagnostic.stage("DISCOVERY_BOOTSTRAP");
             let control = self
                 .bootstrap
                 .connect(peer_addr, BOOTSTRAP_ALPN)
@@ -1246,20 +1371,25 @@ impl FabricNode {
                 data_addr = data_addr.with_ip_addr(ip);
             }
         }
+        diagnostic.stage("DIRECT_CONNECT");
         let conn = self
             .endpoint
             .connect(data_addr, FABRIC_ALPN)
             .await
             .map_err(|_| waiting_direct())?;
         while require_direct(&conn).is_err() {
+            diagnostic.stage("WAIT_DIRECT_IP");
             if conn.close_reason().is_some() {
+                diagnostic.end("DISCONNECTED");
                 return Err(waiting_direct());
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        diagnostic.stage("DIRECT_IP");
         if let Ok(mut pool) = self.pooled_conns.lock() {
             pool.insert(remote_id, conn.clone());
         }
+        diagnostic.end("OK");
         Ok(conn)
     }
 
@@ -1312,51 +1442,64 @@ impl FabricNode {
         req: &FabricRpcRequest,
         page: bool,
     ) -> Result<FabricRpcResponse> {
-        require_direct(conn)?;
-        let (mut send, mut recv) =
-            conn.open_bi()
-                .await
-                .map_err(|e| QuetzalcoatlError::StorageError {
-                    detail: format!("打开 iroh 双向流失败: {e}"),
-                })?;
-        require_direct(conn)?;
-        let mut wire = self.objects.encode(conn, req.clone()).await?;
-        wire.page = page;
-        write_rpc_frame(&mut send, &wire).await?;
+        let mut diagnostic = SyncDiagnostic::new("RPC_OUTBOUND", "CANCELLED");
+        let result = async {
+            diagnostic.stage("DIRECT_PATH_CHECK");
+            require_direct(conn)?;
+            diagnostic.stage("RPC_OPEN");
+            let (mut send, mut recv) =
+                conn.open_bi()
+                    .await
+                    .map_err(|e| QuetzalcoatlError::StorageError {
+                        detail: format!("打开 iroh 双向流失败: {e}"),
+                    })?;
+            require_direct(conn)?;
+            diagnostic.stage("OBJECT_ENCODE");
+            let mut wire = self.objects.encode(conn, req.clone()).await?;
+            wire.page = page;
+            diagnostic.stage("RPC_WRITE");
+            write_rpc_frame(&mut send, &wire).await?;
 
-        let mut len_buf = [0u8; 4];
-        recv.read_exact(&mut len_buf)
-            .await
-            .map_err(|e| QuetzalcoatlError::PermissionDenied {
-                detail: format!("读取 iroh RPC 响应长度失败（连接可能被对端授权拦截）: {e}"),
+            diagnostic.stage("RESPONSE_READ");
+            let mut len_buf = [0u8; 4];
+            recv.read_exact(&mut len_buf).await.map_err(|e| {
+                QuetzalcoatlError::PermissionDenied {
+                    detail: format!("读取 iroh RPC 响应长度失败（连接可能被对端授权拦截）: {e}"),
+                }
             })?;
-        let resp_len = u32::from_be_bytes(len_buf) as usize;
-        if resp_len == 0 || resp_len > MAX_FABRIC_RPC_BYTES {
-            return Err(QuetzalcoatlError::SerializationError {
-                detail: format!("远端 iroh RPC 响应长度非法: {resp_len}"),
-            });
-        }
-        let mut resp_bytes = vec![0u8; resp_len];
-        recv.read_exact(&mut resp_bytes)
-            .await
-            .map_err(|e| QuetzalcoatlError::StorageError {
-                detail: format!("读取 iroh RPC 响应载荷失败: {e}"),
-            })?;
-        require_direct(conn)?;
-        let wire: Wire<FabricRpcResponse> = serde_json::from_slice(&resp_bytes).map_err(|e| {
-            QuetzalcoatlError::SerializationError {
-                detail: format!("解析 iroh RPC 响应 JSON 失败: {e}"),
+            let resp_len = u32::from_be_bytes(len_buf) as usize;
+            if resp_len == 0 || resp_len > MAX_FABRIC_RPC_BYTES {
+                return Err(QuetzalcoatlError::SerializationError {
+                    detail: format!("远端 iroh RPC 响应长度非法: {resp_len}"),
+                });
             }
-        })?;
-        let resp = self.objects.decode(conn, wire).await?;
-        if let FabricRpcResponse::Error { code, detail } = &resp
-            && code == "PERMISSION_DENIED"
-        {
-            return Err(QuetzalcoatlError::PermissionDenied {
-                detail: detail.clone(),
-            });
+            let mut resp_bytes = vec![0u8; resp_len];
+            recv.read_exact(&mut resp_bytes).await.map_err(|e| {
+                QuetzalcoatlError::StorageError {
+                    detail: format!("读取 iroh RPC 响应载荷失败: {e}"),
+                }
+            })?;
+            require_direct(conn)?;
+            let wire: Wire<FabricRpcResponse> =
+                serde_json::from_slice(&resp_bytes).map_err(|e| {
+                    QuetzalcoatlError::SerializationError {
+                        detail: format!("解析 iroh RPC 响应 JSON 失败: {e}"),
+                    }
+                })?;
+            diagnostic.stage("OBJECT_DECODE");
+            let resp = self.objects.decode(conn, wire).await?;
+            if let FabricRpcResponse::Error { code, detail } = &resp
+                && code == "PERMISSION_DENIED"
+            {
+                return Err(QuetzalcoatlError::PermissionDenied {
+                    detail: detail.clone(),
+                });
+            }
+            Ok(resp)
         }
-        Ok(resp)
+        .await;
+        diagnostic.finish(&result);
+        result
     }
 
     pub async fn send_rpc(
