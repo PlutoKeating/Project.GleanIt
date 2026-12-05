@@ -154,8 +154,10 @@ flowchart LR
    既有设备密封再把 Agent、设备与该名称绑定进 HPKE AAD。令牌值在 API 两端均由不实现
    `Clone` / `Debug` / serde 的 `Zeroizing` 包装持有。
 6. Product token 与设备绑定，不进入连接 JSON、签名事件、Packfile/P2P、设备钥匙同步、恢复包、
-   状态、Debug、IPC 或日志。轮换后只有密封索引指出的新代次可读；断开连接删除精确令牌族。新设备
-   即使同步了同一片海也拿不到旧设备的令牌，必须向 SayIt / JellIt 重新授权。
+   状态、Debug、IPC 或日志。value + manifest 原子提交；读取只接受调用方给出的权威完整 tuple，
+   manifest 不能自行降级选择历史代次。断开连接按精确族前缀删除全部 value 与 manifest，新设备即使
+   同步了同一片海也拿不到旧设备的令牌，必须向 SayIt / JellIt 重新授权。完整 home 被回滚时，远端
+   产品登记的 generation 仍是最终权限边界；本地文件不声称具备硬件单调计数器性质。
 
 ## 11. 已知限制与延后项
 
@@ -165,6 +167,9 @@ flowchart LR
   `Deferred`，清单见 [docs/ACCESSIBILITY_CHECKLIST.md](ACCESSIBILITY_CHECKLIST.md)。
 - 可复现构建、SBOM 与透明度日志尚未落地，属计划 Task 5.4 范围。
 - Hub 的监护人恢复流程当前只覆盖"配置 + 批准 + 查询"，社交恢复的多方阈值策略仍以代码为准。
+- Product token 吊销保证逻辑行事务删除、`secure_delete` 与 WAL checkpoint，并验证明文不留在 home；
+  SQLite 主文件 unused page 仍可能保留旧 sealed JSON 字节。本版本不声称物理介质级密文擦除，
+  远端产品 generation 吊销仍是最终权限边界。
 
 ## 12. 报告安全问题
 

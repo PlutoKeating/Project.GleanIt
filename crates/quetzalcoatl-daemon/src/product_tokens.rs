@@ -133,6 +133,16 @@ impl ProductTokenFamily {
             self.purpose.label()
         )
     }
+
+    fn value_blob_prefix(&self) -> String {
+        format!(
+            "{PRODUCT_TOKEN_PREFIX}/value/{}/{}/{}/{}/",
+            self.target.label(),
+            self.agent_id,
+            self.connection_id.as_str(),
+            self.purpose.label()
+        )
+    }
 }
 
 /// 完整身份元组 `(target, agent, connection, purpose, generation)`。
@@ -188,24 +198,6 @@ impl ProductToken {
     #[must_use]
     pub fn expose(&self) -> &str {
         self.0.as_str()
-    }
-}
-
-/// 打开的令牌连同其完整身份元组。该类型同样不实现 `Clone`、`Debug` 或 serde。
-pub struct OpenedProductToken {
-    tuple: ProductTokenTuple,
-    token: ProductToken,
-}
-
-impl OpenedProductToken {
-    #[must_use]
-    pub const fn tuple(&self) -> &ProductTokenTuple {
-        &self.tuple
-    }
-
-    #[must_use]
-    pub const fn token(&self) -> &ProductToken {
-        &self.token
     }
 }
 
@@ -327,18 +319,18 @@ impl<'a, S: MaterializedStore> ProductTokenVault<'a, S> {
         Ok(Some(manifest))
     }
 
-    fn write_manifest(
-        &mut self,
+    fn seal_manifest(
+        &self,
         family: &ProductTokenFamily,
         manifest: &CurrentManifest,
-    ) -> Result<()> {
+    ) -> Result<(String, String)> {
         manifest.validate(family)?;
         let plaintext = Zeroizing::new(
             serde_json::to_vec(manifest).map_err(|_| integrity_error("产品令牌索引无法序列化"))?,
         );
         let key = family.current_blob_key();
         let payload_json = self.seal_json(&key, plaintext.as_slice())?;
-        self.store.put_private_blob(&key, &payload_json)
+        Ok((key, payload_json))
     }
 
     /// 初次保存，或在同一代次下重新密封。改变代次必须走 `rotate`。
@@ -358,12 +350,16 @@ impl<'a, S: MaterializedStore> ProductTokenVault<'a, S> {
         };
         let blob_key = tuple.blob_key();
         let payload_json = self.seal_json(&blob_key, token.expose().as_bytes())?;
-        self.store.put_private_blob(&blob_key, &payload_json)?;
-        self.write_manifest(&tuple.family, &manifest)
+        let (manifest_key, manifest_payload) = self.seal_manifest(&tuple.family, &manifest)?;
+        self.store.put_private_blobs_atomically(&[
+            (&blob_key, &payload_json),
+            (&manifest_key, &manifest_payload),
+        ])
     }
 
-    /// 打开请求的精确代次；任何身份元组或设备不匹配都失败关闭。
-    pub fn load(&mut self, tuple: &ProductTokenTuple) -> Result<ProductToken> {
+    /// 只打开调用方给出的权威完整元组。密封索引不得自行选择代次；索引与预期代次不一致时，
+    /// 在读取和打开 value row 之前失败关闭。
+    pub fn load_expected(&mut self, tuple: &ProductTokenTuple) -> Result<ProductToken> {
         self.require_family(&tuple.family)?;
         let manifest = self
             .load_manifest(&tuple.family)?
@@ -380,16 +376,6 @@ impl<'a, S: MaterializedStore> ProductTokenVault<'a, S> {
         let token = std::str::from_utf8(plaintext.as_slice())
             .map_err(|_| integrity_error("产品令牌明文不是 UTF-8"))?;
         Ok(ProductToken::new(Zeroizing::new(token.to_owned())))
-    }
-
-    /// 只按设备密封索引指出的当前代次加载，绝不扫描或猜测旧密文。
-    pub fn load_latest(&mut self, family: &ProductTokenFamily) -> Result<OpenedProductToken> {
-        let manifest = self
-            .load_manifest(family)?
-            .ok_or_else(|| integrity_error("产品令牌索引不存在"))?;
-        let tuple = family.at_generation(manifest.current_generation)?;
-        let token = self.load(&tuple)?;
-        Ok(OpenedProductToken { tuple, token })
     }
 
     /// 先写入新代次，再原子替换设备密封的当前索引，最后清理旧代次密文。
@@ -415,16 +401,18 @@ impl<'a, S: MaterializedStore> ProductTokenVault<'a, S> {
         let tuple = family.at_generation(generation)?;
         let blob_key = tuple.blob_key();
         let payload_json = self.seal_json(&blob_key, token.expose().as_bytes())?;
-        self.store.put_private_blob(&blob_key, &payload_json)?;
-
         manifest.current_generation = generation;
         manifest.generations.push(generation);
         manifest.generations.sort_unstable();
         manifest.generations.dedup();
-        self.write_manifest(family, &manifest)?;
+        let (manifest_key, manifest_payload) = self.seal_manifest(family, &manifest)?;
+        self.store.put_private_blobs_atomically(&[
+            (&blob_key, &payload_json),
+            (&manifest_key, &manifest_payload),
+        ])?;
 
-        // 当前索引已经只指向新代次。清理失败时旧密文也不会再被 load_latest 选中，
-        // 且 generations 清单保留它，后续 revoke 会再次执行严格删除。
+        // 当前索引已经只指向新代次。清理失败时，带新 expected tuple 的读取仍会拒绝旧密文；
+        // generations 清单保留它，后续 revoke 也会按精确族前缀再次删除。
         for obsolete in manifest
             .generations
             .iter()
@@ -439,14 +427,11 @@ impl<'a, S: MaterializedStore> ProductTokenVault<'a, S> {
 
     /// 删除精确产品 + Agent + 连接 + 用途下的全部已知代次，不触及其它令牌族。
     pub fn revoke(&mut self, family: &ProductTokenFamily) -> Result<usize> {
-        let Some(manifest) = self.load_manifest(family)? else {
-            return Ok(0);
-        };
-        for generation in &manifest.generations {
-            let key = family.at_generation(*generation)?.blob_key();
-            self.store.delete_private_blob(&key)?;
-        }
-        self.store.delete_private_blob(&family.current_blob_key())?;
-        Ok(manifest.generations.len())
+        self.require_family(family)?;
+        let current_key = family.current_blob_key();
+        self.store.delete_private_blob_prefix_atomically(
+            &family.value_blob_prefix(),
+            &[current_key.as_str()],
+        )
     }
 }

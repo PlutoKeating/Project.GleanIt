@@ -38,7 +38,6 @@ use quetzalcoatl_types::{AgentId, ArtifactId, DeviceId, Epoch, QuetzalcoatlError
 use serde::{Deserialize, Serialize};
 
 use crate::daemon::{SharedDaemonCore, now_unix_ms, write_private_file};
-use crate::sea_sync::EPOCH_KEY_PREFIX;
 
 const FABRIC_SESSION_REL_PATH: &str = "fabric/hub_session.json";
 const FABRIC_JOINER_REL_PATH: &str = "fabric/pending_joiner.json";
@@ -1741,20 +1740,11 @@ impl DaemonFabricRuntime {
                 .store_mut()
                 .register_device_pubkey(joiner_record.device_id, &joiner_record.ed25519_pubkey)?;
             let ring_snapshot = state.kernel.spine().epoch_ring().clone();
-            let mut bootstrap_secrets = crate::sea_archive::collect_entry_keys(
+            let bootstrap_secrets = crate::sea_archive::collect_device_bootstrap_secrets(
                 state.kernel.spine().store(),
                 &state.conscience,
+                &ring_snapshot,
             )?;
-            bootstrap_secrets.extend((1..=ring_snapshot.current_epoch().get()).filter_map(
-                |epoch| {
-                    ring_snapshot.epoch_key(Epoch::new(epoch)).map(|key| {
-                        (
-                            format!("{EPOCH_KEY_PREFIX}{epoch}"),
-                            hex_encode(key.as_bytes()),
-                        )
-                    })
-                },
-            ));
             (ring_snapshot, local_device, bootstrap_secrets)
         };
         persist_membership(qz_home, &ring_snapshot, local_device)?;
