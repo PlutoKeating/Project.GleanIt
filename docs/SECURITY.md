@@ -158,6 +158,18 @@ flowchart LR
    manifest 不能自行降级选择历史代次。断开连接按精确族前缀删除全部 value 与 manifest，新设备即使
    同步了同一片海也拿不到旧设备的令牌，必须向 SayIt / JellIt 重新授权。完整 home 被回滚时，远端
    产品登记的 generation 仍是最终权限边界；本地文件不声称具备硬件单调计数器性质。
+7. Product 管理先核对当前 Agent/root 对应的唯一 owner pin，持久化设备密封 intent；独立 owner
+   `/userinfo` 核身和业务 PKCE 使用相同 `gleanit-runtime` client，业务只请求用途的精确 scopes。
+   decoded access claims 只用于拒绝不一致；Product 目标验证同一 Bearer 成功后才发布。
+   value、manifest、密封 expected tuple 和完成记录通过同一原子私有 blob 事务提交。
+   超时和提交失败保留同 key 与 prior tuple；不持久化未提交的 observed response 或普通登录凭据。
+8. CLI 只把一次性非秘密 loopback 地址交给浏览器启动器，由内存 HTTP redirect 传递授权 URL，
+   PKCE state/verifier/code 不进入 argv、文件或终端输出。准确 callback 从隐藏输入读取。
+   master IPC proof 和应用层 HTTP/IPC body 用清零缓冲，错误不转述授权响应正文或 JSON 输入。
+   reqwest/TLS/serde 的内部暂存不提供全进程内存擦除保证。
+9. 断开先落盘 `pending_revoke`，目标失败仍停用；确切 revoke/gone 后先记清理状态，再删除精确
+   token family，最后记 revoked。任一步中断都可继续，始终不清来源账本、投影或游标。
+   原 PAT / 专用 reader 入口硬停，Product 数据 pull 未接通，没有自动降级业务请求。
 
 ## 11. 已知限制与延后项
 

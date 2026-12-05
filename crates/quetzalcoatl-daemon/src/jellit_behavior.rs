@@ -2,7 +2,7 @@
 use std::{collections::BTreeMap, fs, path::Path};
 
 use quetzalcoatl_fabric::jellit::{
-    BehaviorClient, Consent, READER_CLIENT, Reply, deletion_capability,
+    BehaviorClient, Consent, PRODUCT_CLIENT, Reply, deletion_capability,
 };
 use quetzalcoatl_types::{AgentId, QuetzalcoatlError, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -90,7 +90,7 @@ impl AuthorizedRead<'_> {
         };
         let bytes = URL_SAFE_NO_PAD.decode(payload).map_err(|_| rejected())?;
         let claims: Claims = serde_json::from_slice(&bytes).map_err(|_| rejected())?;
-        if claims.client_id != READER_CLIENT
+        if claims.client_id != PRODUCT_CLIENT
             || (claims.scp.is_none() && claims.scope.is_none())
             || claims
                 .scp
@@ -482,6 +482,7 @@ impl LocalConnections {
         cmd: Command,
         owner_hash: Option<&str>,
     ) -> Result<String> {
+        crate::product_connections::data_unavailable()?;
         let id = binding.connection_id;
         let prior = load(&ledger_path(home, binding), binding)?;
         let outcome = match cmd {
@@ -521,7 +522,14 @@ impl LocalConnections {
                 if owner_hash != Some(deletion_capability(&subject).as_str()) {
                     return Err(rejected());
                 }
-                let token = client.redeem(Consent::Reader, &behavior).await?;
+                let token = client
+                    .redeem(
+                        Consent::Product(
+                            quetzalcoatl_fabric::product_connections::Purpose::Behavior,
+                        ),
+                        &behavior,
+                    )
+                    .await?;
                 let grant = AuthorizedRead {
                     owner_sub: &subject,
                     access_token: &token,
@@ -788,28 +796,28 @@ mod tests {
         use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
         for (claims, permitted) in [
             (
-                json!({"sub":"A","client_id":READER_CLIENT,"scp":[READ_SCOPE]}),
+                json!({"sub":"A","client_id":PRODUCT_CLIENT,"scp":[READ_SCOPE]}),
                 true,
             ),
             (
-                json!({"sub":"A","client_id":READER_CLIENT,"scope":READ_SCOPE}),
+                json!({"sub":"A","client_id":PRODUCT_CLIENT,"scope":READ_SCOPE}),
                 true,
             ),
             (json!({"sub":"A","scp":[READ_SCOPE]}), false),
             (
-                json!({"sub":"A","client_id":"gleanit-runtime","scope":READ_SCOPE}),
+                json!({"sub":"A","client_id":"gleanit-jellit-reader","scope":READ_SCOPE}),
                 false,
             ),
             (
-                json!({"sub":"B","client_id":READER_CLIENT,"scope":READ_SCOPE}),
+                json!({"sub":"B","client_id":PRODUCT_CLIENT,"scope":READ_SCOPE}),
                 false,
             ),
             (
-                json!({"sub":"A","client_id":READER_CLIENT,"scope":"jellit.items.read"}),
+                json!({"sub":"A","client_id":PRODUCT_CLIENT,"scope":"jellit.items.read"}),
                 false,
             ),
             (
-                json!({"sub":"A","client_id":READER_CLIENT,"scp":[READ_SCOPE],"scope":"jellit.behavior.read jellit.behavior.write"}),
+                json!({"sub":"A","client_id":PRODUCT_CLIENT,"scp":[READ_SCOPE],"scope":"jellit.behavior.read jellit.behavior.write"}),
                 false,
             ),
         ] {

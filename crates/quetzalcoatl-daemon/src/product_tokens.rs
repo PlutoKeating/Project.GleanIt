@@ -306,12 +306,12 @@ impl<'a, S: AtomicPrivateBlobStore> ProductTokenVault<'a, S> {
         Ok(())
     }
 
-    fn seal_json(&self, name: &str, plaintext: &[u8]) -> Result<String> {
+    pub(crate) fn seal_json(&self, name: &str, plaintext: &[u8]) -> Result<String> {
         let sealed = seal_for_device(self.agent_id, &self.device.public_record(), name, plaintext)?;
         serde_json::to_string(&sealed).map_err(|_| integrity_error("产品令牌密封 JSON 无法序列化"))
     }
 
-    fn open_json(&self, name: &str, payload_json: &str) -> Result<Zeroizing<Vec<u8>>> {
+    pub(crate) fn open_json(&self, name: &str, payload_json: &str) -> Result<Zeroizing<Vec<u8>>> {
         let expected_aad = expected_device_aad(self.agent_id, self.device, name);
         let sealed = parse_sealed(payload_json, &expected_aad)?;
         Ok(Zeroizing::new(open_for_device(
@@ -351,25 +351,50 @@ impl<'a, S: AtomicPrivateBlobStore> ProductTokenVault<'a, S> {
 
     /// 初次保存，或在同一代次下重新密封。改变代次必须走 `rotate`。
     pub fn store(&mut self, tuple: &ProductTokenTuple, token: ProductToken) -> Result<()> {
+        let rows = self.prepare(tuple, token, false)?;
+        self.store.put_private_blobs_atomically(
+            &rows
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    /// Ciphertext only: the daemon adds sealed authoritative metadata and the completed
+    /// operation record to these rows before submitting one SQLite transaction.
+    pub(crate) fn prepare(
+        &self,
+        tuple: &ProductTokenTuple,
+        token: ProductToken,
+        rotate: bool,
+    ) -> Result<Vec<(String, String)>> {
         self.require_family(&tuple.family)?;
         if token.expose().len() > MAX_TOKEN_BYTES {
             return Err(integrity_error("产品令牌超过大小上限"));
         }
         let manifest = match self.load_manifest(&tuple.family)? {
-            Some(manifest) if manifest.current_generation == tuple.generation => manifest,
+            Some(manifest) if !rotate && manifest.current_generation == tuple.generation => {
+                manifest
+            }
+            Some(mut manifest) if rotate && tuple.generation > manifest.current_generation => {
+                manifest.current_generation = tuple.generation;
+                manifest.generations.push(tuple.generation);
+                manifest
+            }
             Some(_) => {
                 return Err(QuetzalcoatlError::PermissionDenied {
                     detail: String::from("改变产品令牌代次必须使用 rotate"),
                 });
             }
-            None => CurrentManifest::new(tuple),
+            None if !rotate => CurrentManifest::new(tuple),
+            None => return Err(integrity_error("旋转前的产品令牌索引不存在")),
         };
         let blob_key = tuple.blob_key();
         let payload_json = self.seal_json(&blob_key, token.expose().as_bytes())?;
         let (manifest_key, manifest_payload) = self.seal_manifest(&tuple.family, &manifest)?;
-        self.store.put_private_blobs_atomically(&[
-            (&blob_key, &payload_json),
-            (&manifest_key, &manifest_payload),
+        Ok(vec![
+            (blob_key, payload_json),
+            (manifest_key, manifest_payload),
         ])
     }
 

@@ -9,6 +9,10 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Non-default, loopback-only lifecycle acceptance support. Never enable for releases.
+product-test-support = ["quetzalcoatl-fabric/product-test-support"]
+
 [[bin]]
 name = "quetzalcoatld"
 path = "src/bin/quetzalcoatld.rs"

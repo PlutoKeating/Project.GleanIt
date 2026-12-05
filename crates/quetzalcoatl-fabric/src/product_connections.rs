@@ -1,4 +1,4 @@
-//! Product connection management; deliberately not wired to daemon callers.
+//! Fixed-origin Product connection management.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -527,7 +527,7 @@ fn now_ms() -> Result<u64, TransportError> {
 /// No arbitrary-origin or custom-client constructor exists in production.
 pub struct Client {
     http: reqwest::Client,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "product-test-support"))]
     test_origin: Option<std::net::SocketAddr>,
 }
 
@@ -549,9 +549,20 @@ impl Client {
             .map_err(|_| TransportError::Initialization)?;
         Ok(Self {
             http,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "product-test-support"))]
             test_origin: None,
         })
+    }
+
+    /// Non-default acceptance support; never permits a remote origin.
+    #[cfg(feature = "product-test-support")]
+    pub fn for_loopback(addr: std::net::SocketAddr) -> Result<Self, TransportError> {
+        if !addr.ip().is_loopback() || addr.port() == 0 {
+            return Err(TransportError::InvalidInput);
+        }
+        let mut client = Self::new()?;
+        client.test_origin = Some(addr);
+        Ok(client)
     }
 
     pub async fn execute(
@@ -561,7 +572,7 @@ impl Client {
     ) -> Result<ConnectionReply, TransportError> {
         let intent = &op.intent;
         let origin = intent.contract.target.origin().to_owned();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "product-test-support"))]
         let origin = self
             .test_origin
             .map(|addr| format!("http://{addr}"))
