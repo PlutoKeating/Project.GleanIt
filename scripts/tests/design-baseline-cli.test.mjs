@@ -51,6 +51,32 @@ const forbiddenPaths = [
   ["home tilde", "~/canary/evidence.json"],
   ["named-user tilde", "~canary/evidence.json"],
 ];
+for (const [label, value] of [
+  ["angle POSIX", "</srv/SCOPED_CANARY/evidence.json>"],
+  ["angle tilde", "<~canary/evidence.json>"],
+  ["fullwidth colon POSIX", "evidence：/srv/SCOPED_CANARY/evidence.json"],
+  ["fullwidth colon tilde", "evidence：~canary/evidence.json"],
+  ["markdown POSIX", "*/srv/SCOPED_CANARY/evidence.json*"],
+  ["unicode bracket tilde", "【~canary/evidence.json】"],
+]) {
+  for (const [location, set] of locations.slice(0, 2)) {
+    test(`rejects description boundary ${label} in ${location} with Git checks`, () => {
+      const candidate = structuredClone(ledger);
+      set(candidate, value);
+      assert.throws(() => validateLedger(candidate), /absolute filesystem path/);
+    });
+  }
+}
+
+test("description boundaries preserve routes, relative entries and platform separators", () => {
+  for (const entrypoint of ["</app>", "entry：/auth/verify", "./surfaces/web", "scripts/tests/design-baseline.mjs"]) {
+    const candidate = structuredClone(ledger);
+    candidate.surfaces[0].entrypoint = entrypoint;
+    candidate.surfaces[0].evidence.runtime = "Linux / Rust GTK";
+    assert.doesNotThrow(() => validateLedger(candidate));
+  }
+});
+
 for (const [location, set] of locations) {
   for (const [kind, value] of forbiddenPaths) {
     test(`rejects ${kind} in ${location}`, () => {
