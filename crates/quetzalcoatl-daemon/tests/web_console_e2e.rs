@@ -415,6 +415,7 @@ fn web_rpc_enforces_method_allowlist_and_web_token_cannot_touch_admin_ipc() -> T
         "group_send",
         "channel_deliver",
         "say_it_ingest",
+        "product_connection",
         "webhook_pull",
         "domain_use",
         "shutdown",

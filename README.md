@@ -56,7 +56,7 @@ qz login         # 登录官方 Hub（第一次登录即注册），多设备从
 qz export ./sea.zip   # 人能读的海 + 签名事件 + 口令封存的恢复包
 qz import ./sea.zip   # 在新机器的空目录里原样恢复
 qz recovery-code      # 生成应急码：所有设备都丢了时，qz recover 凭它与登录口令找回他
-qz sayit connect      # 接上 SayIt：你在 SayIt 里记下的自动流进他的海
+qz sayit connect --all-projects # 授权 SayIt Product 连接；数据拉取尚未接通
 qz bring ~/notes      # 把已有的笔记、对话导出与角色卡带进来；qz bring --undo <批次> 整批撤回
 qz bring --watch ~/vault  # 让一个笔记目录一直流进来：改了接替、删了抹除
 ```
@@ -187,7 +187,7 @@ qz pair start         # 抗量子 X-Wing 设备配对
 qz group list         # openmls 群协议底座（不是 GA 用户入口）
 qz channel list       # 七大通道协议底座（不是 GA 用户入口）
 qz domain list        # 五大领域包声明、校验与切换审计
-qz sayit connect      # 接上 SayIt 自动流入
+qz sayit connect --all-projects # 授权 SayIt Product 连接（也可 --projects id,id）
 qz webhook status
 ```
 

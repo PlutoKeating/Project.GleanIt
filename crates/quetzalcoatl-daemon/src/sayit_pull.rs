@@ -218,6 +218,7 @@ pub struct SayItPullReport {
 
 /// 接上 SayIt：核对令牌，记下连接（令牌只存在本机，0600）。
 pub fn connect(qz_home: &Path, base_url: Option<&str>, token: &str) -> Result<String> {
+    crate::product_connections::data_unavailable()?;
     let base_url = base_url.unwrap_or(SAYIT_BASE_URL);
     let client = SayItClient::new(base_url, token)?;
     let me = runtime()?.block_on(client.me())?;
@@ -247,6 +248,7 @@ pub fn connect(qz_home: &Path, base_url: Option<&str>, token: &str) -> Result<St
 
 /// 断开：删掉本机的令牌与游标。已经流入的往事留着（要删就在治理面里抹除）。
 pub fn disconnect(qz_home: &Path) -> Result<()> {
+    crate::product_connections::data_unavailable()?;
     let path = qz_home.join(STATE_FILE);
     if path.exists() {
         fs::remove_file(&path).map_err(|e| QuetzalcoatlError::StorageError {
@@ -470,6 +472,7 @@ impl DaemonMutableState {
 impl SharedDaemonCore {
     /// 拉一次：取到目标 head 为止，逐条合进海里，图与连接都落盘之后再上报游标。
     pub(crate) fn pull_sayit(&self) -> Result<SayItPullReport> {
+        crate::product_connections::data_unavailable()?;
         // IPC 手动拉取与后台线程串行化：连接文件的读改写不能交错。
         let _pull = self
             .sayit_pull

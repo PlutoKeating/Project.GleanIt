@@ -10,6 +10,8 @@ repository.workspace = true
 workspace = true
 
 [features]
+# Non-default, loopback-only Product management/PKCE acceptance support.
+product-test-support = []
 # Local acceptance only. Default builds cannot carry packs on the RPC wire.
 direct-objects = ["dep:iroh-blobs", "dep:postcard"]
 # Only the topic type and signed wire contract. Never enables gossip's network actor.

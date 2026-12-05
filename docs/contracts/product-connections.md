@@ -1,18 +1,56 @@
-# Product connection HTTP transport
+# Product 连接管理与设备封存
 
 `quetzalcoatl-fabric::product_connections` 服务于持有 Agent 与设备令牌库的本机 daemon。
 它用调用方交入的新鲜 Bearer 与持久化 operation key 管理产品连接，返回经过核对的元数据与独立的
 `Zeroizing` Product token。典型用途是超时后保留同一操作，向目标取回同一 generation 的结果。
 
-**当前未接线**：旧 puller、CLI、IPC、PKCE、vault 均未改动。此模块不取得用户同意、不验证用户在场、
-不创建操作日志、不写 vault、不重试、不删除本地数据，也不代表真实用户连接流程已经可用。
+管理入口已经接到 CLI → master IPC → 独立 owner/业务 PKCE → 目标 HTTP → 本设备 vault。
+**Product 数据 pull 尚未接通**；原 PAT / 专用 reader 入口硬停，不回退或改写其连接文件。
+
+```sh
+qz sayit connect --projects project-a,project-b # 或显式 --all-projects
+qz sayit status
+qz sayit reauthorize
+qz sayit disconnect
+qz jellit connect --purpose behavior           # feedback 独立授权、独立连接
+qz jellit status --purpose behavior
+qz jellit reauthorize --purpose behavior
+qz jellit disconnect --purpose behavior
+```
+
+daemon 必须已经运行，当前 Agent/root 必须有唯一已确认 owner pin。命令不接收 Agent 切换参数、
+token 或 callback 参数。CLI 打开系统浏览器并从隐藏输入接收准确 callback；无浏览器则明确阻塞。
+交给平台启动器的 URL 只有一次性 loopback 地址；含 PKCE state 的授权 URL 经内存 redirect 发送，
+不进入 argv、stdout/stderr 或文件。没有安装系统 URI handler，授权者需要能取得该准确原生 callback。
+
+## 本机管理状态
+
+- 每个 Agent 的三个用途分别有一个操作 gate；网络期间释放 daemon 全局 state 锁。
+- `begin` 先设备密封 intent：Agent、root、owner hash、stable local ID、operation key、动作、
+  prior ID/generation 和资源范围。待完成操作不能换 key、动作或范围。
+- owner 请求 `openid` 并经固定 `/userinfo` 核身；独立业务 PKCE 仅请求精确 purpose scopes，
+  两者使用 `gleanit-runtime` 与 `xyz.causally.gleanit://auth`。不请求 audience/offline_access，
+  不持久化 code/verifier/access/refresh。decoded 业务 claims 只用于拒绝不同 subject 或 scope。
+- 相同 Bearer 必须由固定 Product 目标验证成功；网络前后复核 pin、操作 key 与持久化状态。
+- `product-connection/v1/<agent>/<purpose>` 保存设备密封管理记录。经过 transport 校验的新 metadata
+  与 token value、manifest、完成记录一次事务发布。加载只取该记录给出的 expected tuple。
+  原 prior tuple 保持不可变；不持久化尚未原子提交的 observed response，因此恢复不需要把 JSON
+  伪装成 `expect_replay` 的认证凭据。
+- 未知结果或本机事务失败仍为 pending。重新运行同一命令取得用户在场授权，按原 key/intent 重放。
+  目标 409 或无法提供当前代次时失败关闭，不猜代次或循环 rotate。
+- disconnect 先落盘 pending-revoke；确切 revoke/gone 后记录 cleanup，精确删除 token family，
+  再记 revoked。cleanup 中断后由下一次管理操作继续，不再要求授权。断网和失败不会恢复凭据使用。
+- revoked 后只有明确 connect 才 fresh create；保留 stable local ID，不清投影、账本或游标。
+  旧密封代次即使存在也不能通过当前 expected tuple 被选中；精确 revoke 会删除整族。
+- IPC reply/status 只有安全 metadata，始终标明 `data_pull:"not_connected"`；active 仅表示本机已发布，
+  不表示刚探测过远端在线状态。管理方法不在 Web allowlist。
 
 ## 已核对的目标生产者
 
 | 目标 | 固定版本与生产者 | 响应 |
 | --- | --- | --- |
-| SayIt | `d4761feaba9f96ab9c4f453813fde7372f0c39cd`，`services/worker/src/readapi/connections.ts` 的 `productResponse` / `replay` / `change`；`readapi/routes.ts`，`util.ts::errorBody`；该版本 `docs/READ_API.md` | issuance 九个字段：`connection_id,consumer_id,agent_id,resource_scope,generation,purpose,scopes,expires_at,product_token` |
-| JellIt | `d12d6d0ae1986fddfe0982ba93db475be7086495`，`backend/src/routes/connections.ts` 的 `responseBody` / `replayOperation` 与 routes；`backend/src/app.ts` 错误映射；该版本 `docs/API.md` | issuance 六个字段：`connection_id,generation,purpose,scopes,expires_at,product_token` |
+| SayIt | `e97caf92d69864f65e3d28da1c118970f17aebab`，`services/worker/src/readapi/connections.ts` 的 `productResponse` / `replay` / `change`；`readapi/routes.ts`，`util.ts::errorBody` | issuance 九个字段：`connection_id,consumer_id,agent_id,resource_scope,generation,purpose,scopes,expires_at,product_token` |
+| JellIt | `35626e0a2b20dfc8de54a58ed05066680a3e14dd`，`backend/src/routes/connections.ts` 的 `responseBody` / `replayOperation` 与 routes；`backend/src/app.ts` 错误映射 | issuance 六个字段：`connection_id,generation,purpose,scopes,expires_at,product_token` |
 
 两端 revoke 均返回 `{connection_id,status:"revoked"}`，没有 token、generation 或 expiry。
 测试直接采用这些 builder 的字段形状，值全部合成；测试 Product token 故意不是可验证 JWT。
@@ -22,7 +60,8 @@
 - `Target` 只含 SayIt / JellIt；生产入口只有 `Client::new()`，没有可注入 base URL 或客户端的公开构造器。
   固定 HTTPS origin 为 `https://sayit.plutokeating.beer` 与 `https://jellit.plutokeating.beer`。
 - TLS 使用既有 fabric rustls 配置，按固定域名执行 CA / hostname 验证；没有另设 SPKI / 证书指纹 pin。
-  禁止 redirect、自动 retry 与代理环境变量；总请求超时 30 秒。测试 origin 注入仅在 `cfg(test)` 中存在。
+  禁止 redirect、自动 retry 与代理环境变量；总请求超时 30 秒。跨 crate 测试注入仅在非默认
+  `product-test-support` feature 下存在，构造器严格限制 loopback；发布不得启用该 feature。
 - Bearer 只发送到以下三种路径，不进入 URL、查询参数或 body：
 
 | 方法 | 路径 | 请求 body | 预期成功状态 |
@@ -80,13 +119,15 @@
 SayIt gone 必须精确为 `{error:"connection_gone",message:"Connection gone"}`；
 JellIt 必须精确为 `{detail:"connection_gone"}`，不能带未知字段。
 它们只在固定目标的管理操作响应上识别，依赖目标在返回该代码之前验证 Bearer。
-`ConnectionGone` 不触发任何数据删除或 replacement create；下一片调用方决定如何收敛。
+`ConnectionGone` 不触发数据删除或自动 replacement create；daemon 停用并清理精确 token family。
 所有错误只有静态分类，不保存或格式化 reqwest/serde 原始错误、URL 或原始 body。
 
 ## 验证入口
 
 ```sh
 cargo test -p quetzalcoatl-fabric --lib product_connections
+cargo test --offline -j 1 -p quetzalcoatl-daemon --test product_connection_lifecycle
+cargo test --offline -j 1 -p quetzalcoatl-daemon --features product-test-support --test product_connection_lifecycle
 cargo test -p quetzalcoatl-fabric
 cargo clippy -p quetzalcoatl-fabric --all-targets -- -D warnings
 cargo fmt --all -- --check
@@ -97,33 +138,13 @@ bash scripts/tests/docs_links.test.sh
 单测用真实 reqwest 与 loopback TCP 捕获请求、返回 producer-shaped JSON 和 chunked/截断响应。
 负例覆盖错字段、缺失 null 范围、错代次、过期/单位错、跨 key replay、redirect 不泄露凭据、超限、超时重试保留 key。
 rustdoc compile-fail 覆盖全部四种 secret-bearing 类型的 Debug / Clone / Serialize / Deserialize 禁用。
-这些验证不连接生产服务，不验证浏览器授权、用户在场或 vault 原子发布。
+daemon 集成测试使用真实 IPC/reqwest/SQLite、PTY 隐藏输入及浏览器启动器替身，覆盖 CLI deny/accept、
+同 key 重启恢复、事务中断、精确撤销及 canary 扫描。浏览器/issuer/Product 均为隔离合成 fixture；
+没有连接生产服务，没有实际用户账号授权或真实桌面浏览器验收。
 
-### 验证恢复状态（2026-12-05）
+完整 workspace 验证使用隔离 HOME/XDG、离线依赖与无默认路由的网络命名空间；QAD 需要
+UP 的非 loopback veth。按 `-j 1` 串行构建并监控空间。默认构建和非默认测试 feature 分开验证，
+局部测试不能代替完整 workspace gate。
 
-`peer_only_sync` 按编译 feature 验证两份合同：默认构建真实返回 `PermissionDenied`，
-节点 B 无新增事件或 Packfile；启用 `direct-objects` 后保留同步、解密、幂等、Packfile
-身份与撤销后的拒绝断言。fixture 在错误或 panic 后先 await 已创建节点的 shutdown，
-再传播原错误或 panic；B 初始化失败也关闭 A。四个故障注入测试通过远端真实 QUIC
-连接的 application-close 验证清理，保留节点句柄和观察端以排除 runtime Drop。
-两种模式各 5 个测试通过，没有放宽生产权限或默认 feature。
-
-```sh
-cargo test --offline -j 1 -p quetzalcoatl-fabric --test peer_only_sync
-cargo test --offline -j 1 -p quetzalcoatl-fabric --features direct-objects --test peer_only_sync
-```
-
-Go interop 两种模式各 3 个测试通过：两者均实际执行 QAD、配对、Ping、传统 Hub 加密同步
-与 canary 扫描；默认模式在已认证 DirectIp 上逐项断言对象 RPC 返回 `PermissionDenied`、
-handler 零调用且接收端无状态变更；feature 模式保留同步、移交、worker 与 relay 隔离断言。
-
-验证使用隔离 HOME/XDG、离线依赖和独立网络命名空间。仅 loopback 会使 QAD 缺少 IPv4
-接口报告；需在该命名空间内创建 UP 的 veth 对（`192.0.2.1/30`、`192.0.2.2/30`），
-无默认路由、无 host 连接。原二进制在此环境通过，不改 QAD 实现或超时阈值。
-这些结果不代表 transport 已接线或发布可用。
-
-完整 fabric 默认与 `direct-objects` 门禁各为 54 passed（38 项运行测试、16 项 doctest）、
-0 failed、1 项既有 `namespace_device` ignored；未改该额外网络验收脚本的条件。
-workspace clippy、feature clippy、fmt、deny、文档检查通过。xvfb workspace test 在构建时
-根卷可用空间降到 791 MiB，被资源保护停止（exit 75），尚未执行 workspace 测试；
-完整 workspace test 门禁仍 **BLOCKED**，需先由维护者提供构建空间再复验。
+当前 SayIt 的两组既有集成测试仍要求 PAT connect/pull 成功，与硬停入口的现行合同冲突；
+没有放宽、删除这些断言或添加测试专用旧凭据通道。该测试合同未收敛前不能声称全量门禁通过。

@@ -115,6 +115,10 @@ pub enum IpcRequest {
     ExploreNow,
     /// 从 SayIt 拉一次（平时每隔几分钟自己拉）。
     SayItPull,
+    ProductConnection {
+        purpose: crate::product_connections::Purpose,
+        command: crate::product_connections::Command,
+    },
     JellitBehavior {
         binding: crate::jellit_behavior::Binding,
         command: crate::jellit_behavior::Command,
@@ -398,6 +402,7 @@ pub enum IpcResponse {
     HostStatusLine(HostStatusLineView),
     Reflection(crate::reflection::ReflectionReport),
     SayItPull(crate::sayit_pull::SayItPullReport),
+    ProductConnection(crate::product_connections::View),
     JellitBehavior(String),
     Approvals(Vec<crate::approvals::ApprovalView>),
     RecoveryCode(crate::recovery_kit::RecoveryCodeStatus),
@@ -828,13 +833,13 @@ fn serve_single_ipc_stream<S: Read + Write, H: IpcHandler + ?Sized>(
 
     let rpc_req: IpcRequest = match serde_json::from_slice(&parsed.body) {
         Ok(r) => r,
-        Err(e) => {
+        Err(_) => {
             write_ipc_http_json(
                 stream,
                 400,
                 &IpcResponse::Error {
                     code: String::from("SERIALIZATION_ERROR"),
-                    detail: format!("invalid IPC request JSON: {e}"),
+                    detail: String::from("invalid IPC request JSON"),
                 },
             );
             return false;
@@ -853,6 +858,13 @@ pub(crate) struct ParsedIpcHttp {
     pub(crate) body: Vec<u8>,
 }
 
+impl Drop for ParsedIpcHttp {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.body.zeroize();
+    }
+}
+
 fn find_ipc_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
     headers
         .iter()
@@ -861,8 +873,8 @@ fn find_ipc_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'
 }
 
 fn read_ipc_http_request<R: Read>(stream: &mut R) -> Result<ParsedIpcHttp> {
-    let mut buf = Vec::with_capacity(1024);
-    let mut chunk = [0u8; 2048];
+    let mut buf = zeroize::Zeroizing::new(Vec::with_capacity(MAX_IPC_HEADER_BYTES + 2048));
+    let mut chunk = zeroize::Zeroizing::new([0u8; 2048]);
     let header_end = loop {
         if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
             break pos;
@@ -873,7 +885,7 @@ fn read_ipc_http_request<R: Read>(stream: &mut R) -> Result<ParsedIpcHttp> {
             });
         }
         let n = stream
-            .read(&mut chunk)
+            .read(&mut chunk[..])
             .map_err(|e| QuetzalcoatlError::StorageError {
                 detail: format!("IPC read error: {e}"),
             })?;
@@ -923,7 +935,7 @@ fn read_ipc_http_request<R: Read>(stream: &mut R) -> Result<ParsedIpcHttp> {
     }
 
     let body_start = header_end + 4;
-    let mut body = Vec::with_capacity(content_len);
+    let mut body = zeroize::Zeroizing::new(Vec::with_capacity(content_len));
     if buf.len() > body_start {
         let take = (buf.len() - body_start).min(content_len);
         body.extend_from_slice(&buf[body_start..body_start + take]);
@@ -945,7 +957,7 @@ fn read_ipc_http_request<R: Read>(stream: &mut R) -> Result<ParsedIpcHttp> {
         method,
         target,
         headers,
-        body,
+        body: std::mem::take(&mut *body),
     })
 }
 
@@ -1034,14 +1046,20 @@ impl IpcClient {
     }
 
     pub fn call(&self, req: &IpcRequest) -> Result<IpcResponse> {
-        if matches!(req, IpcRequest::JellitBehavior { .. }) && !self.http_addr.ip().is_loopback() {
+        if matches!(
+            req,
+            IpcRequest::JellitBehavior { .. } | IpcRequest::ProductConnection { .. }
+        ) && !self.http_addr.ip().is_loopback()
+        {
             return Err(QuetzalcoatlError::PermissionDenied {
                 detail: "JellIt 连接管理只允许本机 IPC".into(),
             });
         }
-        let body = serde_json::to_vec(req).map_err(|e| QuetzalcoatlError::SerializationError {
-            detail: format!("序列化 IPC 请求失败: {e}"),
-        })?;
+        let body = zeroize::Zeroizing::new(serde_json::to_vec(req).map_err(|_| {
+            QuetzalcoatlError::SerializationError {
+                detail: String::from("序列化 IPC 请求失败"),
+            }
+        })?);
 
         #[cfg(unix)]
         if let Some(sock) = &self.unix_socket

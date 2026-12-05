@@ -94,6 +94,8 @@ fn model_not_configured_error() -> QuetzalcoatlError {
 
 #[derive(Clone, Debug)]
 pub struct DaemonConfig {
+    #[cfg(feature = "product-test-support")]
+    pub product_test_origin: Option<SocketAddr>,
     pub quetzalcoatl_home: PathBuf,
     pub ipc_bind_addr: SocketAddr,
     pub gateway_bind_addr: SocketAddr,
@@ -150,6 +152,8 @@ impl DaemonConfig {
 
         Self {
             quetzalcoatl_home,
+            #[cfg(feature = "product-test-support")]
+            product_test_origin: None,
             ipc_bind_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
             gateway_bind_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
             upstream_endpoints: endpoints,
@@ -1251,6 +1255,7 @@ pub(crate) struct SharedDaemonCore {
     pub(crate) state: Mutex<DaemonMutableState>,
     /// 串行化 SayIt 拉取：IPC 手动拉取与后台线程不能交错写连接文件。
     pub(crate) sayit_pull: Mutex<()>,
+    pub(crate) product_operations: [Mutex<()>; 3],
     jellit: Mutex<crate::jellit_behavior::LocalConnections>,
     /// 用户自己的宿主会话登记表（有自己的锁，读它不需要全局状态锁）。
     pub(crate) host_sessions: crate::host_sessions::HostSessionRegistry,
@@ -1918,6 +1923,12 @@ impl SharedDaemonCore {
                 match self.decide_approval(&id, approve) {
                     Ok(outcome) => (IpcResponse::ApprovalDecide(outcome), false),
                     Err(err) => ipc_error_response(err),
+                }
+            }
+            IpcRequest::ProductConnection { purpose, command } => {
+                match self.product_connection(purpose, command) {
+                    Ok(view) => (IpcResponse::ProductConnection(view), false),
+                    Err(error) => ipc_error_response(error),
                 }
             }
             IpcRequest::JellitBehavior { binding, command } => {
@@ -3354,6 +3365,7 @@ impl QuetzalcoatlDaemon {
             host_sessions: crate::host_sessions::HostSessionRegistry::default(),
             approvals: crate::approvals::ApprovalQueue::default(),
             sayit_pull: Mutex::new(()),
+            product_operations: std::array::from_fn(|_| Mutex::new(())),
             jellit: Mutex::default(),
             fabric: Mutex::new(fabric_runtime.clone()),
             registry: registry.as_ref().map(|lease| lease.view()),
@@ -3666,7 +3678,10 @@ mod product_token_recovery_boundary_tests {
     use quetzalcoatl_spine::{AtomicPrivateBlobStore, MaterializedStore, ZipExportOptions};
     use zeroize::Zeroizing;
 
-    use super::{DaemonConfig, QuetzalcoatlDaemon, recovery_payload};
+    use super::{
+        DaemonConfig, IpcClient, IpcRequest, IpcResponse, QuetzalcoatlDaemon, recovery_payload,
+    };
+    use crate::product_connections::{Command, Kind, Purpose};
     use crate::product_tokens::{
         ProductConnectionId, ProductTarget, ProductToken, ProductTokenFamily, ProductTokenPurpose,
         ProductTokenVault,
@@ -3725,9 +3740,65 @@ mod product_token_recovery_boundary_tests {
         let zip_path = home.0.join("sea.zip");
         let mut daemon = QuetzalcoatlDaemon::start(DaemonConfig::new(home.0.clone()))?;
         let core = daemon.core.as_ref().ok_or("daemon core missing")?;
+        let (agent_id, root) = {
+            let state = core.state.lock().map_err(|_| "daemon state poisoned")?;
+            (
+                state.kernel.spine().agent_id(),
+                state.persisted.root_pubkey()?,
+            )
+        };
+        crate::registry_lease::LocalPins::at(&home.0).confirm(
+            &[42; 32],
+            agent_id,
+            &root,
+            &quetzalcoatl_crypto::roster::Checkpoint::default(),
+        )?;
+        // Use the production master IPC handler to persist an actual management
+        // record, not an arbitrary blob carrying the same prefix.
+        let client =
+            IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
+        let reply = client.call(&IpcRequest::ProductConnection {
+            purpose: Purpose::GleanItStructure,
+            command: Command::Begin {
+                kind: Kind::Connect,
+                resource_scope: Some(serde_json::from_str(r#"{"project_ids":["project-a"]}"#)?),
+            },
+        })?;
+        assert!(
+            matches!(reply, IpcResponse::ProductConnection(ref view) if view.state == "pending")
+        );
         let mut state = core.state.lock().map_err(|_| "daemon state poisoned")?;
-        let agent_id = state.kernel.spine().agent_id();
         let device = state.kernel.spine().local_device().clone();
+        let management_key = format!("product-connection/v1/{agent_id}/gleanit_structure");
+        let management_ciphertext = state
+            .kernel
+            .spine()
+            .store()
+            .get_private_blob(&management_key)?
+            .ok_or("management row missing")?;
+        let management_sealed = serde_json::from_str(&management_ciphertext)?;
+        let management_plaintext = Zeroizing::new(quetzalcoatl_crypto::open_for_device(
+            agent_id,
+            &device,
+            &management_key,
+            &management_sealed,
+        )?);
+        let management: serde_json::Value = serde_json::from_slice(&management_plaintext)?;
+        assert_eq!(management["version"], 1);
+        assert_eq!(management["binding"]["agent_id"], agent_id.to_string());
+        assert_eq!(
+            management["binding"]["root"],
+            quetzalcoatl_crypto::hex_encode(&root)
+        );
+        assert_eq!(
+            management["resource_scope"]["project_ids"],
+            serde_json::json!(["project-a"])
+        );
+        assert!(
+            management["binding"]["key"]
+                .as_str()
+                .is_some_and(|key| !key.is_empty())
+        );
         let family = ProductTokenFamily::new(
             ProductTarget::SayIt,
             agent_id,
@@ -3743,12 +3814,24 @@ mod product_token_recovery_boundary_tests {
                 ProductToken::new(Zeroizing::new(String::from(CANARY))),
             )?;
         }
-        let product_keys = state
+        let mut product_keys = state
             .kernel
             .spine()
             .store()
             .list_private_blob_keys_with_prefix("product-token/v1/")?;
-        assert_eq!(product_keys.len(), 2, "value + current manifest");
+        product_keys.extend(
+            state
+                .kernel
+                .spine()
+                .store()
+                .list_private_blob_keys_with_prefix("product-connection/v1/")?,
+        );
+        assert_eq!(
+            product_keys.len(),
+            3,
+            "value + current manifest + real management metadata"
+        );
+        assert!(product_keys.contains(&management_key));
         let mut forbidden = vec![CANARY.as_bytes().to_vec()];
         for product_key in &product_keys {
             forbidden.push(product_key.as_bytes().to_vec());

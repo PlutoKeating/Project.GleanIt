@@ -5,23 +5,23 @@ use sha2::{Digest, Sha256};
 const EDGE: &str = "https://jellit.plutokeating.beer/v1/behavior";
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 
-pub struct BehaviorClient(reqwest::Client);
+pub struct BehaviorClient(
+    reqwest::Client,
+    #[cfg(feature = "product-test-support")] Option<std::net::SocketAddr>,
+);
 
-pub const READER_CLIENT: &str = "gleanit-jellit-reader";
+pub const PRODUCT_CLIENT: &str = "gleanit-runtime";
 pub const READ_SCOPE: &str = "jellit.behavior.read";
 
 #[derive(Clone, Copy)]
 pub enum Consent {
     Owner,
-    Reader,
+    Product(crate::product_connections::Purpose),
 }
 
 impl Consent {
     fn client(self) -> &'static str {
-        match self {
-            Self::Owner => "gleanit-runtime",
-            Self::Reader => READER_CLIENT,
-        }
+        PRODUCT_CLIENT
     }
 }
 const CALLBACK: &str = "xyz.causally.gleanit://auth";
@@ -43,17 +43,17 @@ impl std::fmt::Debug for CodeProof {
 pub fn consent_url(consent: Consent, challenge: &str, state: &str) -> Result<String> {
     let mut url = reqwest::Url::parse(AUTHORIZE).map_err(|_| failure("invalid issuer endpoint"))?;
     let scope = match consent {
-        Consent::Owner => "openid",
-        Consent::Reader => {
+        Consent::Owner => "openid".to_owned(),
+        Consent::Product(purpose) => {
             url.query_pairs_mut().append_pair("prompt", "consent");
-            READ_SCOPE
+            purpose.scopes().join(" ")
         }
     };
     url.query_pairs_mut().extend_pairs([
         ("client_id", consent.client()),
         ("response_type", "code"),
         ("redirect_uri", CALLBACK),
-        ("scope", scope),
+        ("scope", scope.as_str()),
         ("code_challenge_method", "S256"),
         ("code_challenge", challenge),
         ("state", state),
@@ -62,6 +62,7 @@ pub fn consent_url(consent: Consent, challenge: &str, state: &str) -> Result<Str
 }
 
 pub fn callback_proof(raw: &str, state: &str, verifier: String) -> Result<CodeProof> {
+    let mut verifier = zeroize::Zeroizing::new(verifier);
     let (base, _) = raw
         .split_once('?')
         .ok_or_else(|| failure("需要登记的完整回调地址"))?;
@@ -94,11 +95,29 @@ pub fn callback_proof(raw: &str, state: &str, verifier: String) -> Result<CodePr
     }
     Ok(CodeProof {
         code: code.into_owned(),
-        verifier,
+        verifier: std::mem::take(&mut *verifier),
     })
 }
 
 impl BehaviorClient {
+    fn oauth_endpoint(&self, path: &str) -> String {
+        #[cfg(feature = "product-test-support")]
+        if let Some(addr) = self.1 {
+            return format!("http://{addr}{path}");
+        }
+        format!("https://id.causally.xyz{path}")
+    }
+
+    #[cfg(feature = "product-test-support")]
+    pub fn for_loopback(addr: std::net::SocketAddr) -> Result<Self> {
+        if !addr.ip().is_loopback() || addr.port() == 0 {
+            return Err(failure("non-loopback test endpoint"));
+        }
+        let mut client = Self::new()?;
+        client.1 = Some(addr);
+        Ok(client)
+    }
+
     /// Standard authorization_code redemption only; no RFC 8693 exchange, refresh, or client secret.
     pub async fn redeem(
         &self,
@@ -115,7 +134,7 @@ impl BehaviorClient {
         ]);
         let r = self
             .0
-            .post(TOKEN)
+            .post(self.oauth_endpoint("/oauth2/token"))
             .header("content-type", "application/x-www-form-urlencoded")
             .body(form.query().unwrap_or_default().to_owned())
             .send()
@@ -126,25 +145,28 @@ impl BehaviorClient {
         }
         #[derive(serde::Deserialize)]
         struct Tokens {
-            access_token: String,
+            #[serde(deserialize_with = "secret_string")]
+            access_token: zeroize::Zeroizing<String>,
             token_type: String,
             refresh_token: Option<serde::de::IgnoredAny>,
         }
-        let tokens: Tokens = r.json().await.map_err(|_| failure("Luwu 令牌响应无效"))?;
-        if matches!(consent, Consent::Reader) && tokens.refresh_token.is_some() {
-            return Err(failure("行为只读客户端不允许刷新授权"));
+        let bytes = bounded_oauth_body(r).await?;
+        let tokens: Tokens =
+            serde_json::from_slice(&bytes).map_err(|_| failure("Luwu 令牌响应无效"))?;
+        if tokens.refresh_token.is_some() {
+            return Err(failure("Product 授权不允许刷新令牌"));
         }
         if !tokens.token_type.eq_ignore_ascii_case("bearer") || tokens.access_token.is_empty() {
             return Err(failure("Luwu 未返回 bearer"));
         }
-        Ok(zeroize::Zeroizing::new(tokens.access_token))
+        Ok(tokens.access_token)
     }
 
     pub async fn owner_subject(&self, proof: &CodeProof) -> Result<String> {
         let token = self.redeem(Consent::Owner, proof).await?;
         let r = self
             .0
-            .get("https://id.causally.xyz/userinfo")
+            .get(self.oauth_endpoint("/userinfo"))
             .bearer_auth(token.as_str())
             .send()
             .await
@@ -156,12 +178,39 @@ impl BehaviorClient {
         struct Owner {
             sub: String,
         }
-        let owner: Owner = r.json().await.map_err(|_| failure("Luwu 所有者响应无效"))?;
+        let bytes = bounded_oauth_body(r).await?;
+        let owner: Owner =
+            serde_json::from_slice(&bytes).map_err(|_| failure("Luwu 所有者响应无效"))?;
         if owner.sub.is_empty() {
             return Err(failure("Luwu 未返回所有者 sub"));
         }
         Ok(owner.sub)
     }
+}
+
+fn secret_string<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<zeroize::Zeroizing<String>, D::Error> {
+    use serde::Deserialize;
+    String::deserialize(d).map(zeroize::Zeroizing::new)
+}
+
+async fn bounded_oauth_body(
+    mut response: reqwest::Response,
+) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    const MAX: usize = 32 * 1024;
+    let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(MAX));
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| failure("授权响应未完成"))?
+    {
+        if chunk.len() > MAX - bytes.len() {
+            return Err(failure("授权响应过大"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 pub enum Reply {
@@ -188,9 +237,13 @@ impl BehaviorClient {
             reqwest::Client::builder()
                 .tls_backend_preconfigured(crate::endpoint::build_rustls_client_config(&[])?)
                 .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .no_proxy()
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
                 .map_err(|_| failure("HTTP initialization failed"))?,
+            #[cfg(feature = "product-test-support")]
+            None,
         ))
     }
 
