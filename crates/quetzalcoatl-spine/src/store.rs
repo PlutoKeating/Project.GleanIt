@@ -144,9 +144,21 @@ pub trait MaterializedStore {
 
     /// 不可导出的私有状态块（群组 MLS 私钥材料等）：仅存于本地脊柱库，绝不进入可读 ZIP 导出。
     fn put_private_blob(&mut self, blob_key: &str, payload_json: &str) -> Result<()>;
+    /// 在同一个 SQLite 事务中写入一组私有状态块；任一语句失败则全部回滚。
+    fn put_private_blobs_atomically(&mut self, blobs: &[(&str, &str)]) -> Result<()>;
     fn get_private_blob(&self, blob_key: &str) -> Result<Option<String>>;
+    /// 以字面量前缀列出私有状态块名称；调用方负责提供经过领域校验的精确族前缀。
+    fn list_private_blob_keys_with_prefix(&self, prefix: &str) -> Result<Vec<String>>;
     /// 删除一个私有状态块，并要求存储把腾出的页清零：条目钥匙就放在这里，删除必须是真删。
     fn delete_private_blob(&mut self, blob_key: &str) -> Result<()>;
+    /// 在同一个 SQLite 事务中删除一组精确名称，提交后执行既有 secure-delete/WAL checkpoint。
+    fn delete_private_blobs_atomically(&mut self, blob_keys: &[&str]) -> Result<usize>;
+    /// 在同一个事务中按字面量族前缀删除全部成员，并删除额外的精确名称。
+    fn delete_private_blob_prefix_atomically(
+        &mut self,
+        prefix: &str,
+        additional_blob_keys: &[&str],
+    ) -> Result<usize>;
 
     fn has_v1_import_digest(&self, digest: &ArtifactId) -> Result<bool>;
     fn record_v1_import_digest(
@@ -1311,34 +1323,108 @@ impl MaterializedStore for RusqliteWalStore {
     }
 
     fn put_private_blob(&mut self, blob_key: &str, payload_json: &str) -> Result<()> {
-        self.conn
-            .execute(
-                "INSERT INTO private_blobs (blob_key, payload_json, updated_hlc_hex)
+        self.put_private_blobs_atomically(&[(blob_key, payload_json)])
+    }
+
+    fn put_private_blobs_atomically(&mut self, blobs: &[(&str, &str)]) -> Result<()> {
+        let transaction = self.conn.transaction().map_err(sql_err)?;
+        for (blob_key, payload_json) in blobs {
+            if blob_key.is_empty() || blob_key.contains('\0') {
+                return Err(QuetzalcoatlError::invalid_id(
+                    "private_blob_key",
+                    "私有状态块名称不能为空或包含 NUL",
+                ));
+            }
+            transaction
+                .execute(
+                    "INSERT INTO private_blobs (blob_key, payload_json, updated_hlc_hex)
                  VALUES (?1, ?2, ?3)
                  ON CONFLICT(blob_key) DO UPDATE SET
                     payload_json = excluded.payload_json,
                     updated_hlc_hex = excluded.updated_hlc_hex;",
-                params![
-                    blob_key,
-                    payload_json,
-                    HlcTimestamp::from_parts(0, 0, 0).to_hex()
-                ],
-            )
-            .map_err(sql_err)?;
+                    params![
+                        blob_key,
+                        payload_json,
+                        HlcTimestamp::from_parts(0, 0, 0).to_hex()
+                    ],
+                )
+                .map_err(sql_err)?;
+        }
+        transaction.commit().map_err(sql_err)?;
         Ok(())
     }
 
     fn delete_private_blob(&mut self, blob_key: &str) -> Result<()> {
+        let _ = self.delete_private_blobs_atomically(&[blob_key])?;
+        Ok(())
+    }
+
+    fn delete_private_blobs_atomically(&mut self, blob_keys: &[&str]) -> Result<usize> {
         self.conn
             .pragma_update(None, "secure_delete", "ON")
             .map_err(sql_err)?;
+        let transaction = self.conn.transaction().map_err(sql_err)?;
+        let mut deleted = 0_usize;
+        for blob_key in blob_keys {
+            if blob_key.is_empty() || blob_key.contains('\0') {
+                return Err(QuetzalcoatlError::invalid_id(
+                    "private_blob_key",
+                    "私有状态块名称不能为空或包含 NUL",
+                ));
+            }
+            deleted = deleted.saturating_add(
+                transaction
+                    .execute(
+                        "DELETE FROM private_blobs WHERE blob_key = ?1;",
+                        params![blob_key],
+                    )
+                    .map_err(sql_err)?,
+            );
+        }
+        transaction.commit().map_err(sql_err)?;
+        self.purge_freed_pages()?;
+        Ok(deleted)
+    }
+
+    fn delete_private_blob_prefix_atomically(
+        &mut self,
+        prefix: &str,
+        additional_blob_keys: &[&str],
+    ) -> Result<usize> {
+        if prefix.is_empty() || prefix.contains('\0') || !prefix.ends_with('/') {
+            return Err(QuetzalcoatlError::invalid_id(
+                "private_blob_prefix",
+                "私有状态块族前缀必须非空、以 / 结尾且不含 NUL",
+            ));
+        }
         self.conn
+            .pragma_update(None, "secure_delete", "ON")
+            .map_err(sql_err)?;
+        let transaction = self.conn.transaction().map_err(sql_err)?;
+        let deleted = transaction
             .execute(
-                "DELETE FROM private_blobs WHERE blob_key = ?1;",
-                params![blob_key],
+                "DELETE FROM private_blobs
+                 WHERE substr(blob_key, 1, length(?1)) = ?1;",
+                params![prefix],
             )
             .map_err(sql_err)?;
-        self.purge_freed_pages()
+        for blob_key in additional_blob_keys {
+            if blob_key.is_empty() || blob_key.contains('\0') {
+                return Err(QuetzalcoatlError::invalid_id(
+                    "private_blob_key",
+                    "私有状态块名称不能为空或包含 NUL",
+                ));
+            }
+            transaction
+                .execute(
+                    "DELETE FROM private_blobs WHERE blob_key = ?1;",
+                    params![blob_key],
+                )
+                .map_err(sql_err)?;
+        }
+        transaction.commit().map_err(sql_err)?;
+        self.purge_freed_pages()?;
+        Ok(deleted)
     }
 
     fn get_private_blob(&self, blob_key: &str) -> Result<Option<String>> {
@@ -1351,6 +1437,31 @@ impl MaterializedStore for RusqliteWalStore {
             Some(row) => Ok(Some(row.get::<_, String>(0).map_err(sql_err)?)),
             None => Ok(None),
         }
+    }
+
+    fn list_private_blob_keys_with_prefix(&self, prefix: &str) -> Result<Vec<String>> {
+        if prefix.is_empty() || prefix.contains('\0') || !prefix.ends_with('/') {
+            return Err(QuetzalcoatlError::invalid_id(
+                "private_blob_prefix",
+                "私有状态块族前缀必须非空、以 / 结尾且不含 NUL",
+            ));
+        }
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT blob_key FROM private_blobs
+                 WHERE substr(blob_key, 1, length(?1)) = ?1
+                 ORDER BY blob_key ASC;",
+            )
+            .map_err(sql_err)?;
+        let rows = statement
+            .query_map(params![prefix], |row| row.get::<_, String>(0))
+            .map_err(sql_err)?;
+        let mut keys = Vec::new();
+        for row in rows {
+            keys.push(row.map_err(sql_err)?);
+        }
+        Ok(keys)
     }
 
     fn list_markdown_docs(&self) -> Result<Vec<(String, String)>> {
@@ -1394,6 +1505,178 @@ impl MaterializedStore for RusqliteWalStore {
                 params![digest.to_hex(), source_kind, source_key],
             )
             .map_err(sql_err)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod private_blob_atomic_tests {
+    use std::error::Error;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    use super::{MaterializedStore, RusqliteWalStore};
+    use rusqlite::params;
+
+    type TestResult = std::result::Result<(), Box<dyn Error>>;
+
+    struct TempDb(PathBuf);
+
+    impl TempDb {
+        fn new(name: &str) -> std::result::Result<Self, Box<dyn Error>> {
+            let base = std::env::var_os("CARGO_TARGET_TMPDIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir);
+            let dir = base.join(format!(
+                "qz_private_blob_atomic_{name}_{}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir)?;
+            Ok(Self(dir.join("spine.sqlite")))
+        }
+    }
+
+    impl Drop for TempDb {
+        fn drop(&mut self) {
+            if let Some(parent) = self.0.parent() {
+                let _ = fs::remove_dir_all(parent);
+            }
+        }
+    }
+
+    #[test]
+    fn failed_second_put_rolls_back_value_and_manifest_across_restart() -> TestResult {
+        let db = TempDb::new("put_rollback")?;
+        let mut store = RusqliteWalStore::open(&db.0)?;
+        store.conn.execute_batch(
+            "CREATE TEMP TRIGGER fail_manifest_write
+             BEFORE INSERT ON private_blobs
+             WHEN NEW.blob_key = 'product-token/v1/current/family'
+             BEGIN SELECT RAISE(ABORT, 'injected second statement failure'); END;",
+        )?;
+
+        let result = store.put_private_blobs_atomically(&[
+            ("product-token/v1/value/family/2", "sealed-value"),
+            ("product-token/v1/current/family", "sealed-manifest"),
+        ]);
+        assert!(result.is_err());
+        drop(store);
+
+        let reopened = RusqliteWalStore::open(&db.0)?;
+        assert_eq!(
+            reopened.get_private_blob("product-token/v1/value/family/2")?,
+            None
+        );
+        assert_eq!(
+            reopened.get_private_blob("product-token/v1/current/family")?,
+            None
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failed_delete_batch_rolls_back_and_literal_prefix_is_exact() -> TestResult {
+        let db = TempDb::new("delete_rollback")?;
+        let mut store = RusqliteWalStore::open(&db.0)?;
+        store.put_private_blobs_atomically(&[
+            ("product-token/v1/value/family/1", "one"),
+            ("product-token/v1/value/family/2", "two"),
+            ("product-token/v1/value/family-other/1", "other"),
+        ])?;
+        assert_eq!(
+            store.list_private_blob_keys_with_prefix("product-token/v1/value/family/")?,
+            vec![
+                String::from("product-token/v1/value/family/1"),
+                String::from("product-token/v1/value/family/2")
+            ]
+        );
+        store.conn.execute_batch(
+            "CREATE TEMP TRIGGER fail_second_delete
+             BEFORE DELETE ON private_blobs
+             WHEN OLD.blob_key = 'product-token/v1/value/family/2'
+             BEGIN SELECT RAISE(ABORT, 'injected delete failure'); END;",
+        )?;
+        let result = store.delete_private_blobs_atomically(&[
+            "product-token/v1/value/family/1",
+            "product-token/v1/value/family/2",
+        ]);
+        assert!(result.is_err());
+        drop(store);
+
+        let mut reopened = RusqliteWalStore::open(&db.0)?;
+        assert!(
+            reopened
+                .get_private_blob("product-token/v1/value/family/1")?
+                .is_some()
+        );
+        assert!(
+            reopened
+                .get_private_blob("product-token/v1/value/family/2")?
+                .is_some()
+        );
+        assert_eq!(
+            reopened.get_private_blob("product-token/v1/value/family-other/1")?,
+            Some(String::from("other"))
+        );
+        assert_eq!(
+            reopened.delete_private_blob_prefix_atomically(
+                "product-token/v1/value/family/",
+                &["product-token/v1/current/family"],
+            )?,
+            2
+        );
+        assert!(
+            reopened
+                .list_private_blob_keys_with_prefix("product-token/v1/value/family/")?
+                .is_empty()
+        );
+        assert_eq!(
+            reopened.get_private_blob("product-token/v1/value/family-other/1")?,
+            Some(String::from("other"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn abrupt_process_exit_between_put_statements_leaves_no_orphan_after_restart() -> TestResult {
+        const CHILD_DB_ENV: &str = "QZ_PRIVATE_BLOB_ATOMIC_CRASH_DB";
+        if let Some(db_path) = std::env::var_os(CHILD_DB_ENV) {
+            let mut store = RusqliteWalStore::open(&PathBuf::from(db_path))?;
+            let transaction = store.conn.transaction()?;
+            transaction.execute(
+                "INSERT INTO private_blobs (blob_key, payload_json, updated_hlc_hex)
+                 VALUES (?1, ?2, ?3);",
+                params![
+                    "product-token/v1/value/family/2",
+                    "sealed-value",
+                    "00000000000000000000000000000000"
+                ],
+            )?;
+            std::process::exit(86);
+        }
+
+        let db = TempDb::new("process_exit")?;
+        let child = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "store::private_blob_atomic_tests::abrupt_process_exit_between_put_statements_leaves_no_orphan_after_restart",
+                "--nocapture",
+            ])
+            .env(CHILD_DB_ENV, &db.0)
+            .output()?;
+        assert_eq!(child.status.code(), Some(86));
+
+        let reopened = RusqliteWalStore::open(&db.0)?;
+        assert_eq!(
+            reopened.get_private_blob("product-token/v1/value/family/2")?,
+            None
+        );
+        assert_eq!(
+            reopened.get_private_blob("product-token/v1/current/family")?,
+            None
+        );
         Ok(())
     }
 }

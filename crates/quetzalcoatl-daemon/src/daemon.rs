@@ -3656,6 +3656,162 @@ mod webhook_cursor_tests {
     }
 }
 
+#[cfg(test)]
+mod product_token_recovery_boundary_tests {
+    use std::error::Error;
+    use std::fs;
+    use std::io::Read as _;
+    use std::path::{Path, PathBuf};
+
+    use quetzalcoatl_spine::{MaterializedStore, ZipExportOptions};
+    use zeroize::Zeroizing;
+
+    use super::{DaemonConfig, QuetzalcoatlDaemon, recovery_payload};
+    use crate::product_tokens::{
+        ProductConnectionId, ProductTarget, ProductToken, ProductTokenFamily, ProductTokenPurpose,
+        ProductTokenVault,
+    };
+
+    type TestResult = std::result::Result<(), Box<dyn Error>>;
+
+    const CANARY: &str = "qz-recovery-product-token-canary-4f39";
+    const PASSPHRASE: &str = "synthetic recovery passphrase";
+
+    struct TempHome(PathBuf);
+
+    impl TempHome {
+        fn new() -> std::result::Result<Self, Box<dyn Error>> {
+            let base = std::env::var_os("CARGO_TARGET_TMPDIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir);
+            let path = base.join(format!(
+                "qz_product_recovery_boundary_{}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path)?;
+            Ok(Self(path))
+        }
+    }
+
+    impl Drop for TempHome {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+    }
+
+    fn readable_zip_bytes(path: &Path) -> std::result::Result<Vec<u8>, Box<dyn Error>> {
+        let mut archive = zip::ZipArchive::new(fs::File::open(path)?)?;
+        let mut bytes = Vec::new();
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index)?;
+            if !entry.is_dir() {
+                entry.read_to_end(&mut bytes)?;
+            }
+        }
+        assert!(!bytes.is_empty());
+        Ok(bytes)
+    }
+
+    #[test]
+    fn recoverable_export_and_bootstrap_collector_exclude_product_vault_rows() -> TestResult {
+        let home = TempHome::new()?;
+        let zip_path = home.0.join("sea.zip");
+        let mut daemon = QuetzalcoatlDaemon::start(DaemonConfig::new(home.0.clone()))?;
+        let core = daemon.core.as_ref().ok_or("daemon core missing")?;
+        let mut state = core.state.lock().map_err(|_| "daemon state poisoned")?;
+        let agent_id = state.kernel.spine().agent_id();
+        let device = state.kernel.spine().local_device().clone();
+        let family = ProductTokenFamily::new(
+            ProductTarget::SayIt,
+            agent_id,
+            ProductConnectionId::parse("recovery-connection")?,
+            ProductTokenPurpose::GleanItStructure,
+        )?;
+        let tuple = family.at_generation(3)?;
+        {
+            let mut vault =
+                ProductTokenVault::new(state.kernel.spine_mut().store_mut(), agent_id, &device);
+            vault.store(
+                &tuple,
+                ProductToken::new(Zeroizing::new(String::from(CANARY))),
+            )?;
+        }
+        let product_keys = state
+            .kernel
+            .spine()
+            .store()
+            .list_private_blob_keys_with_prefix("product-token/v1/")?;
+        assert_eq!(product_keys.len(), 2, "value + current manifest");
+        let mut forbidden = vec![CANARY.as_bytes().to_vec()];
+        for product_key in &product_keys {
+            forbidden.push(product_key.as_bytes().to_vec());
+            forbidden.push(
+                state
+                    .kernel
+                    .spine()
+                    .store()
+                    .get_private_blob(product_key)?
+                    .ok_or("product ciphertext missing")?
+                    .into_bytes(),
+            );
+        }
+
+        let bootstrap = crate::sea_archive::collect_device_bootstrap_secrets(
+            state.kernel.spine().store(),
+            &state.conscience,
+            state.kernel.spine().epoch_ring(),
+        )?;
+        let bootstrap_json = serde_json::to_vec(&bootstrap)?;
+        for needle in &forbidden {
+            assert!(!contains(&bootstrap_json, needle));
+        }
+
+        let payload = recovery_payload(
+            &home.0,
+            (
+                state.kernel.spine(),
+                &state.conscience,
+                &state.graph,
+                &state.persisted,
+            ),
+            quetzalcoatl_crypto::hex_encode(state.persisted.root_key(None)?.as_bytes()),
+        )?;
+        let payload_json = serde_json::to_vec(&payload)?;
+        for needle in &forbidden {
+            assert!(!contains(&payload_json, needle));
+        }
+        let bundle = crate::sea_archive::seal_recovery_bundle(&payload, PASSPHRASE)?;
+        state.kernel.spine().export_zip_with(
+            &zip_path,
+            ZipExportOptions::default(),
+            &[(
+                String::from(crate::sea_archive::RECOVERY_BUNDLE_PATH),
+                bundle,
+            )],
+        )?;
+        drop(state);
+
+        let opened = crate::sea_archive::open_recovery_bundle(&zip_path, PASSPHRASE)?;
+        let opened_json = serde_json::to_vec(&opened)?;
+        let zip_raw = fs::read(&zip_path)?;
+        let zip_readable = readable_zip_bytes(&zip_path)?;
+        for needle in &forbidden {
+            assert!(!contains(&opened_json, needle));
+            assert!(!contains(&zip_raw, needle));
+            assert!(!contains(&zip_readable, needle));
+        }
+        daemon.shutdown()?;
+        Ok(())
+    }
+}
+
 #[cfg(all(test, unix))]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod scratch_tests {

@@ -13,12 +13,13 @@ use std::fs;
 use std::path::Path;
 
 use quetzalcoatl_crypto::{
-    PassphraseSealed, SealedPackfile, open_with_passphrase, seal_with_passphrase,
+    EpochKeyRing, PassphraseSealed, SealedPackfile, hex_encode, open_with_passphrase,
+    seal_with_passphrase,
 };
 use quetzalcoatl_ewave::journal::{self, SeaLayer, entry_key_blob_name};
 use quetzalcoatl_ewave::{Authority, Conscience};
 use quetzalcoatl_spine::{MaterializedStore, read_archive_entry};
-use quetzalcoatl_types::{AgentId, DeviceId, QuetzalcoatlError, Result};
+use quetzalcoatl_types::{AgentId, DeviceId, Epoch, QuetzalcoatlError, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::host_sessions::agent_name_of;
@@ -149,6 +150,25 @@ pub(crate) fn collect_entry_keys<S: MaterializedStore>(
         }
     }
     Ok(keys)
+}
+
+/// 新设备批准后实际进入封存钥匙通道的输入：当前海的条目钥匙与全部纪元钥匙。
+/// `private_blobs` 不做通用枚举，因此 Product token 等本机私有命名空间不会进入这条路径。
+pub(crate) fn collect_device_bootstrap_secrets<S: MaterializedStore>(
+    store: &S,
+    conscience: &Conscience,
+    ring: &EpochKeyRing,
+) -> Result<Vec<(String, String)>> {
+    let mut secrets = collect_entry_keys(store, conscience)?;
+    secrets.extend((1..=ring.current_epoch().get()).filter_map(|epoch| {
+        ring.epoch_key(Epoch::new(epoch)).map(|key| {
+            (
+                format!("{}{}", crate::sea_sync::EPOCH_KEY_PREFIX, epoch),
+                hex_encode(key.as_bytes()),
+            )
+        })
+    }));
+    Ok(secrets)
 }
 
 fn day(ms: u64) -> String {

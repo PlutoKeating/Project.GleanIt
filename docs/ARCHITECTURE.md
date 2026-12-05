@@ -237,8 +237,10 @@ sequenceDiagram
 - Product token vault（`product_tokens.rs`）：SayIt 的 `gleanit_structure` 与 JellIt 的 `behavior` /
   `feedback` 令牌按 `(target, agent_id, connection_id, purpose, generation)` 建立版本化名称，使用当前
   设备的 X-Wing 公钥与既有 `device-sealed-secret` AAD 封存后写入 `private_blobs`。当前代次索引也由
-  同一设备封存；轮换先写新代次、再切换索引、最后删除旧密文，吊销只删除精确令牌族。该命名空间
-  不进入脊柱事件、Packfile、设备钥匙同步或导出恢复包；新设备必须重新授权。
+  同一设备封存；value 与索引在一个 SQLite 事务中提交，轮换提交后再清理旧密文。读取必须由调用方
+  给出权威完整 tuple，索引不能自行选择代次；索引与 expected generation 不一致时在打开 value 前
+  失败。吊销按经过校验的精确族前缀事务性删除全部 value（包括孤儿）与索引。该命名空间不进入脊柱
+  事件、Packfile、设备钥匙同步或导出恢复包；新设备必须重新授权。
 
 ## 14. 客户端
 

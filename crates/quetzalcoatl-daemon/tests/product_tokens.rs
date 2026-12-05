@@ -4,9 +4,11 @@
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use quetzalcoatl_crypto::{
     AccountRootKey, DeviceIdentity, DeviceSealedSecret, EpochKeyRing, PackCompartment,
+    seal_for_device,
 };
 use quetzalcoatl_daemon::product_tokens::{
     ProductConnectionId, ProductTarget, ProductToken, ProductTokenFamily, ProductTokenPurpose,
@@ -163,9 +165,8 @@ fn token_is_device_sealed_in_sqlite_and_opens_after_restart() -> TestResult {
             &tuple,
             ProductToken::new(Zeroizing::new(String::from(TOKEN_CANARY))),
         )?;
-        let opened = vault.load_latest(&family)?;
-        assert_eq!(opened.tuple(), &tuple);
-        assert_eq!(opened.token().expose(), TOKEN_CANARY);
+        let opened = vault.load_expected(&tuple)?;
+        assert_eq!(opened.expose(), TOKEN_CANARY);
     }
 
     assert_eq!(
@@ -182,9 +183,8 @@ fn token_is_device_sealed_in_sqlite_and_opens_after_restart() -> TestResult {
 
     let mut reopened = RusqliteWalStore::open(&db_path)?;
     let mut vault = ProductTokenVault::new(&mut reopened, agent_id, &device);
-    let opened = vault.load_latest(&family)?;
-    assert_eq!(opened.tuple(), &tuple);
-    assert_eq!(opened.token().expose(), TOKEN_CANARY);
+    let opened = vault.load_expected(&tuple)?;
+    assert_eq!(opened.expose(), TOKEN_CANARY);
     Ok(())
 }
 
@@ -275,38 +275,39 @@ fn wrong_tuple_device_name_or_aad_fails_closed() -> TestResult {
     for wrong_family in &wrong_families {
         let wrong_tuple = wrong_family.at_generation(7)?;
         let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
-        assert!(vault.load(&wrong_tuple).is_err());
+        assert!(vault.load_expected(&wrong_tuple).is_err());
     }
     {
         let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
-        assert!(vault.load(&family.at_generation(8)?).is_err());
+        assert!(vault.load_expected(&family.at_generation(8)?).is_err());
     }
 
     {
         let mut wrong_device_vault = ProductTokenVault::new(&mut store, agent_id, &other_device);
-        assert!(wrong_device_vault.load(&tuple).is_err());
+        assert!(wrong_device_vault.load_expected(&tuple).is_err());
     }
 
     let rows = value_rows(&db_path)?;
     let (original_key, original_payload) = &rows[0];
-    let moved_key = format!(
-        "{}/8",
-        original_key
-            .strip_suffix("/7")
-            .ok_or("generation-seven key has an unexpected shape")?
-    );
     let connection = Connection::open(&db_path)?;
+    let wrong_name = original_key.replace("jellit-connection-01", "jellit-connection-02");
+    let wrong_name_sealed = seal_for_device(
+        agent_id,
+        &device.public_record(),
+        &wrong_name,
+        TOKEN_CANARY.as_bytes(),
+    )?;
     connection.execute(
-        "INSERT INTO private_blobs (blob_key, payload_json, updated_hlc_hex)
-         SELECT ?1, payload_json, updated_hlc_hex FROM private_blobs WHERE blob_key = ?2",
-        params![moved_key, original_key],
+        "UPDATE private_blobs SET payload_json = ?1 WHERE blob_key = ?2",
+        params![serde_json::to_string(&wrong_name_sealed)?, original_key],
     )?;
     {
         let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
         let wrong_name_error = vault
-            .load(&family.at_generation(8)?)
+            .load_expected(&tuple)
             .err()
             .ok_or("name mismatch unexpectedly opened a token")?;
+        assert!(wrong_name_error.to_string().contains("AAD"));
         assert!(!wrong_name_error.to_string().contains(TOKEN_CANARY));
     }
 
@@ -318,7 +319,7 @@ fn wrong_tuple_device_name_or_aad_fails_closed() -> TestResult {
     )?;
     let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
     let wrong_aad_error = vault
-        .load(&tuple)
+        .load_expected(&tuple)
         .err()
         .ok_or("AAD mismatch unexpectedly opened a token")?;
     assert!(!wrong_aad_error.to_string().contains(TOKEN_CANARY));
@@ -356,10 +357,11 @@ fn rotation_publishes_only_the_new_generation_and_removes_the_old_blob_row() -> 
     assert_eq!(generation_two, family.at_generation(2)?);
     {
         let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
-        assert!(vault.load(&generation_one).is_err());
-        let latest = vault.load_latest(&family)?;
-        assert_eq!(latest.tuple(), &generation_two);
-        assert_eq!(latest.token().expose(), "new-product-token");
+        assert!(vault.load_expected(&generation_one).is_err());
+        assert_eq!(
+            vault.load_expected(&generation_two)?.expose(),
+            "new-product-token"
+        );
     }
     let rows_after_rotation = value_rows(&db_path)?;
     assert_eq!(
@@ -367,8 +369,8 @@ fn rotation_publishes_only_the_new_generation_and_removes_the_old_blob_row() -> 
         1,
         "rotation left rows behind: {rows_after_rotation:?}"
     );
-    // Even if stale ciphertext is copied back into the database, the current marker is
-    // authoritative and load_latest must never select it.
+    // Even if stale ciphertext is copied back into the database, caller-supplied expected
+    // generation remains authoritative.
     let connection = Connection::open(&db_path)?;
     connection.execute(
         "INSERT INTO private_blobs (blob_key, payload_json, updated_hlc_hex)
@@ -381,12 +383,93 @@ fn rotation_publishes_only_the_new_generation_and_removes_the_old_blob_row() -> 
     )?;
     let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
     assert!(
-        vault.load(&generation_one).is_err(),
+        vault.load_expected(&generation_one).is_err(),
         "an obsolete generation must fail even if stale ciphertext is copied back"
     );
-    let latest = vault.load_latest(&family)?;
-    assert_eq!(latest.tuple(), &generation_two);
-    assert_eq!(latest.token().expose(), "new-product-token");
+    assert_eq!(
+        vault.load_expected(&generation_two)?.expose(),
+        "new-product-token"
+    );
+    Ok(())
+}
+
+#[test]
+fn authoritative_expected_generation_rejects_historical_manifest_and_value_replay() -> TestResult {
+    let (home, _guard) = temp_home("manifest_rollback")?;
+    let db_path = home.join("spine.sqlite");
+    let agent_id = AgentId::new_v4();
+    let device = DeviceIdentity::generate(DeviceId::new_v4())?;
+    let family = sayit_family(agent_id)?;
+    let generation_one = family.at_generation(1)?;
+    let generation_two = family.at_generation(2)?;
+    let mut store = RusqliteWalStore::open(&db_path)?;
+    {
+        let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
+        vault.store(
+            &generation_one,
+            ProductToken::new(Zeroizing::new(String::from("historical-token"))),
+        )?;
+    }
+    let historical_rows = product_rows(&db_path)?;
+    assert_eq!(historical_rows.len(), 2);
+
+    {
+        let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
+        vault.rotate(
+            &family,
+            2,
+            ProductToken::new(Zeroizing::new(String::from("authoritative-token"))),
+        )?;
+    }
+    let current_rows = product_rows(&db_path)?;
+    let current_manifest = current_rows
+        .iter()
+        .find(|(key, _)| key.contains("/current/"))
+        .cloned()
+        .ok_or("current manifest missing after rotation")?;
+
+    let connection = Connection::open(&db_path)?;
+    for (key, payload) in &historical_rows {
+        connection.execute(
+            "INSERT INTO private_blobs (blob_key, payload_json, updated_hlc_hex)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(blob_key) DO UPDATE SET payload_json = excluded.payload_json",
+            params![key, payload, "00000000000000000000000000000000"],
+        )?;
+    }
+    {
+        let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
+        assert!(
+            vault.load_expected(&generation_two).is_err(),
+            "historical manifest must not choose the old value for expected generation two"
+        );
+    }
+
+    connection.execute(
+        "UPDATE private_blobs SET payload_json = ?1 WHERE blob_key = ?2",
+        params![current_manifest.1, current_manifest.0],
+    )?;
+    {
+        let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
+        assert_eq!(
+            vault.load_expected(&generation_two)?.expose(),
+            "authoritative-token"
+        );
+        vault.revoke(&family)?;
+    }
+
+    for (key, payload) in &historical_rows {
+        connection.execute(
+            "INSERT INTO private_blobs (blob_key, payload_json, updated_hlc_hex)
+             VALUES (?1, ?2, ?3)",
+            params![key, payload, "00000000000000000000000000000000"],
+        )?;
+    }
+    let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
+    assert!(
+        vault.load_expected(&generation_two).is_err(),
+        "reinserted revoked history must not satisfy authoritative generation two"
+    );
     Ok(())
 }
 
@@ -460,13 +543,17 @@ fn revoke_deletes_only_the_exact_tuple_family() -> TestResult {
     {
         let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
         assert_eq!(vault.revoke(&revoked)?, 2);
-        assert!(vault.load_latest(&revoked).is_err());
+        assert!(vault.load_expected(&revoked.at_generation(2)?).is_err());
         assert_eq!(
-            vault.load_latest(&other_connection)?.token().expose(),
+            vault
+                .load_expected(&other_connection.at_generation(1)?)?
+                .expose(),
             "other-connection-token"
         );
         assert_eq!(
-            vault.load_latest(&other_purpose)?.token().expose(),
+            vault
+                .load_expected(&other_purpose.at_generation(1)?)?
+                .expose(),
             "other-purpose-token"
         );
     }
@@ -478,11 +565,117 @@ fn revoke_deletes_only_the_exact_tuple_family() -> TestResult {
     let mut other_agent_vault = ProductTokenVault::new(&mut store, other_agent_id, &device);
     assert_eq!(
         other_agent_vault
-            .load_latest(&other_agent)?
-            .token()
+            .load_expected(&other_agent.at_generation(1)?)?
             .expose(),
         "other-agent-token"
     );
+    Ok(())
+}
+
+#[test]
+fn revoke_enumerates_exact_family_rows_when_manifest_is_missing_or_incomplete() -> TestResult {
+    let (home, _guard) = temp_home("orphan_revoke")?;
+    let db_path = home.join("spine.sqlite");
+    let agent_id = AgentId::new_v4();
+    let device = DeviceIdentity::generate(DeviceId::new_v4())?;
+    let family = make_family(
+        ProductTarget::JellIt,
+        agent_id,
+        "connection-a",
+        ProductTokenPurpose::Feedback,
+    )?;
+    let missing_manifest = make_family(
+        ProductTarget::JellIt,
+        agent_id,
+        "connection-b",
+        ProductTokenPurpose::Feedback,
+    )?;
+    let unrelated = make_family(
+        ProductTarget::JellIt,
+        agent_id,
+        "connection-a-extra",
+        ProductTokenPurpose::Feedback,
+    )?;
+    let mut store = RusqliteWalStore::open(&db_path)?;
+    for (token_family, token) in [
+        (&family, "family-token"),
+        (&missing_manifest, "missing-manifest-token"),
+        (&unrelated, "unrelated-token"),
+    ] {
+        let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
+        vault.store(
+            &token_family.at_generation(1)?,
+            ProductToken::new(Zeroizing::new(String::from(token))),
+        )?;
+    }
+
+    let rows = product_rows(&db_path)?;
+    let missing_manifest_key = rows
+        .iter()
+        .find(|(key, _)| key.contains(&format!("/current/jellit/{agent_id}/connection-b/feedback")))
+        .map(|(key, _)| key.clone())
+        .ok_or("missing-family manifest row missing")?;
+    let (value_key, value_payload) = rows
+        .iter()
+        .find(|(key, _)| key.contains(&format!("/value/jellit/{agent_id}/connection-a/feedback/1")))
+        .cloned()
+        .ok_or("family value row missing")?;
+    let (missing_value_key, missing_value_payload) = rows
+        .iter()
+        .find(|(key, _)| key.contains(&format!("/value/jellit/{agent_id}/connection-b/feedback/1")))
+        .cloned()
+        .ok_or("missing-family value row missing")?;
+    let orphan_key = format!(
+        "{}/99",
+        value_key
+            .strip_suffix("/1")
+            .ok_or("generation-one row shape")?
+    );
+    let missing_orphan_key = format!(
+        "{}/99",
+        missing_value_key
+            .strip_suffix("/1")
+            .ok_or("missing-family generation-one row shape")?
+    );
+    let connection = Connection::open(&db_path)?;
+    connection.execute(
+        "DELETE FROM private_blobs WHERE blob_key = ?1",
+        params![missing_manifest_key],
+    )?;
+    connection.execute(
+        "INSERT INTO private_blobs (blob_key, payload_json, updated_hlc_hex)
+         VALUES (?1, ?2, ?3)",
+        params![
+            orphan_key,
+            value_payload,
+            "00000000000000000000000000000000"
+        ],
+    )?;
+    connection.execute(
+        "INSERT INTO private_blobs (blob_key, payload_json, updated_hlc_hex)
+         VALUES (?1, ?2, ?3)",
+        params![
+            missing_orphan_key,
+            missing_value_payload,
+            "00000000000000000000000000000000"
+        ],
+    )?;
+
+    let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
+    assert_eq!(vault.revoke(&family)?, 2);
+    assert_eq!(vault.revoke(&missing_manifest)?, 2);
+    assert_eq!(
+        vault.load_expected(&unrelated.at_generation(1)?)?.expose(),
+        "unrelated-token"
+    );
+    for connection_id in ["connection-a", "connection-b"] {
+        let exact_fragment = format!("/jellit/{agent_id}/{connection_id}/feedback/");
+        assert!(
+            value_rows(&db_path)?
+                .iter()
+                .all(|(key, _)| !key.contains(&exact_fragment))
+        );
+    }
     Ok(())
 }
 
@@ -521,11 +714,54 @@ fn malformed_truncated_and_oversized_sealed_json_fail_without_leaking_plaintext(
         )?;
         let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
         let error = vault
-            .load(&tuple)
+            .load_expected(&tuple)
             .err()
             .ok_or("invalid sealed JSON unexpectedly opened")?;
         assert!(!error.to_string().contains(TOKEN_CANARY));
     }
+    Ok(())
+}
+
+#[test]
+fn real_process_log_capture_excludes_token_from_operations_and_errors() -> TestResult {
+    const CHILD_ENV: &str = "QZ_PRODUCT_TOKEN_LOG_CAPTURE_CHILD";
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let (home, _guard) = temp_home("log_capture_child")?;
+        let agent_id = AgentId::new_v4();
+        let device = DeviceIdentity::generate(DeviceId::new_v4())?;
+        let family = sayit_family(agent_id)?;
+        let tuple = family.at_generation(1)?;
+        let mut store = RusqliteWalStore::open(&home.join("spine.sqlite"))?;
+        let mut vault = ProductTokenVault::new(&mut store, agent_id, &device);
+        vault.store(
+            &tuple,
+            ProductToken::new(Zeroizing::new(String::from(TOKEN_CANARY))),
+        )?;
+        let error = vault
+            .load_expected(&family.at_generation(2)?)
+            .err()
+            .ok_or("wrong generation unexpectedly opened")?;
+        eprintln!("captured vault error: {error}");
+        return Ok(());
+    }
+
+    let output = Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "real_process_log_capture_excludes_token_from_operations_and_errors",
+            "--nocapture",
+        ])
+        .env(CHILD_ENV, "1")
+        .output()?;
+    assert!(
+        output.status.success(),
+        "log-capture child failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut captured = output.stdout;
+    captured.extend_from_slice(&output.stderr);
+    assert!(bytes_contain(&captured, b"captured vault error:"));
+    assert!(!bytes_contain(&captured, TOKEN_CANARY.as_bytes()));
     Ok(())
 }
 
@@ -594,29 +830,6 @@ fn archives_pack_sync_status_debug_ipc_and_logs_exclude_product_tokens() -> Test
         serde_json::to_string(&(ProductTarget::SayIt, ProductTokenPurpose::GleanItStructure))?;
     assert!(!metadata_json.contains(TOKEN_CANARY));
 
-    let product_source = include_str!("../src/product_tokens.rs");
-    for forbidden_logging_path in ["println!(", "eprintln!(", "dbg!(", "tracing::", "log::"] {
-        assert!(!product_source.contains(forbidden_logging_path));
-    }
-    let captured_logs = Vec::<u8>::new();
-    assert!(!bytes_contain(&captured_logs, TOKEN_CANARY.as_bytes()));
-
-    assert!(
-        !include_str!("../src/local_ipc.rs").contains("ProductToken"),
-        "vault values must not enter IPC request/response types"
-    );
-    assert!(
-        !include_str!("../src/sea_archive.rs").contains("product-token/v1"),
-        "archive recovery allowlist must not include product tokens"
-    );
-    assert!(
-        !include_str!("../src/pair_adopt.rs").contains("product-token/v1"),
-        "new-device key adoption must not include product tokens"
-    );
-    assert!(
-        !include_str!("../src/fabric.rs").contains("product-token/v1"),
-        "device/P2P key bootstrap must not include product tokens"
-    );
     assert_eq!(
         any_file_contains(&home, TOKEN_CANARY.as_bytes())?,
         None,
