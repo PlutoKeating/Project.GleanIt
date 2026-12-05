@@ -83,7 +83,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo clippy -p quetzalcoatl-daemon -p quetzalcoatl-fabric --all-targets --features product-test-support -- -D warnings
-          for suite in sayit_pull:26 sayit_structural_e2e:7 product_connection_lifecycle:20; do
+          for suite in sayit_pull:29 sayit_structural_e2e:10 product_connection_lifecycle:20; do
             target=${suite%:*}
             minimum=${suite#*:}
             cargo test -p quetzalcoatl-daemon --features product-test-support --test "$target" -- --test-threads=1 | tee "$RUNNER_TEMP/$target.log"

@@ -14,7 +14,7 @@ use quetzalcoatl_ewave::{
     EwaveSnapshot, FocusConfig, GraphNode, GraphOptions, LinkOptions, LockActor, LockMode,
     LogicPolarity, MemoryEntry, MemoryKind, MergeOptions, MergeResult, Mutability, NodeId,
     ObserveOptions, ProvenanceRecord, SayItIngestContext, SayItIngestStatus, SayItSourceKey,
-    SerpentineGraph, SourceDeletionPlan, SourceDependency, TemporalInput,
+    SayItTombstoneKind, SerpentineGraph, SourceDeletionPlan, SourceDependency, TemporalInput,
 };
 use serde_json::{Value, json};
 
@@ -688,6 +688,131 @@ fn a_scope_move_that_seals_after_the_tombstone_revives_the_source() -> TestResul
         "墓碑清空后不得再序列化墓碑账本"
     );
     graph.verify_strict()?;
+    Ok(())
+}
+
+#[test]
+fn permanent_erasure_is_not_reversed_by_a_newer_source_revision() -> TestResult {
+    let mut graph = main_graph()?;
+    let built = default_built()?;
+    graph.ingest_sayit_subtree(built.snapshot.clone(), ingest_context("sha_permanent", 1))?;
+    graph.erase_sayit_subtree(&source_key(), ERASE_MS)?;
+    let mut restored = SerpentineGraph::from_json_v2(&graph.to_json_v2()?)?;
+    let result =
+        restored.ingest_sayit_subtree(built.snapshot, ingest_context("sha_permanent", 99))?;
+    assert_eq!(result.status, SayItIngestStatus::DeletedSourceSkipped);
+    assert!(!restored.to_json_v2()?.contains("条目一"));
+    Ok(())
+}
+
+#[test]
+fn scope_exclusion_round_trip_allows_only_the_validated_same_source_to_return() -> TestResult {
+    let mut graph = main_graph()?;
+    let built = default_built()?;
+    graph.ingest_sayit_subtree(built.snapshot.clone(), ingest_context("sha_scope", 1))?;
+    let excluded = graph
+        .exclude_sayit_subtree_at(&source_key(), 200, ERASE_MS)?
+        .ok_or("exclusion")?;
+    assert_eq!(excluded.tombstone.kind, SayItTombstoneKind::ScopeExcluded);
+    assert!(!excluded.tombstone.blocks_revision(1));
+    let mut incomplete: Value = serde_json::from_str(&graph.to_json_v2()?)?;
+    for node in incomplete["nodes"].as_array_mut().ok_or("nodes")? {
+        if let Some(markers) = node["meta"]["qz_sayit_tombstones"].as_array_mut() {
+            markers[0].as_object_mut().ok_or("marker")?.remove("kind");
+        }
+    }
+    assert!(
+        SerpentineGraph::from_json_v2(&incomplete.to_string()).is_err(),
+        "no missing-kind migration/default"
+    );
+    let mut graph = SerpentineGraph::from_json_v2(&graph.to_json_v2()?)?;
+    let before = graph.to_json_v2()?;
+    let mut invalid = built.snapshot.clone();
+    invalid
+        .meta
+        .as_mut()
+        .ok_or("meta")?
+        .insert("handoff_version".into(), json!("invalid"));
+    assert!(
+        graph
+            .ingest_sayit_subtree(invalid, ingest_context("sha_bad", 1))
+            .is_err()
+    );
+    assert_eq!(
+        graph.to_json_v2()?,
+        before,
+        "invalid snapshot must not clear the scope marker"
+    );
+    let unrelated = SayItSourceKey {
+        session_id: "another-source".into(),
+        ..source_key()
+    };
+    graph.erase_sayit_subtree_at(&unrelated, 300, ERASE_MS)?;
+    let revived = graph.ingest_sayit_subtree(built.snapshot, ingest_context("sha_scope", 1))?;
+    assert_eq!(revived.status, SayItIngestStatus::IngestedNew);
+    assert!(graph.to_json_v2()?.contains("条目一"));
+    assert!(graph.sayit_tombstone(&source_key()).is_none());
+    assert_eq!(
+        graph
+            .sayit_tombstone(&unrelated)
+            .ok_or("unrelated marker")?
+            .kind,
+        SayItTombstoneKind::SourceDeleted
+    );
+    graph.verify_strict()?;
+    Ok(())
+}
+
+#[test]
+fn source_deletion_upgrades_an_excluded_source_without_nodes_and_never_downgrades() -> TestResult {
+    let mut graph = main_graph()?;
+    let built = default_built()?;
+    graph.ingest_sayit_subtree(built.snapshot.clone(), ingest_context("sha_mixed", 1))?;
+    graph.exclude_sayit_subtree_at(&source_key(), 200, ERASE_MS)?;
+    let deleted = graph
+        .erase_sayit_subtree_at(&source_key(), 2, ERASE_MS + 1)?
+        .ok_or("upgrade")?;
+    assert!(deleted.redacted_node_ids.is_empty());
+    assert_eq!(deleted.tombstone.kind, SayItTombstoneKind::SourceDeleted);
+    assert_eq!(
+        deleted.tombstone.deleted_rev, 2,
+        "scope head is not a producer deletion revision"
+    );
+    let mut graph = SerpentineGraph::from_json_v2(&graph.to_json_v2()?)?;
+    let before = graph.to_json_v2()?;
+    assert!(
+        graph
+            .exclude_sayit_subtree_at(&source_key(), 400, ERASE_MS + 2)?
+            .is_none()
+    );
+    assert_eq!(graph.to_json_v2()?, before);
+    assert_eq!(
+        graph
+            .ingest_sayit_subtree(built.snapshot.clone(), ingest_context("sha_mixed", 1))?
+            .status,
+        SayItIngestStatus::DeletedSourceSkipped
+    );
+    graph
+        .erase_sayit_subtree(&source_key(), ERASE_MS + 3)?
+        .ok_or("permanent upgrade")?;
+    let before = graph.to_json_v2()?;
+    assert!(
+        graph
+            .exclude_sayit_subtree_at(&source_key(), 500, ERASE_MS + 4)?
+            .is_none()
+    );
+    assert!(
+        graph
+            .erase_sayit_subtree_at(&source_key(), 600, ERASE_MS + 5)?
+            .is_none()
+    );
+    assert_eq!(graph.to_json_v2()?, before);
+    assert_eq!(
+        graph
+            .ingest_sayit_subtree(built.snapshot, ingest_context("sha_mixed", 700))?
+            .status,
+        SayItIngestStatus::DeletedSourceSkipped
+    );
     Ok(())
 }
 

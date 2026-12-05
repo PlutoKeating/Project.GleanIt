@@ -138,17 +138,37 @@ pub struct SayItSourceKey {
     pub session_id: String,
 }
 
-/// 来源删除后留下的墓碑：只记标识、最后快照哈希、删除修订与删除时刻，不携带任何正文。
-///
-/// `deleted_rev` 用来区分“真的删除了”和“记录暂时移出令牌范围”：移回范围后 SayIt 会以
-/// 更高修订重新 `sealed`，消费方据此清墓碑并重新合入；真正删除不会产生更新的 sealed。
+/// Why a source projection was removed. A missing authorized-view entry is not
+/// proof of deletion at the producer; owner erasure has the highest precedence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SayItTombstoneKind {
+    ScopeExcluded,
+    SourceDeleted,
+    Erased,
+}
+
+/// Body-free source removal marker. Kind is required in the current format.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SayItTombstone {
     pub key: SayItSourceKey,
     pub snapshot_sha256: String,
-    #[serde(default)]
+    pub kind: SayItTombstoneKind,
     pub deleted_rev: u64,
     pub deleted_at_ms: u64,
+}
+
+impl SayItTombstone {
+    /// Shared by the downloader and core ingest; only this exact source's
+    /// scope exclusion can be replaced by a subsequently authorized snapshot.
+    #[must_use]
+    pub fn blocks_revision(&self, revision: u64) -> bool {
+        match self.kind {
+            SayItTombstoneKind::ScopeExcluded => false,
+            SayItTombstoneKind::SourceDeleted => revision <= self.deleted_rev,
+            SayItTombstoneKind::Erased => true,
+        }
+    }
 }
 
 /// 一次来源删除的结果：被抹除的节点、被移除的边键与新墓碑。
@@ -1206,7 +1226,7 @@ impl SerpentineGraph {
         let tombstone = self.sayit_tombstones.get(&source_key).cloned();
         let revive = tombstone
             .as_ref()
-            .is_some_and(|tombstone| ctx.change_rev > tombstone.deleted_rev);
+            .is_some_and(|tombstone| !tombstone.blocks_revision(ctx.change_rev));
         if tombstone.is_some() && !revive {
             return Ok(SayItIngestResult {
                 status: SayItIngestStatus::DeletedSourceSkipped,
@@ -1236,7 +1256,7 @@ impl SerpentineGraph {
 
         let mut staged = self.clone();
         if revive {
-            // 记录移回令牌范围后以更高修订重新 sealed：清墓碑，按新来源重新合入。
+            // Only remove this source's replaceable marker, after snapshot validation.
             staged.sayit_tombstones.remove(&source_key);
         }
         let existing_record = staged.sayit_records.get(&record_key).cloned();
@@ -1319,7 +1339,8 @@ impl SerpentineGraph {
         })
     }
 
-    /// 删除一个 SayIt 来源：只清账本里能证明属于该来源的边与节点。
+    /// 永久擦除一个 SayIt 来源：只清账本里能证明属于该来源的边与节点，
+    /// 此来源后续的新修订也不能自动撤回本人的擦除决定。
     ///
     /// 不按 `sessionId` 扫描全图：累计账本里的节点/边键先校验 `qz_sayit_source` 的
     /// 账号、切片与会话；用户删掉来源后在同一对端点上重建的边不带来源标记，因此保留。
@@ -1332,10 +1353,10 @@ impl SerpentineGraph {
         key: &SayItSourceKey,
         at_ms: u64,
     ) -> Result<Option<SayItEraseResult>> {
-        self.erase_sayit_subtree_at(key, 0, at_ms)
+        self.remove_sayit_subtree(key, 0, SayItTombstoneKind::Erased, at_ms)
     }
 
-    /// 同 `erase_sayit_subtree`，但把删除修订写进墓碑。
+    /// 源端明确的 `deleted` 事件：以删除修订隔离旧事件；区别于本人的永久擦除。
     ///
     /// 记录移出令牌范围时会以 `deleted` 行告知消费方；之后移回范围会以更高修订重新
     /// `sealed`。墓碑只挡住修订不大于 `deleted_rev` 的重放，真正删除不会产生更新的 sealed。
@@ -1345,25 +1366,78 @@ impl SerpentineGraph {
         deleted_rev: u64,
         at_ms: u64,
     ) -> Result<Option<SayItEraseResult>> {
+        self.remove_sayit_subtree(key, deleted_rev, SayItTombstoneKind::SourceDeleted, at_ms)
+    }
+
+    /// Remove a source absent from a complete authorized view. Restoring scope
+    /// does not change producer revisions, so a later authorized snapshot may
+    /// restore this exact source even at the same revision. Never weaken a
+    /// source-deletion or owner-erasure marker.
+    pub fn exclude_sayit_subtree_at(
+        &mut self,
+        key: &SayItSourceKey,
+        head_rev: u64,
+        at_ms: u64,
+    ) -> Result<Option<SayItEraseResult>> {
+        self.remove_sayit_subtree(key, head_rev, SayItTombstoneKind::ScopeExcluded, at_ms)
+    }
+
+    fn remove_sayit_subtree(
+        &mut self,
+        key: &SayItSourceKey,
+        revision: u64,
+        kind: SayItTombstoneKind,
+        at_ms: u64,
+    ) -> Result<Option<SayItEraseResult>> {
         let record_key = (
             key.user_hash.clone(),
             key.slice_id.clone(),
             key.session_id.clone(),
         );
-        let Some(record) = self.sayit_records.get(&record_key).cloned() else {
-            return Ok(None);
+        let record = self.sayit_records.get(&record_key).cloned();
+        let prior = self.sayit_tombstones.get(key);
+        let (kind, deleted_rev) = match prior {
+            Some(prior)
+                if prior.kind == SayItTombstoneKind::Erased
+                    || (prior.kind == SayItTombstoneKind::SourceDeleted
+                        && kind == SayItTombstoneKind::ScopeExcluded) =>
+            {
+                (prior.kind, prior.deleted_rev)
+            }
+            Some(prior) if prior.kind == kind => (kind, revision.max(prior.deleted_rev)),
+            _ => (kind, revision),
         };
+        if record.is_none()
+            && prior.is_some_and(|prior| prior.kind == kind && prior.deleted_rev == deleted_rev)
+        {
+            return Ok(None);
+        }
+        if record.is_none() && prior.is_none() && kind == SayItTombstoneKind::ScopeExcluded {
+            return Ok(None);
+        }
 
         self.verify_strict()?;
         let mut staged = self.clone();
-        let removed_edge_keys =
-            staged.remove_sayit_source_edges(&record.exclusive_edge_keys, key)?;
-        let redacted_node_ids = staged.sayit_redaction_targets(&record, key);
+        let (removed_edge_keys, redacted_node_ids) = if let Some(record) = &record {
+            (
+                staged.remove_sayit_source_edges(&record.exclusive_edge_keys, key)?,
+                staged.sayit_redaction_targets(record, key),
+            )
+        } else {
+            // A real deleted event can arrive while the projection is excluded
+            // or before any import. Persist its stronger fence even without nodes.
+            (Vec::new(), Vec::new())
+        };
         staged.redact_nodes(&redacted_node_ids, at_ms)?;
         staged.sayit_records.remove(&record_key);
         let tombstone = SayItTombstone {
             key: key.clone(),
-            snapshot_sha256: record.snapshot_sha256,
+            snapshot_sha256: record
+                .as_ref()
+                .map(|r| r.snapshot_sha256.clone())
+                .or_else(|| prior.map(|r| r.snapshot_sha256.clone()))
+                .unwrap_or_default(),
+            kind,
             deleted_rev,
             deleted_at_ms: at_ms,
         };

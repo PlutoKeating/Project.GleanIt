@@ -1150,3 +1150,252 @@ fn scope_change_requires_fresh_connection_and_only_complete_rebuild_deletes_prov
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+fn fresh_scope(client: &IpcClient, scope: Value) {
+    let op = product::begin(client, "disconnect", None);
+    assert_eq!(product::authorize(client, op)["data"]["state"], "revoked");
+    let op = product::begin(client, "connect", Some(scope));
+    assert_eq!(product::authorize(client, op)["data"]["state"], "active");
+}
+
+fn cli_pull(home: &Path) -> Result<String, Box<dyn Error>> {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_qz"))
+        .args(["sayit", "pull", "--home"])
+        .arg(home)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(String::from_utf8(output.stdout)?)
+}
+
+fn cli_pull_failure(home: &Path) -> TestResult {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_qz"))
+        .args(["sayit", "pull", "--home"])
+        .arg(home)
+        .output()?;
+    assert!(!output.status.success());
+    assert!(
+        output.stdout.is_empty(),
+        "a failed rebuild cannot print success"
+    );
+    assert!(!output.stderr.is_empty());
+    Ok(())
+}
+
+fn tombstone(home: &Path, session: &str) -> Result<Value, Box<dyn Error>> {
+    let graph = graph_json(home)?;
+    Ok(graph["nodes"]
+        .as_array()
+        .ok_or("nodes")?
+        .iter()
+        .filter_map(|node| node["meta"]["qz_sayit_tombstones"].as_array())
+        .flatten()
+        .find(|marker| marker["key"]["session_id"] == session)
+        .ok_or("missing source marker")?
+        .clone())
+}
+
+#[test]
+fn scope_excluded_unchanged_source_returns_after_fresh_all_and_restart() -> TestResult {
+    let root = common::temp_root("sayit_scope_return")?;
+    let home = root.join("h");
+    seed_home(&home)?;
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let server = serve(state.clone())?;
+    let sha = register(&state, fixture_bytes())?;
+    {
+        let mut s = lock(&state)?;
+        s.changes = vec![(1, sealed(1, &sha))];
+        s.head_rev = 2;
+        s.projects.insert(SESSION.into(), vec!["project-c".into()]);
+    }
+    let (daemon, client) = start(&home, &server)?;
+    assert!(cli_pull(&home)?.contains("added=1"));
+    fresh_scope(&client, json!({"project_ids":["project-a"]}));
+    assert!(cli_pull(&home)?.contains("erased=1"));
+    assert!(!graph_text(&home)?.contains("操作系统大作业的选题"));
+    assert!(memory_texts(&client)?.contains(&OWNER_NOTE_TEXT.into()));
+    assert!(memory_texts(&client)?.contains(&USER_ALPHA_TEXT.into()));
+    drop(daemon);
+    let (daemon, client) = product::start(&home, &server)?;
+    fresh_scope(&client, json!({"project_ids":null}));
+    drop(daemon);
+    let (daemon, client) = product::start(&home, &server)?;
+    let excluded_graph = graph_json(&home)?;
+    let progress = connection(&home)?;
+    for failure in ["partial", "404", "403"] {
+        match failure {
+            "partial" => lock(&state)?.partial = true,
+            "404" => lock(&state)?.unavailable_sha = Some(sha.clone()),
+            _ => {
+                server.remote.lock().map_err(|_| "lock")?.reject =
+                    Some(("/v1/snapshots/".into(), 403))
+            }
+        }
+        cli_pull_failure(&home)?;
+        assert_eq!(graph_json(&home)?, excluded_graph);
+        assert_eq!(connection(&home)?, progress);
+        assert_eq!(server.remote.lock().map_err(|_| "lock")?.cursor, 0);
+        lock(&state)?.partial = false;
+        lock(&state)?.unavailable_sha = None;
+        server.remote.lock().map_err(|_| "lock")?.reject = None;
+    }
+    let op = product::begin(&client, "reauthorize", None);
+    assert_eq!(product::authorize(&client, op)["data"]["state"], "active");
+    let before = lock(&state)?.snapshot_requests.len();
+    let stdout = cli_pull(&home)?;
+    // A successful CLI/ack cannot stand in for actual source restoration.
+    assert!(
+        graph_text(&home)?.contains("操作系统大作业的选题"),
+        "false success: {stdout}"
+    );
+    assert!(stdout.contains("added=1"));
+    assert_eq!(lock(&state)?.snapshot_requests.len(), before + 1);
+    assert_eq!(projection_sessions(&connection(&home)?), vec![SESSION]);
+    assert_eq!(connection(&home)?["cursor"], 2);
+    assert_eq!(server.remote.lock().map_err(|_| "lock")?.cursor, 2);
+    assert!(!has_tombstone(&graph_json(&home)?, SESSION));
+    drop(daemon);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn scope_cycles_restore_only_excluded_sources_and_keep_real_deletions_across_restart() -> TestResult
+{
+    for delete_while_excluded in [false, true] {
+        let root = common::temp_root("sayit_mixed_scope")?;
+        let home = root.join("h");
+        seed_home(&home)?;
+        let state = Arc::new(Mutex::new(FakeSayIt::default()));
+        let server = serve(state.clone())?;
+        let sha = register(&state, fixture_bytes())?;
+        let deleted_session = "real_deleted";
+        let bytes = String::from_utf8(fixture_bytes().to_vec())?
+            .replace(SESSION, deleted_session)
+            .replace("操作系统大作业的选题", "真实删除记录")
+            .into_bytes();
+        let deleted_sha = register(&state, &bytes)?;
+        let mut other = sealed(2, &deleted_sha);
+        other["session_id"] = json!(deleted_session);
+        {
+            let mut s = lock(&state)?;
+            s.changes = vec![(1, sealed(1, &sha)), (2, other.clone())];
+            s.head_rev = 2;
+            s.projects.insert(SESSION.into(), vec!["project-c".into()]);
+            s.projects
+                .insert(deleted_session.into(), vec!["project-d".into()]);
+        }
+        let (daemon, client) = start(&home, &server)?;
+        assert!(cli_pull(&home)?.contains("added=2"));
+        if !delete_while_excluded {
+            let mut s = lock(&state)?;
+            s.changes.push((3, deleted_for(deleted_session, 3)));
+            s.head_rev = 3;
+            drop(s);
+            fs::write(home.join("sayit/connection.json.fail"), b"injected")?;
+            cli_pull_failure(&home)?;
+            assert!(projection_sessions(&connection(&home)?).contains(&deleted_session.into()));
+            assert_eq!(tombstone(&home, deleted_session)?["kind"], "source_deleted");
+        }
+        fresh_scope(&client, json!({"project_ids":["project-a"]}));
+        cli_pull(&home)?;
+        assert_eq!(tombstone(&home, SESSION)?["kind"], "scope_excluded");
+        if delete_while_excluded {
+            assert_eq!(tombstone(&home, deleted_session)?["kind"], "scope_excluded");
+            let mut s = lock(&state)?;
+            s.changes.push((3, deleted_for(deleted_session, 3)));
+            s.head_rev = 3;
+        }
+        drop(daemon);
+        let (daemon, client) = product::start(&home, &server)?;
+        fresh_scope(&client, json!({"project_ids":null}));
+        assert!(cli_pull(&home)?.contains("added=1"));
+        assert!(graph_text(&home)?.contains("操作系统大作业的选题"));
+        assert!(!graph_text(&home)?.contains("真实删除记录"));
+        assert_eq!(tombstone(&home, deleted_session)?["kind"], "source_deleted");
+        assert_eq!(tombstone(&home, deleted_session)?["deleted_rev"], 3);
+        // Compacted/pruned history can replay an old sealed row. Scope cycles must
+        // not downgrade the already observed real deletion into an exclusion.
+        lock(&state)?.changes = vec![(1, sealed(1, &sha)), (2, other)];
+        lock(&state)?.head_rev = 4;
+        fresh_scope(&client, json!({"project_ids":["project-a"]}));
+        cli_pull(&home)?;
+        let deletion = tombstone(&home, deleted_session)?;
+        drop(daemon);
+        let (daemon, client) = product::start(&home, &server)?;
+        fresh_scope(&client, json!({"project_ids":null}));
+        cli_pull(&home)?;
+        assert_eq!(tombstone(&home, deleted_session)?, deletion);
+        assert_eq!(projection_sessions(&connection(&home)?), vec![SESSION]);
+        assert!(graph_text(&home)?.contains("操作系统大作业的选题"));
+        assert!(!graph_text(&home)?.contains("真实删除记录"));
+        assert_eq!(
+            lock(&state)?
+                .snapshot_requests
+                .iter()
+                .filter(|sha| **sha == deleted_sha)
+                .count(),
+            1
+        );
+        assert!(memory_texts(&client)?.contains(&OWNER_NOTE_TEXT.into()));
+        assert!(memory_texts(&client)?.contains(&USER_ALPHA_TEXT.into()));
+        assert!(memory_texts(&client)?.contains(&SYS_OTHER_TEXT.into()));
+        drop(daemon);
+        fs::remove_dir_all(root)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn scope_exclusion_restores_after_existing_or_absent_progress_write_failure() -> TestResult {
+    for existing_progress in [true, false] {
+        let root = common::temp_root("sayit_scope_write")?;
+        let home = root.join("h");
+        seed_home(&home)?;
+        let state = Arc::new(Mutex::new(FakeSayIt::default()));
+        let server = serve(state.clone())?;
+        let sha = register(&state, fixture_bytes())?;
+        {
+            let mut s = lock(&state)?;
+            s.changes = vec![(1, sealed(1, &sha))];
+            s.head_rev = 2;
+            s.projects.insert(SESSION.into(), vec!["project-c".into()]);
+        }
+        let (daemon, client) = start(&home, &server)?;
+        fs::create_dir_all(home.join("sayit"))?;
+        if existing_progress {
+            cli_pull(&home)?;
+        } else {
+            fs::write(home.join("sayit/connection.json.fail"), b"injected")?;
+            cli_pull_failure(&home)?;
+            assert!(!home.join("sayit/connection.json").exists());
+            assert!(graph_text(&home)?.contains("操作系统大作业的选题"));
+        }
+        fresh_scope(&client, json!({"project_ids":["project-a"]}));
+        fs::write(home.join("sayit/connection.json.fail"), b"injected")?;
+        cli_pull_failure(&home)?;
+        assert_eq!(
+            home.join("sayit/connection.json").exists(),
+            existing_progress
+        );
+        assert!(!graph_text(&home)?.contains("操作系统大作业的选题"));
+        assert_eq!(tombstone(&home, SESSION)?["kind"], "scope_excluded");
+        assert_eq!(server.remote.lock().map_err(|_| "lock")?.cursor, 0);
+        drop(daemon);
+        let (daemon, client) = product::start(&home, &server)?;
+        fresh_scope(&client, json!({"project_ids":null}));
+        assert!(cli_pull(&home)?.contains("added=1"));
+        assert!(graph_text(&home)?.contains("操作系统大作业的选题"));
+        assert_eq!(projection_sessions(&connection(&home)?), vec![SESSION]);
+        assert!(!has_tombstone(&graph_json(&home)?, SESSION));
+        assert_eq!(lock(&state)?.snapshot_requests.len(), 2);
+        assert_eq!(server.remote.lock().map_err(|_| "lock")?.cursor, 2);
+        drop(daemon);
+        fs::remove_dir_all(root)?;
+    }
+    Ok(())
+}
