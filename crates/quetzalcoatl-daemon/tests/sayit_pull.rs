@@ -7,16 +7,17 @@
 //! 并按需注入 410、404、哈希不符、快照 500、游标上报失败与本地写盘失败。
 
 mod common;
+#[cfg(feature = "product-test-support")]
+#[path = "common/product_loopback.rs"]
+mod product;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use quetzalcoatl_daemon::{DaemonConfig, DaemonHandle, IpcClient, IpcRequest, QuetzalcoatlDaemon};
+use quetzalcoatl_daemon::{DaemonHandle, IpcClient, IpcRequest};
 use quetzalcoatl_ewave::{BranchOptions, GraphOptions, ObserveOptions, SerpentineGraph};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -54,9 +55,6 @@ struct FakeSayIt {
     stall: bool,
     /// 某个 sha 404 时追加这些变更（用于验证重新解析）。
     on_snapshot_404: Option<(String, Vec<(u64, Value)>)>,
-    /// `/v1/me` 返回的账号；`None` 用默认值。
-    me_user_hash: Option<String>,
-    me_account: Option<String>,
 }
 
 fn lock(state: &Arc<Mutex<FakeSayIt>>) -> Result<MutexGuard<'_, FakeSayIt>, Box<dyn Error>> {
@@ -65,51 +63,18 @@ fn lock(state: &Arc<Mutex<FakeSayIt>>) -> Result<MutexGuard<'_, FakeSayIt>, Box<
         .map_err(|_| Box::<dyn Error>::from(std::io::Error::other("SayIt 假服务锁中毒")))
 }
 
-fn serve(state: Arc<Mutex<FakeSayIt>>) -> Result<String, Box<dyn Error>> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let addr = listener.local_addr()?;
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut reader = BufReader::new(stream);
-            let mut request_line = String::new();
-            if reader.read_line(&mut request_line).is_err() {
-                continue;
+fn serve(state: Arc<Mutex<FakeSayIt>>) -> Result<product::Server, Box<dyn Error>> {
+    Ok(product::Server::new(
+        move |method, path, body, metadata| {
+            if path == "/v1/me" {
+                return match lock(&state) {
+                    Ok(state) => product::response(200, product::me(metadata, state.head_rev)),
+                    Err(_) => error_response(500, "Test", "lock"),
+                };
             }
-            let mut content_length = 0usize;
-            let mut authorized = false;
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).is_err() || line == "\r\n" || line.is_empty() {
-                    break;
-                }
-                let lower = line.to_ascii_lowercase();
-                if let Some(v) = lower.strip_prefix("content-length:") {
-                    content_length = v.trim().parse().unwrap_or(0);
-                }
-                if lower.starts_with("authorization: bearer token-ok") {
-                    authorized = true;
-                }
-            }
-            let mut body = vec![0u8; content_length];
-            let _ = reader.read_exact(&mut body);
-            let mut parts = request_line.split_whitespace();
-            let method = parts.next().unwrap_or_default().to_owned();
-            let target = parts.next().unwrap_or_default().to_owned();
-            let (status, payload) = if !authorized {
-                error_response(401, "Unauthorized", "unauthorized")
-            } else {
-                route(&state, &method, &target, &body)
-            };
-            let mut stream = reader.into_inner();
-            let _ = write!(
-                stream,
-                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-                payload.len()
-            );
-            let _ = stream.write_all(&payload);
-        }
-    });
-    Ok(format!("http://{addr}"))
+            route(&state, method, path, body)
+        },
+    )?)
 }
 
 fn json_payload(value: &Value) -> Vec<u8> {
@@ -133,14 +98,6 @@ fn route(
         Ok(guard) => guard,
         Err(_) => return error_response(500, "Internal Server Error", "lock_poisoned"),
     };
-    if target == "/v1/me" {
-        let payload = json!({
-            "user_hash": guard.me_user_hash.as_deref().unwrap_or(USER_HASH),
-            "account": guard.me_account.as_deref().unwrap_or("SayIt abc123"),
-            "head_rev": guard.head_rev,
-        });
-        return ("200 OK".to_owned(), json_payload(&payload));
-    }
     if let Some(query) = target.strip_prefix("/v1/changes?") {
         let after: u64 = query
             .split('&')
@@ -271,6 +228,7 @@ fn unknown(rev: u64) -> Value {
 
 /// 制造一次本地原子写失败：`write_private_file_atomic` 在 debug 构建里会消费这个标记。
 fn inject_write_failure(home: &Path, relative: &str) -> TestResult {
+    fs::create_dir_all(home.join("sayit"))?;
     fs::write(home.join(format!("{relative}.fail")), b"injected")?;
     Ok(())
 }
@@ -340,11 +298,12 @@ fn register(snapshot: &(String, Vec<u8>), state: &Arc<Mutex<FakeSayIt>>) -> Test
     Ok(())
 }
 
-fn start(home: &Path) -> Result<(DaemonHandle, IpcClient), Box<dyn Error>> {
-    let mut cfg = DaemonConfig::new(home.to_path_buf());
-    cfg.fabric = None;
-    let daemon = QuetzalcoatlDaemon::start(cfg)?;
-    let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
+fn start(
+    home: &Path,
+    server: &product::Server,
+) -> Result<(DaemonHandle, IpcClient), Box<dyn Error>> {
+    let (daemon, client) = product::start(home, server)?;
+    product::connect(home, &daemon, &client, json!({"project_ids":null}));
     Ok((daemon, client))
 }
 
@@ -366,6 +325,10 @@ fn pull_error(client: &IpcClient) -> Result<String, Box<dyn Error>> {
 }
 
 fn connection(home: &Path) -> Result<Value, Box<dyn Error>> {
+    // No completed pull means no progress file; do not invent a credential/state write.
+    if !home.join("sayit/connection.json").exists() {
+        return Ok(json!({"cursor":0,"projections":[]}));
+    }
     Ok(serde_json::from_slice(&fs::read(
         home.join("sayit/connection.json"),
     )?)?)
@@ -452,9 +415,7 @@ fn sealed_edited_deleted_replace_projection_and_persist_cursor() -> TestResult {
         fake.changes = vec![(1, sealed("ses_a", 1, &v1.0))];
         fake.head_rev = 1;
     }
-    let account = quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    assert_eq!(account, "SayIt abc123");
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
 
     let first = pull_report(&client)?;
     assert_eq!(first["connected"], true, "{first}");
@@ -544,8 +505,7 @@ fn multiple_revisions_in_one_page_apply_only_the_last() -> TestResult {
         ];
         fake.head_rev = 2;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
 
     let report = pull_report(&client)?;
     assert_eq!(report["added"], 1, "同页只应合入最后修订: {report}");
@@ -579,12 +539,10 @@ fn remote_cursor_failure_is_retried_without_new_changes() -> TestResult {
         fake.head_rev = 1;
         fake.fail_cursor_puts = 1;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
 
-    let first = pull_report(&client)?;
-    assert_eq!(first["added"], 1, "{first}");
-    assert_eq!(first["cursor"], 1, "{first}");
+    assert!(pull_error(&client)?.contains("上报游标"));
+    assert_eq!(text_count(&home, "游标重试正文")?, 1);
     assert_eq!(connection(&home)?["cursor"], 1, "本地游标已落盘");
     {
         let fake = lock(&state)?;
@@ -625,8 +583,7 @@ fn hash_mismatch_does_not_touch_graph_or_cursor() -> TestResult {
         fake.head_rev = 1;
         fake.override_snapshot = Some((v1.0.clone(), b"not the snapshot".to_vec()));
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
 
     let detail = pull_error(&client)?;
     assert!(
@@ -656,8 +613,7 @@ fn missing_snapshot_does_not_advance_cursor_and_can_retry() -> TestResult {
         fake.changes = vec![(1, sealed("ses_404", 1, &v1.0))];
         fake.head_rev = 1;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
 
     let detail = pull_error(&client)?;
     assert!(detail.contains("快照"), "必须说明快照缺失: {detail}");
@@ -694,8 +650,7 @@ fn cursor_too_old_rebuilds_from_zero_and_clears_missing_projections() -> TestRes
         ];
         fake.head_rev = 2;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
 
     let first = pull_report(&client)?;
     assert_eq!(first["added"], 2, "{first}");
@@ -759,8 +714,7 @@ fn cursor_too_old_rebuild_does_not_resurrect_deleted_text() -> TestResult {
         ];
         fake.head_rev = 2;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
     let first = pull_report(&client)?;
     assert_eq!(first["added"], 2, "{first}");
 
@@ -820,8 +774,7 @@ fn changes_newer_than_the_rebuild_head_are_not_lost() -> TestResult {
         fake.changes = vec![(1, sealed("ses_head", 1, &a.0))];
         fake.head_rev = 1;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
     let first = pull_report(&client)?;
     assert_eq!(first["cursor"], 1, "{first}");
 
@@ -863,8 +816,7 @@ fn unknown_and_vocab_changes_do_not_block_the_cursor() -> TestResult {
         fake.changes = vec![(1, vocab(1)), (2, unknown(2))];
         fake.head_rev = 2;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
 
     let first = pull_report(&client)?;
     assert_eq!(first["added"], 0, "{first}");
@@ -901,8 +853,7 @@ fn graph_save_failure_keeps_cursor_and_retry_does_not_double_apply() -> TestResu
         fake.changes = vec![(1, sealed("ses_graphfail", 1, &v1.0))];
         fake.head_rev = 1;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
 
     inject_write_failure(&home, "identity/sovereign_state.json")?;
     let detail = pull_error(&client)?;
@@ -942,8 +893,7 @@ fn connection_save_failure_keeps_cursor_and_retry_is_idempotent() -> TestResult 
         fake.changes = vec![(1, sealed("ses_connfail", 1, &v1.0))];
         fake.head_rev = 1;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
 
     inject_write_failure(&home, "sayit/connection.json")?;
     let detail = pull_error(&client)?;
@@ -999,8 +949,7 @@ fn revisions_straddling_a_page_boundary_fetch_only_the_current_snapshot() -> Tes
         // 服务端只保留当前快照；旧 sha 已被取代，直接请求会 404。
         fake.superseded_shas.insert(old.0.clone());
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
 
     let report = pull_report(&client)?;
     assert_eq!(report["added"], 1, "跨页只应合入最后修订: {report}");
@@ -1048,8 +997,7 @@ fn multi_page_change_stream_reaches_head_and_applies_the_last_change() -> TestRe
         fake.changes = changes;
         fake.head_rev = 206;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
 
     let report = pull_report(&client)?;
     assert_eq!(report["added"], 1, "{report}");
@@ -1089,8 +1037,7 @@ fn partial_rebuild_page_fails_without_cleanup_or_cursor_write() -> TestResult {
         ];
         fake.head_rev = 2;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
     let first = pull_report(&client)?;
     assert_eq!(first["cursor"], 2, "{first}");
 
@@ -1150,8 +1097,7 @@ fn mid_rebuild_snapshot_failure_keeps_old_projections_and_cursor() -> TestResult
         ];
         fake.head_rev = 3;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
     let first = pull_report(&client)?;
     assert_eq!(first["cursor"], 3, "{first}");
 
@@ -1212,8 +1158,7 @@ fn missing_snapshot_is_re_resolved_from_a_newer_change() -> TestResult {
         fake.superseded_shas.insert(old.0.clone());
         fake.on_snapshot_404 = Some((old.0.clone(), vec![(2, edited("ses_resolve", 2, &new.0))]));
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
 
     let report = pull_report(&client)?;
     assert_eq!(report["added"], 1, "{report}");
@@ -1232,7 +1177,8 @@ fn missing_snapshot_is_re_resolved_from_a_newer_change() -> TestResult {
 }
 
 #[test]
-fn reconnecting_with_a_different_account_resets_cursor_and_projections() -> TestResult {
+fn reconnecting_with_a_different_account_is_rejected_and_agents_do_not_share_progress() -> TestResult
+{
     let root = common::temp_root("sayit")?;
     let home = root.join("h");
     let state = Arc::new(Mutex::new(FakeSayIt::default()));
@@ -1245,23 +1191,37 @@ fn reconnecting_with_a_different_account_resets_cursor_and_projections() -> Test
         fake.changes = vec![(1, sealed("ses_account", 1, &v.0))];
         fake.head_rev = 1;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
     let first = pull_report(&client)?;
     assert_eq!(first["cursor"], 1, "{first}");
     assert!(projection_state(&connection(&home)?, "ses_account").is_some());
 
-    {
-        let mut fake = lock(&state)?;
-        fake.me_user_hash = Some(String::from("def456"));
-        fake.me_account = Some(String::from("SayIt def456"));
-    }
-    let account = quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    assert_eq!(account, "SayIt def456");
-    let conn = connection(&home)?;
-    assert_eq!(conn["user_hash"], "def456", "必须记下新的账号哈希");
-    assert_eq!(conn["cursor"], 0, "换账号必须重置游标");
-    assert!(projection_state(&conn, "ses_account").is_none(), "{conn}");
+    let before = connection(&home)?;
+    let graph_before = graph_json(&home)?;
+    let operation = product::begin(&client, "reauthorize", None);
+    let pending = product::call(&client, json!({"action":"status"}));
+    let requests = base.remote.lock().map_err(|_| "lock")?.management_requests;
+    base.remote.lock().map_err(|_| "lock")?.wrong_owner = true;
+    let rejected = product::authorize(&client, operation);
+    assert_eq!(rejected["kind"], "error", "{rejected}");
+    assert_eq!(product::call(&client, json!({"action":"status"})), pending);
+    assert_eq!(
+        base.remote.lock().map_err(|_| "lock")?.management_requests,
+        requests
+    );
+    assert_eq!(connection(&home)?, before);
+    assert_eq!(graph_json(&home)?, graph_before);
+    base.remote.lock().map_err(|_| "lock")?.wrong_owner = false;
+    let other_home = root.join("other");
+    let (other, other_client) = start(&other_home, &base)?;
+    assert_ne!(
+        other.runtime_info().agent_id,
+        daemon.runtime_info().agent_id
+    );
+    assert_eq!(connection(&other_home)?["cursor"], 0);
+    assert_eq!(pull_report(&other_client)?["added"], 1);
+    assert_eq!(connection(&home)?, before);
+    drop(other);
 
     drop(daemon);
     let _ = fs::remove_dir_all(&root);
@@ -1287,8 +1247,7 @@ fn remote_head_behind_local_cursor_rebuilds_instead_of_wedging() -> TestResult {
         ];
         fake.head_rev = 2;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
 
     let first = pull_report(&client)?;
     assert_eq!(first["cursor"], 2, "{first}");
@@ -1318,6 +1277,11 @@ fn remote_head_behind_local_cursor_rebuilds_instead_of_wedging() -> TestResult {
     );
     assert!(has_tombstone(&graph, "ses_rollback_b"));
     assert_eq!(lock(&state)?.cursors, vec![2, 1]);
+    assert_eq!(
+        base.remote.lock().map_err(|_| "lock")?.cursor,
+        2,
+        "较低 ack 请求不回退服务端游标"
+    );
 
     drop(daemon);
     let _ = fs::remove_dir_all(&root);
@@ -1339,8 +1303,7 @@ fn a_change_page_that_does_not_advance_before_head_is_a_protocol_error() -> Test
         fake.head_rev = 1;
         fake.stall = true;
     }
-    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    let (daemon, client) = start(&home)?;
+    let (daemon, client) = start(&home, &base)?;
 
     let detail = pull_error(&client)?;
     assert!(detail.contains("未推进"), "必须报告分页卡住: {detail}");
@@ -1354,40 +1317,473 @@ fn a_change_page_that_does_not_advance_before_head_is_a_protocol_error() -> Test
 }
 
 #[test]
-fn connecting_without_a_legacy_user_hash_resets_the_old_cursor() -> TestResult {
-    let root = common::temp_root("sayit")?;
+fn product_me_mismatch_or_missing_field_never_changes_authority_or_progress() -> TestResult {
+    let root = common::temp_root("sayit_me")?;
     let home = root.join("h");
     let state = Arc::new(Mutex::new(FakeSayIt::default()));
-    let base = serve(Arc::clone(&state))?;
+    let server = serve(state.clone())?;
+    let (daemon, client) = start(&home, &server)?;
+    pull_report(&client)?;
+    let progress = connection(&home)?;
+    let graph = graph_json(&home)?;
+    let authority = product::call(&client, json!({"action":"status"}));
+    let me = product::me(&server.remote.lock().map_err(|_| "lock")?.metadata, 0);
+    let mut invalid = Vec::new();
+    for field in [
+        "connection_id",
+        "consumer_id",
+        "agent_id",
+        "generation",
+        "scopes",
+        "project_ids",
+        "head_rev",
+    ] {
+        let mut value = me.clone();
+        value.as_object_mut().ok_or("object")?.remove(field);
+        invalid.push(value);
+    }
+    for (field, value) in [
+        ("connection_id", json!("other")),
+        ("consumer_id", json!("other")),
+        ("agent_id", json!("other")),
+        ("generation", json!(2)),
+        ("scopes", json!(["sayit.records.read"])),
+        ("project_ids", json!(["other"])),
+    ] {
+        let mut bad = me.clone();
+        bad[field] = value;
+        invalid.push(bad);
+    }
+    for bad in invalid {
+        server.remote.lock().map_err(|_| "lock")?.me_override = Some(bad);
+        assert!(!pull_error(&client)?.is_empty());
+        assert_eq!(connection(&home)?, progress);
+        assert_eq!(graph_json(&home)?, graph);
+        assert_eq!(
+            product::call(&client, json!({"action":"status"})),
+            authority
+        );
+    }
+    drop(daemon);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
 
-    fs::create_dir_all(home.join("sayit"))?;
-    let legacy = json!({
-        "base_url": base,
-        "token": "token-ok",
-        "consumer_id": "quetzalcoatl:legacy",
-        "account": "SayIt old",
-        "user_hash": "",
-        "cursor": 7,
-        "projections": [{
-            "key": { "user_hash": "old", "slice_id": "2026-W40", "session_id": "ses_old" },
-            "state": { "snapshot_sha256": "deadbeef", "rev": 7 }
-        }],
-        "records": { "s_old": "mem-old" }
-    });
+#[test]
+fn every_product_401_403_persists_needs_reauth_and_keeps_committed_data() -> TestResult {
+    for path in ["/v1/me", "/v1/changes", "/v1/snapshots/", "/v1/consumers/"] {
+        for status in [401, 403] {
+            let root = common::temp_root("sayit_auth")?;
+            let home = root.join("h");
+            let state = Arc::new(Mutex::new(FakeSayIt::default()));
+            let server = serve(state.clone())?;
+            let (daemon, client) = start(&home, &server)?;
+            let first = snapshot_for("first", "已提交正文")?;
+            let next = snapshot_for("next", "新正文")?;
+            register(&first, &state)?;
+            register(&next, &state)?;
+            {
+                let mut s = lock(&state)?;
+                s.changes = vec![(1, sealed("first", 1, &first.0))];
+                s.head_rev = 1;
+            }
+            pull_report(&client)?;
+            {
+                let mut s = lock(&state)?;
+                s.changes.push((2, sealed("next", 2, &next.0)));
+                s.head_rev = 2;
+            }
+            server.remote.lock().map_err(|_| "lock")?.reject = Some((path.into(), status));
+            let reply = client.call(&IpcRequest::SayItPull)?;
+            let safe = format!("{reply:?}") + &serde_json::to_string(&reply)?;
+            assert!(!safe.contains("CANARY"));
+            assert_eq!(
+                serde_json::to_value(reply)?["data"]["code"],
+                "CREDENTIAL_REJECTED"
+            );
+            assert_eq!(
+                product::call(&client, json!({"action":"status"}))["data"]["state"],
+                "needs_reauth"
+            );
+            assert!(graph_text(&home)?.contains("已提交正文"));
+            let expected = if path == "/v1/consumers/" { 2 } else { 1 };
+            assert_eq!(connection(&home)?["cursor"], expected);
+            assert_eq!(graph_text(&home)?.contains("新正文"), expected == 2);
+            let requests = server.remote.lock().map_err(|_| "lock")?.requests.len();
+            assert!(!pull_error(&client)?.is_empty());
+            drop(daemon);
+            let (daemon, client) = product::start(&home, &server)?;
+            assert_eq!(
+                product::call(&client, json!({"action":"status"}))["data"]["state"],
+                "needs_reauth"
+            );
+            assert!(!pull_error(&client)?.is_empty());
+            assert_eq!(
+                server.remote.lock().map_err(|_| "lock")?.requests.len(),
+                requests
+            );
+            server.remote.lock().map_err(|_| "lock")?.reject = None;
+            let operation = product::begin(&client, "reauthorize", None);
+            assert_eq!(
+                product::authorize(&client, operation)["data"]["generation"],
+                2
+            );
+            assert_eq!(pull_report(&client)?["cursor"], 2);
+            assert_eq!(text_count(&home, "新正文")?, 1);
+            drop(daemon);
+            fs::remove_dir_all(root)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn each_data_http_releases_global_lock_gates_management_and_fences_late_results() -> TestResult {
+    use std::{
+        sync::atomic::Ordering,
+        time::{Duration, Instant},
+    };
+    for (path, rejected) in [
+        ("/v1/me", false),
+        ("/v1/changes", false),
+        ("/v1/snapshots/", false),
+        ("/v1/consumers/", false),
+        ("/v1/me", true),
+    ] {
+        let root = common::temp_root("sayit_gate")?;
+        let home = root.join("h");
+        let state = Arc::new(Mutex::new(FakeSayIt::default()));
+        let server = serve(state.clone())?;
+        let (daemon, client) = start(&home, &server)?;
+        pull_report(&client)?;
+        let before_graph = graph_json(&home)?;
+        let before_progress = connection(&home)?;
+        let snapshot = snapshot_for("late", "迟到正文")?;
+        register(&snapshot, &state)?;
+        {
+            let mut s = lock(&state)?;
+            s.changes = vec![(1, sealed("late", 1, &snapshot.0))];
+            s.head_rev = 1;
+        }
+        if rejected {
+            server.remote.lock().map_err(|_| "lock")?.reject = Some((path.into(), 401));
+        }
+        *server.pause.lock().map_err(|_| "lock")? = Some(path.into());
+        let other = IpcClient::connect_from_home(&home)?.ok_or("IPC")?;
+        let pending = std::thread::spawn(move || other.call(&IpcRequest::SayItPull));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !server.waiting.load(Ordering::Relaxed) {
+            assert!(
+                Instant::now() < deadline,
+                "data request did not reach server"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let fast = IpcClient::from_home_unprobed(&home)
+            .ok_or("IPC")?
+            .with_timeout(Duration::from_millis(500));
+        assert_eq!(
+            serde_json::to_value(fast.call(&IpcRequest::Status)?)?["kind"],
+            "status"
+        );
+        assert_eq!(
+            product::call(&fast, json!({"action":"status"}))["data"]["state"],
+            "active"
+        );
+        for kind in ["reauthorize", "disconnect"] {
+            assert_eq!(
+                product::call(&fast, json!({"action":"begin","kind":kind}))["kind"],
+                "error"
+            );
+        }
+        let other_purpose: IpcRequest = serde_json::from_value(
+            json!({"method":"product_connection","params":{"purpose":"feedback","command":{"action":"begin","kind":"connect"}}}),
+        )?;
+        assert_eq!(
+            serde_json::to_value(fast.call(&other_purpose)?)?["kind"],
+            "product_connection"
+        );
+        assert_eq!(
+            server
+                .remote
+                .lock()
+                .map_err(|_| "lock")?
+                .management_requests,
+            1
+        );
+        assert_eq!(server.remote.lock().map_err(|_| "lock")?.oauth_requests, 2);
+        let db = rusqlite::Connection::open(home.join("fabric/registry-trust.sqlite3"))?;
+        db.execute("UPDATE pins SET sub=?", ["11".repeat(32)])?;
+        *server.pause.lock().map_err(|_| "lock")? = None;
+        let result = pending.join().map_err(|_| "thread")??;
+        assert_eq!(serde_json::to_value(result)?["kind"], "error");
+        if path != "/v1/consumers/" {
+            assert_eq!(connection(&home)?, before_progress);
+            assert_eq!(graph_json(&home)?, before_graph);
+            assert_eq!(server.remote.lock().map_err(|_| "lock")?.cursor, 0);
+        } else {
+            // Ack is already in flight; its earlier local commit is retained, not rolled back.
+            assert_eq!(connection(&home)?["cursor"], 1);
+        }
+        db.execute(
+            "UPDATE pins SET sub=?",
+            [quetzalcoatl_crypto::hex_encode(&Sha256::digest(
+                product::SUB,
+            ))],
+        )?;
+        assert_eq!(
+            product::call(&client, json!({"action":"status"}))["data"]["state"],
+            "active"
+        );
+        drop(daemon);
+        fs::remove_dir_all(root)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn data_pull_uses_only_sealed_authority_and_exports_no_credentials() -> TestResult {
+    use std::io::Read;
+    let root = common::temp_root("sayit_private")?;
+    let home = root.join("h");
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let server = serve(state.clone())?;
+    let (daemon, client) = start(&home, &server)?;
+    let snapshot = snapshot_for("private", "公开合成正文")?;
+    register(&snapshot, &state)?;
+    {
+        let mut s = lock(&state)?;
+        s.changes = vec![(1, sealed("private", 1, &snapshot.0))];
+        s.head_rev = 1;
+    }
+    pull_report(&client)?;
+    let progress = connection(&home)?;
+    let db = rusqlite::Connection::open(home.join("spine/spine.sqlite"))?;
+    let rows: Vec<(String, String)> = db
+        .prepare("SELECT blob_key,payload_json FROM private_blobs WHERE blob_key LIKE 'product-%'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    assert_eq!(rows.len(), 3);
+    for (_, ciphertext) in &rows {
+        let _: quetzalcoatl_crypto::DeviceSealedSecret = serde_json::from_str(ciphertext)?;
+    }
+    for field in [
+        "token",
+        "base_url",
+        "generation",
+        "records",
+        "consumer_id",
+        "account",
+    ] {
+        assert!(progress.get(field).is_none());
+    }
+    let requests = server.remote.lock().map_err(|_| "lock")?.requests.len();
+    let mut tampered = progress.clone();
+    tampered["generation"] = json!(99);
+    tampered["token"] = json!("UNTRUSTED_LOCAL");
     fs::write(
         home.join("sayit/connection.json"),
-        serde_json::to_vec_pretty(&legacy)?,
+        serde_json::to_vec(&tampered)?,
     )?;
+    assert!(!pull_error(&client)?.is_empty());
+    assert_eq!(
+        server.remote.lock().map_err(|_| "lock")?.requests.len(),
+        requests
+    );
+    fs::write(
+        home.join("sayit/connection.json"),
+        serde_json::to_vec(&progress)?,
+    )?;
+    drop(daemon);
+    let (mut daemon, client) = product::start(&home, &server)?;
+    assert_eq!(pull_report(&client)?["cursor"], 1);
+    assert_eq!(
+        server
+            .remote
+            .lock()
+            .map_err(|_| "lock")?
+            .management_requests,
+        1
+    );
+    let zip_path = root.join("export.zip");
+    let exported = client.call(&IpcRequest::Export {
+        zip_path: zip_path.clone(),
+        include_sealed_spine: true,
+        passphrase: Some("synthetic-reader-export".into()),
+    })?;
+    assert!(
+        !matches!(exported, quetzalcoatl_daemon::IpcResponse::Error { .. }),
+        "{exported:?}"
+    );
+    let mut archive = zip::ZipArchive::new(fs::File::open(zip_path)?)?;
+    let mut contents = Vec::new();
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if !entry.is_dir() {
+            entry.read_to_end(&mut contents)?;
+        }
+    }
+    assert!(!contents.is_empty());
+    for (key, ciphertext) in &rows {
+        for needle in [key, ciphertext] {
+            assert!(
+                !contents
+                    .windows(needle.len())
+                    .any(|v| v == needle.as_bytes())
+            );
+        }
+    }
+    for needle in [
+        product::SECRET,
+        "ACCESS_CANARY",
+        "VERIFIER_CANARY",
+        product::ERROR_CANARY,
+    ] {
+        assert!(
+            !contents
+                .windows(needle.len())
+                .any(|v| v == needle.as_bytes())
+        );
+    }
+    daemon.shutdown()?;
+    fn scan(path: &Path) -> TestResult {
+        for entry in fs::read_dir(path)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                scan(&path)?;
+            } else if path.is_file() {
+                let bytes = fs::read(&path)?;
+                for needle in [
+                    product::SECRET,
+                    "ACCESS_CANARY",
+                    "VERIFIER_CANARY",
+                    product::ERROR_CANARY,
+                ] {
+                    assert!(
+                        !bytes.windows(needle.len()).any(|v| v == needle.as_bytes()),
+                        "plaintext in {}",
+                        path.display()
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+    scan(&root)?;
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
 
-    let account = quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
-    assert_eq!(account, "SayIt abc123");
-    let conn = connection(&home)?;
-    assert_eq!(conn["user_hash"], USER_HASH, "{conn}");
-    assert_eq!(conn["cursor"], 0, "无法核对账号时必须重置游标");
-    assert_eq!(conn["projections"], json!([]), "{conn}");
-    assert_eq!(conn["records"], json!({}), "{conn}");
+#[test]
+fn malformed_snapshot_error_never_echoes_upstream_fields() -> TestResult {
+    let root = common::temp_root("sayit_bad")?;
+    let home = root.join("h");
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let server = serve(state.clone())?;
+    let (daemon, client) = start(&home, &server)?;
+    let snapshot = snapshot_for("bad", "not imported")?;
+    let mut value: Value = serde_json::from_slice(&snapshot.1)?;
+    value["meta"]["handoff_version"] = json!(product::ERROR_CANARY);
+    let bytes = serde_json::to_vec(&value)?;
+    let hash = sha256_hex(&bytes);
+    {
+        let mut s = lock(&state)?;
+        s.snapshots.insert(hash.clone(), bytes);
+        s.changes = vec![(1, sealed("bad", 1, &hash))];
+        s.head_rev = 1;
+    }
+    let reply = client.call(&IpcRequest::SayItPull)?;
+    assert_eq!(serde_json::to_value(&reply)?["kind"], "error");
+    assert!(!format!("{reply:?}").contains(product::ERROR_CANARY));
+    assert!(!graph_text(&home)?.contains("not imported"));
+    drop(daemon);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
 
-    drop(state);
-    let _ = fs::remove_dir_all(&root);
+#[test]
+fn completed_scope_rebuild_cleans_graph_committed_before_a_ledger_failure() -> TestResult {
+    let root = common::temp_root("sayit_graph_ledger")?;
+    let home = root.join("h");
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let server = serve(state.clone())?;
+    let (daemon, client) = start(&home, &server)?;
+    let a = snapshot_for("a", "keep A")?;
+    let b = snapshot_for("b", "remove B")?;
+    register(&a, &state)?;
+    register(&b, &state)?;
+    {
+        let mut s = lock(&state)?;
+        s.changes = vec![(1, sealed("a", 1, &a.0))];
+        s.head_rev = 1;
+    }
+    pull_report(&client)?;
+    {
+        let mut s = lock(&state)?;
+        s.changes.push((2, sealed("b", 2, &b.0)));
+        s.head_rev = 2;
+    }
+    inject_write_failure(&home, "sayit/connection.json")?;
+    assert!(pull_error(&client)?.contains("写盘失败"));
+    assert_eq!(projection_sessions(&connection(&home)?), vec!["a"]);
+    assert!(graph_text(&home)?.contains("remove B"));
+    let op = product::begin(&client, "disconnect", None);
+    assert_eq!(product::authorize(&client, op)["data"]["state"], "revoked");
+    let op = product::begin(
+        &client,
+        "connect",
+        Some(json!({"project_ids":["project-a"]})),
+    );
+    assert_eq!(product::authorize(&client, op)["data"]["state"], "active");
+    {
+        let mut s = lock(&state)?;
+        s.changes = vec![(1, sealed("a", 1, &a.0))];
+    }
+    let rebuilt = pull_report(&client)?;
+    assert_eq!(rebuilt["rebuilt"], true);
+    assert_eq!(rebuilt["erased"], 1);
+    assert!(!graph_text(&home)?.contains("remove B"));
+    assert!(graph_text(&home)?.contains("keep A"));
+    drop(daemon);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn first_progress_write_failure_then_fresh_scope_does_not_orphan_graph_sources() -> TestResult {
+    let root = common::temp_root("sayit_first_ledger")?;
+    let home = root.join("h");
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let server = serve(state.clone())?;
+    let (daemon, client) = start(&home, &server)?;
+    let a = snapshot_for("a", "keep first A")?;
+    let b = snapshot_for("b", "remove first B")?;
+    register(&a, &state)?;
+    register(&b, &state)?;
+    {
+        let mut s = lock(&state)?;
+        s.changes = vec![(1, sealed("a", 1, &a.0)), (2, sealed("b", 2, &b.0))];
+        s.head_rev = 2;
+    }
+    inject_write_failure(&home, "sayit/connection.json")?;
+    assert!(pull_error(&client)?.contains("写盘失败"));
+    assert!(!home.join("sayit/connection.json").exists());
+    assert!(graph_text(&home)?.contains("remove first B"));
+    let op = product::begin(&client, "disconnect", None);
+    assert_eq!(product::authorize(&client, op)["data"]["state"], "revoked");
+    let op = product::begin(
+        &client,
+        "connect",
+        Some(json!({"project_ids":["project-a"]})),
+    );
+    assert_eq!(product::authorize(&client, op)["data"]["state"], "active");
+    lock(&state)?.changes = vec![(1, sealed("a", 1, &a.0))];
+    let report = pull_report(&client)?;
+    assert_eq!(report["rebuilt"], true);
+    assert_eq!(report["erased"], 1);
+    assert!(!graph_text(&home)?.contains("remove first B"));
+    assert!(graph_text(&home)?.contains("keep first A"));
+    drop(daemon);
+    fs::remove_dir_all(root)?;
     Ok(())
 }

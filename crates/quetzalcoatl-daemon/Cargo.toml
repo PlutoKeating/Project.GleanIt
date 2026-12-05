@@ -13,6 +13,14 @@ workspace = true
 # Non-default, loopback-only lifecycle acceptance support. Never enable for releases.
 product-test-support = ["quetzalcoatl-fabric/product-test-support"]
 
+[[test]]
+name = "sayit_pull"
+required-features = ["product-test-support"]
+
+[[test]]
+name = "sayit_structural_e2e"
+required-features = ["product-test-support"]
+
 [[bin]]
 name = "quetzalcoatld"
 path = "src/bin/quetzalcoatld.rs"

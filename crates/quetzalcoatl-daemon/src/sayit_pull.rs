@@ -5,7 +5,7 @@
 //!   原子保存图，然后才更新内存与连接账本。
 //! - `deleted`：按来源删除投影并留无正文墓碑；已留墓碑的来源在 `410` 重建中也不会复活。
 //! - `410 cursor_too_old`：从 `after=0` 重建；重建完整成功前不覆盖持久游标。
-//! - 任何一条失败都让整次拉取失败，不写新游标；重试靠快照哈希与来源账本幂等。
+//! - 数据读取失败不写新游标；ack 失败保留本地已提交进度。重试靠快照哈希与来源账本幂等。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -15,16 +15,18 @@ use quetzalcoatl_ewave::{
     EwaveSnapshot, MergeOptions, SayItIngestContext, SayItIngestStatus, SayItSourceKey,
     SourceDependency,
 };
-use quetzalcoatl_fabric::sayit::{SAYIT_BASE_URL, SayItChange, SayItClient, SayItReadError};
-use quetzalcoatl_spine::MaterializedStore;
+use quetzalcoatl_fabric::{
+    product_connections::ResourceScope,
+    sayit::{SayItChange, SayItClient, SayItReadError},
+};
 use quetzalcoatl_types::{Epoch, QuetzalcoatlError, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::daemon::{
-    DaemonMutableState, SEA_ACTOR_SYSTEM, SharedDaemonCore, commit_graph_snapshot, now_unix_ms,
+    DaemonMutableState, SharedDaemonCore, commit_graph_snapshot, now_unix_ms,
     write_private_file_atomic,
 };
-use crate::sea_ops::SEA_ACTOR_OWNER;
+use crate::product_connections::{SayItBinding, SayItContext};
 
 const STATE_FILE: &str = "sayit/connection.json";
 const PAGE: u32 = 200;
@@ -82,30 +84,27 @@ mod projections_serde {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SayItConnection {
-    pub base_url: String,
-    pub token: String,
-    pub consumer_id: String,
-    pub account: String,
-    /// `/v1/me` 的账号哈希；换账号时据此清掉旧游标与投影。
-    #[serde(default)]
-    pub user_hash: String,
-    #[serde(default)]
+    binding: SayItBinding,
+    /// Last completely consumed target and scope; never selects a vault generation.
+    connection_id: String,
+    resource_scope: ResourceScope,
     pub cursor: u64,
     /// 每个来源当前有效的投影：键是账号、切片与会话，值是已合入的快照哈希与修订。
-    #[serde(default, with = "projections_serde")]
+    #[serde(with = "projections_serde")]
     pub projections: BTreeMap<SayItSourceKey, SayItProjectionState>,
-    /// 旧版 Markdown 投影的记录账本；迁移期保留，结构主链路不再写它。
-    #[allow(dead_code)]
-    #[serde(default)]
-    pub records: BTreeMap<String, String>,
 }
 
-pub(crate) fn load(qz_home: &Path) -> Option<SayItConnection> {
-    fs::read(qz_home.join(STATE_FILE))
-        .ok()
-        .and_then(|raw| serde_json::from_slice(&raw).ok())
+fn load(qz_home: &Path) -> Result<Option<SayItConnection>> {
+    match fs::read(qz_home.join(STATE_FILE)) {
+        Ok(raw) => serde_json::from_slice(&raw)
+            .map(Some)
+            .map_err(|_| protocol_error("本地进度格式无效；不加载旧凭据连接")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(protocol_error("无法读取本地进度")),
+    }
 }
 
 fn save(qz_home: &Path, state: &SayItConnection) -> Result<()> {
@@ -156,17 +155,6 @@ impl SayItDeletionReport {
         self.needs_confirmation = needs.into_iter().collect();
     }
 
-    /// 旧文本清退不在来源删除桶里重复出现，但要把它从 kept / needs_confirmation 划掉。
-    fn retire_erased(&mut self, ids: &[String]) {
-        if ids.is_empty() {
-            return;
-        }
-        let removed: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
-        self.kept.retain(|id| !removed.contains(id.as_str()));
-        self.needs_confirmation
-            .retain(|id| !removed.contains(id.as_str()));
-    }
-
     /// 用拉取结束时的良知对齐三个桶。优先级：erased > needs_confirmation > kept。
     ///
     /// - 已销毁的编号不再出现在 kept / needs_confirmation；
@@ -204,74 +192,25 @@ pub struct SayItPullReport {
     /// 这次因删除或重建而动过的来源数：清掉来源投影，或销毁了依赖它的派生往事。
     pub erased: usize,
     pub cursor: u64,
-    /// 这次是否从零重建过：`410 cursor_too_old` 或远端 head 低于本地游标。
+    /// 这次是否从零重建过：fresh 连接、`410 cursor_too_old` 或远端 head 低于本地游标。
     #[serde(default)]
     pub rebuilt: bool,
     /// 删除来源时对往事条目的处置明细；没有删除时三个列表都为空。
     #[serde(default)]
     pub deletion: SayItDeletionReport,
-    /// 成功拉取后，仍保留的、可证明属于 SayIt 的旧 Markdown 记忆条数。
-    /// 还没有结构投影时只统计不清退。
-    #[serde(default)]
-    pub legacy_retained: usize,
 }
 
-/// 接上 SayIt：核对令牌，记下连接（令牌只存在本机，0600）。
-pub fn connect(qz_home: &Path, base_url: Option<&str>, token: &str) -> Result<String> {
-    crate::product_connections::data_unavailable()?;
-    let base_url = base_url.unwrap_or(SAYIT_BASE_URL);
-    let client = SayItClient::new(base_url, token)?;
-    let me = runtime()?.block_on(client.me())?;
-    let device = hostname_tag();
-    let mut state = load(qz_home).unwrap_or_default();
-    // 旧版连接文件可能没有 user_hash：那时无法核对游标属于哪个账号，只能重置。
-    // 有 user_hash 但和这次 `/v1/me` 不同，同样说明换了账号。
-    let account_changed = if state.user_hash.is_empty() {
-        state.cursor != 0 || !state.projections.is_empty() || !state.records.is_empty()
-    } else {
-        state.user_hash != me.user_hash
-    };
-    state.base_url = String::from(base_url);
-    state.token = String::from(token.trim());
-    state.consumer_id = format!("quetzalcoatl:{device}");
-    state.account = me.account.clone();
-    state.user_hash = me.user_hash.clone();
-    if account_changed {
-        // 换账号（或无法核对账号）后旧游标与投影不再属于当前数据域。
-        state.cursor = 0;
-        state.projections.clear();
-        state.records.clear();
-    }
-    save(qz_home, &state)?;
-    Ok(me.account)
-}
-
-/// 断开：删掉本机的令牌与游标。已经流入的往事留着（要删就在治理面里抹除）。
-pub fn disconnect(qz_home: &Path) -> Result<()> {
-    crate::product_connections::data_unavailable()?;
-    let path = qz_home.join(STATE_FILE);
-    if path.exists() {
-        fs::remove_file(&path).map_err(|e| QuetzalcoatlError::StorageError {
-            detail: format!("无法删除 SayIt 连接: {e}"),
-        })?;
-    }
-    Ok(())
-}
-
-fn hostname_tag() -> String {
-    #[cfg(windows)]
-    let raw = std::env::var("COMPUTERNAME").ok();
-    #[cfg(not(windows))]
-    let raw = fs::read_to_string("/etc/hostname").ok();
-    raw.map(|h| {
-        h.trim()
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-            .take(40)
-            .collect::<String>()
+/// Retired PAT entry; never reads, migrates or sends a credential.
+pub fn connect(_qz_home: &Path, _base_url: Option<&str>, _token: &str) -> Result<String> {
+    Err(QuetzalcoatlError::PermissionDenied {
+        detail: "SayIt 个人令牌入口已停用，请使用 Product 连接管理".into(),
     })
-    .filter(|h| !h.is_empty())
-    .unwrap_or_else(|| String::from("device"))
+}
+
+pub fn disconnect(_qz_home: &Path) -> Result<()> {
+    Err(QuetzalcoatlError::PermissionDenied {
+        detail: "SayIt 旧连接入口已停用，请使用 Product 连接管理".into(),
+    })
 }
 
 fn source_key(change: &SayItChange) -> Option<(SayItSourceKey, u64)> {
@@ -355,124 +294,42 @@ fn protocol_error(detail: impl Into<String>) -> QuetzalcoatlError {
     }
 }
 
-/// 旧 Markdown 记忆的一次清退结果。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct LegacyRetireOutcome {
-    erased_ids: Vec<String>,
-    retained: usize,
-}
-
-impl DaemonMutableState {
-    /// 结构投影完整落盘后，清退能证明属于 SayIt 的旧 Markdown 记忆。
-    ///
-    /// 只处理三重条件同时成立的条目：
-    /// - `written_by=sayit`（旧版主链路写下的来源标记）；
-    /// - 来源标记 `sayit:<session_id>` 命中本次结构投影覆盖的会话；
-    /// - 没有被本人改写（没有任何 `owner` / `user` 条目以 `supersedes` 指向它）。
-    ///
-    /// 用户改写过的那条仍作历史保留；来源标记对不上的（移出范围、别的产品）也保留，
-    /// 一并计入 `retained`，供拉取报告说明迁移没清干净多少。
-    fn retire_legacy_sayit_memories(
-        &mut self,
-        qz_home: &Path,
-        projected_sessions: &BTreeSet<String>,
-        epoch: Epoch,
-        now_ms: u64,
-    ) -> Result<LegacyRetireOutcome> {
-        let rewritten: BTreeSet<&str> = self
-            .conscience
-            .memories
-            .iter()
-            .filter(|entry| {
-                matches!(
-                    entry.provenance.written_by.as_str(),
-                    SEA_ACTOR_OWNER | "user"
-                )
-            })
-            .filter_map(|entry| entry.provenance.supersedes.as_deref())
-            .collect();
-        let total_sayit = self
-            .conscience
-            .memories
-            .iter()
-            .filter(|entry| entry.provenance.written_by == "sayit")
-            .count();
-        let mut erase_ids: Vec<String> = Vec::new();
-        for entry in &self.conscience.memories {
-            if entry.provenance.written_by != "sayit" || rewritten.contains(entry.id.as_str()) {
-                continue;
-            }
-            let owned = entry
-                .provenance
-                .source_event_ids
-                .iter()
-                .filter_map(|source| source.strip_prefix("sayit:"))
-                .any(|session| projected_sessions.contains(session));
-            if owned {
-                erase_ids.push(entry.id.clone());
-            }
-        }
-        if erase_ids.is_empty() {
-            return Ok(LegacyRetireOutcome {
-                erased_ids: Vec::new(),
-                retained: total_sayit,
-            });
-        }
-
-        let before = self.conscience.clone();
-        let mut staged_conscience = before.clone();
-        let mut staged_graph = self.graph.clone();
-        let mut key_blobs: Vec<String> = Vec::new();
-        for id in &erase_ids {
-            staged_conscience.memories.retain(|entry| &entry.id != id);
-            // 抹图失败就整次中止：不能先删良知里的条目、把正文留在图上。
-            staged_graph.redact_entry(id, now_ms)?;
-            key_blobs.push(quetzalcoatl_ewave::journal::entry_key_blob_name(
-                quetzalcoatl_ewave::journal::SeaLayer::Memory,
-                id,
-            ));
-        }
-        // 图先落盘：写失败时不改良知、不删物化记录，整次拉取报错，旧正文仍在磁盘上。
-        {
-            let DaemonMutableState {
-                ref mut persisted,
-                ref mut graph,
-                ..
-            } = *self;
-            commit_graph_snapshot(qz_home, persisted, &staged_graph)?;
-            *graph = staged_graph;
-        }
-        for id in &erase_ids {
-            self.kernel.spine_mut().store_mut().delete_memory(id)?;
-        }
-        self.conscience = staged_conscience;
-        self.commit_sea(
-            before,
-            SEA_ACTOR_SYSTEM,
-            epoch,
-            "清退 SayIt 旧文本投影",
-            now_ms,
-        )?;
-        for blob in key_blobs {
-            crate::sea_sync::queue_remote_key_delete(qz_home, &blob);
-        }
-        let retained = self
-            .conscience
-            .memories
-            .iter()
-            .filter(|entry| entry.provenance.written_by == "sayit")
-            .count();
-        Ok(LegacyRetireOutcome {
-            erased_ids: erase_ids,
-            retained,
-        })
-    }
-}
-
 impl SharedDaemonCore {
+    /// Every HTTP request is outside the daemon state lock, with a pin/record
+    /// fence before sending and after receiving. Authorization failures persist
+    /// only against the still-current generation.
+    fn sayit_request<T>(
+        &self,
+        context: &SayItContext,
+        rt: &tokio::runtime::Runtime,
+        request: impl std::future::Future<Output = Result<T>>,
+    ) -> Result<T> {
+        {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| protocol_error("状态锁中毒"))?;
+            self.sayit_fence(&mut guard, context)?;
+        }
+        let result = rt.block_on(request);
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| protocol_error("状态锁中毒"))?;
+        self.sayit_fence(&mut guard, context)?;
+        if matches!(result, Err(QuetzalcoatlError::CredentialRejected { .. })) {
+            self.sayit_rejected(&mut guard, context)?;
+        }
+        result
+    }
+
     /// 拉一次：取到目标 head 为止，逐条合进海里，图与连接都落盘之后再上报游标。
     pub(crate) fn pull_sayit(&self) -> Result<SayItPullReport> {
-        crate::product_connections::data_unavailable()?;
+        let _connection_gate = self.product_operations[0].try_lock().map_err(|_| {
+            QuetzalcoatlError::PermissionDenied {
+                detail: "SayIt Product 连接正在处理操作".into(),
+            }
+        })?;
         // IPC 手动拉取与后台线程串行化：连接文件的读改写不能交错。
         let _pull = self
             .sayit_pull
@@ -481,23 +338,89 @@ impl SharedDaemonCore {
                 detail: String::from("SayIt 拉取锁中毒"),
             })?;
         let home = self.config.quetzalcoatl_home.clone();
-        let Some(mut state) = load(&home) else {
+        let context = {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| protocol_error("状态锁中毒"))?;
+            self.sayit_context(&mut guard)?
+        };
+        let Some(context) = context else {
             return Ok(SayItPullReport::default());
         };
-        let client = SayItClient::new(&state.base_url, &state.token)?;
+        let loaded = load(&home)?;
+        let no_progress = loaded.is_none();
+        let mut state = loaded.unwrap_or_else(|| SayItConnection {
+            binding: context.binding.clone(),
+            connection_id: context.connection_id.clone(),
+            resource_scope: context.scope.clone(),
+            cursor: 0,
+            projections: BTreeMap::new(),
+        });
+        if state.binding != context.binding {
+            return Err(protocol_error("本地进度不属于当前 Agent/root/owner/连接"));
+        }
+        let fresh =
+            state.connection_id != context.connection_id || state.resource_scope != context.scope;
+        let client = SayItClient::new(context.token.expose())?;
+        #[cfg(feature = "product-test-support")]
+        let client = if let Some(addr) = self.config.product_test_origin {
+            SayItClient::for_loopback(addr, context.token.expose())?
+        } else {
+            client
+        };
         let rt = runtime()?;
         let mut report = SayItPullReport {
             connected: true,
             ..SayItPullReport::default()
         };
-        let mut target_head = rt.block_on(client.me())?.head_rev;
-        // 远端 head 落后于本地游标：服务端数据被清理或账号换过。按从零重建处理，
+        let me = self.sayit_request(&context, &rt, client.me())?;
+        context.check_me(&me)?;
+        let mut target_head = me.head_rev;
+        // fresh 连接或远端 head 落后于本地游标时从零重建，
         // 不能被这个比较卡死，也不能用旧游标去请求一个已经不存在的区间。
-        let rolled_back = target_head < state.cursor;
         let epoch = self.sea_epoch();
-        let old_projections = state.projections.clone();
-        let mut after = if rolled_back { 0 } else { state.cursor };
-        let mut rebuilt = rolled_back;
+        let mut old_projections = state.projections.clone();
+        {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| protocol_error("状态锁中毒"))?;
+            self.sayit_fence(&mut guard, &context)?;
+            // Graph commit precedes progress commit. An interrupted pull can leave
+            // a real graph source absent from connection.json. Use the existing
+            // persisted graph provenance contract so a later fresh scope rebuild
+            // also cleans those sources (without treating it as authority).
+            let snapshot = guard.graph.to_snapshot();
+            let root_id = &guard.graph.root()?.id;
+            if let Some(records) = snapshot
+                .nodes
+                .iter()
+                .find(|node| &node.id == root_id)
+                .and_then(|node| node.meta.get("qz_sayit_records"))
+            {
+                let records: Vec<quetzalcoatl_ewave::SayItSessionRecord> =
+                    serde_json::from_value(records.clone())
+                        .map_err(|_| protocol_error("图来源账本无效"))?;
+                for record in records {
+                    old_projections.insert(
+                        SayItSourceKey {
+                            user_hash: record.sayit_user_hash,
+                            slice_id: record.slice_id,
+                            session_id: record.session_id,
+                        },
+                        SayItProjectionState {
+                            snapshot_sha256: record.snapshot_sha256,
+                            rev: record.change_rev,
+                        },
+                    );
+                }
+            }
+        }
+        // The first progress write may itself have failed after graph commit.
+        let mut rebuilt =
+            fresh || target_head < state.cursor || (no_progress && !old_projections.is_empty());
+        let mut after = if rebuilt { 0 } else { state.cursor };
         let mut staged_projections = state.projections.clone();
         if rebuilt {
             staged_projections.clear();
@@ -508,7 +431,14 @@ impl SharedDaemonCore {
         // 第一阶段：先把整段变更翻到 head，并在整个区间内按来源收敛。
         // 不能边翻页边取快照：服务端只保留当前快照，跨页的旧 sha 会 404。
         loop {
-            let page = match rt.block_on(client.changes(after, PAGE)) {
+            // Preserve the explicit 410 variant while the outer Result carries
+            // CredentialRejected through the same persistent rejection path.
+            let page = match self.sayit_request(&context, &rt, async {
+                match client.changes(after, PAGE).await {
+                    Err(SayItReadError::Other(error)) => Err(error),
+                    result => Ok(result),
+                }
+            })? {
                 Ok(page) => page,
                 Err(SayItReadError::CursorTooOld) if !rebuilt => {
                     // 只在这次拉取内从 0 重建；持久游标等完整成功后才覆盖。
@@ -544,6 +474,7 @@ impl SharedDaemonCore {
                 &home,
                 &client,
                 &rt,
+                &context,
                 epoch,
                 &key,
                 &change,
@@ -568,44 +499,35 @@ impl SharedDaemonCore {
                     revision: target_head,
                     snapshot_sha256: previous.map(|projection| projection.snapshot_sha256.clone()),
                 };
-                let outcome = self
+                let mut guard = self
                     .state
                     .lock()
                     .map_err(|_| QuetzalcoatlError::StorageError {
                         detail: String::from("守护进程状态锁中毒"),
-                    })?
-                    .erase_source_projection(&home, &dependency, Some(key), epoch, now_unix_ms())?;
+                    })?;
+                self.sayit_fence(&mut guard, &context)?;
+                let outcome = guard.erase_source_projection(
+                    &home,
+                    &dependency,
+                    Some(key),
+                    epoch,
+                    now_unix_ms(),
+                )?;
                 report.deletion.absorb(&outcome);
                 // 这个来源在 old_projections 里，重建结果没出现就是清掉了一条旧投影。
                 report.erased += 1;
             }
         }
 
-        // 成功拉取后统计（并在有结构投影时清退）旧 Markdown 记忆。旧版与新版同时
-        // 覆盖的会话，外加这次删除/重建掉的会话，都可以证明旧文本属于 SayIt；
-        // 还没有任何结构投影时只统计、不清退。
+        // Reconcile deletion buckets against the final current-provenance state.
         if reached_head {
-            let projected_sessions: BTreeSet<String> = old_projections
-                .keys()
-                .chain(staged_projections.keys())
-                .map(|key| key.session_id.clone())
-                .collect();
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| QuetzalcoatlError::StorageError {
                     detail: String::from("守护进程状态锁中毒"),
                 })?;
-            let legacy = guard.retire_legacy_sayit_memories(
-                &home,
-                &projected_sessions,
-                epoch,
-                now_unix_ms(),
-            )?;
-            // 清退可能删掉前面某个来源 plan 里列为 kept 的旧文本；先划掉，再用
-            // 拉取结束时的良知对齐三个桶，避免同一编号同时出现在 erased 与 kept。
-            report.deletion.retire_erased(&legacy.erased_ids);
-            report.legacy_retained = legacy.retained;
+            self.sayit_fence(&mut guard, &context)?;
             let existing: BTreeSet<String> = guard
                 .conscience
                 .memories
@@ -618,9 +540,22 @@ impl SharedDaemonCore {
         report.deletion.sort_and_dedup();
         state.projections = staged_projections;
         state.cursor = after;
-        save(&home, &state)?;
+        state.connection_id = context.connection_id.clone();
+        state.resource_scope = context.scope.clone();
+        {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| protocol_error("状态锁中毒"))?;
+            self.sayit_fence(&mut guard, &context)?;
+            save(&home, &state)?;
+        }
         // 图和连接文件都已成功落盘，才上报远端游标；失败留给下一次拉取重试。
-        let _ = rt.block_on(client.put_cursor(&state.consumer_id, state.cursor));
+        self.sayit_request(
+            &context,
+            &rt,
+            client.put_cursor(&context.consumer_id, state.cursor),
+        )?;
         report.cursor = state.cursor;
         report.rebuilt = rebuilt;
         Ok(report)
@@ -632,6 +567,7 @@ impl SharedDaemonCore {
         home: &Path,
         client: &SayItClient,
         rt: &tokio::runtime::Runtime,
+        context: &SayItContext,
         epoch: Epoch,
         key: &SayItSourceKey,
         change: &SayItChange,
@@ -655,6 +591,7 @@ impl SharedDaemonCore {
                 home,
                 client,
                 rt,
+                context,
                 epoch,
                 key,
                 *rev,
@@ -675,13 +612,20 @@ impl SharedDaemonCore {
                         .as_ref()
                         .map(|projection| projection.snapshot_sha256.clone()),
                 };
-                let outcome = self
+                let mut guard = self
                     .state
                     .lock()
                     .map_err(|_| QuetzalcoatlError::StorageError {
                         detail: String::from("守护进程状态锁中毒"),
-                    })?
-                    .erase_source_projection(home, &dependency, Some(key), epoch, now_unix_ms())?;
+                    })?;
+                self.sayit_fence(&mut guard, context)?;
+                let outcome = guard.erase_source_projection(
+                    home,
+                    &dependency,
+                    Some(key),
+                    epoch,
+                    now_unix_ms(),
+                )?;
                 report.deletion.absorb(&outcome);
                 let had_projection = staged_projections.remove(key).is_some();
                 if had_projection || outcome.graph_erased || !outcome.erased_memory_ids.is_empty() {
@@ -700,13 +644,16 @@ impl SharedDaemonCore {
         &self,
         client: &SayItClient,
         rt: &tokio::runtime::Runtime,
+        context: &SayItContext,
         key: &SayItSourceKey,
         after_rev: u64,
     ) -> Result<Option<SayItChange>> {
         let mut after = after_rev;
         let mut latest: Option<SayItChange> = None;
         loop {
-            let page = rt.block_on(client.changes(after, PAGE))?;
+            let page = self.sayit_request(context, rt, async {
+                client.changes(after, PAGE).await.map_err(Into::into)
+            })?;
             for change in page.changes {
                 let Some((change_key, rev)) = source_key(&change) else {
                     continue;
@@ -725,8 +672,11 @@ impl SharedDaemonCore {
             if advanced {
                 after = page.next;
             }
-            if !advanced || after >= page.head_rev {
+            if after >= page.head_rev {
                 break;
+            }
+            if !advanced {
+                return Err(protocol_error("重新解析的变更页未推进"));
             }
         }
         Ok(latest)
@@ -738,6 +688,7 @@ impl SharedDaemonCore {
         home: &Path,
         client: &SayItClient,
         rt: &tokio::runtime::Runtime,
+        binding: &SayItContext,
         epoch: Epoch,
         key: &SayItSourceKey,
         rev: u64,
@@ -754,12 +705,13 @@ impl SharedDaemonCore {
             return Ok(());
         }
         {
-            let guard = self
+            let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| QuetzalcoatlError::StorageError {
                     detail: String::from("守护进程状态锁中毒"),
                 })?;
+            self.sayit_fence(&mut guard, binding)?;
             if let Some(tombstone) = guard.graph.sayit_tombstone(key)
                 && rev <= tombstone.deleted_rev
             {
@@ -769,16 +721,22 @@ impl SharedDaemonCore {
             }
         }
 
-        let bytes = match rt.block_on(client.snapshot(snapshot_sha256)) {
+        let bytes = match self.sayit_request(binding, rt, async {
+            match client.snapshot(snapshot_sha256).await {
+                Err(SayItReadError::Other(error)) => Err(error),
+                result => Ok(result),
+            }
+        })? {
             Ok(bytes) => bytes,
             Err(SayItReadError::SnapshotNotFound) if allow_resolve => {
-                let Some(newer) = self.newer_change_for(client, rt, key, rev)? else {
+                let Some(newer) = self.newer_change_for(client, rt, binding, key, rev)? else {
                     return Err(SayItReadError::SnapshotNotFound.into());
                 };
                 return self.apply_sayit_change(
                     home,
                     client,
                     rt,
+                    binding,
                     epoch,
                     key,
                     &newer,
@@ -790,8 +748,8 @@ impl SharedDaemonCore {
             Err(error) => return Err(error.into()),
         };
         let snapshot: EwaveSnapshot =
-            serde_json::from_slice(&bytes).map_err(|e| QuetzalcoatlError::SerializationError {
-                detail: format!("解析 SayIt 快照失败: {e}"),
+            serde_json::from_slice(&bytes).map_err(|_| QuetzalcoatlError::SerializationError {
+                detail: String::from("解析 SayIt 快照失败"),
             })?;
         let context = SayItIngestContext {
             sayit_user_hash: key.user_hash.clone(),
@@ -810,13 +768,16 @@ impl SharedDaemonCore {
             .map_err(|_| QuetzalcoatlError::StorageError {
                 detail: String::from("守护进程状态锁中毒"),
             })?;
+        self.sayit_fence(&mut guard, binding)?;
         let DaemonMutableState {
             ref mut persisted,
             ref mut graph,
             ..
         } = *guard;
         let mut staged = graph.clone();
-        let ingested = staged.ingest_sayit_subtree(snapshot, context)?;
+        let ingested = staged
+            .ingest_sayit_subtree(snapshot, context)
+            .map_err(|_| protocol_error("快照结构验证失败"))?;
         match ingested.status {
             SayItIngestStatus::IngestedNew => report.added += 1,
             SayItIngestStatus::RefiledUpdated => report.updated += 1,

@@ -56,7 +56,7 @@ qz login         # 登录官方 Hub（第一次登录即注册），多设备从
 qz export ./sea.zip   # 人能读的海 + 签名事件 + 口令封存的恢复包
 qz import ./sea.zip   # 在新机器的空目录里原样恢复
 qz recovery-code      # 生成应急码：所有设备都丢了时，qz recover 凭它与登录口令找回他
-qz sayit connect --all-projects # 授权 SayIt Product 连接；数据拉取尚未接通
+qz sayit connect --all-projects # 授权 SayIt Product 连接，后台按范围拉取结构记录
 qz bring ~/notes      # 把已有的笔记、对话导出与角色卡带进来；qz bring --undo <批次> 整批撤回
 qz bring --watch ~/vault  # 让一个笔记目录一直流进来：改了接替、删了抹除
 ```
@@ -262,6 +262,8 @@ cargo deny check licenses bans sources
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo test -p quetzalcoatl-daemon --features product-test-support --test sayit_pull --test sayit_structural_e2e --test product_connection_lifecycle
+cargo test -p quetzalcoatl-fabric --features product-test-support --test sayit_read_contract
 bash scripts/tests/docs_links.test.sh
 ```
 
@@ -286,6 +288,8 @@ RECALL_EVAL_REPORT_DIR=docs/bench \
 ```
 
 GitHub Actions（`.github/workflows/ci.yml`）另在 macOS 构建外壳，并在 Windows 上编译守护进程、CLI 与沙箱包装器。
+SayIt Product 拉取已接通现有后台调度与 master IPC；JellIt Product 数据消费仍未接通。
+Product 接受测试的 loopback seam 只在显式 feature 集启用，CI 检查实跑计数；发布不得启用该 feature。
 
 ## 10. 参与开发
 

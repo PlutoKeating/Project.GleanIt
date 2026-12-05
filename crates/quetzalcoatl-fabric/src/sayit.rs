@@ -9,9 +9,6 @@ use sha2::{Digest, Sha256};
 
 use crate::endpoint::build_rustls_client_config;
 
-/// 官方 SayIt 的地址。
-pub const SAYIT_BASE_URL: &str = "https://sayit.plutokeating.beer";
-
 /// 单份快照的硬上限。超过就报错，绝不截断。
 pub const SNAPSHOT_MAX_BYTES: usize = 32 * 1024 * 1024;
 
@@ -21,7 +18,6 @@ pub const SNAPSHOT_MAX_BYTES: usize = 32 * 1024 * 1024;
 /// 协议错误处理，避免把“没拿到 head”误当成“已经到 head”而提前清理或推进游标。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SayItChangesPage {
-    #[serde(default)]
     pub changes: Vec<SayItChange>,
     pub next: u64,
     pub head_rev: u64,
@@ -156,101 +152,88 @@ fn error_code(body: &[u8]) -> Option<String> {
         })
 }
 
-fn status_detail(status: u16, body: &[u8]) -> String {
-    match error_code(body) {
-        Some(code) => format!("{status} {code}"),
-        None => format!("{status}"),
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Product /me has exactly seven required fields. Null project_ids means all
+/// projects; a missing field must never silently widen the resource scope.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SayItAccount {
-    #[serde(default)]
-    pub user_hash: String,
-    #[serde(default)]
-    pub account: String,
-    #[serde(default)]
+    pub connection_id: String,
+    pub consumer_id: String,
+    pub agent_id: String,
+    pub generation: u64,
+    pub scopes: Vec<String>,
+    #[serde(deserialize_with = "required_projects")]
+    pub project_ids: Option<Vec<String>>,
     pub head_rev: u64,
 }
 
-/// 一条记录（或它的删除标记）。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SayItRecord {
-    pub id: String,
-    #[serde(default)]
-    pub rev: u64,
-    #[serde(default)]
-    pub deleted: bool,
-    #[serde(default)]
-    pub title: Option<String>,
-    /// 采集时刻：SayIt 给的是毫秒时间戳（Markdown 头里才是 ISO 字符串），两种都收。
-    #[serde(default)]
-    pub captured_at: Option<serde_json::Value>,
-    #[serde(default)]
-    pub markdown: Option<String>,
+fn required_projects<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Vec<String>>, D::Error> {
+    Option::<Vec<String>>::deserialize(d)
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SayItRecordPage {
-    #[serde(default)]
-    pub records: Vec<SayItRecord>,
-    #[serde(default)]
-    pub next: u64,
-    #[serde(default)]
-    pub more: bool,
-    #[serde(default)]
-    pub head_rev: u64,
-}
-
+/// Product-only reader. Credentials are opaque and are never exposed by Debug/serde.
+///
+/// ```compile_fail
+/// use quetzalcoatl_fabric::sayit::SayItClient;
+/// fn requires_debug<T: std::fmt::Debug>() {}
+/// requires_debug::<SayItClient>();
+/// ```
+/// ```compile_fail
+/// use quetzalcoatl_fabric::sayit::SayItClient;
+/// fn requires_serialize<T: serde::Serialize>() {}
+/// requires_serialize::<SayItClient>();
+/// ```
 pub struct SayItClient {
     http: reqwest::Client,
     base_url: String,
-    token: String,
+    authorization: reqwest::header::HeaderValue,
 }
 
-fn net(what: &str, e: impl std::fmt::Display) -> QuetzalcoatlError {
+fn net(what: &str, _error: impl std::fmt::Display) -> QuetzalcoatlError {
     QuetzalcoatlError::StorageError {
-        detail: format!("SayIt {what} 失败: {e}"),
+        // Never format reqwest/serde errors, target bodies or URLs into IPC/logs.
+        detail: format!("SayIt {what} 失败"),
     }
 }
 
 impl SayItClient {
-    pub fn new(base_url: &str, token: &str) -> Result<Self> {
+    pub fn new(token: &str) -> Result<Self> {
+        if token.is_empty()
+            || token.len() > 16 * 1024
+            || !token.bytes().all(|b| b.is_ascii_graphic())
+        {
+            return Err(net("凭据格式", "invalid"));
+        }
+        let value = zeroize::Zeroizing::new(format!("Product {token}"));
+        let mut authorization = reqwest::header::HeaderValue::from_str(&value)
+            .map_err(|_| net("凭据格式", "invalid"))?;
+        authorization.set_sensitive(true);
         let tls = build_rustls_client_config(&[])?;
         let http = reqwest::Client::builder()
             .tls_backend_preconfigured(tls)
             .timeout(std::time::Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .no_proxy()
             .build()
             .map_err(|e| net("客户端初始化", e))?;
         Ok(Self {
             http,
-            base_url: base_url.trim_end_matches('/').to_owned(),
-            token: token.trim().to_owned(),
+            base_url: crate::product_connections::Target::SayIt.origin().into(),
+            authorization,
         })
     }
 
-    async fn get_json<T: for<'de> Deserialize<'de>>(&self, path: &str) -> Result<T> {
-        let resp = self
-            .http
-            .get(format!("{}{path}", self.base_url))
-            .bearer_auth(&self.token)
-            .send()
-            .await
-            .map_err(|e| net("请求", e))?;
-        let status = resp.status();
-        let body = resp.bytes().await.map_err(|e| net("读取应答", e))?;
-        if status.as_u16() == 401 || status.as_u16() == 403 {
-            return Err(QuetzalcoatlError::CredentialRejected {
-                detail: String::from("SayIt 不认这个令牌（可能已吊销）：在 SayIt 里重新创建一个。"),
-            });
+    #[cfg(feature = "product-test-support")]
+    pub fn for_loopback(addr: std::net::SocketAddr, token: &str) -> Result<Self> {
+        if !addr.ip().is_loopback() {
+            return Err(net("测试地址", "non-loopback"));
         }
-        if !status.is_success() {
-            return Err(net(
-                "请求",
-                format!("{status} {}", String::from_utf8_lossy(&body)),
-            ));
-        }
-        serde_json::from_slice(&body).map_err(|e| net("解析应答", e))
+        let mut client = Self::new(token)?;
+        client.base_url = format!("http://{addr}");
+        Ok(client)
     }
 
     /// 取原始字节：先看 `content-length`，再按实际读到的长度查上限。超过直接报错，不截断。
@@ -259,23 +242,30 @@ impl SayItClient {
         path: &str,
         max_bytes: usize,
     ) -> std::result::Result<HttpBytes, GetBytesFailure> {
-        let mut resp = self
+        let resp = self
             .http
             .get(format!("{}{path}", self.base_url))
-            .bearer_auth(&self.token)
+            .header(reqwest::header::AUTHORIZATION, self.authorization.clone())
             .send()
             .await
             .map_err(|e| GetBytesFailure::Other(net("请求", e)))?;
+        Self::read_bytes(resp, max_bytes).await
+    }
+
+    async fn read_bytes(
+        mut resp: reqwest::Response,
+        max_bytes: usize,
+    ) -> std::result::Result<HttpBytes, GetBytesFailure> {
         let status = resp.status().as_u16();
         if status == 401 || status == 403 {
             return Err(GetBytesFailure::Other(
                 QuetzalcoatlError::CredentialRejected {
-                    detail: String::from(
-                        "SayIt 不认这个令牌（可能已吊销）：在 SayIt 里重新创建一个。",
-                    ),
+                    detail: String::from("SayIt Product 凭据被拒绝；请重新授权，已提交数据保留。"),
                 },
             ));
         }
+        // Error envelopes have a separate small limit; only 410's exact code is inspected.
+        let max_bytes = if status == 200 { max_bytes } else { 32 * 1024 };
         if let Some(declared) = resp.content_length()
             && declared > max_bytes as u64
         {
@@ -324,22 +314,19 @@ impl SayItClient {
             if error_code(&raw.body).as_deref() == Some("cursor_too_old") {
                 return Err(SayItReadError::CursorTooOld);
             }
-            return Err(SayItReadError::Other(net(
-                "变更流",
-                status_detail(raw.status, &raw.body),
-            )));
+            return Err(SayItReadError::Other(net("变更流", raw.status)));
         }
         if raw.status != 200 {
-            return Err(SayItReadError::Other(net(
-                "变更流",
-                status_detail(raw.status, &raw.body),
-            )));
+            return Err(SayItReadError::Other(net("变更流", raw.status)));
         }
         serde_json::from_slice(&raw.body).map_err(|e| SayItReadError::Other(net("解析变更流", e)))
     }
 
     /// 取快照原始字节；成功后逐字节校验地址里的 sha256。
     pub async fn snapshot(&self, sha: &str) -> std::result::Result<Vec<u8>, SayItReadError> {
+        if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(SayItReadError::Other(net("快照 sha256", "invalid")));
+        }
         let path = format!("/v1/snapshots/{sha}");
         let raw = match self.get_bytes(&path, SNAPSHOT_MAX_BYTES).await {
             Ok(raw) => raw,
@@ -352,40 +339,65 @@ impl SayItClient {
             return Err(SayItReadError::SnapshotNotFound);
         }
         if raw.status != 200 {
-            return Err(SayItReadError::Other(net(
-                "快照",
-                status_detail(raw.status, &raw.body),
-            )));
+            return Err(SayItReadError::Other(net("快照", raw.status)));
         }
         verify_snapshot_sha256(sha, &raw.body).map_err(SayItReadError::Other)?;
         Ok(raw.body)
     }
 
     pub async fn me(&self) -> Result<SayItAccount> {
-        self.get_json("/v1/me").await
-    }
-
-    pub async fn records(&self, after: u64, limit: u32) -> Result<SayItRecordPage> {
-        self.get_json(&format!("/v1/records?after={after}&limit={limit}"))
+        let raw = self
+            .get_bytes("/v1/me", 32 * 1024)
             .await
+            .map_err(byte_error)?;
+        if raw.status != 200 {
+            return Err(net("身份核对", raw.status));
+        }
+        serde_json::from_slice(&raw.body).map_err(|e| net("解析身份", e))
     }
 
     /// 已经合并并落盘之后才调用。
     pub async fn put_cursor(&self, consumer_id: &str, rev: u64) -> Result<()> {
+        if consumer_id.is_empty()
+            || consumer_id.len() > 80
+            || !consumer_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_:.@-".contains(&b))
+        {
+            return Err(net("游标 consumer", "invalid"));
+        }
         let resp = self
             .http
             .put(format!(
                 "{}/v1/consumers/{consumer_id}/cursor",
                 self.base_url
             ))
-            .bearer_auth(&self.token)
+            .header(reqwest::header::AUTHORIZATION, self.authorization.clone())
             .json(&serde_json::json!({ "rev": rev }))
             .send()
             .await
             .map_err(|e| net("上报游标", e))?;
-        if !resp.status().is_success() {
-            return Err(net("上报游标", resp.status()));
+        let raw = Self::read_bytes(resp, 32 * 1024)
+            .await
+            .map_err(byte_error)?;
+        if raw.status != 200 {
+            return Err(net("上报游标", raw.status));
+        }
+        #[derive(Deserialize)]
+        struct Cursor {
+            rev: u64,
+        }
+        let ack: Cursor = serde_json::from_slice(&raw.body).map_err(|e| net("解析游标", e))?;
+        if ack.rev < rev {
+            return Err(net("游标未确认", "behind"));
         }
         Ok(())
+    }
+}
+
+fn byte_error(error: GetBytesFailure) -> QuetzalcoatlError {
+    match error {
+        GetBytesFailure::Other(error) => error,
+        GetBytesFailure::TooLarge { .. } => net("应答超限", "too large"),
     }
 }
