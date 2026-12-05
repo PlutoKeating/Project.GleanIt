@@ -4,7 +4,7 @@
 //! 因而新设备不会随脊柱、归档或配对钥匙同步得到这些令牌。
 
 use quetzalcoatl_crypto::{DeviceIdentity, DeviceSealedSecret, open_for_device, seal_for_device};
-use quetzalcoatl_spine::MaterializedStore;
+use quetzalcoatl_spine::AtomicPrivateBlobStore;
 use quetzalcoatl_types::{AgentId, QuetzalcoatlError, Result};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -267,13 +267,29 @@ fn parse_sealed(payload_json: &str, expected_aad: &str) -> Result<DeviceSealedSe
 }
 
 /// 绑定当前 Agent 与设备的本地令牌库。
-pub struct ProductTokenVault<'a, S: MaterializedStore> {
+///
+/// 普通 `MaterializedStore` 不具备原子写入能力，不能构造令牌库：
+///
+/// ```compile_fail
+/// use quetzalcoatl_crypto::DeviceIdentity;
+/// use quetzalcoatl_daemon::product_tokens::ProductTokenVault;
+/// use quetzalcoatl_spine::MaterializedStore;
+/// use quetzalcoatl_types::AgentId;
+/// fn legacy_only<'a, S: MaterializedStore>(
+///     store: &'a mut S,
+///     agent: AgentId,
+///     device: &'a DeviceIdentity,
+/// ) {
+///     let _ = ProductTokenVault::new(store, agent, device);
+/// }
+/// ```
+pub struct ProductTokenVault<'a, S: AtomicPrivateBlobStore> {
     store: &'a mut S,
     agent_id: AgentId,
     device: &'a DeviceIdentity,
 }
 
-impl<'a, S: MaterializedStore> ProductTokenVault<'a, S> {
+impl<'a, S: AtomicPrivateBlobStore> ProductTokenVault<'a, S> {
     #[must_use]
     pub fn new(store: &'a mut S, agent_id: AgentId, device: &'a DeviceIdentity) -> Self {
         Self {

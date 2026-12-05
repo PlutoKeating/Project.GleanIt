@@ -144,21 +144,9 @@ pub trait MaterializedStore {
 
     /// 不可导出的私有状态块（群组 MLS 私钥材料等）：仅存于本地脊柱库，绝不进入可读 ZIP 导出。
     fn put_private_blob(&mut self, blob_key: &str, payload_json: &str) -> Result<()>;
-    /// 在同一个 SQLite 事务中写入一组私有状态块；任一语句失败则全部回滚。
-    fn put_private_blobs_atomically(&mut self, blobs: &[(&str, &str)]) -> Result<()>;
     fn get_private_blob(&self, blob_key: &str) -> Result<Option<String>>;
-    /// 以字面量前缀列出私有状态块名称；调用方负责提供经过领域校验的精确族前缀。
-    fn list_private_blob_keys_with_prefix(&self, prefix: &str) -> Result<Vec<String>>;
     /// 删除一个私有状态块，并要求存储把腾出的页清零：条目钥匙就放在这里，删除必须是真删。
     fn delete_private_blob(&mut self, blob_key: &str) -> Result<()>;
-    /// 在同一个 SQLite 事务中删除一组精确名称，提交后执行既有 secure-delete/WAL checkpoint。
-    fn delete_private_blobs_atomically(&mut self, blob_keys: &[&str]) -> Result<usize>;
-    /// 在同一个事务中按字面量族前缀删除全部成员，并删除额外的精确名称。
-    fn delete_private_blob_prefix_atomically(
-        &mut self,
-        prefix: &str,
-        additional_blob_keys: &[&str],
-    ) -> Result<usize>;
 
     fn has_v1_import_digest(&self, digest: &ArtifactId) -> Result<bool>;
     fn record_v1_import_digest(
@@ -167,6 +155,24 @@ pub trait MaterializedStore {
         source_kind: &str,
         source_key: &str,
     ) -> Result<()>;
+}
+
+/// 需要多行原子提交与精确族删除的本地私有状态能力。
+///
+/// 这是 `MaterializedStore` 的加法能力；普通下游物化存储无需实现，也没有非原子默认路径。
+pub trait AtomicPrivateBlobStore: MaterializedStore {
+    /// 在同一个事务中写入一组私有状态块；任一语句失败则全部回滚。
+    fn put_private_blobs_atomically(&mut self, blobs: &[(&str, &str)]) -> Result<()>;
+    /// 以字面量前缀列出私有状态块名称；调用方负责提供经过领域校验的精确族前缀。
+    fn list_private_blob_keys_with_prefix(&self, prefix: &str) -> Result<Vec<String>>;
+    /// 在同一个事务中删除一组精确名称，提交后执行既有 secure-delete/WAL checkpoint。
+    fn delete_private_blobs_atomically(&mut self, blob_keys: &[&str]) -> Result<usize>;
+    /// 在同一个事务中按字面量族前缀删除全部成员，并删除额外的精确名称。
+    fn delete_private_blob_prefix_atomically(
+        &mut self,
+        prefix: &str,
+        additional_blob_keys: &[&str],
+    ) -> Result<usize>;
 }
 
 fn sql_err(err: rusqlite::Error) -> QuetzalcoatlError {
@@ -1323,9 +1329,94 @@ impl MaterializedStore for RusqliteWalStore {
     }
 
     fn put_private_blob(&mut self, blob_key: &str, payload_json: &str) -> Result<()> {
-        self.put_private_blobs_atomically(&[(blob_key, payload_json)])
+        self.conn
+            .execute(
+                "INSERT INTO private_blobs (blob_key, payload_json, updated_hlc_hex)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(blob_key) DO UPDATE SET
+                    payload_json = excluded.payload_json,
+                    updated_hlc_hex = excluded.updated_hlc_hex;",
+                params![
+                    blob_key,
+                    payload_json,
+                    HlcTimestamp::from_parts(0, 0, 0).to_hex()
+                ],
+            )
+            .map_err(sql_err)?;
+        Ok(())
     }
 
+    fn delete_private_blob(&mut self, blob_key: &str) -> Result<()> {
+        self.conn
+            .pragma_update(None, "secure_delete", "ON")
+            .map_err(sql_err)?;
+        self.conn
+            .execute(
+                "DELETE FROM private_blobs WHERE blob_key = ?1;",
+                params![blob_key],
+            )
+            .map_err(sql_err)?;
+        self.purge_freed_pages()
+    }
+
+    fn get_private_blob(&self, blob_key: &str) -> Result<Option<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT payload_json FROM private_blobs WHERE blob_key = ?1;")
+            .map_err(sql_err)?;
+        let mut rows = stmt.query(params![blob_key]).map_err(sql_err)?;
+        match rows.next().map_err(sql_err)? {
+            Some(row) => Ok(Some(row.get::<_, String>(0).map_err(sql_err)?)),
+            None => Ok(None),
+        }
+    }
+
+    fn list_markdown_docs(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT rel_path, content FROM markdown_docs ORDER BY rel_path ASC;")
+            .map_err(sql_err)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(sql_err)?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(sql_err)?);
+        }
+        Ok(out)
+    }
+
+    fn has_v1_import_digest(&self, digest: &ArtifactId) -> Result<bool> {
+        let found: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM v1_import_dedup WHERE digest_hex = ?1;",
+                params![digest.to_hex()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(sql_err)?;
+        Ok(found.is_some())
+    }
+
+    fn record_v1_import_digest(
+        &mut self,
+        digest: &ArtifactId,
+        source_kind: &str,
+        source_key: &str,
+    ) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO v1_import_dedup (digest_hex, source_kind, source_key)
+                 VALUES (?1, ?2, ?3);",
+                params![digest.to_hex(), source_kind, source_key],
+            )
+            .map_err(sql_err)?;
+        Ok(())
+    }
+}
+
+impl AtomicPrivateBlobStore for RusqliteWalStore {
     fn put_private_blobs_atomically(&mut self, blobs: &[(&str, &str)]) -> Result<()> {
         let transaction = self.conn.transaction().map_err(sql_err)?;
         for (blob_key, payload_json) in blobs {
@@ -1338,10 +1429,10 @@ impl MaterializedStore for RusqliteWalStore {
             transaction
                 .execute(
                     "INSERT INTO private_blobs (blob_key, payload_json, updated_hlc_hex)
-                 VALUES (?1, ?2, ?3)
-                 ON CONFLICT(blob_key) DO UPDATE SET
-                    payload_json = excluded.payload_json,
-                    updated_hlc_hex = excluded.updated_hlc_hex;",
+                     VALUES (?1, ?2, ?3)
+                     ON CONFLICT(blob_key) DO UPDATE SET
+                        payload_json = excluded.payload_json,
+                        updated_hlc_hex = excluded.updated_hlc_hex;",
                     params![
                         blob_key,
                         payload_json,
@@ -1354,9 +1445,29 @@ impl MaterializedStore for RusqliteWalStore {
         Ok(())
     }
 
-    fn delete_private_blob(&mut self, blob_key: &str) -> Result<()> {
-        let _ = self.delete_private_blobs_atomically(&[blob_key])?;
-        Ok(())
+    fn list_private_blob_keys_with_prefix(&self, prefix: &str) -> Result<Vec<String>> {
+        if prefix.is_empty() || prefix.contains('\0') || !prefix.ends_with('/') {
+            return Err(QuetzalcoatlError::invalid_id(
+                "private_blob_prefix",
+                "私有状态块族前缀必须非空、以 / 结尾且不含 NUL",
+            ));
+        }
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT blob_key FROM private_blobs
+                 WHERE substr(blob_key, 1, length(?1)) = ?1
+                 ORDER BY blob_key ASC;",
+            )
+            .map_err(sql_err)?;
+        let rows = statement
+            .query_map(params![prefix], |row| row.get::<_, String>(0))
+            .map_err(sql_err)?;
+        let mut keys = Vec::new();
+        for row in rows {
+            keys.push(row.map_err(sql_err)?);
+        }
+        Ok(keys)
     }
 
     fn delete_private_blobs_atomically(&mut self, blob_keys: &[&str]) -> Result<usize> {
@@ -1426,87 +1537,6 @@ impl MaterializedStore for RusqliteWalStore {
         self.purge_freed_pages()?;
         Ok(deleted)
     }
-
-    fn get_private_blob(&self, blob_key: &str) -> Result<Option<String>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT payload_json FROM private_blobs WHERE blob_key = ?1;")
-            .map_err(sql_err)?;
-        let mut rows = stmt.query(params![blob_key]).map_err(sql_err)?;
-        match rows.next().map_err(sql_err)? {
-            Some(row) => Ok(Some(row.get::<_, String>(0).map_err(sql_err)?)),
-            None => Ok(None),
-        }
-    }
-
-    fn list_private_blob_keys_with_prefix(&self, prefix: &str) -> Result<Vec<String>> {
-        if prefix.is_empty() || prefix.contains('\0') || !prefix.ends_with('/') {
-            return Err(QuetzalcoatlError::invalid_id(
-                "private_blob_prefix",
-                "私有状态块族前缀必须非空、以 / 结尾且不含 NUL",
-            ));
-        }
-        let mut statement = self
-            .conn
-            .prepare(
-                "SELECT blob_key FROM private_blobs
-                 WHERE substr(blob_key, 1, length(?1)) = ?1
-                 ORDER BY blob_key ASC;",
-            )
-            .map_err(sql_err)?;
-        let rows = statement
-            .query_map(params![prefix], |row| row.get::<_, String>(0))
-            .map_err(sql_err)?;
-        let mut keys = Vec::new();
-        for row in rows {
-            keys.push(row.map_err(sql_err)?);
-        }
-        Ok(keys)
-    }
-
-    fn list_markdown_docs(&self) -> Result<Vec<(String, String)>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT rel_path, content FROM markdown_docs ORDER BY rel_path ASC;")
-            .map_err(sql_err)?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            .map_err(sql_err)?;
-        let mut out = Vec::new();
-        for item in rows {
-            out.push(item.map_err(sql_err)?);
-        }
-        Ok(out)
-    }
-
-    fn has_v1_import_digest(&self, digest: &ArtifactId) -> Result<bool> {
-        let found: Option<i64> = self
-            .conn
-            .query_row(
-                "SELECT 1 FROM v1_import_dedup WHERE digest_hex = ?1;",
-                params![digest.to_hex()],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(sql_err)?;
-        Ok(found.is_some())
-    }
-
-    fn record_v1_import_digest(
-        &mut self,
-        digest: &ArtifactId,
-        source_kind: &str,
-        source_key: &str,
-    ) -> Result<()> {
-        self.conn
-            .execute(
-                "INSERT OR IGNORE INTO v1_import_dedup (digest_hex, source_kind, source_key)
-                 VALUES (?1, ?2, ?3);",
-                params![digest.to_hex(), source_kind, source_key],
-            )
-            .map_err(sql_err)?;
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -1516,7 +1546,7 @@ mod private_blob_atomic_tests {
     use std::path::PathBuf;
     use std::process::Command;
 
-    use super::{MaterializedStore, RusqliteWalStore};
+    use super::{AtomicPrivateBlobStore, MaterializedStore, RusqliteWalStore};
     use rusqlite::params;
 
     type TestResult = std::result::Result<(), Box<dyn Error>>;
