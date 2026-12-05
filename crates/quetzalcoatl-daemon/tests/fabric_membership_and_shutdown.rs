@@ -8,6 +8,7 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -17,20 +18,24 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use iroh::EndpointAddr;
 use quetzalcoatl_crypto::{
     AccountRootKey, DeviceIdentity, DevicePublicRecord, EpochKey, EpochKeyRing,
 };
 use quetzalcoatl_daemon::{
-    DaemonConfig, DaemonFabricConfig, IpcClient, IpcRequest, IpcResponse, QuetzalcoatlDaemon,
+    DaemonConfig, DaemonFabricConfig, FabricStatus, IpcClient, IpcRequest, IpcResponse,
+    QuetzalcoatlDaemon,
 };
 use quetzalcoatl_fabric::{
     FabricNode, FabricNodeConfig, FabricRelaySettings, FabricRpcHandler, FabricRpcRequest,
-    FabricRpcResponse, HubClient, HubClientConfig,
+    FabricRpcResponse, HubClient, HubClientConfig, SpineSyncActor,
 };
-use quetzalcoatl_types::{AgentId, DeviceId, Epoch};
+use quetzalcoatl_kernel::{BlindKernel, HeartScheduler, LeasePosture, SleepPhase};
+use quetzalcoatl_sandbox::{SandboxConfig, SandboxManager};
+use quetzalcoatl_spine::{MaterializedStore, RusqliteWalStore, SpineEngine};
+use quetzalcoatl_types::{AgentId, DeviceId, Epoch, HlcTimestamp};
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
     Issuer, KeyPair, KeyUsagePurpose, SanType,
@@ -524,10 +529,32 @@ fn relay_addr(endpoint_hex: &str, hub: &RunningGoHub) -> Result<EndpointAddr, Bo
     Ok(EndpointAddr::new(id).with_relay_url(hub.https_url.parse()?))
 }
 
-/// 记录优雅退出移交请求的对等节点处理器。
+fn sample_handoff_status(
+    client: &IpcClient,
+    stage: Option<&str>,
+) -> Result<FabricStatus, BoxError> {
+    match client.call(&IpcRequest::Status)? {
+        IpcResponse::Status(status) => {
+            let st = status.fabric;
+            if let Some(stage) = stage {
+                eprintln!(
+                    "handoff {stage}: lease={} witness_epoch={:?} highest_seen_epoch={} direct_objects_enabled={}",
+                    st.lease, st.witness_epoch, st.highest_seen_epoch, st.direct_objects_enabled
+                );
+            }
+            Ok(st)
+        }
+        other => Err(format!("unexpected fabric status: {other:?}").into()),
+    }
+}
+
+/// 真实合入同步包，并记录优雅退出移交请求的对等节点处理器。
 struct HandoffProbe {
     seen: Arc<AtomicBool>,
     counter: Arc<AtomicUsize>,
+    sync_pushes: Arc<AtomicUsize>,
+    sync_pulls: Arc<AtomicUsize>,
+    kernel: Mutex<BlindKernel<RusqliteWalStore>>,
     local_device: DeviceId,
     accepted_epoch: u64,
 }
@@ -539,7 +566,10 @@ impl FabricRpcHandler for HandoffProbe {
         req: FabricRpcRequest,
     ) -> FabricRpcResponse {
         match req {
-            FabricRpcRequest::VoluntaryLeaseHandoff { .. } => {
+            FabricRpcRequest::VoluntaryLeaseHandoff { released_epoch, .. } => {
+                eprintln!(
+                    "handoff probe: observed VoluntaryLeaseHandoff released_epoch={released_epoch}"
+                );
                 self.seen.store(true, Ordering::SeqCst);
                 self.counter.fetch_add(1, Ordering::SeqCst);
                 FabricRpcResponse::LeaseHandoffAccepted {
@@ -551,6 +581,63 @@ impl FabricRpcHandler for HandoffProbe {
                 responder_device_id: self.local_device,
                 capability: None,
             },
+            FabricRpcRequest::PushPackfiles { packs, .. } => {
+                let result = (|| -> Result<_, BoxError> {
+                    let mut kernel = self
+                        .kernel
+                        .lock()
+                        .map_err(|_| "probe kernel lock poisoned")?;
+                    let wall =
+                        u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+                    Ok(
+                        SpineSyncActor::ingest_packfiles_and_rehydrate(&mut kernel, &packs, wall)?
+                            .0,
+                    )
+                })();
+                match result {
+                    Ok(ingested_events) => {
+                        self.sync_pushes.fetch_add(1, Ordering::SeqCst);
+                        eprintln!(
+                            "handoff probe: accepted sync push packs={} ingested_events={ingested_events}",
+                            packs.len()
+                        );
+                        FabricRpcResponse::PackfilesAck { ingested_events }
+                    }
+                    Err(error) => FabricRpcResponse::Error {
+                        code: String::from("STORAGE_ERROR"),
+                        detail: error.to_string(),
+                    },
+                }
+            }
+            FabricRpcRequest::PullPackfiles { known_heads, .. } => {
+                let result = (|| -> Result<_, BoxError> {
+                    let kernel = self
+                        .kernel
+                        .lock()
+                        .map_err(|_| "probe kernel lock poisoned")?;
+                    let heads: BTreeMap<DeviceId, u64> = known_heads.into_iter().collect();
+                    Ok(kernel
+                        .spine()
+                        .store()
+                        .list_packfiles()?
+                        .into_iter()
+                        .filter(|pack| {
+                            pack.aad.last_seq > heads.get(&pack.aad.device_id).copied().unwrap_or(0)
+                        })
+                        .collect::<Vec<_>>())
+                })();
+                match result {
+                    Ok(packs) => {
+                        self.sync_pulls.fetch_add(1, Ordering::SeqCst);
+                        eprintln!("handoff probe: accepted sync pull packs={}", packs.len());
+                        FabricRpcResponse::PackfilesBatch { packs }
+                    }
+                    Err(error) => FabricRpcResponse::Error {
+                        code: String::from("STORAGE_ERROR"),
+                        detail: error.to_string(),
+                    },
+                }
+            }
             _ => FabricRpcResponse::Error {
                 code: String::from("PERMISSION_DENIED"),
                 detail: String::from("unsupported op in handoff probe"),
@@ -851,6 +938,7 @@ fn graceful_shutdown_hands_lease_off_to_online_peer() -> TestResult {
     let mut daemon = QuetzalcoatlDaemon::start(fabric_config(&qz_home, &hub, &ca_pem))?;
     let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
     login_with_pin(&qz_home, &hub)?;
+    sample_handoff_status(&client, Some("after-login"))?;
 
     let start = run_json(
         &["pair", "start", "--hub", &hub.https_url, "--json"],
@@ -886,6 +974,25 @@ fn graceful_shutdown_hands_lease_off_to_online_peer() -> TestResult {
 
     let seen = Arc::new(AtomicBool::new(false));
     let counter = Arc::new(AtomicUsize::new(0));
+    let sync_pushes = Arc::new(AtomicUsize::new(0));
+    let sync_pulls = Arc::new(AtomicUsize::new(0));
+    let peer_home = tmp.path().join("peer");
+    fs::create_dir_all(&peer_home)?;
+    let store = RusqliteWalStore::open(&peer_home.join("spine.sqlite"))?;
+    let wall = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+    let spine = SpineEngine::new(
+        identity.agent_id,
+        joiner.clone(),
+        ring.clone(),
+        HlcTimestamp::from_parts(wall, 0, joiner.device_id().hlc_node_tag()),
+        store,
+    )?;
+    let kernel = BlindKernel::new(
+        spine,
+        SandboxManager::new(SandboxConfig::new(&peer_home)),
+        HeartScheduler::new(1, 0.15, SleepPhase::Awake),
+        LeasePosture::PartitionLocal,
+    );
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -903,6 +1010,9 @@ fn graceful_shutdown_hands_lease_off_to_online_peer() -> TestResult {
         Some(Arc::new(HandoffProbe {
             seen: Arc::clone(&seen),
             counter: Arc::clone(&counter),
+            sync_pushes: Arc::clone(&sync_pushes),
+            sync_pulls: Arc::clone(&sync_pulls),
+            kernel: Mutex::new(kernel),
             local_device: joiner.device_id(),
             accepted_epoch: 99,
         })),
@@ -939,7 +1049,45 @@ fn graceful_shutdown_hands_lease_off_to_online_peer() -> TestResult {
         last_error.unwrap_or_else(|| String::from("unknown"))
     );
 
+    // Pong 只证明鉴权与连通；真实同步完成后持有的租约才满足 shutdown handoff 前提。
+    let sync_deadline = Instant::now() + Duration::from_secs(20);
+    let ready = loop {
+        let status = sample_handoff_status(&client, None)?;
+        if sync_pushes.load(Ordering::SeqCst) > 0
+            && sync_pulls.load(Ordering::SeqCst) > 0
+            && status.last_direct_sync_ms.is_some()
+            && status.data_sync == "synced"
+            && status.lease == "witnessed"
+        {
+            break status;
+        }
+        assert!(
+            Instant::now() < sync_deadline,
+            "同步与持租前提未就绪: {status:?}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert!(ready.direct_objects_enabled);
+    let epoch = ready
+        .witness_epoch
+        .ok_or("active router must have witness epoch")?;
+    assert!(epoch > 0);
+    assert_eq!(ready.highest_seen_epoch, epoch);
+    let nodes = run_json(&["nodes", "--json"], &qz_home)?;
+    assert_eq!(nodes["lease"], "witnessed");
+    assert_eq!(
+        nodes["router_holder"],
+        identity.device.device_id().to_string()
+    );
+    assert_eq!(nodes["witness_epoch"], epoch);
+    eprintln!(
+        "handoff ready: owner_is_local=true epoch={epoch} sync_pushes={} sync_pulls={}",
+        sync_pushes.load(Ordering::SeqCst),
+        sync_pulls.load(Ordering::SeqCst)
+    );
+
     // 优雅退出必须向在线对等节点发起 VoluntaryLeaseHandoff。
+    sample_handoff_status(&client, Some("before-shutdown"))?;
     daemon.shutdown()?;
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline && !seen.load(Ordering::SeqCst) {
