@@ -667,6 +667,222 @@ fn sample_probe_error(operation: &'static str, error: &(dyn std::error::Error + 
     }
 }
 
+fn sample_handoff_deadline(pushes: &AtomicUsize, pulls: &AtomicUsize) {
+    if !quetzalcoatl_fabric::endpoint::SyncDiagnostic::enabled() {
+        return;
+    }
+    quetzalcoatl_fabric::endpoint::SyncDiagnostic::snapshot();
+    eprintln!(
+        "sync-deadline pushes={} pulls={}",
+        pushes.load(Ordering::SeqCst),
+        pulls.load(Ordering::SeqCst)
+    );
+}
+
+// Run only the selected regression in a child so opt-in and stderr are process-local.
+fn diagnostic_child(name: &str, enabled: bool) -> Result<std::process::Output, BoxError> {
+    let mut command = Command::new(std::env::current_exe()?);
+    command
+        .args([name, "--exact", "--nocapture", "--test-threads=1"])
+        .env("QUETZALCOATL_SYNC_DIAGNOSTIC_CHILD", "1")
+        .env_remove("QUETZALCOATL_SYNC_DIAGNOSTIC");
+    if enabled {
+        command.env("QUETZALCOATL_SYNC_DIAGNOSTIC", "stages");
+    }
+    Ok(command.output()?)
+}
+
+#[test]
+fn sync_diagnostic_deadline_requires_opt_in() -> TestResult {
+    if std::env::var_os("QUETZALCOATL_SYNC_DIAGNOSTIC_CHILD").is_some() {
+        sample_handoff_deadline(&AtomicUsize::new(1), &AtomicUsize::new(2));
+        return Ok(());
+    }
+    let off = diagnostic_child("sync_diagnostic_deadline_requires_opt_in", false)?;
+    let on = diagnostic_child("sync_diagnostic_deadline_requires_opt_in", true)?;
+    assert!(off.status.success() && on.status.success());
+    assert!(!String::from_utf8(off.stderr)?.contains("sync-"));
+    let output = String::from_utf8(on.stderr)?;
+    assert!(output.contains("sync-deadline inflight=0"));
+    assert!(output.contains("sync-deadline pushes=1 pulls=2"));
+    Ok(())
+}
+
+struct ReacquireProbe {
+    hub_db: PathBuf,
+    pulls: Arc<AtomicUsize>,
+    cancel_second: bool,
+    release: Arc<AtomicBool>,
+    local_device: DeviceId,
+}
+
+impl FabricRpcHandler for ReacquireProbe {
+    fn handle_rpc(&self, _: DeviceId, req: FabricRpcRequest) -> FabricRpcResponse {
+        match req {
+            FabricRpcRequest::Ping { .. } => FabricRpcResponse::Pong {
+                responder_device_id: self.local_device,
+                capability: None,
+            },
+            FabricRpcRequest::PushPackfiles { .. } => {
+                FabricRpcResponse::PackfilesAck { ingested_events: 0 }
+            }
+            FabricRpcRequest::PullPackfiles { .. } => {
+                let pull = self.pulls.fetch_add(1, Ordering::SeqCst) + 1;
+                if pull == 1 {
+                    // Expire only this synthetic Hub lease. The real renew then demotes
+                    // the daemon, and the next tick must fetch before and after acquire.
+                    let expired = rusqlite::Connection::open(&self.hub_db)
+                        .and_then(|db| db.execute("UPDATE leases SET expires_at_ms = 0", []));
+                    if !matches!(expired, Ok(1)) {
+                        return FabricRpcResponse::Error {
+                            code: "STORAGE_ERROR".into(),
+                            detail: "fixture lease expiry failed".into(),
+                        };
+                    }
+                }
+                if pull >= 3 && self.cancel_second {
+                    while !self.release.load(Ordering::SeqCst) {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                }
+                FabricRpcResponse::PackfilesBatch { packs: Vec::new() }
+            }
+            _ => FabricRpcResponse::Error {
+                code: "PERMISSION_DENIED".into(),
+                detail: "fixture control unsupported".into(),
+            },
+        }
+    }
+}
+
+fn sample_reacquire_tick(cancel_second: bool) -> TestResult {
+    let _serial = hub_serial();
+    let hub = RunningGoHub::spawn()?;
+    let tmp = TempDirGuard::new("qz_sync_counts")?;
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home)?;
+    let ca = tmp.path().join("hub_ca.pem");
+    fs::write(&ca, &hub.ca_cert_pem)?;
+    let identity = bootstrap_identity(&home, &hub)?;
+    let mut daemon = QuetzalcoatlDaemon::start(fabric_config(&home, &hub, &ca))?;
+    let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
+    login_with_pin(&home, &hub)?;
+    let start = run_json(&["pair", "start", "--hub", &hub.https_url, "--json"], &home)?;
+    let code = start["pair_code"].as_str().ok_or("pair code missing")?;
+    for action in ["join", "approve"] {
+        run_json(
+            &[
+                "pair",
+                action,
+                "--hub",
+                &hub.https_url,
+                "--code",
+                code,
+                "--json",
+            ],
+            &home,
+        )?;
+    }
+    let joiner = read_pending_joiner(&home)?;
+    let pulls = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(AtomicBool::new(false));
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let node = rt.block_on(FabricNode::bind_with_direct_objects(
+        FabricNodeConfig {
+            agent_id: identity.agent_id,
+            device: joiner.clone(),
+            epoch_ring: membership_ring(&identity, &joiner.public_record())?,
+            bind_ipv4: Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
+            enable_mdns: false,
+            discover_overlay_interfaces: false,
+            relay: Some(relay_settings(&hub)),
+            local_capabilities: None,
+        },
+        Some(Arc::new(ReacquireProbe {
+            hub_db: hub._tmp.path().join("hub_data/hub.sqlite"),
+            pulls: Arc::clone(&pulls),
+            cancel_second,
+            release: Arc::clone(&release),
+            local_device: joiner.device_id(),
+        })),
+        true,
+    ))?;
+    let addr = relay_addr(&daemon_endpoint_id_hex(&client)?, &hub)?;
+    node.register_peer_addr(addr.clone());
+    let pong = rt.block_on(node.send_rpc(
+        addr,
+        &FabricRpcRequest::Ping {
+            agent_id: identity.agent_id,
+            sender_device_id: joiner.device_id(),
+        },
+    ))?;
+    assert!(matches!(pong, FabricRpcResponse::Pong { .. }));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let reached = loop {
+        let status = sample_handoff_status(&client, None)?;
+        if pulls.load(Ordering::SeqCst) >= 3
+            && status.lease
+                == if cancel_second {
+                    "partition_local"
+                } else {
+                    "witnessed"
+                }
+        {
+            break true;
+        }
+        if Instant::now() >= deadline {
+            break false;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    // Release the blocking fixture even when its precondition fails.
+    release.store(true, Ordering::SeqCst);
+    daemon.shutdown()?;
+    rt.block_on(node.shutdown());
+    assert!(reached, "reacquisition must reach its second fetch");
+    Ok(())
+}
+
+fn assert_reacquire_counts(name: &str, cancel_second: bool) -> TestResult {
+    if std::env::var_os("QUETZALCOATL_SYNC_DIAGNOSTIC_CHILD").is_some() {
+        return sample_reacquire_tick(cancel_second);
+    }
+    let output = diagnostic_child(name, true)?;
+    assert!(output.status.success(), "reacquisition fixture failed");
+    let stderr = String::from_utf8(output.stderr)?;
+    let expected = if cancel_second {
+        "targets=1 entered=2 completed=1 cancelled=1"
+    } else {
+        "targets=1 entered=2 completed=2 cancelled=0"
+    };
+    // Preserve only already-safe stage evidence, never arbitrary child errors.
+    for line in stderr.lines().filter(|line| line.starts_with("sync-")) {
+        eprintln!("{line}");
+    }
+    assert!(
+        stderr.lines().any(|line| line.starts_with("sync-end ")
+            && line.contains("op=TICK ")
+            && line.ends_with(expected)),
+        "tick must retain both fetch counts: {expected}"
+    );
+    Ok(())
+}
+
+#[test]
+fn sync_diagnostic_counts_both_fetches() -> TestResult {
+    assert_reacquire_counts("sync_diagnostic_counts_both_fetches", false)
+}
+
+#[test]
+fn sync_diagnostic_second_cancel_retains_first_completion() -> TestResult {
+    assert_reacquire_counts(
+        "sync_diagnostic_second_cancel_retains_first_completion",
+        true,
+    )
+}
+
 #[test]
 fn unreachable_hub_keeps_daemon_status_responsive_while_tick_is_in_flight() -> TestResult {
     let _serial = hub_serial();
@@ -1083,12 +1299,7 @@ fn graceful_shutdown_hands_lease_off_to_online_peer() -> TestResult {
             break status;
         }
         if Instant::now() >= sync_deadline {
-            quetzalcoatl_fabric::endpoint::SyncDiagnostic::snapshot();
-            eprintln!(
-                "sync-deadline pushes={} pulls={}",
-                sync_pushes.load(Ordering::SeqCst),
-                sync_pulls.load(Ordering::SeqCst)
-            );
+            sample_handoff_deadline(&sync_pushes, &sync_pulls);
         }
         assert!(
             Instant::now() < sync_deadline,

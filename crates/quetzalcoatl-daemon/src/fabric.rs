@@ -1099,6 +1099,8 @@ impl DaemonFabricRuntime {
             .count();
         let complete = AtomicBool::new(false);
         let partial = Mutex::new(Vec::new());
+        // witness_tick may fetch both before and after acquisition; count the whole tick.
+        let counts = [targets.len(), 0, 0, 0].map(AtomicUsize::new);
         diagnostic.stage("WITNESS");
         let report = self.rt.block_on(lease.witness_tick(
             snapshot.agent_id,
@@ -1112,13 +1114,13 @@ impl DaemonFabricRuntime {
                 let complete = &complete;
                 let partial = &partial;
                 let diagnostic = &diagnostic;
+                let counts = &counts;
                 async move {
                     let mut packs = Vec::new();
                     let mut missing = targets.len() != expected;
-                    let mut counts = [targets.len(), 0, 0, 0];
                     for addr in targets {
-                        counts[1] += 1;
-                        diagnostic.counts(counts);
+                        counts[1].fetch_add(1, Ordering::Relaxed);
+                        diagnostic.counts(counts.each_ref().map(|n| n.load(Ordering::Relaxed)));
                         diagnostic.stage("EXCHANGE");
                         let exchange = SpineSyncActor::exchange_with_peer(
                             &self.node,
@@ -1129,24 +1131,25 @@ impl DaemonFabricRuntime {
                         );
                         match tokio::time::timeout(Duration::from_secs(5), exchange).await {
                             Ok(Ok(outcome)) => {
-                                counts[2] += 1;
+                                counts[2].fetch_add(1, Ordering::Relaxed);
                                 packs.extend(outcome.pulled_packs);
                                 diagnostic.stage("EXCHANGE_OK");
                             }
                             Ok(Err(error)) => {
-                                counts[2] += 1;
+                                counts[2].fetch_add(1, Ordering::Relaxed);
                                 missing = true;
                                 diagnostic.stage(error.code().as_str());
                             }
                             Err(_) => {
-                                counts[3] += 1;
+                                counts[3].fetch_add(1, Ordering::Relaxed);
                                 missing = true;
                                 diagnostic.stage("EXCHANGE_TIMEOUT");
-                                diagnostic.counts(counts);
+                                diagnostic
+                                    .counts(counts.each_ref().map(|n| n.load(Ordering::Relaxed)));
                                 quetzalcoatl_fabric::endpoint::SyncDiagnostic::snapshot();
                             }
                         }
-                        diagnostic.counts(counts);
+                        diagnostic.counts(counts.each_ref().map(|n| n.load(Ordering::Relaxed)));
                     }
                     complete.store(!missing && !targets.is_empty(), Ordering::SeqCst);
                     if missing {
