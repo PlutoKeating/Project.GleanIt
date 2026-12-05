@@ -176,6 +176,11 @@ sequenceDiagram
 
 ## 9. Fabric 与租约
 
+- Product connection transport（`product_connections.rs`）固定 SayIt / JellIt HTTPS origin，仅管理 create /
+  rotate / revoke；按调用方持久化 operation key 与预期上下文核对响应，分离元数据与 `Zeroizing` token，
+  禁止 redirect、隐式重试与错误泄密。该模块尚未接入 daemon、puller、CLI/IPC、PKCE 或 vault，
+  不代表用户连接流程已接通。字段合同、失败分类与验证入口见
+  [Product connections](contracts/product-connections.md)。
 - `iroh 1.5` 负责 QUIC 打洞；公网反射地址发现完全依赖 Hub 的 UDP `:7842` QAD（ALPN `/iroh-qad/0`）。
 - `witness_epoch` 允许全量外部通道写；断网超宽限期进入 `PartitionLocal`：本地对话与紧急本地告警
   可用，非幂等公网外发进入 Outbox，重获见证后再对账发送。

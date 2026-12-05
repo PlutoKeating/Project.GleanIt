@@ -8,6 +8,7 @@ pub mod endpoint;
 pub mod jellit;
 pub mod lease_router;
 pub mod notify;
+pub mod product_connections;
 pub mod registry_witness;
 pub mod sayit;
 pub mod sync_actor;
