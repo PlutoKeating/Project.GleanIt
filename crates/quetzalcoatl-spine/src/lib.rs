@@ -19,8 +19,8 @@ pub use ledger::{
     encode_events_jsonl, parse_events_jsonl,
 };
 pub use store::{
-    MaterializedMemory, MaterializedMessage, MaterializedRun, MaterializedStore,
-    MaterializedThread, RusqliteWalStore, SpineEventHead,
+    AtomicPrivateBlobStore, MaterializedMemory, MaterializedMessage, MaterializedRun,
+    MaterializedStore, MaterializedThread, RusqliteWalStore, SpineEventHead,
 };
 
 use std::collections::BTreeMap;

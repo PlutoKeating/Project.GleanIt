@@ -240,7 +240,8 @@ sequenceDiagram
   同一设备封存；value 与索引在一个 SQLite 事务中提交，轮换提交后再清理旧密文。读取必须由调用方
   给出权威完整 tuple，索引不能自行选择代次；索引与 expected generation 不一致时在打开 value 前
   失败。吊销按经过校验的精确族前缀事务性删除全部 value（包括孤儿）与索引。该命名空间不进入脊柱
-  事件、Packfile、设备钥匙同步或导出恢复包；新设备必须重新授权。
+  事件、Packfile、设备钥匙同步或导出恢复包；新设备必须重新授权。原子操作由加法能力
+  `AtomicPrivateBlobStore` 提供，既有 `MaterializedStore` 必需接口保持不变。
 
 ## 14. 客户端
 

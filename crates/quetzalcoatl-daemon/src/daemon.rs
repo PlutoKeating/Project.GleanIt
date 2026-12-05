@@ -3663,7 +3663,7 @@ mod product_token_recovery_boundary_tests {
     use std::io::Read as _;
     use std::path::{Path, PathBuf};
 
-    use quetzalcoatl_spine::{MaterializedStore, ZipExportOptions};
+    use quetzalcoatl_spine::{AtomicPrivateBlobStore, MaterializedStore, ZipExportOptions};
     use zeroize::Zeroizing;
 
     use super::{DaemonConfig, QuetzalcoatlDaemon, recovery_payload};
