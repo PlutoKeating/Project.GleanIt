@@ -332,6 +332,10 @@ SayIt master IPC `say_it_pull` 与后台调度使用相同的 Product 拉取实�
 me 只核对绑定，不更新权威管理元数据。所有请求使用 `Authorization: Product …`，不跟随 redirect，
 不使用环境代理或自动重试；错误不转发上游正文。四类 401/403 均返回 `CREDENTIAL_REJECTED` 并持久停止请求。
 连接文件仅存数据进度，不含 token、任意 origin 或 generation；图落盘、进度落盘、派生 cursor ack 按此顺序执行。
+本地图的逐来源墓碑含必填 `kind`：`scope_excluded`（完整授权视图缺失）、`source_deleted`（已观察到 deleted 修订）、
+`erased`（本人永久擦除）。范围恢复只允许匹配来源重新下载并验证仍有效的同修订快照，不清空墓碑集合；
+`source_deleted` 阻挡不高于删除修订的重放，`erased` 阻挡所有修订。永久擦除优先于源删除，源删除优先于范围排除；
+无图投影时到达的明确删除也持久登记，不能被随后缩放范围降级。范围排除恢复只还原结构投影，不自动重建已经销毁的派生记忆。
 CLI `qz sayit pull [--home DIR]` 调用同一 master IPC SayItPull，要求目标 daemon 已运行；
 只输出连接状态、导入/更新/删除数量、cursor、重建标记与待确认数量，不输出来源 ID、正文或凭据。
 只接受一个可选 --home，非法参数在任何请求前拒绝。401/403 与持久 needs_reauth 返回非零退出码，

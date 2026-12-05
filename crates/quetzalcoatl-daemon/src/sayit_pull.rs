@@ -3,7 +3,8 @@
 //! - 只读拉取；唯一的远端写是在「图与连接文件都已落盘」之后上报游标。
 //! - `sealed` / `edited`：取快照字节、验 sha、解析、准入、在图的副本上合入、`verify_strict`、
 //!   原子保存图，然后才更新内存与连接账本。
-//! - `deleted`：按来源删除投影并留无正文墓碑；已留墓碑的来源在 `410` 重建中也不会复活。
+//! - `deleted`：按来源删除投影并留修订墓碑，阻挡旧修订重放。完整授权视图缺失只记范围排除；
+//!   后续授权重新可见时可恢复同修订结构，永久擦除始终优先。
 //! - `410 cursor_too_old`：从 `after=0` 重建；重建完整成功前不覆盖持久游标。
 //! - 数据读取失败不写新游标；ack 失败保留本地已提交进度。重试靠快照哈希与来源账本幂等。
 
@@ -13,7 +14,7 @@ use std::path::Path;
 
 use quetzalcoatl_ewave::{
     EwaveSnapshot, MergeOptions, SayItIngestContext, SayItIngestStatus, SayItSourceKey,
-    SourceDependency,
+    SayItTombstoneKind, SourceDependency,
 };
 use quetzalcoatl_fabric::{
     product_connections::ResourceScope,
@@ -484,7 +485,7 @@ impl SharedDaemonCore {
             )?;
         }
 
-        // 只有重建且确实翻到 head 时，才能把未出现的旧来源当作已删除。
+        // Only a complete rebuild may exclude missing sources from this authorized view.
         if rebuilt && reached_head {
             for key in old_projections.keys() {
                 if staged_projections.contains_key(key) {
@@ -495,7 +496,8 @@ impl SharedDaemonCore {
                     product: String::from(SAYIT_PRODUCT),
                     account_hash: Some(key.user_hash.clone()),
                     object_id: key.session_id.clone(),
-                    // 重建结果里没出现：以本次 head 作为删除修订，之后更高的 re-seal 才能复活。
+                    // A complete authorized view omits this source; it does not
+                    // prove producer deletion or advance that source's revision.
                     revision: target_head,
                     snapshot_sha256: previous.map(|projection| projection.snapshot_sha256.clone()),
                 };
@@ -510,6 +512,7 @@ impl SharedDaemonCore {
                     &home,
                     &dependency,
                     Some(key),
+                    SayItTombstoneKind::ScopeExcluded,
                     epoch,
                     now_unix_ms(),
                 )?;
@@ -623,6 +626,7 @@ impl SharedDaemonCore {
                     home,
                     &dependency,
                     Some(key),
+                    SayItTombstoneKind::SourceDeleted,
                     epoch,
                     now_unix_ms(),
                 )?;
@@ -713,9 +717,10 @@ impl SharedDaemonCore {
                 })?;
             self.sayit_fence(&mut guard, binding)?;
             if let Some(tombstone) = guard.graph.sayit_tombstone(key)
-                && rev <= tombstone.deleted_rev
+                && tombstone.blocks_revision(rev)
             {
-                // 真正删除或旧修订重放：不再下载或导入正文。更高修订的 re-seal 会继续。
+                // Explicit deletion fences old replay; permanent erasure fences
+                // every revision. Scope exclusions never skip an authorized download.
                 staged_projections.remove(key);
                 return Ok(());
             }

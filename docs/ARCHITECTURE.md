@@ -237,12 +237,14 @@ sequenceDiagram
   PAT 入口仍硬停，不加载或迁移旧连接 JSON；新进度文件只含安全绑定、来源账本、游标与最后成功消费的目标和范围。
   同一连接的管理与拉取共用 gate；所有 HTTP 都不持全局状态锁，发布、清理与 ack 前复核 pin 和完整管理 record。
 - 来源投影按 `(user_hash, slice_id, session_id)` 记在连接文件里，按 `snapshot_sha256` 幂等替换；
-  删除只清来源独占节点与边并留无正文墓碑，`after=0` 重建不会复活。删除报告按往事编号区分
+  删除只清来源独占节点与边并留无正文墓碑；源删除阻挡旧修订重放，本人永久擦除阻挡所有修订。
+  完整授权视图缺失记为范围排除，恢复范围后可重新下载相同修订的结构，不要求源端重编译。删除报告按往事编号区分
   `erased`（系统派生、已销毁）、`kept`（不依赖该来源）与 `needs_confirmation`（本人显式引用）。
 - Product 连接失效或断开时不删除投影、来源账本或游标；管理记录保留稳定的本地数据绑定。
   同连接 rotate 保留进度；改项目范围必须 disconnect 后 fresh connect，从零完整重建成功后才清理消失来源。
   四类 HTTP 的 401/403 均持久标记 needs_reauth，ack 被拒也保留已提交数据；临时 ack 失败在下次空拉取时仍重试。
   图、进度和远端 ack 依次提交，不是一笔事务；重建同时读取图的已落盘 provenance，覆盖图成功而进度失败的窗口。
+  墓碑在图内持久保存 removal kind，来源不可见时收到明确 deleted 仍升级修订墓碑；重复缩放范围不得降级它或永久擦除。
 - Product token vault（`product_tokens.rs`）：SayIt 的 `gleanit_structure` 与 JellIt 的 `behavior` /
   `feedback` 令牌按 `(target, agent_id, connection_id, purpose, generation)` 建立版本化名称，使用当前
   设备的 X-Wing 公钥与既有 `device-sealed-secret` AAD 封存后写入 `private_blobs`。当前代次索引也由

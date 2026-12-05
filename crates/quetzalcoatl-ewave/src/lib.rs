@@ -14,7 +14,7 @@ pub mod recall;
 pub use align::{
     AlignOptions, AlignmentPair, AlignmentResult, MergeOptions, MergeResult, SayItEraseResult,
     SayItIngestContext, SayItIngestResult, SayItIngestStatus, SayItSessionRecord,
-    SayItSnapshotMeta, SayItSourceKey, SayItTombstone, validate_sayit_snapshot,
+    SayItSnapshotMeta, SayItSourceKey, SayItTombstone, SayItTombstoneKind, validate_sayit_snapshot,
 };
 pub use arbiter::{
     ArbiterBatchReport, ArbiterMode, ConscienceArbiter, Proposal, ProposalEvaluation,

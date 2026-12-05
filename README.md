@@ -290,6 +290,7 @@ RECALL_EVAL_REPORT_DIR=docs/bench \
 
 GitHub Actions（`.github/workflows/ci.yml`）另在 macOS 构建外壳，并在 Windows 上编译守护进程、CLI 与沙箱包装器。
 SayIt Product 拉取已接通 CLI、后台调度与 master IPC；JellIt Product 数据消费仍未接通。
+SayIt 缩范围后再放宽，会重新下载仍有效的同修订结构；范围排除不能撤回已经观察到的源删除或本人永久擦除。
 Product 接受测试的 loopback seam 只在显式 feature 集启用，CI 检查实跑计数；发布不得启用该 feature。
 
 ## 10. 参与开发

@@ -13,8 +13,8 @@ use std::path::Path;
 
 use quetzalcoatl_ewave::{
     Authority, Conscience, MemoryEntry, MemoryKind, ModelRef, ModelRole, Mutability,
-    ObserveOptions, Proposal, ProposalStatus, ProvenanceRecord, SayItSourceKey, SerpentineGraph,
-    SignalKind, SourceDeletionPlan, SourceDependency,
+    ObserveOptions, Proposal, ProposalStatus, ProvenanceRecord, SayItSourceKey, SayItTombstoneKind,
+    SerpentineGraph, SignalKind, SourceDeletionPlan, SourceDependency,
 };
 use quetzalcoatl_spine::{MaterializedMemory, MaterializedStore};
 use quetzalcoatl_types::{Epoch, QuetzalcoatlError, Result};
@@ -440,12 +440,12 @@ impl DaemonMutableState {
     /// 内存图与良知推进到写成功之后；连接文件里的来源账本与游标是调用方的第二笔写，
     /// 必须在图保存成功之后单独原子落盘，再上报远端游标。连接写失败不回滚已落盘的图，
     /// 重试靠快照哈希与来源账本幂等。
-    #[allow(dead_code)] // Task 4 的主拉取链路会调用它。
     pub(crate) fn erase_source_projection(
         &mut self,
         qz_home: &Path,
         source: &SourceDependency,
         sayit_key: Option<&SayItSourceKey>,
+        removal: SayItTombstoneKind,
         epoch: Epoch,
         now_ms: u64,
     ) -> Result<SourceEraseOutcome> {
@@ -465,7 +465,16 @@ impl DaemonMutableState {
 
         // 先在副本上删图：失败时还没碰往事与脊柱，直接原样返回。
         if let Some(key) = sayit_key {
-            match staged_graph.erase_sayit_subtree_at(key, source.revision, now_ms) {
+            let erased = match removal {
+                SayItTombstoneKind::ScopeExcluded => {
+                    staged_graph.exclude_sayit_subtree_at(key, source.revision, now_ms)
+                }
+                SayItTombstoneKind::SourceDeleted => {
+                    staged_graph.erase_sayit_subtree_at(key, source.revision, now_ms)
+                }
+                SayItTombstoneKind::Erased => staged_graph.erase_sayit_subtree(key, now_ms),
+            };
+            match erased {
                 Ok(Some(result)) => {
                     outcome.graph_erased = true;
                     outcome.redacted_node_ids = result.redacted_node_ids;
