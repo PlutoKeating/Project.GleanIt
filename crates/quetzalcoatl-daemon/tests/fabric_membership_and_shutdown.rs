@@ -703,19 +703,26 @@ fn sync_diagnostic_deadline_requires_opt_in() -> TestResult {
     assert!(off.status.success() && on.status.success());
     assert!(!String::from_utf8(off.stderr)?.contains("sync-"));
     let output = String::from_utf8(on.stderr)?;
-    assert!(output.contains("sync-deadline inflight=0"));
-    assert!(output.contains("sync-deadline pushes=1 pulls=2"));
+    if cfg!(debug_assertions) {
+        assert!(output.contains("sync-deadline inflight=0"));
+        assert!(output.contains("sync-deadline pushes=1 pulls=2"));
+    } else {
+        assert!(!output.contains("sync-"));
+    }
     Ok(())
 }
 
+#[cfg(debug_assertions)]
 struct ReacquireProbe {
     hub_db: PathBuf,
     pulls: Arc<AtomicUsize>,
     cancel_second: bool,
     release: Arc<AtomicBool>,
+    blocked: Arc<AtomicBool>,
     local_device: DeviceId,
 }
 
+#[cfg(debug_assertions)]
 impl FabricRpcHandler for ReacquireProbe {
     fn handle_rpc(&self, _: DeviceId, req: FabricRpcRequest) -> FabricRpcResponse {
         match req {
@@ -741,6 +748,7 @@ impl FabricRpcHandler for ReacquireProbe {
                     }
                 }
                 if pull >= 3 && self.cancel_second {
+                    self.blocked.store(true, Ordering::SeqCst);
                     while !self.release.load(Ordering::SeqCst) {
                         thread::sleep(Duration::from_millis(10));
                     }
@@ -755,7 +763,26 @@ impl FabricRpcHandler for ReacquireProbe {
     }
 }
 
-fn sample_reacquire_tick(cancel_second: bool) -> TestResult {
+#[cfg(debug_assertions)]
+struct ReleaseProbeOnDrop(Arc<AtomicBool>);
+
+#[cfg(debug_assertions)]
+impl Drop for ReleaseProbeOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[derive(Clone, Copy)]
+enum ReacquireExit {
+    Complete,
+    Error,
+    Unwind,
+}
+
+#[cfg(debug_assertions)]
+fn sample_reacquire_tick(cancel_second: bool, exit: ReacquireExit) -> TestResult {
     let _serial = hub_serial();
     let hub = RunningGoHub::spawn()?;
     let tmp = TempDirGuard::new("qz_sync_counts")?;
@@ -786,9 +813,13 @@ fn sample_reacquire_tick(cancel_second: bool) -> TestResult {
     let joiner = read_pending_joiner(&home)?;
     let pulls = Arc::new(AtomicUsize::new(0));
     let release = Arc::new(AtomicBool::new(false));
+    let blocked = Arc::new(AtomicBool::new(false));
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
+    // Declared after rt: on error/unwind this releases the blocking handler before
+    // Tokio runtime Drop waits for it. Normal shutdown releases it explicitly too.
+    let release_guard = ReleaseProbeOnDrop(Arc::clone(&release));
     let node = rt.block_on(FabricNode::bind_with_direct_objects(
         FabricNodeConfig {
             agent_id: identity.agent_id,
@@ -805,6 +836,7 @@ fn sample_reacquire_tick(cancel_second: bool) -> TestResult {
             pulls: Arc::clone(&pulls),
             cancel_second,
             release: Arc::clone(&release),
+            blocked: Arc::clone(&blocked),
             local_device: joiner.device_id(),
         })),
         true,
@@ -821,6 +853,19 @@ fn sample_reacquire_tick(cancel_second: bool) -> TestResult {
     assert!(matches!(pong, FabricRpcResponse::Pong { .. }));
     let deadline = Instant::now() + Duration::from_secs(20);
     let reached = loop {
+        if blocked.load(Ordering::SeqCst) {
+            match exit {
+                ReacquireExit::Complete => (),
+                ReacquireExit::Error => {
+                    eprintln!("fixture-early-exit mode=error handler_blocked=true");
+                    return Err("injected status error".into());
+                }
+                ReacquireExit::Unwind => {
+                    eprintln!("fixture-early-exit mode=unwind handler_blocked=true");
+                    std::panic::resume_unwind(Box::new("injected status unwind"))
+                }
+            }
+        }
         let status = sample_handoff_status(&client, None)?;
         if pulls.load(Ordering::SeqCst) >= 3
             && status.lease
@@ -837,17 +882,17 @@ fn sample_reacquire_tick(cancel_second: bool) -> TestResult {
         }
         thread::sleep(Duration::from_millis(20));
     };
-    // Release the blocking fixture even when its precondition fails.
-    release.store(true, Ordering::SeqCst);
+    drop(release_guard);
     daemon.shutdown()?;
     rt.block_on(node.shutdown());
     assert!(reached, "reacquisition must reach its second fetch");
     Ok(())
 }
 
+#[cfg(debug_assertions)]
 fn assert_reacquire_counts(name: &str, cancel_second: bool) -> TestResult {
     if std::env::var_os("QUETZALCOATL_SYNC_DIAGNOSTIC_CHILD").is_some() {
-        return sample_reacquire_tick(cancel_second);
+        return sample_reacquire_tick(cancel_second, ReacquireExit::Complete);
     }
     let output = diagnostic_child(name, true)?;
     assert!(output.status.success(), "reacquisition fixture failed");
@@ -871,16 +916,79 @@ fn assert_reacquire_counts(name: &str, cancel_second: bool) -> TestResult {
 }
 
 #[test]
+#[cfg(debug_assertions)]
 fn sync_diagnostic_counts_both_fetches() -> TestResult {
     assert_reacquire_counts("sync_diagnostic_counts_both_fetches", false)
 }
 
 #[test]
+#[cfg(debug_assertions)]
 fn sync_diagnostic_second_cancel_retains_first_completion() -> TestResult {
     assert_reacquire_counts(
         "sync_diagnostic_second_cancel_retains_first_completion",
         true,
     )
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn sync_diagnostic_blocked_handler_released_on_early_exit() -> TestResult {
+    if let Ok(mode) = std::env::var("QUETZALCOATL_SYNC_DIAGNOSTIC_EARLY_EXIT") {
+        let exit = match mode.as_str() {
+            "error" => ReacquireExit::Error,
+            "unwind" => ReacquireExit::Unwind,
+            _ => return Err("unknown early-exit fixture mode".into()),
+        };
+        // Returning from this call proves runtime Drop joined the blocked handler.
+        let result = std::panic::catch_unwind(|| sample_reacquire_tick(true, exit));
+        match (exit, result) {
+            (ReacquireExit::Error, Ok(Err(error))) => {
+                assert_eq!(error.to_string(), "injected status error")
+            }
+            (ReacquireExit::Unwind, Err(payload)) => assert_eq!(
+                payload.downcast_ref::<&str>(),
+                Some(&"injected status unwind")
+            ),
+            _ => return Err("expected injected early exit was not reached".into()),
+        }
+        return Ok(());
+    }
+    let mut outcomes = Vec::new();
+    for mode in ["error", "unwind"] {
+        // This fault-injection child must be bounded even when the guard regresses.
+        // No pipes are left unread while waiting; the normal count tests retain logs.
+        let mut child = Command::new(std::env::current_exe()?)
+            .args([
+                "sync_diagnostic_blocked_handler_released_on_early_exit",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("QUETZALCOATL_SYNC_DIAGNOSTIC_EARLY_EXIT", mode)
+            .env_remove("QUETZALCOATL_SYNC_DIAGNOSTIC")
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .spawn()?;
+        let deadline = Instant::now() + Duration::from_secs(35);
+        let terminated = loop {
+            if let Some(status) = child.try_wait()? {
+                break status.success();
+            }
+            if Instant::now() >= deadline {
+                child.kill()?;
+                child.wait()?;
+                break false;
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        eprintln!("early-exit mode={mode} child_terminated={terminated}");
+        outcomes.push(terminated);
+    }
+    assert!(
+        outcomes.iter().all(|terminated| *terminated),
+        "early error and unwind must release the handler before runtime Drop"
+    );
+    Ok(())
 }
 
 #[test]
