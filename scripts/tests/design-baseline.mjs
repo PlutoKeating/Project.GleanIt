@@ -66,19 +66,26 @@ function assertNoCredentialMaterial(value) {
   assert.doesNotMatch(text, /Jennifer[^.\n]{0,80}(?:private|persona|memory|canary|hidden prompt)|(?:private|persona|memory|canary|hidden prompt)[^.\n]{0,80}Jennifer/i, "Jennifer private content in ledger");
 }
 
-function assertNoAbsoluteEvidencePath(value, key = "") {
+// Route examples are allowed only in the surface entrypoint, never in evidence.
+const PRODUCT_ROUTES = new Set(["/app", "/auth/verify", "/#/devices", "/docs/start/install"]);
+
+function assertNoAbsoluteEvidencePath(value, path = []) {
   if (typeof value === "string") {
-    if (key === "entrypoint") return;
-    assert.doesNotMatch(value, /(?:^|[\s"'(=:\[])(?:~\/|\/(?!\/))[^\s"'<>|,;})\]]+/i, "absolute filesystem path in ledger");
-    assert.doesNotMatch(value, /[A-Za-z]:[\\/]|\\{2,}[^\\\s"]+\\{1,}[^\\\s"]+|\bfile:\/\/[^\s"']+/i, "absolute filesystem path in ledger");
+    // Do not include rejected path values in assertion diagnostics.
+    assert.ok(!/[A-Za-z]:[\\/]|\\{2,}[^\\\s"]+\\{1,}[^\\\s"]+|\bfile:/i.test(value), "absolute filesystem path in ledger");
+    assert.ok(!/(?:^|[\s"'`(=:\[,;])~[^/\\\s"'`<>|,;})\]]*[\/\\]/.test(value), "absolute filesystem path in ledger");
+    const isSurfaceEntrypoint = path.length === 3 && path[0] === "surfaces" && Number.isInteger(path[1]) && path[2] === "entrypoint";
+    for (const [, absolutePath] of value.matchAll(/(?:^|[\s"'`(=:\[,;])(\/[^\s"'`<>|,;})\]]+)/g)) {
+      assert.ok(isSurfaceEntrypoint && PRODUCT_ROUTES.has(absolutePath), "absolute filesystem path in ledger");
+    }
     return;
   }
   if (Array.isArray(value)) {
-    for (const item of value) assertNoAbsoluteEvidencePath(item, key);
+    for (const [index, item] of value.entries()) assertNoAbsoluteEvidencePath(item, [...path, index]);
     return;
   }
   if (value && typeof value === "object") {
-    for (const [childKey, child] of Object.entries(value)) assertNoAbsoluteEvidencePath(child, childKey);
+    for (const [childKey, child] of Object.entries(value)) assertNoAbsoluteEvidencePath(child, [...path, childKey]);
   }
 }
 
@@ -102,7 +109,7 @@ function assertRealRuntimeEvidence(row) {
   assert.match(evidence.screenshots?.morning, /^[0-9a-f]{64}$/i, `${row.surface_id} morning screenshot digest must be 64 hex`);
 }
 
-function validateLedger(ledger, { checkGit = true } = {}) {
+export function validateLedger(ledger, { checkGit = true } = {}) {
   assert.equal(ledger.schema_version, 1);
   assert.equal(ledger.product, "GleanIt");
   assert.equal(ledger.product_head, PRODUCT_HEAD, "stale GleanIt product_head");
