@@ -103,14 +103,27 @@ rustdoc compile-fail 覆盖全部四种 secret-bearing 类型的 Debug / Clone /
 
 `peer_only_sync` 按编译 feature 验证两份合同：默认构建真实返回 `PermissionDenied`，
 节点 B 无新增事件或 Packfile；启用 `direct-objects` 后保留同步、解密、幂等、Packfile
-身份与撤销后的拒绝断言。两种模式各 1 个测试通过，没有放宽生产权限或默认 feature。
+身份与撤销后的拒绝断言。fixture 在错误或 panic 后先 await 已创建节点的 shutdown，
+再传播原错误或 panic；B 初始化失败也关闭 A。四个故障注入测试通过远端真实 QUIC
+连接的 application-close 验证清理，保留节点句柄和观察端以排除 runtime Drop。
+两种模式各 5 个测试通过，没有放宽生产权限或默认 feature。
 
 ```sh
 cargo test --offline -j 1 -p quetzalcoatl-fabric --test peer_only_sync
 cargo test --offline -j 1 -p quetzalcoatl-fabric --features direct-objects --test peer_only_sync
 ```
 
-隔离 HOME/XDG、离线依赖、仅 loopback 的网络命名空间内，串行 Go relay-negative
-测试通过，daemon `fabric_integration --no-run` 链接通过。另一 Go interop 测试越过构建，
-在等待 QAD `global_v4` 时超时（8 秒）；尚未判定根因。完整 fabric 两种模式与 workspace
-门禁仍未通过，本轮按单目标先恢复的顺序未继续执行它们。不得据此宣称 transport 已接线或发布可用。
+Go interop 两种模式各 3 个测试通过：两者均实际执行 QAD、配对、Ping、传统 Hub 加密同步
+与 canary 扫描；默认模式在已认证 DirectIp 上逐项断言对象 RPC 返回 `PermissionDenied`、
+handler 零调用且接收端无状态变更；feature 模式保留同步、移交、worker 与 relay 隔离断言。
+
+验证使用隔离 HOME/XDG、离线依赖和独立网络命名空间。仅 loopback 会使 QAD 缺少 IPv4
+接口报告；需在该命名空间内创建 UP 的 veth 对（`192.0.2.1/30`、`192.0.2.2/30`），
+无默认路由、无 host 连接。原二进制在此环境通过，不改 QAD 实现或超时阈值。
+这些结果不代表 transport 已接线或发布可用。
+
+完整 fabric 默认与 `direct-objects` 门禁各为 54 passed（38 项运行测试、16 项 doctest）、
+0 failed、1 项既有 `namespace_device` ignored；未改该额外网络验收脚本的条件。
+workspace clippy、feature clippy、fmt、deny、文档检查通过。xvfb workspace test 在构建时
+根卷可用空间降到 791 MiB，被资源保护停止（exit 75），尚未执行 workspace 测试；
+完整 workspace test 门禁仍 **BLOCKED**，需先由维护者提供构建空间再复验。
