@@ -8,13 +8,12 @@ all-features = true
 feature-depth = 2
 
 [advisories]
-unmaintained = "all"
-unsound = "all"
-yanked = "deny"
-# ADR-021 (2026-12-06), §2: only the transitive chrono maintenance notice.
-# https://github.com/PlutoKeating/Project.eWave/blob/main/50-reports/decisions/ADR-021-2026-12-06-launch-security-gates.md
-# Remove when required upstreams no longer depend on chrono; see docs/SECURITY.md §9.
-ignore = ["RUSTSEC-2026-0543"]
+# Maintainer decision 2026-12-06 / ADR-022: dependency advisories are waived.
+# Release/CI checks licenses, bans and sources; optional advisory reports are non-blocking.
+unmaintained = "none"
+unsound = "none"
+yanked = "allow"
+ignore = []
 
 [licenses]
 confidence-threshold = 0.85

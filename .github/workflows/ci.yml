@@ -67,7 +67,7 @@ jobs:
         run: command -v cargo-deny >/dev/null 2>&1 || cargo install cargo-deny --locked
 
       - name: Advisories, licences, bans and sources (deny.toml)
-        run: cargo deny check advisories licenses bans sources
+        run: cargo deny check licenses bans sources
 
       - name: Formatting
         run: cargo fmt --all -- --check

@@ -141,16 +141,14 @@ flowchart LR
   `scripts/tests/gen_sums.test.sh` 覆盖（本地假发布源，不联网）。
 - 仓库零密钥：签名私钥只通过 `RELEASE_SIGNING_KEY_FILE` / `RELEASE_SIGNING_KEY` 注入 CI Secret。
 
-### 时间依赖与唯一维护状态例外
+### 依赖告警豁免与时间处理
 
-依据 eWave [ADR-021 §2](https://github.com/PlutoKeating/Project.eWave/blob/main/50-reports/decisions/ADR-021-2026-12-06-launch-security-gates.md)，
-`deny.toml` 只忽略 `RUSTSEC-2026-0543`（chrono 停止维护公告，不是已复现漏洞）。
+依据维护者2026-12-06的明确决定及 eWave ADR-022，依赖告警全部豁免，不再阻断发布；
+等待官方版本，不为告警引入未发布源码补丁或托盘迁移。此前15项传递告警与chrono记录仍有效，豁免不表示已修复。
 本仓不再直接依赖或调用 chrono；锁中 `chrono 0.4.45` 的必需传递父节点为
 `iroh-blobs 0.105.0`，以及 Windows 路径的 `netwatch 0.20.2`、`wmi 0.18.4`、`mxc-sdk 1.1.0`。
-必需上游有可采用的移除版本时，重新检查 default / all-features / target-all / Product 图并撤除例外。
-显式检查全部依赖的 unmaintained/unsound，并阻断 yanked（不沿用 cargo-deny 仅检查直接依赖的默认范围）。
-不忽略其它公告、撤回包或全局 unmaintained 类别；原 Rust CI job 执行
-`cargo deny check advisories licenses bans sources`。例外下通过不表示维护风险消失。
+CI与发布入口执行 `cargo deny check licenses bans sources`；可选advisory扫描仅作记录，退出码不作为发布条件。
+`deny.toml` 关闭维护状态/unsound类别检查并允许yanked，保留许可证、来源、锁定版本、签名及完整性约束。
 
 时间解析/回执格式化使用 `time =0.3.55`（显式 std/parsing/formatting）；安装回执保持
 `+00:00` 与 0/3/6/9 位小数，来源 RFC3339 按向负无穷取整转换为毫秒。
