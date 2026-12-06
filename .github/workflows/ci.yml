@@ -78,6 +78,14 @@ jobs:
       - name: Tests (workspace, headless X for the GTK4 crate)
         run: xvfb-run -a cargo test --workspace
 
+      - name: Official MLS KATs (published implementation, pinned classic-suite vectors)
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          bash scripts/tests/openmls_kat.sh prepare "$RUNNER_TEMP/openmls-kat"
+          bash scripts/tests/openmls_kat.sh test "$RUNNER_TEMP/openmls-kat"
+
       - name: Product acceptance (explicit feature, nonzero regression counts)
         shell: bash
         run: |

@@ -263,13 +263,25 @@ debug 构建显式设置 `QUETZALCOATL_SYNC_DIAGNOSTIC=stages` 后，沿用本�
 
 `crates/quetzalcoatl-group` 与 `hub/internal/groupds` 共同实现：
 
-- `mls_room`：`openmls 0.8.1` 群状态、KeyPackage、Welcome、纪元轮换。
+- `mls_room`：候选依赖固定 `openmls =0.10.0-rc.1`，RustCrypto / traits / MemoryStorage
+  固定 `=0.7.0-rc.1`，处理群状态、KeyPackage、Welcome、纪元轮换。
 - `floor_control`：ANP-P9 点名/`@agents`/`@humans` 解析与发言门禁。
 - `commit_barrier`：两层提交屏障——Hub 侧 `mls_epoch` 不匹配只重加密不重跑模型；Router 侧
   `last_seen_group_seq` 语义控场，只有点名/约束/打断/同父实质追问才强制重读。
 - `Facilitator`：显式协调席，避免纯对等多 Agent 的旁观停滞与互相覆写。
 - `steward`：`StewardGrant` 可吊销托管，踢人即轮换 `EpochKey[e+1]`。
 - `squad`：跨 worktree 的 `ArtifactRef::GitTree(oid)` 零拷贝交接。
+
+房间仍使用 `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`；不启用 PQ、draft 或
+`crypto-debug`。MLS 身份由既有 OS CSPRNG 填充 32 字节 Ed25519 seed，再交给 Dalek；
+临时 seed 由 `Zeroizing` 擦除。新版 `ExportedSecret` 仅借出字节，继续导出同一标签和上下文的 32 字节纪元密钥。
+
+快照继续将 MemoryStorage 的原始键值按字典序写入私有脊柱块；上游 RC 已更改若干 enum 的
+存储标签，外层快照版本号不表示其内层存储跨版本兼容。这里仅支持本次依赖版本产生的状态恢复，
+不提供 OpenMLS 0.8 旧状态迁移或旧客户端兼容，也未启用 `0-8-1-storage-format`。
+发布回滚不能让旧程序读取 RC 写出的群快照；恢复必须保留全部新写入，使用支持当前 RC 存储格式的
+兼容构建和同格式快照。不提供无损降级到 0.8 的路径；回退旧备份丢弃新写入、自动重建群都不算回滚成功。
+候选依赖必须通过官方 MLS KAT 与独立协议/持久化审查后才可采用，普通建群往返测试不替代该门禁。
 
 ## 11. 通道、能力与桥接
 

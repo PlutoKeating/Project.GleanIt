@@ -141,6 +141,18 @@ flowchart LR
   `scripts/tests/gen_sums.test.sh` 覆盖（本地假发布源，不联网）。
 - 仓库零密钥：签名私钥只通过 `RELEASE_SIGNING_KEY_FILE` / `RELEASE_SIGNING_KEY` 注入 CI Secret。
 
+密码学升级候选固定 curve25519-dalek `=5.1.0`、ed25519-dalek `=3.0.0`、
+x25519-dalek `=3.0.0` 与 OpenMLS `=0.10.0-rc.1` / provider `=0.7.0-rc.1`。
+依赖公告受影响范围与本应用是否触发漏洞分别判断；版本命中不表示已在应用复现攻击。
+`crypto_vectors` 增加 RFC 8032 设备 seed/签名、RFC 7748 X25519、RFC 9496 Ristretto
+以及 Dalek 上游 RUSTSEC-2026-0620 回归已知答案；原 OPAQUE、X-Wing 与 Packfile 字节断言保留。
+0620 向量使用运行时选择的后端，不证明所有 CPU 后端均已覆盖。
+官方 MLS crypto-basics / Welcome / passive-client 门禁由 `scripts/tests/openmls_kat.sh` 执行：
+校验发布包摘要、保留所选原断言，并核对实际依赖闭包和精确 case/epoch 数。临时测试源与
+test-utils 仅用于外部测试进程，不改生产依赖或 registry 缓存。同库 round-trip 不能替代已知答案；
+独立审查及其余发布门禁未完成前，不将 RC 候选签为发布可用。群快照的版本及回滚限制见
+[群组](ARCHITECTURE.md#10-群组)。
+
 ## 10. 数据与密钥纪律
 
 1. API Key、OAuth 令牌、私钥、真实个人记忆/人格样本、设备标识符、私有 IP/MAC 一律禁止入库。

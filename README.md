@@ -229,6 +229,12 @@ qz import-v1 --soul-dir /path/to/v1-soul --db /path/to/v1-sessions.sqlite
 `local_atomic_append` 测试读取实际 `sqlite_version()` / `sqlite_source_id()`，防止意外链接回旧运行库；
 事务、删除规则与 `synchronous=NORMAL` 不变，版本检测不替代行为回归或断电耐久验证。
 
+密码学依赖升级候选固定 Dalek 5.1 / Ed25519 3 / X25519 3 和 OpenMLS 0.10.0-rc.1，
+保持既有经典 MLS suite、OPAQUE、X-Wing 与签名线格式。官方 MLS 已知答案门禁由
+`scripts/tests/openmls_kat.sh` 和 CI 独立执行；通过该门禁后仍需独立审查与发布验收。
+群状态只验证同版本恢复，不迁移 OpenMLS 0.8 旧快照；
+版本与回滚边界见 [架构](docs/ARCHITECTURE.md#10-群组)及 [安全模型](docs/SECURITY.md#9-供应链)。
+
 ## 7. 许可证
 
 本项目采用严格物理隔离的双层许可：
@@ -273,6 +279,9 @@ cargo test -p quetzalcoatl-daemon --features product-test-support --test sayit_p
 cargo test -p quetzalcoatl-fabric --features product-test-support --test sayit_read_contract
 bash scripts/tests/docs_links.test.sh
 ```
+
+官方 MLS KAT 是串行外部脚本，不嵌套在 Cargo 测试中；运行方式、固定来源、案例计数及
+测试专用 feature 边界见 [向量门禁说明](crates/quetzalcoatl-group/tests/vectors/README.md)。
 
 首次直连同步的本地阶段采样：在隔离测试环境设置 `QUETZALCOATL_SYNC_DIAGNOSTIC=stages`，运行
 `cargo test -p quetzalcoatl-daemon --test fabric_membership_and_shutdown graceful_shutdown_hands_lease_off_to_online_peer -- --exact --nocapture --test-threads=1`。
