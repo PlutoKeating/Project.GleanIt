@@ -1655,9 +1655,54 @@ fn run_velopack_hook(hook: VelopackHook) -> Result<()> {
     }
 }
 
+fn installation_timestamp(instant: time::OffsetDateTime) -> Result<String> {
+    let instant = instant.to_offset(time::UtcOffset::UTC);
+    let pattern = match instant.nanosecond() {
+        0 => "[year]-[month]-[day]T[hour]:[minute]:[second]+00:00",
+        n if n % 1_000_000 == 0 => {
+            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]+00:00"
+        }
+        n if n % 1_000 == 0 => {
+            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:6]+00:00"
+        }
+        _ => "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:9]+00:00",
+    };
+    let invalid = || QuetzalcoatlError::StorageError {
+        detail: String::from("无法格式化安装回执时间"),
+    };
+    let format = time::format_description::parse_borrowed::<2>(pattern).map_err(|_| invalid())?;
+    instant.format(&format).map_err(|_| invalid())
+}
+
 #[cfg(test)]
 mod velopack_hook_tests {
     use super::{VelopackHook, velopack_hook};
+
+    #[test]
+    fn installation_timestamp_keeps_numeric_utc_and_fraction_groups()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        for (nanos, expected) in [
+            (0, "1970-01-01T00:00:00+00:00"),
+            (120_000_000, "1970-01-01T00:00:00.120+00:00"),
+            (123_400_000, "1970-01-01T00:00:00.123400+00:00"),
+            (123_456_700, "1970-01-01T00:00:00.123456700+00:00"),
+            (-1, "1969-12-31T23:59:59.999999999+00:00"),
+        ] {
+            assert_eq!(
+                super::installation_timestamp(time::OffsetDateTime::from_unix_timestamp_nanos(
+                    nanos
+                )?)?,
+                expected
+            );
+        }
+        let now = time::OffsetDateTime::now_utc();
+        let text = super::installation_timestamp(now)?;
+        assert_eq!(
+            time::OffsetDateTime::parse(&text, &time::format_description::well_known::Rfc3339)?,
+            now
+        );
+        Ok(())
+    }
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
@@ -1806,7 +1851,7 @@ fn run_install(args: &[String]) -> Result<()> {
         daemon_task,
         dsh_profile: std::env::var("QUETZALCOATL_DSH_PROFILE").ok(),
         qz_bin: Some(qz_bin),
-        installed_at: chrono::Utc::now().to_rfc3339(),
+        installed_at: installation_timestamp(time::OffsetDateTime::now_utc())?,
     };
     quetzalcoatl_install::write_receipt(&qz_home.join("install").join("receipt.json"), &receipt)
         .map_err(|e| QuetzalcoatlError::StorageError {

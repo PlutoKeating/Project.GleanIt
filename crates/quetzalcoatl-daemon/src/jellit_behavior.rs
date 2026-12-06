@@ -634,9 +634,7 @@ async fn run(home: &Path, binding: Binding, operation: Operation<'_>) -> Result<
         {
             return Err(invalid());
         }
-        let at = chrono::DateTime::parse_from_rfc3339(&snapshot.generated_at)
-            .map_err(|_| invalid())?
-            .timestamp_millis();
+        let at = snapshot_time_ms(&snapshot.generated_at)?;
         let loaded = load(&path, binding)?;
         let first_bind = loaded.is_none();
         let mut ledger = loaded.unwrap_or_else(|| Ledger {
@@ -720,10 +718,41 @@ async fn run(home: &Path, binding: Binding, operation: Operation<'_>) -> Result<
     Err(invalid())
 }
 
+fn snapshot_time_ms(text: &str) -> Result<i64> {
+    let instant = time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339)
+        .map_err(|_| invalid())?;
+    i64::try_from(instant.unix_timestamp_nanos().div_euclid(1_000_000)).map_err(|_| invalid())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn snapshot_rfc3339_preserves_epoch_milliseconds() -> Result<()> {
+        // Producer: JellIt's nowIso() uses new Date().toISOString().
+        for (text, expected) in [
+            ("2026-12-06T06:00:00.123Z", 1_796_536_800_123),
+            ("1970-01-01T00:00:00Z", 0),
+            ("1970-01-01T08:00:00+08:00", 0),
+            ("1969-12-31T23:59:59.999999999Z", -1),
+            ("1969-12-31T23:59:59.000000001Z", -1000),
+            ("1970-01-01T00:00:00.123456789+00:00", 123),
+        ] {
+            assert_eq!(snapshot_time_ms(text)?, expected, "{text}");
+        }
+        for text in [
+            "",
+            "2026-12-06",
+            "2026-12-06T06:00:00",
+            "not-a-date",
+            "2026-13-06T06:00:00Z",
+        ] {
+            assert!(snapshot_time_ms(text).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn observation_keeps_authority_and_drops_free_text() -> Result<()> {

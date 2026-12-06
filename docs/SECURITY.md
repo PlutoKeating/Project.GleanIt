@@ -141,6 +141,27 @@ flowchart LR
   `scripts/tests/gen_sums.test.sh` 覆盖（本地假发布源，不联网）。
 - 仓库零密钥：签名私钥只通过 `RELEASE_SIGNING_KEY_FILE` / `RELEASE_SIGNING_KEY` 注入 CI Secret。
 
+### 时间依赖与唯一维护状态例外
+
+依据 eWave [ADR-021 §2](https://github.com/PlutoKeating/Project.eWave/blob/main/50-reports/decisions/ADR-021-2026-12-06-launch-security-gates.md)，
+`deny.toml` 只忽略 `RUSTSEC-2026-0543`（chrono 停止维护公告，不是已复现漏洞）。
+本仓不再直接依赖或调用 chrono；锁中 `chrono 0.4.45` 的必需传递父节点为
+`iroh-blobs 0.105.0`，以及 Windows 路径的 `netwatch 0.20.2`、`wmi 0.18.4`、`mxc-sdk 1.1.0`。
+必需上游有可采用的移除版本时，重新检查 default / all-features / target-all / Product 图并撤除例外。
+显式检查全部依赖的 unmaintained/unsound，并阻断 yanked（不沿用 cargo-deny 仅检查直接依赖的默认范围）。
+不忽略其它公告、撤回包或全局 unmaintained 类别；原 Rust CI job 执行
+`cargo deny check advisories licenses bans sources`。例外下通过不表示维护风险消失。
+
+时间解析/回执格式化使用 `time =0.3.55`（显式 std/parsing/formatting）；安装回执保持
+`+00:00` 与 0/3/6/9 位小数，来源 RFC3339 按向负无穷取整转换为毫秒。
+非 Windows 固定 `jiff =1.1.0`，关闭默认 features，仅开 tz-system/tzdb-zoneinfo：
+每轮读取当前 `TZ` 并显式传入 `try_system_with_tz_env`，绕过系统时区选择的 300 秒缓存；
+命名 tzdb 的规则缓存独立保留 300 秒。判断沿用本轮 instant，不另取 now，不改全局 TZ。
+Windows 仅为 time 开启 local-offset，用原生系统查询保留自定义/禁用 DST 设置，不作 IANA 映射；
+Cargo 的跨目标解析图可能统一显示该 feature，Linux 实际 feature 图另行核验。
+无法读取时区或 instant 超范围通过 Result 上报，使本轮自动反思/探索不执行，无 UTC/零点兜底。
+Windows 原生时区及自定义 DST 的实机验证属于 Windows 验收门禁，Linux 测试不替代它。
+
 密码学升级候选固定 curve25519-dalek `=5.1.0`、ed25519-dalek `=3.0.0`、
 x25519-dalek `=3.0.0` 与 OpenMLS `=0.10.0-rc.1` / provider `=0.7.0-rc.1`。
 依赖公告受影响范围与本应用是否触发漏洞分别判断；版本命中不表示已在应用复现攻击。

@@ -239,6 +239,12 @@ qz import-v1 --soul-dir /path/to/v1-soul --db /path/to/v1-sessions.sqlite
 邀请Welcome和授权回执独立保存，后续正常epoch不会覆盖未交付结果；同KeyPackage只能恢复原收件人/授权意图，
 已撤销或离群的旧邀请不能重新授权。
 
+本仓时间编解码固定使用 `time =0.3.55`，非 Windows 的安静时段使用
+`jiff =1.1.0` 显式查询当前系统时区，Windows 使用原生 offset 查询；读取失败则停止本轮后台反思/探索。
+仅保留传递 chrono 的 `RUSTSEC-2026-0543` 维护状态例外，依据 ADR-021；
+CI 的原 Rust job 同时执行 advisories、licenses、bans、sources。上游路径与撤除条件见
+[供应链](docs/SECURITY.md#9-供应链)。
+
 ## 7. 许可证
 
 本项目采用严格物理隔离的双层许可：
