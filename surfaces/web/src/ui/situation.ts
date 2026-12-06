@@ -31,7 +31,7 @@ const COPIED_MS = 1800;
 
 /** 一条可复制的终端命令。 */
 export function commandBlock(label: string, text: string): HTMLElement {
-  const button = h("button", { type: "button", class: "qz-btn-copy" }, "复制");
+  const button = h("button", { type: "button", class: "gleanit-btn-copy" }, "复制");
   button.addEventListener("click", () => {
     const clipboard = globalThis.navigator?.clipboard;
     if (!clipboard) return;
@@ -49,15 +49,15 @@ export function commandBlock(label: string, text: string): HTMLElement {
   });
   return h(
     "div",
-    { class: "qz-cmd" },
-    h("p", { class: "qz-cmd-label" }, label),
+    { class: "gleanit-cmd" },
+    h("p", { class: "gleanit-cmd-label" }, label),
     h(
       "div",
-      { class: "qz-cmd-frame" },
+      { class: "gleanit-cmd-frame" },
       h(
         "div",
-        { class: "qz-cmd-body" },
-        h("code", { class: "qz-cmd-text is-mono", dir: "ltr" }, text),
+        { class: "gleanit-cmd-body" },
+        h("code", { class: "gleanit-cmd-text is-mono", dir: "ltr" }, text),
         button,
       ),
     ),
@@ -68,20 +68,20 @@ export function situation(spec: SituationSpec): HTMLElement {
   const heading = spec.headingLevel === 3 ? "h3" : "h2";
   const children: Child[] = [
     stateWord(spec.tone, spec.word),
-    h(heading, { class: "qz-situation-title" }, spec.title),
-    h("p", { class: "qz-situation-body" }, spec.body),
+    h(heading, { class: "gleanit-situation-title" }, spec.title),
+    h("p", { class: "gleanit-situation-body" }, spec.body),
   ];
   if (spec.steps && spec.steps.length > 0) {
     children.push(
       h(
         "div",
-        { class: "qz-rail is-grid is-3", "data-role": "situation-steps" },
+        { class: "gleanit-rail is-grid is-3", "data-role": "situation-steps" },
         ...spec.steps.map((step, index) =>
           h(
             "div",
-            { class: "qz-cell" },
-            h("span", { class: "qz-cell-num" }, ordinal(index)),
-            h("p", { class: "qz-cell-title" }, step.title),
+            { class: "gleanit-cell" },
+            h("span", { class: "gleanit-cell-num" }, ordinal(index)),
+            h("p", { class: "gleanit-cell-title" }, step.title),
             h("p", null, step.text),
           ),
         ),
@@ -92,7 +92,7 @@ export function situation(spec: SituationSpec): HTMLElement {
     children.push(
       h(
         "dl",
-        { class: "qz-deflist" },
+        { class: "gleanit-deflist" },
         ...spec.facts.flatMap((fact) => [
           h("dt", null, fact.term),
           h("dd", { class: "is-mono" }, fact.value),
@@ -106,13 +106,13 @@ export function situation(spec: SituationSpec): HTMLElement {
     children.push(
       h(
         "div",
-        { class: "qz-actions" },
+        { class: "gleanit-actions" },
         action
           ? h(
               "button",
               {
                 type: "button",
-                class: "qz-btn-outline",
+                class: "gleanit-btn-outline",
                 "data-role": "situation-action",
                 "data-focus-key": `situation:${spec.kind}`,
                 onclick: () => action.run(),
@@ -120,14 +120,14 @@ export function situation(spec: SituationSpec): HTMLElement {
               action.label,
             )
           : null,
-        link ? h("a", { class: "qz-btn-outline", href: link.href }, link.label) : null,
+        link ? h("a", { class: "gleanit-btn-outline", href: link.href }, link.label) : null,
       ),
     );
   }
   return h(
     "section",
     {
-      class: spec.compact ? "qz-situation is-compact" : "qz-situation",
+      class: spec.compact ? "gleanit-situation is-compact" : "gleanit-situation",
       "data-situation": spec.kind,
     },
     ...children,
@@ -142,7 +142,7 @@ export function unreachableSituation(retry: () => void): HTMLElement {
     word: "联系不上",
     title: "联系不上本机的守护进程",
     body: "治理面的每一页都从它读取。它没有在运行，或者刚刚被重启。启动之后这一页会自己读出来。",
-    command: { label: "在终端启动它：", text: "qz up" },
+    command: { label: "在终端启动它：", text: "glit up" },
     action: { label: "重试", run: retry },
   });
 }
@@ -157,7 +157,7 @@ export function notReadySituation(error: SeaError, retry: () => void): HTMLEleme
     body: "页面已经连上它，本机握手也通过了，但它不认识这一页要用的读取方法。通常是守护进程的版本比治理面旧。",
     steps: [
       { title: "升级", text: "把 GleanIt 升级到最新版本。" },
-      { title: "重启守护进程", text: "在终端先运行 qz down，再运行 qz up。" },
+      { title: "重启守护进程", text: "在终端先运行 glit down，再运行 glit up。" },
       { title: "回到这里", text: "点「重试」，这一页会重新读取。" },
     ],
     facts: [

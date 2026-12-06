@@ -11,5 +11,5 @@
     "typeRoots": ["../../../surfaces/web/node_modules/@types"],
     "types": ["node"]
   },
-  "include": ["quetzalcoatl/index.ts"]
+  "include": ["gleanit/index.ts"]
 }

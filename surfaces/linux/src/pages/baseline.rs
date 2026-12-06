@@ -7,10 +7,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
+use gleanit_daemon::DirectiveDraft;
+use gleanit_daemon::sea_governance::Baseline;
 use gtk::prelude::*;
 use gtk4 as gtk;
-use quetzalcoatl_daemon::DirectiveDraft;
-use quetzalcoatl_daemon::sea_governance::Baseline;
 
 use crate::api::ApiError;
 use crate::aside::Provenance;
@@ -193,14 +193,14 @@ impl BaselinePage {
     fn clause_row(&self, index: usize, clause: &Clause) -> gtk::Box {
         let current = self.selected.borrow().as_deref() == Some(clause.key.as_str());
         let row = hbox(16);
-        row.add_css_class("qz-clause");
+        row.add_css_class("gleanit-clause");
         row.set_widget_name(&format!("clause-{index}"));
-        let number = line(&ordinal(index), &["qz-clause-no"]);
+        let number = line(&ordinal(index), &["gleanit-clause-no"]);
         number.set_valign(gtk::Align::Start);
         row.append(&number);
         let body = vbox(4);
-        body.append(&heading(&clause.title, &["qz-clause-title"]));
-        body.append(&text(&clause.text, &["qz-clause-text"]));
+        body.append(&heading(&clause.title, &["gleanit-clause-title"]));
+        body.append(&text(&clause.text, &["gleanit-clause-text"]));
         let button = pick(&body, current, true);
         let weak = self.me.clone();
         let key = clause.key.clone();
@@ -238,9 +238,9 @@ impl BaselinePage {
 
     fn clause_form(&self, index: usize) -> gtk::Box {
         let row = hbox(16);
-        row.add_css_class("qz-clause");
+        row.add_css_class("gleanit-clause");
         row.set_widget_name("clause-form");
-        let number = line(&ordinal(index), &["qz-clause-no"]);
+        let number = line(&ordinal(index), &["gleanit-clause-no"]);
         number.set_valign(gtk::Align::Start);
         row.append(&number);
         let form = vbox(12);
@@ -251,7 +251,7 @@ impl BaselinePage {
         scroller.set_min_content_height(84);
         scroller.set_child(Some(&self.text_view));
         let shell = hbox(0);
-        shell.add_css_class("qz-input");
+        shell.add_css_class("gleanit-input");
         scroller.set_hexpand(true);
         shell.append(&scroller);
         form.append(&field("短句", &shell, None));
@@ -283,7 +283,7 @@ impl BaselinePage {
     fn own_section(&self) -> gtk::Box {
         let content = vbox(14);
         let list = vbox(0);
-        list.add_css_class("qz-clauses");
+        list.add_css_class("gleanit-clauses");
         list.set_widget_name("clauses");
         let editing = *self.editing.borrow();
         let clauses = self.clauses.borrow().clone();
@@ -322,7 +322,7 @@ impl BaselinePage {
         let blocked =
             settled || self.editing.borrow().is_some() || self.clauses.borrow().is_empty();
         let bar = hbox(32);
-        bar.add_css_class("qz-sign-bar");
+        bar.add_css_class("gleanit-sign-bar");
         bar.set_widget_name("sign-bar");
         bar.set_margin_top(32);
         let left = vbox(10);
@@ -333,7 +333,7 @@ impl BaselinePage {
             } else {
                 "签署这份底线"
             },
-            &["qz-cell-title"],
+            &["gleanit-cell-title"],
         ));
         left.append(&text(
             if settled {
@@ -341,7 +341,7 @@ impl BaselinePage {
             } else {
                 "签署之后，上面的每一条先于一切送进每一个宿主；之前签过的那一份随之作废。"
             },
-            &["qz-section-note"],
+            &["gleanit-section-note"],
         ));
         if !settled {
             let fields = vbox(12);
@@ -462,17 +462,17 @@ impl BaselinePage {
             .upcast()
         } else {
             let list = vbox(0);
-            list.add_css_class("qz-clauses");
+            list.add_css_class("gleanit-clauses");
             list.set_widget_name("deployment");
             for (index, item) in data.deployment.iter().enumerate() {
                 let row = hbox(16);
-                row.add_css_class("qz-clause");
-                let number = line(&ordinal(index), &["qz-clause-no"]);
+                row.add_css_class("gleanit-clause");
+                let number = line(&ordinal(index), &["gleanit-clause-no"]);
                 number.set_valign(gtk::Align::Start);
                 row.append(&number);
                 let body = vbox(4);
-                body.append(&heading(&item.title, &["qz-clause-title"]));
-                body.append(&text(&item.text, &["qz-clause-text"]));
+                body.append(&heading(&item.title, &["gleanit-clause-title"]));
+                body.append(&text(&item.text, &["gleanit-clause-text"]));
                 row.append(&body);
                 list.append(&row);
             }

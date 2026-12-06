@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="GleanIt.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid x:Name="Shell" RequestedTheme="Dark" Background="{ThemeResource CanvasBrush}">
+    <StackPanel
+        Padding="32"
+        Spacing="16"
+        MaxWidth="520"
+        HorizontalAlignment="Center"
+        VerticalAlignment="Center">
+        <TextBlock
+            Text="GleanIt"
+            FontSize="26"
+            FontWeight="Medium"
+            Foreground="{ThemeResource InkBrush}" />
+        <ToggleButton
+            x:Name="ThemeToggle"
+            Width="44"
+            Height="44"
+            Padding="12"
+            HorizontalAlignment="Left"
+            AutomationProperties.Name="浅色主题"
+            Click="OnThemeClick">
+            <Viewbox Width="20" Height="20">
+                <Grid Width="24" Height="24">
+                    <Path
+                        x:Name="SunGlyph"
+                        Data="M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"
+                        Fill="Transparent"
+                        Stroke="{ThemeResource InkBrush}"
+                        StrokeThickness="1.6"
+                        StrokeStartLineCap="Round"
+                        StrokeEndLineCap="Round"
+                        StrokeLineJoin="Round" />
+                    <Path
+                        x:Name="MoonGlyph"
+                        Data="M20.5 14.3A9 9 0 0 1 9.7 3.5a9 9 0 1 0 10.8 10.8Z"
+                        Fill="Transparent"
+                        Stroke="{ThemeResource InkBrush}"
+                        StrokeThickness="1.6"
+                        StrokeStartLineCap="Round"
+                        StrokeEndLineCap="Round"
+                        StrokeLineJoin="Round"
+                        Visibility="Collapsed" />
+                </Grid>
+            </Viewbox>
+        </ToggleButton>
+        <TextBlock
+            Text="治理面在 Web 与 Linux 上；在终端运行 glit open。"
+            Foreground="{ThemeResource SecondaryBrush}"
+            TextWrapping="Wrap" />
+        <Button
+            x:Name="OpenGovernanceButton"
+            Content="打开本机治理面"
+            AutomationProperties.Name="打开本机治理面"
+            Background="{ThemeResource InkBrush}"
+            Foreground="{ThemeResource InverseBrush}"
+            BorderThickness="0"
+            CornerRadius="8"
+            Padding="18,9"
+            FontWeight="Medium"
+            Click="OnOpenGovernance" />
+        <TextBlock
+            x:Name="StatusText"
+            Foreground="{ThemeResource SubtleBrush}"
+            TextWrapping="Wrap" />
+    </StackPanel>
+    </Grid>
+</Window>

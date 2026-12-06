@@ -1,14 +1,14 @@
 import { expect, test } from "@playwright/test";
 
-// 真守护进程冒烟：页面壳由 quetzalcoatld 同源托管并加载，本机握手成功；
+// 真守护进程冒烟：页面壳由 gleanitd 同源托管并加载，本机握手成功；
 // 守护进程一侧的 `sea_*` 还没有就绪时，界面进入「接口未就绪」的版面，而不是白屏或崩溃。
 
-test.describe("真实 quetzalcoatld 同源托管", () => {
+test.describe("真实 gleanitd 同源托管", () => {
   test("页面壳、样式、脚本与字体都由守护进程同源提供", async ({ page }) => {
-    const baseUrl = process.env.QZ_REAL_DAEMON_URL;
+    const baseUrl = process.env.GLIT_REAL_DAEMON_URL;
     // 验收路径：环境原因不许 skip，必须大声失败。
-    expect(baseUrl, "globalSetup 必须启动真实 quetzalcoatld").toBeTruthy();
-    if (!baseUrl) throw new Error("缺少 QZ_REAL_DAEMON_URL");
+    expect(baseUrl, "globalSetup 必须启动真实 gleanitd").toBeTruthy();
+    if (!baseUrl) throw new Error("缺少 GLIT_REAL_DAEMON_URL");
 
     const health = await page.request.get(`${baseUrl}/health`);
     expect(health.status()).toBe(200);
@@ -21,7 +21,7 @@ test.describe("真实 quetzalcoatld 同源托管", () => {
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("style-src 'self'");
     expect(csp).toContain("frame-ancestors 'none'");
-    expect(await shell.text()).toContain('class="qz-optical-horizon qz-dusk"');
+    expect(await shell.text()).toContain('class="gleanit-optical-horizon gleanit-dusk"');
 
     for (const asset of [
       "/assets/app.js",
@@ -37,8 +37,8 @@ test.describe("真实 quetzalcoatld 同源托管", () => {
   });
 
   test("本机握手成功，每一页都由真守护进程的接口读出", async ({ page }) => {
-    const baseUrl = process.env.QZ_REAL_DAEMON_URL;
-    if (!baseUrl) throw new Error("缺少 QZ_REAL_DAEMON_URL");
+    const baseUrl = process.env.GLIT_REAL_DAEMON_URL;
+    if (!baseUrl) throw new Error("缺少 GLIT_REAL_DAEMON_URL");
 
     const problems: string[] = [];
     page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
@@ -66,7 +66,7 @@ test.describe("真实 quetzalcoatld 同源托管", () => {
     // 骨架完整：三栏都在，品牌名、八个入口、出处栏都渲染出来了。
     await expect(page.locator('#app[data-boot="ready"]')).toBeVisible();
     await expect(page.locator("#app")).toHaveAttribute("data-connection", "online");
-    await expect(page.locator(".qz-brand .qz-wordmark")).toHaveText("GleanIt");
+    await expect(page.locator(".gleanit-brand .gleanit-wordmark")).toHaveText("GleanIt");
     await expect(page.locator("nav a")).toHaveCount(8);
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
     await expect(page.locator('[data-role="provenance-lead"]')).not.toBeEmpty();
@@ -94,7 +94,7 @@ test.describe("真实 quetzalcoatld 同源托管", () => {
 
     // 不变量在真守护进程上同样成立。
     await expect(page.locator('input:not([type="range"]):not([type="search"]):not([type="password"]), textarea')).toHaveCount(0);
-    expect(await page.locator(".qz-btn-white").count()).toBeLessThanOrEqual(1);
+    expect(await page.locator(".gleanit-btn-white").count()).toBeLessThanOrEqual(1);
     await page.evaluate(() => document.fonts.ready);
     expect(await page.evaluate(() => document.fonts.check('500 16px "Sora"'))).toBe(true);
     expect(problems).toEqual([]);

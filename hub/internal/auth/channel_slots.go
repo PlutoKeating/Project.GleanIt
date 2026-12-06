@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strings"
 
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/store"
 )
 
 // ChannelIngressSlotType 是公网 Webhook 的 X-Wing 入站公钥槽位。

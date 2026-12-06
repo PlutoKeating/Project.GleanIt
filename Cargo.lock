@@ -1692,6 +1692,308 @@ dependencies = [
 ]
 
 [[package]]
+name = "gleanit-channels"
+version = "2.1.9"
+dependencies = [
+ "base64 0.22.1",
+ "gleanit-types",
+ "hmac 0.12.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "gleanit-crypto"
+version = "2.1.9"
+dependencies = [
+ "argon2",
+ "blake3",
+ "chacha20poly1305 0.10.1",
+ "curve25519-dalek",
+ "ed25519-dalek",
+ "gleanit-types",
+ "hkdf 0.12.4",
+ "hmac 0.12.1",
+ "ml-kem",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sha3",
+ "x25519-dalek",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
+name = "gleanit-daemon"
+version = "2.1.9"
+dependencies = [
+ "aes 0.8.4",
+ "base64 0.22.1",
+ "blake3",
+ "gleanit-channels",
+ "gleanit-crypto",
+ "gleanit-domains",
+ "gleanit-ewave",
+ "gleanit-fabric",
+ "gleanit-group",
+ "gleanit-harness",
+ "gleanit-install",
+ "gleanit-kernel",
+ "gleanit-sandbox",
+ "gleanit-spine",
+ "gleanit-types",
+ "hkdf 0.12.4",
+ "hmac 0.12.1",
+ "iroh",
+ "jiff",
+ "rand_core 0.6.4",
+ "rcgen",
+ "rpassword",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "time",
+ "tokio",
+ "uuid",
+ "zeroize",
+ "zip",
+ "zstd",
+]
+
+[[package]]
+name = "gleanit-desktop"
+version = "2.1.9"
+dependencies = [
+ "gleanit-daemon",
+ "gtk4",
+ "libadwaita",
+ "pango",
+ "serde",
+ "serde_json",
+ "uuid",
+ "zbus",
+]
+
+[[package]]
+name = "gleanit-domains"
+version = "2.1.9"
+dependencies = [
+ "blake3",
+ "ed25519-dalek",
+ "gleanit-crypto",
+ "gleanit-ewave",
+ "gleanit-kernel",
+ "gleanit-spine",
+ "gleanit-types",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "gleanit-ewave"
+version = "2.1.9"
+dependencies = [
+ "blake3",
+ "ed25519-dalek",
+ "gleanit-crypto",
+ "gleanit-spine",
+ "gleanit-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
+name = "gleanit-fabric"
+version = "2.1.9"
+dependencies = [
+ "blake3",
+ "ed25519-dalek",
+ "gleanit-crypto",
+ "gleanit-kernel",
+ "gleanit-sandbox",
+ "gleanit-spine",
+ "gleanit-types",
+ "iroh",
+ "iroh-blobs",
+ "iroh-gossip",
+ "iroh-mdns-address-lookup",
+ "iroh-relay",
+ "postcard",
+ "rand_core 0.6.4",
+ "rcgen",
+ "reqwest",
+ "rusqlite",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "gleanit-group"
+version = "2.1.9"
+dependencies = [
+ "blake3",
+ "chacha20poly1305 0.10.1",
+ "ed25519-dalek",
+ "gleanit-crypto",
+ "gleanit-ewave",
+ "gleanit-spine",
+ "gleanit-types",
+ "openmls",
+ "openmls_memory_storage",
+ "openmls_rust_crypto",
+ "openmls_traits",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "gleanit-harness"
+version = "2.1.9"
+dependencies = [
+ "blake3",
+ "gleanit-crypto",
+ "gleanit-ewave",
+ "gleanit-kernel",
+ "gleanit-sandbox",
+ "gleanit-spine",
+ "gleanit-types",
+ "rand_core 0.6.4",
+ "rcgen",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "uuid",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
+name = "gleanit-install"
+version = "2.1.9"
+dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "reqwest",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
+name = "gleanit-kernel"
+version = "2.1.9"
+dependencies = [
+ "blake3",
+ "ed25519-dalek",
+ "gleanit-crypto",
+ "gleanit-domains",
+ "gleanit-sandbox",
+ "gleanit-spine",
+ "gleanit-types",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "gleanit-sandbox"
+version = "2.1.9"
+dependencies = [
+ "blake3",
+ "gleanit-crypto",
+ "gleanit-types",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "gleanit-sandbox-mxc"
+version = "2.1.9"
+dependencies = [
+ "gleanit-sandbox",
+ "mxc-sdk",
+ "serde_json",
+]
+
+[[package]]
+name = "gleanit-semantic"
+version = "2.1.9"
+dependencies = [
+ "blake3",
+ "ed25519-dalek",
+ "gleanit-types",
+ "ort",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "gleanit-spine"
+version = "2.1.9"
+dependencies = [
+ "blake3",
+ "gleanit-crypto",
+ "gleanit-types",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "uuid",
+ "zeroize",
+ "zip",
+]
+
+[[package]]
+name = "gleanit-tray"
+version = "2.1.9"
+dependencies = [
+ "ksni",
+ "native-windows-derive",
+ "native-windows-gui",
+ "serde_json",
+]
+
+[[package]]
+name = "gleanit-types"
+version = "2.1.9"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "toml 0.8.23",
+ "uuid",
+]
+
+[[package]]
 name = "glib"
 version = "0.22.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4631,308 +4933,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "quetzalcoatl-channels"
-version = "2.1.8"
-dependencies = [
- "base64 0.22.1",
- "hmac 0.12.1",
- "quetzalcoatl-types",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "quetzalcoatl-crypto"
-version = "2.1.8"
-dependencies = [
- "argon2",
- "blake3",
- "chacha20poly1305 0.10.1",
- "curve25519-dalek",
- "ed25519-dalek",
- "hkdf 0.12.4",
- "hmac 0.12.1",
- "ml-kem",
- "quetzalcoatl-types",
- "rand_core 0.6.4",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sha3",
- "x25519-dalek",
- "zeroize",
- "zstd",
-]
-
-[[package]]
-name = "quetzalcoatl-daemon"
-version = "2.1.8"
-dependencies = [
- "aes 0.8.4",
- "base64 0.22.1",
- "blake3",
- "hkdf 0.12.4",
- "hmac 0.12.1",
- "iroh",
- "jiff",
- "quetzalcoatl-channels",
- "quetzalcoatl-crypto",
- "quetzalcoatl-domains",
- "quetzalcoatl-ewave",
- "quetzalcoatl-fabric",
- "quetzalcoatl-group",
- "quetzalcoatl-harness",
- "quetzalcoatl-install",
- "quetzalcoatl-kernel",
- "quetzalcoatl-sandbox",
- "quetzalcoatl-spine",
- "quetzalcoatl-types",
- "rand_core 0.6.4",
- "rcgen",
- "rpassword",
- "rusqlite",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "time",
- "tokio",
- "uuid",
- "zeroize",
- "zip",
- "zstd",
-]
-
-[[package]]
-name = "quetzalcoatl-desktop"
-version = "2.1.8"
-dependencies = [
- "gtk4",
- "libadwaita",
- "pango",
- "quetzalcoatl-daemon",
- "serde",
- "serde_json",
- "uuid",
- "zbus",
-]
-
-[[package]]
-name = "quetzalcoatl-domains"
-version = "2.1.8"
-dependencies = [
- "blake3",
- "ed25519-dalek",
- "quetzalcoatl-crypto",
- "quetzalcoatl-ewave",
- "quetzalcoatl-kernel",
- "quetzalcoatl-spine",
- "quetzalcoatl-types",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "quetzalcoatl-ewave"
-version = "2.1.8"
-dependencies = [
- "blake3",
- "ed25519-dalek",
- "quetzalcoatl-crypto",
- "quetzalcoatl-spine",
- "quetzalcoatl-types",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "unicode-normalization",
- "uuid",
-]
-
-[[package]]
-name = "quetzalcoatl-fabric"
-version = "2.1.8"
-dependencies = [
- "blake3",
- "ed25519-dalek",
- "iroh",
- "iroh-blobs",
- "iroh-gossip",
- "iroh-mdns-address-lookup",
- "iroh-relay",
- "postcard",
- "quetzalcoatl-crypto",
- "quetzalcoatl-kernel",
- "quetzalcoatl-sandbox",
- "quetzalcoatl-spine",
- "quetzalcoatl-types",
- "rand_core 0.6.4",
- "rcgen",
- "reqwest",
- "rusqlite",
- "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "quetzalcoatl-group"
-version = "2.1.8"
-dependencies = [
- "blake3",
- "chacha20poly1305 0.10.1",
- "ed25519-dalek",
- "openmls",
- "openmls_memory_storage",
- "openmls_rust_crypto",
- "openmls_traits",
- "quetzalcoatl-crypto",
- "quetzalcoatl-ewave",
- "quetzalcoatl-spine",
- "quetzalcoatl-types",
- "rand_core 0.6.4",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "quetzalcoatl-harness"
-version = "2.1.8"
-dependencies = [
- "blake3",
- "quetzalcoatl-crypto",
- "quetzalcoatl-ewave",
- "quetzalcoatl-kernel",
- "quetzalcoatl-sandbox",
- "quetzalcoatl-spine",
- "quetzalcoatl-types",
- "rand_core 0.6.4",
- "rcgen",
- "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "uuid",
- "zeroize",
- "zstd",
-]
-
-[[package]]
-name = "quetzalcoatl-install"
-version = "2.1.8"
-dependencies = [
- "base64 0.22.1",
- "ed25519-dalek",
- "reqwest",
- "rustls",
- "rustls-native-certs",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
-]
-
-[[package]]
-name = "quetzalcoatl-kernel"
-version = "2.1.8"
-dependencies = [
- "blake3",
- "ed25519-dalek",
- "quetzalcoatl-crypto",
- "quetzalcoatl-domains",
- "quetzalcoatl-sandbox",
- "quetzalcoatl-spine",
- "quetzalcoatl-types",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "quetzalcoatl-sandbox"
-version = "2.1.8"
-dependencies = [
- "blake3",
- "quetzalcoatl-crypto",
- "quetzalcoatl-types",
- "rand_core 0.6.4",
- "serde",
- "serde_json",
- "tokio",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "quetzalcoatl-sandbox-mxc"
-version = "2.1.8"
-dependencies = [
- "mxc-sdk",
- "quetzalcoatl-sandbox",
- "serde_json",
-]
-
-[[package]]
-name = "quetzalcoatl-semantic"
-version = "2.1.8"
-dependencies = [
- "blake3",
- "ed25519-dalek",
- "ort",
- "quetzalcoatl-types",
- "rand_core 0.6.4",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "quetzalcoatl-spine"
-version = "2.1.8"
-dependencies = [
- "blake3",
- "quetzalcoatl-crypto",
- "quetzalcoatl-types",
- "rusqlite",
- "serde",
- "serde_json",
- "uuid",
- "zeroize",
- "zip",
-]
-
-[[package]]
-name = "quetzalcoatl-tray"
-version = "2.1.8"
-dependencies = [
- "ksni",
- "native-windows-derive",
- "native-windows-gui",
- "serde_json",
-]
-
-[[package]]
-name = "quetzalcoatl-types"
-version = "2.1.8"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "toml 0.8.23",
- "uuid",
 ]
 
 [[package]]

@@ -1,7 +1,7 @@
 // 宿主侧的守卫：子代理判断，以及挡住模型在命令行里调用只供宿主使用的入口。
 //
-// 守卫必须在守护进程不在时也成立，所以它是纯函数，不经过 `qz hook`。
-// 这里只是第一道闸（挡住顺手而为的冒充），真正的限制仍由 `qz` 自己执行一次。
+// 守卫必须在守护进程不在时也成立，所以它是纯函数，不经过 `glit hook`。
+// 这里只是第一道闸（挡住顺手而为的冒充），真正的限制仍由 `glit` 自己执行一次。
 
 import type { SessionHeader, ToolExecution, UserMessage } from "./dsh-types.js";
 
@@ -32,8 +32,8 @@ const SHELL_WRAPPERS: readonly string[] = [
 export const HOST_ONLY_DENIAL =
   "这些是宿主自己调用的入口，不能在命令行里调用。要记住、纠正或忘掉什么，请用对应的工具，并由用户亲口说出来。";
 
-/** 我们自己的 MCP 工具名前缀：`mcp__quetzalcoatl__recall`。 */
-const OWN_TOOL_PREFIX = "mcp__quetzalcoatl__";
+/** 我们自己的 MCP 工具名前缀：`mcp__gleanit__recall`。 */
+const OWN_TOOL_PREFIX = "mcp__gleanit__";
 
 /**
  * 子代理会话？子代理不注入核心、不登记钩子。
@@ -71,7 +71,7 @@ export function commandTargetsOf(args: unknown): string[] {
   return [];
 }
 
-/** `terminal_send` 把文字直接写进持久终端，同样可以打出 `qz hook`。 */
+/** `terminal_send` 把文字直接写进持久终端，同样可以打出 `glit hook`。 */
 export function isTerminalSend(toolName: string): boolean {
   return toolName === "terminal_send" || toolName.endsWith("__terminal_send");
 }
@@ -121,7 +121,7 @@ function subcommandFrom(words: readonly string[], index: number): string | null 
     const word = words[at];
     at += 1;
     if (word === undefined) continue;
-    // `qz` 自己的全局参数里只有 `--home` 带一个值。
+    // `glit` 自己的全局参数里只有 `--home` 带一个值。
     if (word === "--home") {
       at += 1;
       continue;
@@ -131,7 +131,7 @@ function subcommandFrom(words: readonly string[], index: number): string | null 
   return null;
 }
 
-/** 一段命令是否在调用 `qz` 的宿主专用子命令。 */
+/** 一段命令是否在调用 `glit` 的宿主专用子命令。 */
 function segmentCallsHostOnlyEntry(segment: string): boolean {
   const words = segment.split(/\s+/).filter((word) => word !== "");
   let index = 0;
@@ -149,7 +149,7 @@ function segmentCallsHostOnlyEntry(segment: string): boolean {
   }
   if (command === undefined) return false;
   const name = commandName(command);
-  if (name !== "qz" && name !== "qz.exe") return false;
+  if (name !== "glit" && name !== "glit.exe") return false;
   const subcommand = subcommandFrom(words, index);
   return subcommand !== null && HOST_ONLY_SUBCOMMANDS.includes(subcommand);
 }
@@ -185,7 +185,7 @@ function quotedCallsHostOnlyEntry(text: string): boolean {
   const words = quotedWords(text);
   for (let index = 0; index < words.length; index += 1) {
     const name = commandName(words[index] ?? "");
-    if (name !== "qz" && name !== "qz.exe") continue;
+    if (name !== "glit" && name !== "glit.exe") continue;
     const subcommand = subcommandFrom(words, index + 1);
     if (subcommand !== null && HOST_ONLY_SUBCOMMANDS.includes(subcommand)) return true;
   }
@@ -193,7 +193,7 @@ function quotedCallsHostOnlyEntry(text: string): boolean {
 }
 
 /**
- * 一条命令行（或终端输入）是否在调用只供宿主使用的 `qz` 子命令。
+ * 一条命令行（或终端输入）是否在调用只供宿主使用的 `glit` 子命令。
  * @param text 命令行或终端要送出的文字。
  * @returns 命中时返回 true。
  */

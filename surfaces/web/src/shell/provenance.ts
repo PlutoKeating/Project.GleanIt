@@ -48,13 +48,13 @@ export class ProvenancePane {
     this.#body = h("div", { "data-role": "provenance-body" });
     this.#inner = h(
       "div",
-      { class: "qz-app-aside-inner" },
-      h("h2", { class: "qz-sidenav-label", id: "sea-provenance-label" }, "出处"),
+      { class: "gleanit-app-aside-inner" },
+      h("h2", { class: "gleanit-sidenav-label", id: "sea-provenance-label" }, "出处"),
       this.#body,
     );
     this.element = h(
       "aside",
-      { class: "qz-app-aside", "aria-labelledby": "sea-provenance-label", "data-role": "provenance" },
+      { class: "gleanit-app-aside", "aria-labelledby": "sea-provenance-label", "data-role": "provenance" },
       this.#inner,
     );
     this.#home = () => home(this.element);
@@ -85,14 +85,14 @@ export class ProvenancePane {
   #render(content: Provenance): Node[] {
     const nodes: Child[] = [];
     if (content.title !== undefined) {
-      nodes.push(h("p", { class: "qz-aside-title", "data-role": "provenance-title" }, content.title));
+      nodes.push(h("p", { class: "gleanit-aside-title", "data-role": "provenance-title" }, content.title));
     }
-    nodes.push(h("p", { class: "qz-aside-lead", "data-role": "provenance-lead" }, content.lead));
+    nodes.push(h("p", { class: "gleanit-aside-lead", "data-role": "provenance-lead" }, content.lead));
     if (content.facts && content.facts.length > 0) {
       nodes.push(
         h(
           "dl",
-          { class: "qz-deflist qz-aside-block", "data-role": "provenance-facts" },
+          { class: "gleanit-deflist gleanit-aside-block", "data-role": "provenance-facts" },
           ...content.facts.flatMap((fact) => [
             h("dt", null, fact.term),
             h("dd", { class: fact.mono ? "is-mono" : null }, fact.value),
@@ -104,12 +104,12 @@ export class ProvenancePane {
       nodes.push(
         h(
           "div",
-          { class: "qz-aside-block" },
-          h("p", { class: "qz-sidenav-label" }, content.list.label),
+          { class: "gleanit-aside-block" },
+          h("p", { class: "gleanit-sidenav-label" }, content.list.label),
           h(
             "ul",
-            { class: "qz-signals" },
-            ...content.list.items.map((item) => h("li", { class: "qz-signal" }, item)),
+            { class: "gleanit-signals" },
+            ...content.list.items.map((item) => h("li", { class: "gleanit-signal" }, item)),
           ),
         ),
       );
@@ -118,23 +118,23 @@ export class ProvenancePane {
       nodes.push(
         h(
           "div",
-          { class: "qz-aside-block", "data-role": "provenance-events" },
-          h("p", { class: "qz-sidenav-label" }, content.events.label),
+          { class: "gleanit-aside-block", "data-role": "provenance-events" },
+          h("p", { class: "gleanit-sidenav-label" }, content.events.label),
           h(
             "ol",
-            { class: "qz-timeline is-compact" },
+            { class: "gleanit-timeline is-compact" },
             ...content.events.items.map((event) =>
               h(
                 "li",
-                { class: event.tone === "amber" ? "qz-timeline-item is-amber" : "qz-timeline-item" },
+                { class: event.tone === "amber" ? "gleanit-timeline-item is-amber" : "gleanit-timeline-item" },
                 event.at_ms === null
                   ? null
                   : h(
                       "time",
-                      { class: "qz-timeline-time", datetime: isoTime(event.at_ms) },
+                      { class: "gleanit-timeline-time", datetime: isoTime(event.at_ms) },
                       formatDateTime(event.at_ms),
                     ),
-                h("p", { class: "qz-timeline-text" }, event.text),
+                h("p", { class: "gleanit-timeline-text" }, event.text),
               ),
             ),
           ),
@@ -142,21 +142,21 @@ export class ProvenancePane {
       );
     }
     if (content.pending) {
-      nodes.push(h("p", { class: "qz-meta qz-aside-block", role: "status" }, "正在读取它的来历"));
+      nodes.push(h("p", { class: "gleanit-meta gleanit-aside-block", role: "status" }, "正在读取它的来历"));
     }
     if (content.link) {
       nodes.push(
         h(
           "p",
-          { class: "qz-aside-block" },
-          h("a", { class: "qz-btn-outline is-compact", href: content.link.href }, content.link.label),
+          { class: "gleanit-aside-block" },
+          h("a", { class: "gleanit-btn-outline is-compact", href: content.link.href }, content.link.label),
         ),
       );
     }
     if (content.recent) {
       const recent = stateWord("amber", content.recent);
       recent.dataset["role"] = "provenance-recent";
-      nodes.push(h("p", { class: "qz-aside-block" }, recent));
+      nodes.push(h("p", { class: "gleanit-aside-block" }, recent));
     }
     return nodes.filter((node): node is Node => node instanceof Node);
   }

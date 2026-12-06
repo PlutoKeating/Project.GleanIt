@@ -13,8 +13,8 @@ website/.react-router/
 website/worker/generated/
 
 # Go 二进制产物
-hub/quetzalcoatl-hub
-hub/cmd/quetzalcoatl-hub/quetzalcoatl-hub
+hub/gleanit-hub
+hub/cmd/gleanit-hub/gleanit-hub
 
 # 原生桌面构建缓存
 surfaces/macos/.build/

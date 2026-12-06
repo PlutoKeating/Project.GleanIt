@@ -36,7 +36,7 @@ export function confirmDialog(host: DialogHost, request: ConfirmRequest): Promis
     "button",
     {
       type: "button",
-      class: "qz-btn-text",
+      class: "gleanit-btn-text",
       "data-role": "dialog-cancel",
       // 没有口令要输时，默认停在「取消」上：回车不会误触不可恢复的动作。
       autofocus: request.passphrase ? null : true,
@@ -45,11 +45,11 @@ export function confirmDialog(host: DialogHost, request: ConfirmRequest): Promis
   );
   const confirm = h(
     "button",
-    { type: "submit", class: "qz-btn-outline", "data-role": "dialog-confirm" },
+    { type: "submit", class: "gleanit-btn-outline", "data-role": "dialog-confirm" },
     request.confirmLabel,
   );
   const failure = h("p", {
-    class: "qz-field-hint is-amber",
+    class: "gleanit-field-hint is-amber",
     "data-role": "dialog-error",
     hidden: true,
   });
@@ -69,10 +69,10 @@ export function confirmDialog(host: DialogHost, request: ConfirmRequest): Promis
     fields.push(
       h(
         "div",
-        { class: "qz-field" },
-        h("label", { class: "qz-field-label", for: inputId }, request.passphrase.label),
-        h("div", { class: "qz-input is-secret" }, passphraseInput),
-        h("p", { class: "qz-field-hint", id: hintId }, request.passphrase.hint),
+        { class: "gleanit-field" },
+        h("label", { class: "gleanit-field-label", for: inputId }, request.passphrase.label),
+        h("div", { class: "gleanit-input is-secret" }, passphraseInput),
+        h("p", { class: "gleanit-field-hint", id: hintId }, request.passphrase.hint),
       ),
     );
   }
@@ -81,20 +81,20 @@ export function confirmDialog(host: DialogHost, request: ConfirmRequest): Promis
     "form",
     { novalidate: true },
     stateWord("amber", request.word),
-    h("h2", { class: "qz-dialog-title", id: titleId }, request.title),
+    h("h2", { class: "gleanit-dialog-title", id: titleId }, request.title),
     h(
       "div",
-      { class: "qz-dialog-body", id: bodyId },
-      request.quote ? h("blockquote", { class: "qz-prompt-quote" }, request.quote) : null,
+      { class: "gleanit-dialog-body", id: bodyId },
+      request.quote ? h("blockquote", { class: "gleanit-prompt-quote" }, request.quote) : null,
       ...request.paragraphs.map((paragraph) => h("p", null, paragraph)),
     ),
     ...fields,
     failure,
-    h("div", { class: "qz-dialog-actions" }, cancel, confirm),
+    h("div", { class: "gleanit-dialog-actions" }, cancel, confirm),
   );
   const dialog = h(
     "dialog",
-    { class: "qz-dialog", "aria-labelledby": titleId, "aria-describedby": bodyId },
+    { class: "gleanit-dialog", "aria-labelledby": titleId, "aria-describedby": bodyId },
     form,
   );
 

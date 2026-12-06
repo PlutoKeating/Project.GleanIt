@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"time"
 
-	"quetzalcoatl-hub/internal/auth"
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/auth"
+	"gleanit-hub/internal/store"
 )
 
 type Service struct {

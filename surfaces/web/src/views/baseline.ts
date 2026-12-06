@@ -109,26 +109,26 @@ export class BaselineView extends BaseView<Baseline> {
       { "aria-labelledby": "sea-baseline-own", "data-section": "directives" },
       h(
         "div",
-        { class: "qz-view-section-head" },
-        h("h2", { class: "qz-view-section-title", id: "sea-baseline-own" }, "你的底线"),
-        h("p", { class: "qz-view-section-note" }, `${this.#clauses.length} 条`),
+        { class: "gleanit-view-section-head" },
+        h("h2", { class: "gleanit-view-section-title", id: "sea-baseline-own" }, "你的底线"),
+        h("p", { class: "gleanit-view-section-note" }, `${this.#clauses.length} 条`),
       ),
       h(
         "ol",
-        { class: "qz-clauses", "data-role": "directives" },
+        { class: "gleanit-clauses", "data-role": "directives" },
         ...this.#clauses.map((clause, index) => this.#clause(clause, index)),
         adding ? this.#editorRow(this.#clauses.length) : null,
       ),
       this.#editing === null
         ? h(
             "div",
-            { class: "qz-actions" },
+            { class: "gleanit-actions" },
             this.ctx.guard(
               h(
                 "button",
                 {
                   type: "button",
-                  class: "qz-btn-outline is-compact",
+                  class: "gleanit-btn-outline is-compact",
                   "data-action": "add-directive",
                   "data-focus-key": "add-directive",
                   onclick: () => this.#startEditing(null),
@@ -148,19 +148,19 @@ export class BaselineView extends BaseView<Baseline> {
     const locked = this.#editing !== null || this.#signing;
     return h(
       "li",
-      { class: cls("qz-clause", current && "is-current"), "data-entry": clause.key },
-      h("span", { class: "qz-clause-no", "aria-hidden": "true" }, ordinal(index)),
+      { class: cls("gleanit-clause", current && "is-current"), "data-entry": clause.key },
+      h("span", { class: "gleanit-clause-no", "aria-hidden": "true" }, ordinal(index)),
       h(
         "div",
         null,
         h(
           "h3",
-          { class: "qz-clause-title" },
+          { class: "gleanit-clause-title" },
           h(
             "button",
             {
               type: "button",
-              class: "qz-pick",
+              class: "gleanit-pick",
               "aria-current": current ? "true" : null,
               "data-focus-key": `clause:${clause.key}`,
               onclick: () => {
@@ -171,17 +171,17 @@ export class BaselineView extends BaseView<Baseline> {
             clause.title,
           ),
         ),
-        h("p", { class: "qz-clause-text" }, clause.text),
+        h("p", { class: "gleanit-clause-text" }, clause.text),
       ),
       h(
         "div",
-        { class: "qz-actions" },
+        { class: "gleanit-actions" },
         this.ctx.guard(
           h(
             "button",
             {
               type: "button",
-              class: "qz-btn-outline is-compact",
+              class: "gleanit-btn-outline is-compact",
               "data-action": "edit-directive",
               "data-focus-key": `clause-edit:${clause.key}`,
               "aria-label": `改「${clause.title}」`,
@@ -196,7 +196,7 @@ export class BaselineView extends BaseView<Baseline> {
             "button",
             {
               type: "button",
-              class: "qz-btn-text",
+              class: "gleanit-btn-text",
               "data-action": "remove-directive",
               "data-focus-key": `clause-remove:${clause.key}`,
               "aria-label": `移除「${clause.title}」`,
@@ -273,31 +273,31 @@ export class BaselineView extends BaseView<Baseline> {
     };
     const form = h(
       "form",
-      { class: "qz-clause-form", novalidate: true, "data-role": "directive-editor" },
+      { class: "gleanit-clause-form", novalidate: true, "data-role": "directive-editor" },
       h(
         "div",
-        { class: "qz-field" },
-        h("label", { class: "qz-field-label", for: titleId }, "短题"),
-        h("div", { class: "qz-input" }, title),
+        { class: "gleanit-field" },
+        h("label", { class: "gleanit-field-label", for: titleId }, "短题"),
+        h("div", { class: "gleanit-input" }, title),
       ),
       h(
         "div",
-        { class: "qz-field" },
-        h("label", { class: "qz-field-label", for: textId }, "短句"),
-        h("div", { class: "qz-input is-multiline" }, text),
+        { class: "gleanit-field" },
+        h("label", { class: "gleanit-field-label", for: textId }, "短句"),
+        h("div", { class: "gleanit-input is-multiline" }, text),
       ),
       this.#failure === null
         ? null
-        : h("p", { class: "qz-field-hint is-amber", "data-role": "directive-error" }, this.#failure),
+        : h("p", { class: "gleanit-field-hint is-amber", "data-role": "directive-error" }, this.#failure),
       h(
         "div",
-        { class: "qz-actions" },
+        { class: "gleanit-actions" },
         this.ctx.guard(
           h(
             "button",
             {
               type: "submit",
-              class: "qz-btn-outline is-compact",
+              class: "gleanit-btn-outline is-compact",
               "data-action": "finish-directive",
               "data-focus-key": "finish-directive",
             },
@@ -306,7 +306,7 @@ export class BaselineView extends BaseView<Baseline> {
         ),
         h(
           "button",
-          { type: "button", class: "qz-btn-text", "data-action": "cancel-directive", onclick: close },
+          { type: "button", class: "gleanit-btn-text", "data-action": "cancel-directive", onclick: close },
           "取消",
         ),
       ),
@@ -338,8 +338,8 @@ export class BaselineView extends BaseView<Baseline> {
     });
     return h(
       "li",
-      { class: "qz-clause is-current", "data-entry": editing.key ?? "new" },
-      h("span", { class: "qz-clause-no", "aria-hidden": "true" }, ordinal(index)),
+      { class: "gleanit-clause is-current", "data-entry": editing.key ?? "new" },
+      h("span", { class: "gleanit-clause-no", "aria-hidden": "true" }, ordinal(index)),
       form,
     );
   }
@@ -382,7 +382,7 @@ export class BaselineView extends BaseView<Baseline> {
     const button = this.ctx.guard(
       h(
         "button",
-        { type: "submit", class: "qz-btn-white", "data-action": "sign", "data-focus-key": "sign" },
+        { type: "submit", class: "gleanit-btn-white", "data-action": "sign", "data-focus-key": "sign" },
         this.#signing ? "正在签署" : "签署",
       ),
       blocked,
@@ -390,7 +390,7 @@ export class BaselineView extends BaseView<Baseline> {
     const form = h(
       "form",
       {
-        class: "qz-sign-bar",
+        class: "gleanit-sign-bar",
         novalidate: true,
         "data-role": "sign-bar",
         "aria-labelledby": "sea-baseline-sign",
@@ -399,10 +399,10 @@ export class BaselineView extends BaseView<Baseline> {
       h(
         "div",
         null,
-        h("h2", { class: "qz-cell-title", id: "sea-baseline-sign" }, settled ? "已经签署" : "签署这份底线"),
+        h("h2", { class: "gleanit-cell-title", id: "sea-baseline-sign" }, settled ? "已经签署" : "签署这份底线"),
         h(
           "p",
-          { class: "qz-view-section-note" },
+          { class: "gleanit-view-section-note" },
           settled
             ? "上面的每一条都在生效。改动任何一条之后，需要重新签署。"
             : "签署之后，上面的每一条先于一切送进每一个宿主；之前签过的那一份随之作废。",
@@ -411,15 +411,15 @@ export class BaselineView extends BaseView<Baseline> {
           ? null
           : h(
               "div",
-              { class: "qz-sign-bar-fields" },
+              { class: "gleanit-sign-bar-fields" },
               h(
                 "div",
-                { class: "qz-field" },
-                h("label", { class: "qz-field-label", for: "sea-baseline-passphrase" }, first ? "设定口令" : "口令"),
-                h("div", { class: "qz-input is-secret" }, passphrase),
+                { class: "gleanit-field" },
+                h("label", { class: "gleanit-field-label", for: "sea-baseline-passphrase" }, first ? "设定口令" : "口令"),
+                h("div", { class: "gleanit-input is-secret" }, passphrase),
                 h(
                   "p",
-                  { class: "qz-field-hint", id: "sea-baseline-passphrase-hint" },
+                  { class: "gleanit-field-hint", id: "sea-baseline-passphrase-hint" },
                   first
                     ? "第一次签署时，这个口令即被设定。以后签署和吊销设备都要用它。"
                     : "第一次签署时设定的那个口令。",
@@ -428,16 +428,16 @@ export class BaselineView extends BaseView<Baseline> {
               repeat
                 ? h(
                     "div",
-                    { class: "qz-field" },
-                    h("label", { class: "qz-field-label", for: "sea-baseline-passphrase-repeat" }, "再输一遍"),
-                    h("div", { class: "qz-input is-secret" }, repeat),
+                    { class: "gleanit-field" },
+                    h("label", { class: "gleanit-field-label", for: "sea-baseline-passphrase-repeat" }, "再输一遍"),
+                    h("div", { class: "gleanit-input is-secret" }, repeat),
                   )
                 : null,
             ),
       ),
       button,
       this.#failure !== null && this.#editing === null
-        ? h("p", { class: "qz-field-hint is-amber", "data-role": "sign-error" }, this.#failure)
+        ? h("p", { class: "gleanit-field-hint is-amber", "data-role": "sign-error" }, this.#failure)
         : null,
     );
     form.addEventListener("submit", (event) => {
@@ -508,24 +508,24 @@ export class BaselineView extends BaseView<Baseline> {
           })
         : h(
             "div",
-            { class: "qz-rail is-grid is-2", "data-role": "deployment" },
+            { class: "gleanit-rail is-grid is-2", "data-role": "deployment" },
             ...items.map((item) =>
               h(
                 "div",
-                { class: "qz-cell", "data-entry": item.id },
-                h("h3", { class: "qz-cell-title" }, item.title),
+                { class: "gleanit-cell", "data-entry": item.id },
+                h("h3", { class: "gleanit-cell-title" }, item.title),
                 h("p", null, item.text),
               ),
             ),
           );
     return h(
       "section",
-      { class: "qz-view-section", "data-qz-lit": true, "aria-labelledby": "sea-baseline-deployment", "data-section": "deployment" },
+      { class: "gleanit-view-section", "data-gleanit-lit": true, "aria-labelledby": "sea-baseline-deployment", "data-section": "deployment" },
       h(
         "div",
-        { class: "qz-view-section-head" },
-        h("h2", { class: "qz-view-section-title is-minor", id: "sea-baseline-deployment" }, "部署约束"),
-        h("p", { class: "qz-view-section-note" }, "由部署这套系统的一方定下。只读，不在这里签。"),
+        { class: "gleanit-view-section-head" },
+        h("h2", { class: "gleanit-view-section-title is-minor", id: "sea-baseline-deployment" }, "部署约束"),
+        h("p", { class: "gleanit-view-section-note" }, "由部署这套系统的一方定下。只读，不在这里签。"),
       ),
       content,
     );

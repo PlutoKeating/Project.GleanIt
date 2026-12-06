@@ -6,9 +6,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
+use gleanit_daemon::sea_governance::{AuditItem, AuditPage as AuditPayload, MemoryDetail};
 use gtk::prelude::*;
 use gtk4 as gtk;
-use quetzalcoatl_daemon::sea_governance::{AuditItem, AuditPage as AuditPayload, MemoryDetail};
 
 use crate::api::ApiError;
 use crate::aside::Provenance;
@@ -172,21 +172,21 @@ impl AuditPage {
         let current = self.selected.get() == Some(item.seq);
         let row = hbox(14);
         row.set_widget_name(&format!("audit-{}", item.seq));
-        let time = line(&format_clock(item.at_ms), &["qz-timeline-time"]);
+        let time = line(&format_clock(item.at_ms), &["gleanit-timeline-time"]);
         time.set_width_chars(5);
         time.set_valign(gtk::Align::Start);
         row.append(&time);
-        let kind = line(kind_label(&item.kind), &["qz-ledger-kind"]);
+        let kind = line(kind_label(&item.kind), &["gleanit-ledger-kind"]);
         kind.set_width_chars(8);
         kind.set_valign(gtk::Align::Start);
         row.append(&kind);
-        let summary = text(&item.summary, &["qz-timeline-text"]);
+        let summary = text(&item.summary, &["gleanit-timeline-text"]);
         let button = pick(&summary, current, false);
         let weak = self.me.clone();
         let target = item.clone();
         button.connect_clicked(move |_| upgrade(&weak, |page| page.select(&target)));
         row.append(&button);
-        let actor = line(actor_label(&item.actor), &["qz-meta"]);
+        let actor = line(actor_label(&item.actor), &["gleanit-meta"]);
         actor.set_valign(gtk::Align::Start);
         row.append(&actor);
         let tone = if current {
@@ -242,7 +242,10 @@ impl AuditPage {
         for item in &items {
             let key = format_date(item.at_ms);
             if key != day {
-                let heading = line(&format_day_heading(item.at_ms, now), &["qz-timeline-day"]);
+                let heading = line(
+                    &format_day_heading(item.at_ms, now),
+                    &["gleanit-timeline-day"],
+                );
                 heading.set_widget_name(&format!("day-{key}"));
                 timeline.append(&heading);
                 day = key;
@@ -252,12 +255,12 @@ impl AuditPage {
         body.append(&timeline);
         let foot = hbox(12);
         foot.set_margin_top(12);
-        let shown = line(&format!("已显示 {} 条", items.len()), &["qz-meta"]);
+        let shown = line(&format!("已显示 {} 条", items.len()), &["gleanit-meta"]);
         shown.set_widget_name("audit-shown");
         shown.set_hexpand(true);
         foot.append(&shown);
         if self.next_cursor.borrow().is_none() {
-            foot.append(&line("这是最早的一条", &["qz-meta"]));
+            foot.append(&line("这是最早的一条", &["gleanit-meta"]));
         } else {
             let more = button_outline(
                 if self.loading_more.get() {

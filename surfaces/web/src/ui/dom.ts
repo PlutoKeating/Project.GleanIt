@@ -66,7 +66,7 @@ export function redraw(container: HTMLElement, children: readonly Child[]): void
 }
 
 const ROVING = "[data-roving]";
-const PICK = ".qz-pick";
+const PICK = ".gleanit-pick";
 
 /**
  * 一组可选的条目只占一个 Tab 停靠点：停在当前选中的那一条上（没有选中就是第一条），
@@ -134,7 +134,7 @@ export function arrowIcon(): SVGSVGElement {
   svg.setAttribute("viewBox", "0 0 16 16");
   svg.setAttribute("fill", "none");
   svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("class", "qz-dir-arrow");
+  svg.setAttribute("class", "gleanit-dir-arrow");
   const path = document.createElementNS(SVG_NS, "path");
   path.setAttribute("d", "M3 8h10M9 4l4 4-4 4");
   path.setAttribute("stroke", "currentColor");
@@ -145,7 +145,7 @@ export function arrowIcon(): SVGSVGElement {
   return svg;
 }
 
-/** 搜索图标：`.qz-input` 的前置图标。 */
+/** 搜索图标：`.gleanit-input` 的前置图标。 */
 export function searchIcon(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 16 16");

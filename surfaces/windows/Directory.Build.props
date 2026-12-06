@@ -1,7 +1,7 @@
 <Project>
 
   <!--
-    Quetzalcoatl Windows 桌面端统一编译门禁：
+    GleanIt Windows 桌面端统一编译门禁：
       * Nullable=enable / TreatWarningsAsErrors=true —— 与 AGENTS.md 第 4.6 条一致；
       * NET 分析器暂不启用：Windows 验证只在 CI 的 windows 任务里进行，盲开 CAxxxx 规则会让
         「警告即错误」门禁在无法本地复验时变红。
@@ -26,56 +26,56 @@
     VS 安装位置里探测 `Microsoft.Build.AppxPackage.dll`（2022 的 BuildTools/Community/
     Professional/Enterprise/Preview，Program Files 与 Program Files (x86) 两个根，以及 2019）。
     第一个命中的位置写入 AppxMSBuildToolsPath；全部缺失时由 App 工程的
-    `QzRequireAppxMsBuildTools` 目标给出可操作的错误。
+    `GlitRequireAppxMsBuildTools` 目标给出可操作的错误。
   -->
   <PropertyGroup>
-    <_QzAppxRel>MSBuild\Microsoft\VisualStudio\v17.0\AppxPackage\</_QzAppxRel>
-    <_QzAppxRel2019>MSBuild\Microsoft\VisualStudio\v16.0\AppxPackage\</_QzAppxRel2019>
+    <_GlitAppxRel>MSBuild\Microsoft\VisualStudio\v17.0\AppxPackage\</_GlitAppxRel>
+    <_GlitAppxRel2019>MSBuild\Microsoft\VisualStudio\v16.0\AppxPackage\</_GlitAppxRel2019>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\BuildTools\$(_QzAppxRel)Microsoft.Build.AppxPackage.dll')">
-    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\BuildTools\$(_QzAppxRel)</AppxMSBuildToolsPath>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\BuildTools\$(_GlitAppxRel)Microsoft.Build.AppxPackage.dll')">
+    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\BuildTools\$(_GlitAppxRel)</AppxMSBuildToolsPath>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Community\$(_QzAppxRel)Microsoft.Build.AppxPackage.dll')">
-    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Community\$(_QzAppxRel)</AppxMSBuildToolsPath>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Community\$(_GlitAppxRel)Microsoft.Build.AppxPackage.dll')">
+    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Community\$(_GlitAppxRel)</AppxMSBuildToolsPath>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Professional\$(_QzAppxRel)Microsoft.Build.AppxPackage.dll')">
-    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Professional\$(_QzAppxRel)</AppxMSBuildToolsPath>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Professional\$(_GlitAppxRel)Microsoft.Build.AppxPackage.dll')">
+    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Professional\$(_GlitAppxRel)</AppxMSBuildToolsPath>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Enterprise\$(_QzAppxRel)Microsoft.Build.AppxPackage.dll')">
-    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Enterprise\$(_QzAppxRel)</AppxMSBuildToolsPath>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Enterprise\$(_GlitAppxRel)Microsoft.Build.AppxPackage.dll')">
+    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Enterprise\$(_GlitAppxRel)</AppxMSBuildToolsPath>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Preview\$(_QzAppxRel)Microsoft.Build.AppxPackage.dll')">
-    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Preview\$(_QzAppxRel)</AppxMSBuildToolsPath>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(ProgramFiles)\Microsoft Visual Studio\2022\BuildTools\$(_QzAppxRel)Microsoft.Build.AppxPackage.dll')">
-    <AppxMSBuildToolsPath>$(ProgramFiles)\Microsoft Visual Studio\2022\BuildTools\$(_QzAppxRel)</AppxMSBuildToolsPath>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(ProgramFiles)\Microsoft Visual Studio\2022\Community\$(_QzAppxRel)Microsoft.Build.AppxPackage.dll')">
-    <AppxMSBuildToolsPath>$(ProgramFiles)\Microsoft Visual Studio\2022\Community\$(_QzAppxRel)</AppxMSBuildToolsPath>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(ProgramFiles)\Microsoft Visual Studio\2022\Professional\$(_QzAppxRel)Microsoft.Build.AppxPackage.dll')">
-    <AppxMSBuildToolsPath>$(ProgramFiles)\Microsoft Visual Studio\2022\Professional\$(_QzAppxRel)</AppxMSBuildToolsPath>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(ProgramFiles)\Microsoft Visual Studio\2022\Enterprise\$(_QzAppxRel)Microsoft.Build.AppxPackage.dll')">
-    <AppxMSBuildToolsPath>$(ProgramFiles)\Microsoft Visual Studio\2022\Enterprise\$(_QzAppxRel)</AppxMSBuildToolsPath>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(ProgramFiles)\Microsoft Visual Studio\2022\Preview\$(_QzAppxRel)Microsoft.Build.AppxPackage.dll')">
-    <AppxMSBuildToolsPath>$(ProgramFiles)\Microsoft Visual Studio\2022\Preview\$(_QzAppxRel)</AppxMSBuildToolsPath>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Preview\$(_GlitAppxRel)Microsoft.Build.AppxPackage.dll')">
+    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Preview\$(_GlitAppxRel)</AppxMSBuildToolsPath>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\BuildTools\$(_QzAppxRel2019)Microsoft.Build.AppxPackage.dll')">
-    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\BuildTools\$(_QzAppxRel2019)</AppxMSBuildToolsPath>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(ProgramFiles)\Microsoft Visual Studio\2022\BuildTools\$(_GlitAppxRel)Microsoft.Build.AppxPackage.dll')">
+    <AppxMSBuildToolsPath>$(ProgramFiles)\Microsoft Visual Studio\2022\BuildTools\$(_GlitAppxRel)</AppxMSBuildToolsPath>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\Community\$(_QzAppxRel2019)Microsoft.Build.AppxPackage.dll')">
-    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\Community\$(_QzAppxRel2019)</AppxMSBuildToolsPath>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(ProgramFiles)\Microsoft Visual Studio\2022\Community\$(_GlitAppxRel)Microsoft.Build.AppxPackage.dll')">
+    <AppxMSBuildToolsPath>$(ProgramFiles)\Microsoft Visual Studio\2022\Community\$(_GlitAppxRel)</AppxMSBuildToolsPath>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\Professional\$(_QzAppxRel2019)Microsoft.Build.AppxPackage.dll')">
-    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\Professional\$(_QzAppxRel2019)</AppxMSBuildToolsPath>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(ProgramFiles)\Microsoft Visual Studio\2022\Professional\$(_GlitAppxRel)Microsoft.Build.AppxPackage.dll')">
+    <AppxMSBuildToolsPath>$(ProgramFiles)\Microsoft Visual Studio\2022\Professional\$(_GlitAppxRel)</AppxMSBuildToolsPath>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\Enterprise\$(_QzAppxRel2019)Microsoft.Build.AppxPackage.dll')">
-    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\Enterprise\$(_QzAppxRel2019)</AppxMSBuildToolsPath>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(ProgramFiles)\Microsoft Visual Studio\2022\Enterprise\$(_GlitAppxRel)Microsoft.Build.AppxPackage.dll')">
+    <AppxMSBuildToolsPath>$(ProgramFiles)\Microsoft Visual Studio\2022\Enterprise\$(_GlitAppxRel)</AppxMSBuildToolsPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(ProgramFiles)\Microsoft Visual Studio\2022\Preview\$(_GlitAppxRel)Microsoft.Build.AppxPackage.dll')">
+    <AppxMSBuildToolsPath>$(ProgramFiles)\Microsoft Visual Studio\2022\Preview\$(_GlitAppxRel)</AppxMSBuildToolsPath>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\BuildTools\$(_GlitAppxRel2019)Microsoft.Build.AppxPackage.dll')">
+    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\BuildTools\$(_GlitAppxRel2019)</AppxMSBuildToolsPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\Community\$(_GlitAppxRel2019)Microsoft.Build.AppxPackage.dll')">
+    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\Community\$(_GlitAppxRel2019)</AppxMSBuildToolsPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\Professional\$(_GlitAppxRel2019)Microsoft.Build.AppxPackage.dll')">
+    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\Professional\$(_GlitAppxRel2019)</AppxMSBuildToolsPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\Enterprise\$(_GlitAppxRel2019)Microsoft.Build.AppxPackage.dll')">
+    <AppxMSBuildToolsPath>$(MSBuildProgramFiles32)\Microsoft Visual Studio\2019\Enterprise\$(_GlitAppxRel2019)</AppxMSBuildToolsPath>
   </PropertyGroup>
 
 </Project>

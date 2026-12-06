@@ -1,4 +1,4 @@
-module quetzalcoatl-hub
+module gleanit-hub
 
 go 1.26.0
 

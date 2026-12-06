@@ -23,8 +23,8 @@
 ## 如何启用
 
 ```bash
-qz domain use youth-socratic-tutor
-qz domain show youth-socratic-tutor
+glit domain use youth-socratic-tutor
+glit domain show youth-socratic-tutor
 ```
 
 启用后建议同步配置监护人安全事件通知通道（`telegram` 是本包的默认升级通道）。

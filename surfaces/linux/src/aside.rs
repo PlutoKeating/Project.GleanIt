@@ -62,13 +62,13 @@ impl Aside {
     #[must_use]
     pub fn new() -> Self {
         let root = vbox(0);
-        root.add_css_class("qz-app-aside-inner");
+        root.add_css_class("gleanit-app-aside-inner");
         root.set_widget_name("provenance");
         root.set_margin_top(28);
         root.set_margin_bottom(32);
         root.set_margin_start(24);
         root.set_margin_end(24);
-        root.append(&heading("出处", &["qz-label-small"]));
+        root.append(&heading("出处", &["gleanit-label-small"]));
         let body = vbox(0);
         body.set_margin_top(10);
         root.append(&body);
@@ -80,11 +80,11 @@ impl Aside {
         crate::ui::clear(&self.body);
         let body = &self.body;
         if let Some(title) = &content.title {
-            let title_label = heading(title, &["qz-aside-title"]);
+            let title_label = heading(title, &["gleanit-aside-title"]);
             title_label.set_widget_name("provenance-title");
             body.append(&title_label);
         }
-        let lead = text(&content.lead, &["qz-aside-lead"]);
+        let lead = text(&content.lead, &["gleanit-aside-lead"]);
         lead.set_widget_name("provenance-lead");
         lead.set_margin_top(if content.title.is_some() { 10 } else { 0 });
         body.append(&lead);
@@ -99,9 +99,9 @@ impl Aside {
         {
             let block = vbox(8);
             block.set_margin_top(22);
-            block.append(&line(label, &["qz-label-small"]));
+            block.append(&line(label, &["gleanit-label-small"]));
             for item in items {
-                block.append(&text(item, &["qz-aside-lead"]));
+                block.append(&text(item, &["gleanit-aside-lead"]));
             }
             body.append(&block);
         }
@@ -110,11 +110,11 @@ impl Aside {
         {
             let block = vbox(10);
             block.set_margin_top(22);
-            block.append(&line(label, &["qz-label-small"]));
+            block.append(&line(label, &["gleanit-label-small"]));
             let timeline = vbox(0);
             for event in events {
                 let time = event.at_ms.map(format_date_time);
-                let content = text(&event.text, &["qz-timeline-text"]);
+                let content = text(&event.text, &["gleanit-timeline-text"]);
                 timeline.append(&timeline_item(
                     time.as_deref(),
                     &content,
@@ -130,7 +130,7 @@ impl Aside {
             body.append(&block);
         }
         if content.pending {
-            let pending = line("正在读取它的来历", &["qz-meta"]);
+            let pending = line("正在读取它的来历", &["gleanit-meta"]);
             pending.set_margin_top(18);
             body.append(&pending);
         }

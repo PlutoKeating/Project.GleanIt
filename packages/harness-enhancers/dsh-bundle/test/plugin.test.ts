@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { apply } from "../lib/index.js";
 
 // 测试里绝不能在后台真的去 GitHub 下载运行时：那会让进程一直挂着。
-process.env["QUETZALCOATL_DSH_NO_BOOTSTRAP"] = "1";
+process.env["GLEANIT_DSH_NO_BOOTSTRAP"] = "1";
 import type { DshContext, PromptContext } from "../lib/dsh-types.js";
 
 interface FakeContexts {
@@ -56,9 +56,9 @@ function listener(fake: FakeContexts, name: string): (...args: unknown[]) => unk
   return found;
 }
 
-/** 一个假的 `qz`：读掉 stdin 存档，然后答复一段核心。 */
-function writeFakeQz(dir: string, stdinLog: string): string {
-  const path = join(dir, "qz");
+/** 一个假的 `glit`：读掉 stdin 存档，然后答复一段核心。 */
+function writeFakeGlit(dir: string, stdinLog: string): string {
+  const path = join(dir, "glit");
   writeFileSync(
     path,
     [
@@ -94,17 +94,17 @@ test("子代理会话不注入核心、不登记 MCP", async () => {
 
 test("首轮请求组装前核心已有值，工作目录取自 session.header.cwd", async (t) => {
   if (process.platform === "win32") {
-    t.skip("假 qz 是 POSIX shell 脚本");
+    t.skip("假 glit 是 POSIX shell 脚本");
     return;
   }
-  const dir = mkdtempSync(join(tmpdir(), "qz-dsh-bundle-"));
+  const dir = mkdtempSync(join(tmpdir(), "glit-dsh-bundle-"));
   const stdinLog = join(dir, "stdin.json");
-  const previousHome = process.env["QUETZALCOATL_HOME"];
-  process.env["QUETZALCOATL_HOME"] = dir;
+  const previousHome = process.env["GLEANIT_HOME"];
+  process.env["GLEANIT_HOME"] = dir;
   try {
-    const qz = writeFakeQz(dir, stdinLog);
+    const glit = writeFakeGlit(dir, stdinLog);
     const { ctx, fake } = fakeHost();
-    apply(ctx, { locate: () => ({ path: qz, source: "env" }), fallbackCwd: "/fallback" });
+    apply(ctx, { locate: () => ({ path: glit, source: "env" }), fallbackCwd: "/fallback" });
     const created = listener(fake, "agent/created");
     await created({
       agent: {
@@ -115,8 +115,8 @@ test("首轮请求组装前核心已有值，工作目录取自 session.header.c
     });
 
     assert.equal(fake.contexts.length, 2);
-    const core = fake.contexts.find((entry) => entry.name === "quetzalcoatl-core");
-    const recall = fake.contexts.find((entry) => entry.name === "quetzalcoatl-recall");
+    const core = fake.contexts.find((entry) => entry.name === "gleanit-core");
+    const recall = fake.contexts.find((entry) => entry.name === "gleanit-recall");
     // 关键：这里没有经过 pre-step，首轮组装时核心就已经在了。
     assert.equal(contextText(core), "六条核心");
     assert.equal(contextText(recall), "");
@@ -132,20 +132,20 @@ test("首轮请求组装前核心已有值，工作目录取自 session.header.c
       source: "startup",
     });
   } finally {
-    if (previousHome === undefined) delete process.env["QUETZALCOATL_HOME"];
-    else process.env["QUETZALCOATL_HOME"] = previousHome;
+    if (previousHome === undefined) delete process.env["GLEANIT_HOME"];
+    else process.env["GLEANIT_HOME"] = previousHome;
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("没有 qz 时插件照样挂上，守卫仍然生效", async () => {
+test("没有 glit 时插件照样挂上，守卫仍然生效", async () => {
   const { ctx, fake } = fakeHost();
   apply(ctx, { locate: () => null, fallbackCwd: "/tmp" });
   assert.equal(fake.mcp.length, 0);
-  assert.ok(fake.warnings.some((message) => message.includes("没找到 qz")));
+  assert.ok(fake.warnings.some((message) => message.includes("没找到 glit")));
 
   const guard = listener(fake, "tools/pre-execute");
-  const denial = await guard({ name: "bash", arguments: { command: "qz hook --host dsh" } }, () =>
+  const denial = await guard({ name: "bash", arguments: { command: "glit hook --host dsh" } }, () =>
     Promise.resolve({ kind: "allow" }),
   );
   assert.deepEqual(denial, {
@@ -156,14 +156,14 @@ test("没有 qz 时插件照样挂上，守卫仍然生效", async () => {
 
 test("钩子失败时放行，不阻断宿主", async () => {
   const { ctx, fake } = fakeHost();
-  apply(ctx, { locate: () => ({ path: "/nonexistent/qz", source: "env" }), fallbackCwd: "/tmp" });
+  apply(ctx, { locate: () => ({ path: "/nonexistent/glit", source: "env" }), fallbackCwd: "/tmp" });
   const created = listener(fake, "agent/created");
   await created({
     agent: { session: { id: "s-2", header: { id: "s-2", cwd: "/w" } }, ctx },
     source: "startup",
   });
-  // 核心为空（qz 不在），但注册仍在，宿主不受影响。
-  const core = fake.contexts.find((entry) => entry.name === "quetzalcoatl-core");
+  // 核心为空（glit 不在），但注册仍在，宿主不受影响。
+  const core = fake.contexts.find((entry) => entry.name === "gleanit-core");
   assert.equal(contextText(core), "");
 
   const step = listener(fake, "agent/pre-step");

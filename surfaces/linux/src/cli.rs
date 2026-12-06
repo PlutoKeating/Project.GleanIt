@@ -6,24 +6,24 @@
 
 use std::path::PathBuf;
 
-use quetzalcoatl_daemon::resolve_quetzalcoatl_home;
+use gleanit_daemon::resolve_gleanit_home;
 
 use crate::app::DesktopOptions;
 
 /// 帮助文本。
 pub const HELP: &str = "\
 Usage:
-  quetzalcoatl-desktop [OPTIONS]
+  gleanit-desktop [OPTIONS]
 
 Options:
-  --home <dir>      GleanIt home directory (or QUETZALCOATL_HOME)
+  --home <dir>      GleanIt home directory (or GLEANIT_HOME)
   --self-test       Render the window headlessly, print SELF_TEST_OK, then exit
   -V, --version     Print version
   -h, --help        Print this help
 ";
 
 /// 版本横幅。
-pub const VERSION_BANNER: &str = concat!("quetzalcoatl-desktop ", env!("CARGO_PKG_VERSION"));
+pub const VERSION_BANNER: &str = concat!("gleanit-desktop ", env!("CARGO_PKG_VERSION"));
 
 /// 解析结果。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,7 +69,7 @@ pub fn parse(args: &[String]) -> Cli {
     }
 
     Cli::Run(DesktopOptions {
-        home: resolve_quetzalcoatl_home(home),
+        home: resolve_gleanit_home(home),
         config_path: crate::config::DesktopConfig::default_path(),
         self_test,
     })

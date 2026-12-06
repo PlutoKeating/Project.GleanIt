@@ -27,8 +27,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/argon2"
-	"quetzalcoatl-hub/internal/auth"
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/auth"
+	"gleanit-hub/internal/store"
 )
 
 func findRepoRoot(t *testing.T) string {
@@ -584,7 +584,7 @@ func TestFiveSlotZeroKnowledgeHTTPFlowsAndCrossAccountIDOR(t *testing.T) {
 
 	clk := &fakeClock{now: time.UnixMilli(1_795_400_000_000)}
 	var blobSecret [32]byte
-	copy(blobSecret[:], []byte("quetzalcoatl-hub-blob-secret-key"))
+	copy(blobSecret[:], []byte("gleanit-hub-blob-secret-key"))
 
 	oidcKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -612,15 +612,15 @@ func TestFiveSlotZeroKnowledgeHTTPFlowsAndCrossAccountIDOR(t *testing.T) {
 	blobs.RegisterRoutes(mux)
 
 	authSvc, err := auth.NewService(st, blobs, auth.Config{
-		RPID:                      "hub.quetzalcoatl.example",
-		AllowedOrigins:            []string{"https://hub.quetzalcoatl.example"},
+		RPID:                      "hub.gleanit.example",
+		AllowedOrigins:            []string{"https://hub.gleanit.example"},
 		ServerIdentity:            "server:quetzalcoatl-hub:v2",
 		OPRFMasterSeed:            oprfSeed,
 		ServerOpaquePrivateScalar: serverOpaquePriv,
 		PairingHMACSecret:         pairSecret,
 		DefaultAgentQuotaBytes:    10 * 1024 * 1024,
-		OIDCIssuer:                "https://idp.quetzalcoatl.example",
-		OIDCClientID:              "quetzalcoatl-client",
+		OIDCIssuer:                "https://idp.gleanit.example",
+		OIDCClientID:              "gleanit-client",
 		OIDCPublicKeys:            map[string]any{"idp-k1": &oidcKey.PublicKey},
 		WebhookPublicKeys:         map[string]any{"wh-k1": &webhookKey.PublicKey},
 	}, clk.Now)
@@ -705,7 +705,7 @@ func TestFiveSlotZeroKnowledgeHTTPFlowsAndCrossAccountIDOR(t *testing.T) {
 	})
 	_ = json.Unmarshal(raw, &regBegin)
 
-	cdB64, adB64, sigB64 := buildWebAuthnAssertion(t, passkeyPriv, "webauthn.create", regBegin.ChallengeB64, "https://hub.quetzalcoatl.example", regBegin.RPID, 1)
+	cdB64, adB64, sigB64 := buildWebAuthnAssertion(t, passkeyPriv, "webauthn.create", regBegin.ChallengeB64, "https://hub.gleanit.example", regBegin.RPID, 1)
 	resp, raw = doJSON(t, client, http.MethodPost, srv.URL+"/v1/auth/passkey/register/finish", "", map[string]any{
 		"challenge_id":           regBegin.ChallengeID,
 		"credential_id":          "cred-passkey-a1",
@@ -758,7 +758,7 @@ func TestFiveSlotZeroKnowledgeHTTPFlowsAndCrossAccountIDOR(t *testing.T) {
 		RPID         string `json:"rp_id"`
 	}
 	_ = json.Unmarshal(raw, &loginBegin)
-	cdLogin, adLogin, sigLogin := buildWebAuthnAssertion(t, passkeyPriv, "webauthn.get", loginBegin.ChallengeB64, "https://hub.quetzalcoatl.example", loginBegin.RPID, 2)
+	cdLogin, adLogin, sigLogin := buildWebAuthnAssertion(t, passkeyPriv, "webauthn.get", loginBegin.ChallengeB64, "https://hub.gleanit.example", loginBegin.RPID, 2)
 	resp, raw = doJSON(t, client, http.MethodPost, srv.URL+"/v1/auth/passkey/login/finish", "", map[string]any{
 		"challenge_id":           loginBegin.ChallengeID,
 		"credential_id":          "cred-passkey-a1",
@@ -1280,7 +1280,7 @@ func TestFiveSlotZeroKnowledgeHTTPFlowsAndCrossAccountIDOR(t *testing.T) {
 		"aad_utf8":       slot5Env.AADUTF8,
 		"nonce_hex":      slot5Env.NonceHex,
 		"ciphertext_hex": slot5Env.CiphertextHex,
-		"metadata_json":  `{"enclave":"SecureEnclave","key_tag":"com.quetzalcoatl.slot5"}`,
+		"metadata_json":  `{"enclave":"SecureEnclave","key_tag":"com.gleanit.slot5"}`,
 	})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("PUT hardware_local slot status=%d body=%s", resp.StatusCode, raw)
@@ -1291,7 +1291,7 @@ func TestFiveSlotZeroKnowledgeHTTPFlowsAndCrossAccountIDOR(t *testing.T) {
 	}
 
 	// --- Account B via OIDC PKCE + Cross-Account 403 Forbidden IDOR + ES256 Account Deletion ---
-	verifier := "pkce-code-verifier-quetzalcoatl-v2-high-entropy-0123456789"
+	verifier := "pkce-code-verifier-gleanit-v2-high-entropy-0123456789"
 	verHash := sha256.Sum256([]byte(verifier))
 	codeChallenge := base64.RawURLEncoding.EncodeToString(verHash[:])
 
@@ -1314,9 +1314,9 @@ func TestFiveSlotZeroKnowledgeHTTPFlowsAndCrossAccountIDOR(t *testing.T) {
 	rootBPub, _, _ := ed25519.GenerateKey(rand.Reader)
 	devB1Pub, _, _ := ed25519.GenerateKey(rand.Reader)
 	idToken := signES256JWT(t, oidcKey, "idp-k1", map[string]any{
-		"iss":   "https://idp.quetzalcoatl.example",
+		"iss":   "https://idp.gleanit.example",
 		"sub":   "oidc-user-b-7788",
-		"aud":   "quetzalcoatl-client",
+		"aud":   "gleanit-client",
 		"nonce": oidcBegin.Nonce,
 		"iat":   clk.Now().Unix(),
 		"exp":   clk.Now().Add(10 * time.Minute).Unix(),
@@ -1395,8 +1395,8 @@ func TestFiveSlotZeroKnowledgeHTTPFlowsAndCrossAccountIDOR(t *testing.T) {
 
 	// ES256 Account Deletion Webhook (`POST /v1/auth/events`) MUST wipe Account B completely!
 	setJWT := signES256JWT(t, webhookKey, "wh-k1", map[string]any{
-		"iss": "https://idp.quetzalcoatl.example",
-		"aud": "quetzalcoatl-client",
+		"iss": "https://idp.gleanit.example",
+		"aud": "gleanit-client",
 		"sub": "oidc-user-b-7788",
 		"iat": clk.Now().Unix(),
 		"exp": clk.Now().Add(5 * time.Minute).Unix(),
@@ -1431,8 +1431,8 @@ func TestPairingJoinerOverwriteRaceAndPrematureBurnPrevention(t *testing.T) {
 	var secret [32]byte
 	_, _ = rand.Read(secret[:])
 	authSvc, err := auth.NewService(st, nil, auth.Config{
-		RPID:                   "hub.quetzalcoatl.example",
-		AllowedOrigins:         []string{"https://hub.quetzalcoatl.example"},
+		RPID:                   "hub.gleanit.example",
+		AllowedOrigins:         []string{"https://hub.gleanit.example"},
 		OPRFMasterSeed:         secret,
 		PairingHMACSecret:      secret,
 		DefaultAgentQuotaBytes: 10 * 1024 * 1024,
@@ -1471,7 +1471,7 @@ func TestPairingJoinerOverwriteRaceAndPrematureBurnPrevention(t *testing.T) {
 	_ = json.Unmarshal(bRaw, &beg)
 	pkPriv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	pkPub := elliptic.Marshal(elliptic.P256(), pkPriv.PublicKey.X, pkPriv.PublicKey.Y)
-	cd, ad, sig := buildWebAuthnAssertion(t, pkPriv, "webauthn.create", beg.ChallengeB64, "https://hub.quetzalcoatl.example", beg.RPID, 1)
+	cd, ad, sig := buildWebAuthnAssertion(t, pkPriv, "webauthn.create", beg.ChallengeB64, "https://hub.gleanit.example", beg.RPID, 1)
 	var prf [32]byte
 	slot1, _ := auth.WrapWithPasskeyPRF(agentID, rootSeed, prf)
 	_, fRaw := doJSON(t, client, http.MethodPost, srv.URL+"/v1/auth/passkey/register/finish", "", map[string]any{
@@ -1591,8 +1591,8 @@ func TestGuardianRecoveryRewrapSignatureBindingAndCiphertextValidation(t *testin
 	var secret [32]byte
 	_, _ = rand.Read(secret[:])
 	authSvc, _ := auth.NewService(st, nil, auth.Config{
-		RPID:                   "hub.quetzalcoatl.example",
-		AllowedOrigins:         []string{"https://hub.quetzalcoatl.example"},
+		RPID:                   "hub.gleanit.example",
+		AllowedOrigins:         []string{"https://hub.gleanit.example"},
 		OPRFMasterSeed:         secret,
 		PairingHMACSecret:      secret,
 		DefaultAgentQuotaBytes: 10 * 1024 * 1024,
@@ -1627,7 +1627,7 @@ func TestGuardianRecoveryRewrapSignatureBindingAndCiphertextValidation(t *testin
 	_ = json.Unmarshal(bRaw, &beg)
 	pkPriv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	pkPub := elliptic.Marshal(elliptic.P256(), pkPriv.PublicKey.X, pkPriv.PublicKey.Y)
-	cd, ad, sig := buildWebAuthnAssertion(t, pkPriv, "webauthn.create", beg.ChallengeB64, "https://hub.quetzalcoatl.example", beg.RPID, 1)
+	cd, ad, sig := buildWebAuthnAssertion(t, pkPriv, "webauthn.create", beg.ChallengeB64, "https://hub.gleanit.example", beg.RPID, 1)
 	var prf [32]byte
 	slot1, _ := auth.WrapWithPasskeyPRF(agentID, rootSeed, prf)
 	_, fRaw := doJSON(t, client, http.MethodPost, srv.URL+"/v1/auth/passkey/register/finish", "", map[string]any{
@@ -1803,13 +1803,13 @@ func TestOIDCStrictJWTAlgMandatoryExpAndRevokedDeviceGuard(t *testing.T) {
 	_, _ = rand.Read(secret[:])
 
 	authSvc, _ := auth.NewService(st, nil, auth.Config{
-		RPID:                   "hub.quetzalcoatl.example",
-		AllowedOrigins:         []string{"https://hub.quetzalcoatl.example"},
+		RPID:                   "hub.gleanit.example",
+		AllowedOrigins:         []string{"https://hub.gleanit.example"},
 		OPRFMasterSeed:         secret,
 		PairingHMACSecret:      secret,
 		DefaultAgentQuotaBytes: 10 * 1024 * 1024,
-		OIDCIssuer:             "https://idp.quetzalcoatl.example",
-		OIDCClientID:           "quetzalcoatl-client",
+		OIDCIssuer:             "https://idp.gleanit.example",
+		OIDCClientID:           "gleanit-client",
 		OIDCPublicKeys:         map[string]any{"idp-k1": &oidcKey.PublicKey},
 		WebhookPublicKeys:      map[string]any{"wh-rsa": &rsaWhKey.PublicKey},
 	}, clk.Now)
@@ -1821,7 +1821,7 @@ func TestOIDCStrictJWTAlgMandatoryExpAndRevokedDeviceGuard(t *testing.T) {
 	client := srv.Client()
 
 	beginPKCE := func() (string, string, string, string) {
-		ver := "oidc-strict-verifier-0123456789-quetzalcoatl"
+		ver := "oidc-strict-verifier-0123456789-gleanit"
 		h := sha256.Sum256([]byte(ver))
 		_, raw := doJSON(t, client, http.MethodPost, srv.URL+"/v1/auth/oidc/begin", "", map[string]any{
 			"code_challenge":        base64.RawURLEncoding.EncodeToString(h[:]),
@@ -1844,9 +1844,9 @@ func TestOIDCStrictJWTAlgMandatoryExpAndRevokedDeviceGuard(t *testing.T) {
 	// 1. OIDC ID token missing "exp" claim MUST be rejected!
 	cid1, st1, nonce1, ver1 := beginPKCE()
 	noExpTok := signES256JWT(t, oidcKey, "idp-k1", map[string]any{
-		"iss":   "https://idp.quetzalcoatl.example",
+		"iss":   "https://idp.gleanit.example",
 		"sub":   "strict-user-1",
-		"aud":   "quetzalcoatl-client",
+		"aud":   "gleanit-client",
 		"nonce": nonce1,
 		"iat":   clk.Now().Unix(),
 	})
@@ -1868,9 +1868,9 @@ func TestOIDCStrictJWTAlgMandatoryExpAndRevokedDeviceGuard(t *testing.T) {
 	// 2. OIDC callback with agent_id set and empty device_id MUST be rejected!
 	cid2, st2, nonce2, ver2 := beginPKCE()
 	validTok2 := signES256JWT(t, oidcKey, "idp-k1", map[string]any{
-		"iss":   "https://idp.quetzalcoatl.example",
+		"iss":   "https://idp.gleanit.example",
 		"sub":   "strict-user-1",
-		"aud":   "quetzalcoatl-client",
+		"aud":   "gleanit-client",
 		"nonce": nonce2,
 		"exp":   clk.Now().Add(5 * time.Minute).Unix(),
 	})
@@ -1894,9 +1894,9 @@ func TestOIDCStrictJWTAlgMandatoryExpAndRevokedDeviceGuard(t *testing.T) {
 	const devStrict = "44020304-0506-8708-890a-0b0c0d0e0f44"
 	cid3, st3, nonce3, ver3 := beginPKCE()
 	validTok3 := signES256JWT(t, oidcKey, "idp-k1", map[string]any{
-		"iss":   "https://idp.quetzalcoatl.example",
+		"iss":   "https://idp.gleanit.example",
 		"sub":   "strict-user-1",
-		"aud":   "quetzalcoatl-client",
+		"aud":   "gleanit-client",
 		"nonce": nonce3,
 		"exp":   clk.Now().Add(5 * time.Minute).Unix(),
 	})
@@ -1931,9 +1931,9 @@ func TestOIDCStrictJWTAlgMandatoryExpAndRevokedDeviceGuard(t *testing.T) {
 	})
 	cid4, st4, nonce4, ver4 := beginPKCE()
 	validTok4 := signES256JWT(t, oidcKey, "idp-k1", map[string]any{
-		"iss":   "https://idp.quetzalcoatl.example",
+		"iss":   "https://idp.gleanit.example",
 		"sub":   "strict-user-1",
-		"aud":   "quetzalcoatl-client",
+		"aud":   "gleanit-client",
 		"nonce": nonce4,
 		"exp":   clk.Now().Add(5 * time.Minute).Unix(),
 	})
@@ -1952,8 +1952,8 @@ func TestOIDCStrictJWTAlgMandatoryExpAndRevokedDeviceGuard(t *testing.T) {
 	// 4. Spoofed RS256 SET header containing substring "ES256" MUST be rejected!
 	spoofHdr := `{"alg":"RS256","kid":"wh-rsa","comment":"ES256"}`
 	spoofClaims, _ := json.Marshal(map[string]any{
-		"iss":    "https://idp.quetzalcoatl.example",
-		"aud":    "quetzalcoatl-client",
+		"iss":    "https://idp.gleanit.example",
+		"aud":    "gleanit-client",
 		"sub":    "strict-user-1",
 		"exp":    clk.Now().Add(5 * time.Minute).Unix(),
 		"events": map[string]any{"account.deleted": map[string]any{}},

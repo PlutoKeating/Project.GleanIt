@@ -49,15 +49,15 @@ pub fn confirm(
     body.set_margin_bottom(20);
     body.set_margin_start(24);
     body.set_margin_end(24);
-    body.add_css_class("qz-dialog");
+    body.add_css_class("gleanit-dialog");
     body.append(&state_word(Tone::Amber, &spec.word));
-    body.append(&heading(&spec.title, &["qz-dialog-title"]));
+    body.append(&heading(&spec.title, &["gleanit-dialog-title"]));
     if let Some(quote) = &spec.quote {
-        let quoted = text(quote, &["qz-detail-quote"]);
+        let quoted = text(quote, &["gleanit-detail-quote"]);
         body.append(&quoted);
     }
     for paragraph in &spec.paragraphs {
-        body.append(&text(paragraph, &["qz-dialog-body"]));
+        body.append(&text(paragraph, &["gleanit-dialog-body"]));
     }
 
     let entry = gtk::PasswordEntry::new();

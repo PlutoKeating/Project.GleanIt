@@ -23,7 +23,7 @@ import (
 	"net/http"
 	"strings"
 
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/store"
 )
 
 const (

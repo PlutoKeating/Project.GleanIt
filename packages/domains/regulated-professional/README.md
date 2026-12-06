@@ -24,8 +24,8 @@
 ## 如何启用
 
 ```bash
-qz domain use regulated-professional
-qz domain show regulated-professional
+glit domain use regulated-professional
+glit domain show regulated-professional
 ```
 
 交付物形状（供集成的 Runner 使用）：

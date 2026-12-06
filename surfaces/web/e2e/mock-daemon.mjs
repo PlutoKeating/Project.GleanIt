@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 假守护进程：按 docs/GOVERNANCE_SURFACE.md 第 3 节的契约应答十六个 `sea_*` 方法。
-// - 静态托管 surfaces/web/dist（与 quetzalcoatld 同源的语义：同一个端口既是页面也是接口）
+// - 静态托管 surfaces/web/dist（与 gleanitd 同源的语义：同一个端口既是页面也是接口）
 // - GET /health、POST /auth/local（必须带同源 Origin）、POST /rpc（Bearer 会话令牌）
 // - 写操作真的改变内存里的数据，界面的就地更新因此可以被测到
 // 这里的一切数据都是合成的，不对应任何真实的人、设备或对话。
@@ -486,7 +486,7 @@ function buildFull(now) {
         checks: [
           { key: "core", ok: true, detail: "核心与底线在每次调用之前送达。" },
           { key: "recall", ok: true, detail: "上一轮带进去 4 条往事。" },
-          { key: "signal", ok: false, detail: "没有收到上一轮的信号。在终端运行 qz connect 重新挂上收信号的钩子。" },
+          { key: "signal", ok: false, detail: "没有收到上一轮的信号。在终端运行 glit connect 重新挂上收信号的钩子。" },
           { key: "compaction", ok: true, detail: "压缩之后重新送了一遍核心。" },
         ],
       },

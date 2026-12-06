@@ -140,14 +140,14 @@ describe("一组条目只占一个 Tab 停靠点", () => {
             null,
             h(
               "button",
-              { class: "qz-pick", "aria-current": index === current ? "true" : null, "data-focus-key": `row:${index}` },
+              { class: "gleanit-pick", "aria-current": index === current ? "true" : null, "data-focus-key": `row:${index}` },
               `第 ${index + 1} 条`,
             ),
           ),
         ),
       ),
     ]);
-    return { container, picks: Array.from(container.querySelectorAll<HTMLElement>(".qz-pick")) };
+    return { container, picks: Array.from(container.querySelectorAll<HTMLElement>(".gleanit-pick")) };
   }
 
   it("停在选中的那一条上；没有选中就是第一条", () => {
@@ -190,17 +190,17 @@ describe("一组条目只占一个 Tab 停靠点", () => {
 describe("信号：颜色从不单独承担含义", () => {
   it("状态词总带文字；冰蓝与琥珀之外是安静的中性", () => {
     const ice = stateWord("ice", "已同步");
-    expect(ice.className).toBe("qz-state is-ice");
+    expect(ice.className).toBe("gleanit-state is-ice");
     expect(ice.textContent).toBe("已同步");
     expect(ice.querySelector("i")?.getAttribute("aria-hidden")).toBe("true");
-    expect(stateWord("amber", "待签署").className).toBe("qz-state is-amber");
-    expect(stateWord("neutral", "仅本机").className).toBe("qz-state is-quiet");
+    expect(stateWord("amber", "待签署").className).toBe("gleanit-state is-amber");
+    expect(stateWord("neutral", "仅本机").className).toBe("gleanit-state is-quiet");
   });
 
   it("圆点只是装饰，含义在它旁边的文字里", () => {
-    expect(dot("ice").className).toBe("qz-dot is-ice");
-    expect(dot("amber").className).toBe("qz-dot is-amber");
-    expect(dot("neutral").className).toBe("qz-ring");
+    expect(dot("ice").className).toBe("gleanit-dot is-ice");
+    expect(dot("amber").className).toBe("gleanit-dot is-amber");
+    expect(dot("neutral").className).toBe("gleanit-ring");
     for (const tone of ["ice", "amber", "neutral"] as const) {
       expect(dot(tone).getAttribute("aria-hidden")).toBe("true");
     }
@@ -230,11 +230,11 @@ describe("状态版面：现状和下一步", () => {
       action: { label: "重试", run },
     });
     expect(view.dataset["situation"]).toBe("example");
-    expect(view.querySelector(".qz-state.is-amber")?.textContent).toBe("待处理");
+    expect(view.querySelector(".gleanit-state.is-amber")?.textContent).toBe("待处理");
     expect(view.querySelector("h2")?.textContent).toBe("标题");
-    const steps = view.querySelectorAll('[data-role="situation-steps"] .qz-cell');
+    const steps = view.querySelectorAll('[data-role="situation-steps"] .gleanit-cell');
     expect(steps).toHaveLength(2);
-    expect(steps[1]?.querySelector(".qz-cell-num")?.textContent).toBe("02");
+    expect(steps[1]?.querySelector(".gleanit-cell-num")?.textContent).toBe("02");
     view.querySelector<HTMLButtonElement>('[data-role="situation-action"]')?.click();
     expect(run).toHaveBeenCalledOnce();
   });
@@ -257,13 +257,13 @@ describe("状态版面：现状和下一步", () => {
   it("命令块可以复制，复制之后短暂显示「已复制」", async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    const block = commandBlock("在终端启动它：", "qz up");
-    expect(block.querySelector(".qz-cmd-text")?.textContent).toBe("qz up");
-    expect(block.querySelector(".qz-cmd-text")?.getAttribute("dir")).toBe("ltr");
-    const button = block.querySelector<HTMLButtonElement>(".qz-btn-copy");
+    const block = commandBlock("在终端启动它：", "glit up");
+    expect(block.querySelector(".gleanit-cmd-text")?.textContent).toBe("glit up");
+    expect(block.querySelector(".gleanit-cmd-text")?.getAttribute("dir")).toBe("ltr");
+    const button = block.querySelector<HTMLButtonElement>(".gleanit-btn-copy");
     button?.click();
     await vi.waitFor(() => expect(button?.textContent).toBe("已复制"));
-    expect(writeText).toHaveBeenCalledWith("qz up");
+    expect(writeText).toHaveBeenCalledWith("glit up");
     expect(button?.classList.contains("is-copied")).toBe(true);
   });
 

@@ -18,7 +18,7 @@ import (
 	"github.com/gtank/ristretto255"
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/store"
 )
 
 const (

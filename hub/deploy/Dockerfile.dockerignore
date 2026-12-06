@@ -5,4 +5,4 @@
 !cmd
 !internal
 **/*_test.go
-cmd/quetzalcoatl-hub/quetzalcoatl-hub
+cmd/gleanit-hub/gleanit-hub

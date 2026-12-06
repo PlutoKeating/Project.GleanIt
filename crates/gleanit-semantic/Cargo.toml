@@ -1,0 +1,28 @@
+[package]
+name = "gleanit-semantic"
+description = "GleanIt 语义检索与按需零遥测端侧模型实验"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# 可选动态 ONNX Runtime 运行器：仅在宿主显式开启时链接 `ort`，并按双杀策略初始化。
+# `load-dynamic` 保证构建期不下载任何 ONNX Runtime 二进制。
+dynamic-ort = ["dep:ort"]
+
+[dependencies]
+blake3.workspace = true
+ed25519-dalek.workspace = true
+rand_core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+gleanit-types.workspace = true
+ort = { version = "=2.0.0-rc.13", optional = true, default-features = false, features = [
+    "load-dynamic",
+] }

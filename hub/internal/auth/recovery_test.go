@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"quetzalcoatl-hub/internal/auth"
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/auth"
+	"gleanit-hub/internal/store"
 )
 
 // 应急恢复包：只认所有者会话；新的盖掉旧的；删了就没有。
