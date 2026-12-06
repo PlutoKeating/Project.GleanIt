@@ -13,7 +13,7 @@ crate、二进制、服务、`QUETZALCOATL_HOME` 与协议 AAD / KDF 字符串�
 逐场景的需求与现状以 [docs/USER_SCENARIOS.md](docs/USER_SCENARIOS.md) 为准；当前执行计划是
 `.opencode/plans/2026-11-28-quetzalcoatl-host-native-plan.md`。
 
-- 当前工作区版本：`2.1.0`
+- 当前工作区版本：`2.1.7`
 - 唯一终端简写：`qz`；其余二进制/服务/包名一律全拼 `quetzalcoatl-*`
 - 许可证：核心与客户端 `Apache-2.0`；`hub/` 引导服 `AGPL-3.0-only`（见 [许可证](#许可证)）
 - 已有自动化证据：`ConscienceBench` T1/T2/T3 认证报告
@@ -149,6 +149,10 @@ curl -fsSL https://gleanit.plutokeating.beer/install | bash -s -- --prefix "$HOM
 ```
 
 官方一行安装支持 Linux x64 / arm64。Windows x64 提供完整运行时、Velopack 安装器与便携 zip；安装器暂未启用 Authenticode，SmartScreen 可能提示。macOS 仍只有源码与最小治理外壳。
+
+`2.1.7` 发布沿用两槽顺序：新发行进入 preview、上一 preview 进入 stable，不由版本后缀决定频道。
+获取本版可用 `bash -s -- --version 2.1.7`；默认安装仍跟随 stable。群状态不迁移 OpenMLS 0.8 旧快照，
+不得让旧程序读取新版群快照；升级与保留新写入的恢复边界见 [发行说明](docs/RELEASE.md#217-升级边界)。
 
 从源码构建（Linux 需 GTK4 >= 4.14、libadwaita >= 1.9、xvfb）：
 

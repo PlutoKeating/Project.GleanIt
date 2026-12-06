@@ -81,6 +81,22 @@ git push origin v2.0.0                       # 需维护者显式授权
 
 ## 4. 资产清单（名称稳定，安装器依赖）
 
+### 2.1.7 升级边界
+
+本版从已批准的当前源码构建新原生包，不重标 `2.1.5` / `2.1.6` 资产；Cargo 工作区与锁文件统一为 `2.1.7`。
+GitHub 与 R2 消费同一 run 的 `release-bundle`，只有各目标实际回读成功才算对应发布完成。
+按现有 writer 轮转，若发布前仍为 stable=`v2.1.5`、preview=`v2.1.6`，成功后是
+stable=`v2.1.6`、preview=`v2.1.7`；默认安装不会因此选择 `2.1.7`。新版本可显式安装：
+
+```bash
+curl -fsSL https://gleanit.plutokeating.beer/install | bash -s -- --version 2.1.7
+```
+
+群状态不提供 OpenMLS 0.8 旧快照迁移或旧客户端兼容，新格式只验证同版本恢复。
+旧程序不能读取新版写出的群快照；恢复须保留全部新写入并使用支持当前格式的程序，
+不能通过清空 home、回退旧备份或自动重建群处理。细则见 [群组存储边界](ARCHITECTURE.md#10-群组)。
+完整跨设备 DirectIp 大 Pack、gossip、严格 NAT 联合验收仍未完成；本次发包不改变该边界。
+
 `arch` 取值固定为 `x64` / `arm64`（与 `scripts/install.sh` 的架构识别一致；
 `x64` 对应 Go 的 `amd64`）。
 

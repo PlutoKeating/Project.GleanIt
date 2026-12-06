@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.7
+
+- 发布当前原生运行时：包含 SayIt Product 授权连接、结构拉取与手动 `qz sayit pull`，来源批次原子提交、范围排除及永久删除的重放约束。
+- 包含已合入的设备名册与 DirectIp 连接实现；完整跨设备大 Pack、gossip 与严格 NAT 联合验收仍未完成，不将本次发包视为全链路验收。
+- 同步已批准的 SQLite、密码学与时间处理修订，以及 MLS pending Commit、邀请 Welcome 和授权回执的重启恢复处理。依赖公告沿用维护者 ADR-022 豁免，本次仅提升工作区版本，不升级依赖。
+- **群状态升级边界**：不提供 OpenMLS 0.8 旧快照迁移或旧客户端兼容。新格式只验证同版本恢复；旧程序不能读取新版写出的群快照。恢复须保留全部新写入并使用支持当前格式的程序，不能靠清空 home、回退旧备份或自动重建群处理。详见 `docs/ARCHITECTURE.md` 的群组章节。
+- 发行使用同一个 Ed25519 签名 bundle 分别留档 GitHub 和写入官方 R2；按现有 writer 顺序，新版进入 preview、旧 preview 进入 stable。获取本版用 `--channel preview` 或 `--version 2.1.7`，以正式频道回读为准。
+- Windows 安装器仍未启用 Authenticode，SmartScreen 可能提示；macOS 不提供本轮二进制资产。
+
 ## 2.1.6
 
 - 守护进程启动不再同步等待 Hub：首次同步移到后台，iroh 绑定有 2 秒上限，网络不可达时也能启动本地 IPC。
