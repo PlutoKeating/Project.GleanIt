@@ -234,6 +234,8 @@ qz import-v1 --soul-dir /path/to/v1-soul --db /path/to/v1-sessions.sqlite
 `scripts/tests/openmls_kat.sh` 和 CI 独立执行；通过该门禁后仍需独立审查与发布验收。
 群状态只验证同版本恢复，不迁移 OpenMLS 0.8 旧快照；
 版本与回滚边界见 [架构](docs/ARCHITECTURE.md#10-群组)及 [安全模型](docs/SECURITY.md#9-供应链)。
+群Commit的未知发布结果通过spine私有表snapshot保留原pending/字节；重启核对Hub的实际epoch赢家，
+不凭同设备身份或HTTP失败清理候选。该恢复路径不使用签名事件日志重放。
 
 ## 7. 许可证
 

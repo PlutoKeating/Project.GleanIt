@@ -43,6 +43,9 @@ fn all_agents_mention() -> Vec<Mention> {
 #[derive(Default)]
 struct MockState {
     commits: Vec<serde_json::Value>,
+    requests: Vec<serde_json::Value>,
+    enforce_epoch: bool,
+    lose_commit_response: bool,
     delete_status: u16,
     delete_calls: usize,
     commit_status: u16,
@@ -145,6 +148,9 @@ fn handle_connection(mut stream: TcpStream, state: &Arc<Mutex<MockState>>) -> st
         .unwrap_or_default();
 
     let (status, payload) = route(&method, &path, body, state);
+    if status == 0 {
+        return Ok(()); // The atomic append happened, but the connection loses its response.
+    }
     let body_text = payload.to_string();
     let response = format!(
         "HTTP/1.1 {status} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_text}",
@@ -180,17 +186,29 @@ fn route(
             return (400, serde_json::json!({"code": "SERIALIZATION_ERROR"}));
         };
         let mut guard = state.lock().expect("mock lock");
+        guard.requests.push(parsed.clone());
         if guard.commit_status != 201 {
             return (
                 guard.commit_status,
                 serde_json::json!({"code": "STORAGE_ERROR", "detail": "injected"}),
             );
         }
+        if guard.enforce_epoch {
+            let epoch = parsed["mls_epoch"].as_u64().expect("epoch");
+            let rotating = parsed["reencrypt_only"].as_bool().expect("rotation flag");
+            if !((epoch == guard.epoch && !rotating) || (epoch == guard.epoch + 1 && rotating)) {
+                return (409, serde_json::json!({"code": "WATERMARK_CONFLICT"}));
+            }
+        }
         guard.commits.push(parsed.clone());
         if let Some(epoch) = parsed["mls_epoch"].as_u64() {
             guard.epoch = guard.epoch.max(epoch);
         }
         let seq = guard.commits.len() as u64;
+        if guard.lose_commit_response {
+            guard.lose_commit_response = false;
+            return (0, serde_json::json!({}));
+        }
         let group_id = target
             .trim_start_matches('/')
             .split('/')
@@ -889,7 +907,7 @@ fn revoke_retry_after_publish_failure_converges_in_process() {
     assert!(after_failure.members.contains(&identity_b));
     assert_eq!(after_failure.mls_epoch, before.mls_epoch);
 
-    // 重试必须完成撤销（待定 Commit 已丢弃，可重新生成），且只轮换一次。
+    // 重试必须完成撤销（保留原pending及字节），且只轮换一次。
     mock.set_commit_status(201);
     let revoked = runtime_a
         .revoke_steward("room", identity_b.as_bytes(), &mut store_a)
@@ -959,6 +977,9 @@ fn post_as_peer(
 
 struct TwoMemberRoom {
     mock: MockHub,
+    home_a: PathBuf,
+    agent_a: AgentId,
+    device_a: DeviceId,
     home_c: PathBuf,
     agent_b: AgentId,
     agent_c: AgentId,
@@ -1031,6 +1052,9 @@ fn three_member_room() -> TwoMemberRoom {
         .expect("join c");
     TwoMemberRoom {
         mock,
+        home_a,
+        agent_a,
+        device_a,
         home_c,
         agent_b,
         agent_c,
@@ -1042,6 +1066,484 @@ fn three_member_room() -> TwoMemberRoom {
         store_a,
         store_b,
         store_c,
+    }
+}
+
+#[test]
+fn revoke_after_failed_publish_reopens_store_and_reuses_exact_commit() {
+    let mut room = three_member_room();
+    room.mock.state.lock().unwrap().enforce_epoch = true;
+    let identity = format!("agent:{}", room.agent_b);
+    let before = room.runtime_a.summary("room").unwrap().mls_epoch;
+    let count = room.mock.commits().len();
+    room.mock.set_commit_status(500);
+    room.runtime_a
+        .revoke_steward("room", identity.as_bytes(), &mut room.store_a)
+        .expect_err("rejected without append");
+    assert_eq!(room.mock.commits().len(), count);
+    let sent = room
+        .mock
+        .state
+        .lock()
+        .unwrap()
+        .requests
+        .last()
+        .unwrap()
+        .clone();
+    drop(room.runtime_a);
+    drop(room.store_a);
+    let mut store = open_store(&room.home_a);
+    let mut runtime = GroupRoomRuntime::new(
+        room.home_a.clone(),
+        room.agent_a,
+        room.device_a,
+        "11".repeat(32),
+    );
+    runtime.restore(&store).unwrap();
+    runtime.with_hub(room.mock.binding()).unwrap();
+    room.mock.set_commit_status(201);
+    let done = runtime
+        .revoke_steward("room", identity.as_bytes(), &mut store)
+        .expect("restart must recover the same pending commit");
+    assert_eq!(done.rotated_epoch, before + 1);
+    assert!(!runtime.summary("room").unwrap().members.contains(&identity));
+    assert_eq!(room.mock.commits().len(), count + 1);
+    assert_eq!(room.mock.commits().last().unwrap(), &sent);
+    println!(
+        "FIX1 refused-reopen epoch={before}->{} target_active=false new_appends=1 original_wire=true",
+        done.rotated_epoch
+    );
+    drop(runtime);
+    drop(store);
+    let mut store = open_store(&room.home_a);
+    let mut runtime =
+        GroupRoomRuntime::new(room.home_a, room.agent_a, room.device_a, "11".repeat(32));
+    runtime.restore(&store).unwrap();
+    runtime.with_hub(room.mock.binding()).unwrap();
+    assert_eq!(
+        runtime
+            .revoke_steward("room", identity.as_bytes(), &mut store)
+            .unwrap()
+            .rotated_epoch,
+        before + 1
+    );
+    assert_eq!(room.mock.commits().len(), count + 1);
+}
+
+fn reopen_owner(
+    home: &std::path::Path,
+    agent: AgentId,
+    device: DeviceId,
+    mock: &MockHub,
+) -> (GroupRoomRuntime, RusqliteWalStore) {
+    let store = open_store(home);
+    let mut runtime = GroupRoomRuntime::new(home.to_path_buf(), agent, device, "11".repeat(32));
+    runtime.restore(&store).unwrap();
+    runtime.with_hub(mock.binding()).unwrap();
+    (runtime, store)
+}
+
+#[test]
+fn revoke_lost_success_response_reopens_and_confirms_the_original_wire() {
+    let mut room = three_member_room();
+    {
+        let mut state = room.mock.state.lock().unwrap();
+        state.enforce_epoch = true;
+        state.lose_commit_response = true;
+    }
+    let identity = format!("agent:{}", room.agent_b);
+    let before = room.runtime_a.summary("room").unwrap().mls_epoch;
+    let count = room.mock.commits().len();
+    room.runtime_a
+        .revoke_steward("room", identity.as_bytes(), &mut room.store_a)
+        .expect_err("append succeeded but the response connection closed");
+    assert_eq!(room.mock.commits().len(), count + 1);
+    assert_eq!(room.runtime_a.summary("room").unwrap().mls_epoch, before);
+    let wire = room.mock.commits().last().unwrap().clone();
+    drop(room.runtime_a);
+    drop(room.store_a);
+    let (mut runtime, mut store) =
+        reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+    let session = room.home_a.join("fabric/hub_session.json");
+    let withheld = room.home_a.join("fabric/withheld-session.json");
+    std::fs::rename(&session, &withheld).unwrap();
+    assert!(matches!(
+        runtime.revoke_steward("room", identity.as_bytes(), &mut store),
+        Err(quetzalcoatl_types::QuetzalcoatlError::PermissionDenied { .. })
+    ));
+    assert_eq!(
+        runtime.summary("room").unwrap().mls_epoch,
+        before,
+        "unknown remote publication cannot become a local-only success"
+    );
+    std::fs::rename(&withheld, &session).unwrap();
+    assert_eq!(
+        runtime
+            .revoke_steward("room", identity.as_bytes(), &mut store)
+            .unwrap()
+            .rotated_epoch,
+        before + 1
+    );
+    assert!(!runtime.summary("room").unwrap().members.contains(&identity));
+    assert_eq!(room.mock.commits().len(), count + 1);
+    assert_eq!(room.mock.commits().last().unwrap(), &wire);
+    println!(
+        "FIX1 lost-response-reopen epoch={before}->{} target_active=false new_appends=1 original_wire=true",
+        before + 1
+    );
+    assert_eq!(
+        room.mock.state.lock().unwrap().requests.len(),
+        count + 1,
+        "no second POST after exact reconciliation"
+    );
+    drop(runtime);
+    drop(store);
+    let (mut runtime, mut store) =
+        reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+    runtime
+        .revoke_steward("room", identity.as_bytes(), &mut store)
+        .unwrap();
+    assert_eq!(room.mock.commits().len(), count + 1);
+}
+
+#[test]
+fn older_own_epoch_row_cannot_confirm_a_new_unpublished_pending_commit() {
+    let mut room = three_member_room();
+    room.mock.state.lock().unwrap().enforce_epoch = true;
+    let identity = format!("agent:{}", room.agent_b);
+    let before = room.runtime_a.summary("room").unwrap().mls_epoch;
+    let count = room.mock.commits().len();
+    room.mock.set_commit_status(500);
+    room.runtime_a
+        .revoke_steward("room", identity.as_bytes(), &mut room.store_a)
+        .unwrap_err();
+    let original = room
+        .mock
+        .state
+        .lock()
+        .unwrap()
+        .requests
+        .last()
+        .unwrap()
+        .clone();
+    // The Hub still contains our earlier add Commit at the current epoch. It is
+    // not evidence that the new pending removal at E+1 has been published.
+    let summary = room
+        .runtime_a
+        .sync_watermark("room", &mut room.store_a)
+        .unwrap();
+    assert_eq!(summary.mls_epoch, before);
+    assert!(summary.members.contains(&identity));
+    assert_eq!(room.mock.commits().len(), count);
+    let mut altered_parent = peer_commit(
+        count as u64 + 1,
+        before + 1,
+        "mls_commit",
+        room.agent_a,
+        original["ciphertext_b64"].as_str().unwrap(),
+    );
+    altered_parent.sender_device_id = room.device_a.to_string();
+    altered_parent.causal_parent_seq = original["causal_parent_seq"].as_u64().unwrap() + 1;
+    assert!(matches!(
+        room.runtime_a.apply_sync(
+            quetzalcoatl_daemon::group::PreparedSync {
+                room_id: "room".into(),
+                commits: vec![altered_parent],
+                after_seq: count as u64,
+                head_group_seq: count as u64 + 1,
+            },
+            &mut room.store_a
+        ),
+        Err(quetzalcoatl_types::QuetzalcoatlError::WatermarkConflict { .. })
+    ));
+    assert_eq!(room.runtime_a.summary("room").unwrap().mls_epoch, before);
+    drop(room.runtime_a);
+    drop(room.store_a);
+    room.mock.set_commit_status(201);
+    let (mut runtime, mut store) =
+        reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+    assert_eq!(
+        runtime
+            .revoke_steward("room", identity.as_bytes(), &mut store)
+            .unwrap()
+            .rotated_epoch,
+        before + 1
+    );
+    assert_eq!(room.mock.commits().last().unwrap(), &original);
+}
+
+#[test]
+fn competing_valid_commit_from_same_device_never_confirms_local_pending() {
+    let mut room = three_member_room();
+    room.mock.state.lock().unwrap().enforce_epoch = true;
+    let identity = format!("agent:{}", room.agent_b);
+    let before = room.runtime_a.summary("room").unwrap().mls_epoch;
+    // Clone a synthetic pre-operation state to produce a genuinely valid alternate Commit.
+    let alternate_home = temp_home("same-device-competitor");
+    std::fs::create_dir_all(alternate_home.join("group-rooms")).unwrap();
+    std::fs::copy(
+        room.home_a.join("group-rooms/registry.json"),
+        alternate_home.join("group-rooms/registry.json"),
+    )
+    .unwrap();
+    write_session(
+        &alternate_home,
+        room.mock.base_url(),
+        room.agent_a,
+        room.device_a,
+    );
+    let mut alternate_store = open_store(&alternate_home);
+    alternate_store
+        .put_private_blob(
+            "groups/mls/room",
+            &room
+                .store_a
+                .get_private_blob("groups/mls/room")
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+    let mut alternate =
+        GroupRoomRuntime::new(alternate_home, room.agent_a, room.device_a, "11".repeat(32));
+    alternate.restore(&alternate_store).unwrap();
+    alternate.with_hub(room.mock.binding()).unwrap();
+
+    room.mock.set_commit_status(500);
+    room.runtime_a
+        .revoke_steward("room", identity.as_bytes(), &mut room.store_a)
+        .unwrap_err();
+    let original =
+        room.mock.state.lock().unwrap().requests.last().unwrap()["ciphertext_b64"].clone();
+    room.mock.set_commit_status(201);
+    alternate
+        .revoke_steward("room", identity.as_bytes(), &mut alternate_store)
+        .unwrap();
+    assert_ne!(
+        room.mock.commits().last().unwrap()["ciphertext_b64"],
+        original
+    );
+    // Hub accepts an ordinary row at its current epoch. Replaying the losing
+    // bytes there does NOT turn that row into the unique epoch-advance winner.
+    post_as_peer(
+        &room.mock,
+        "room",
+        room.agent_a,
+        room.device_a,
+        before + 1,
+        "mls_commit",
+        original.as_str().unwrap(),
+        false,
+        serde_json::json!([]),
+    );
+    let accepted = room.mock.commits().len();
+    // A remaining independent member can apply the winner, proving this is a real Commit.
+    assert_eq!(
+        room.runtime_c
+            .sync_watermark("room", &mut room.store_c)
+            .unwrap()
+            .mls_epoch,
+        before + 1
+    );
+    assert!(matches!(
+        room.runtime_a.sync_watermark("room", &mut room.store_a),
+        Err(quetzalcoatl_types::QuetzalcoatlError::WatermarkConflict { .. })
+    ));
+    assert_eq!(room.runtime_a.summary("room").unwrap().mls_epoch, before);
+    drop(room.runtime_a);
+    drop(room.store_a);
+    let (mut runtime, mut store) =
+        reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+    assert!(matches!(
+        runtime.revoke_steward("room", identity.as_bytes(), &mut store),
+        Err(quetzalcoatl_types::QuetzalcoatlError::WatermarkConflict { .. })
+    ));
+    assert_eq!(runtime.summary("room").unwrap().mls_epoch, before);
+    assert_eq!(room.mock.commits().len(), accepted);
+}
+
+fn fail_snapshot_epoch(home: &std::path::Path, epoch: u64) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open(home.join("spine.sqlite")).unwrap();
+    db.execute_batch(&format!(
+        "CREATE TRIGGER fail_mls_snapshot BEFORE INSERT ON private_blobs
+         WHEN NEW.blob_key = 'groups/mls/room' AND json_extract(NEW.payload_json, '$.epoch') = {epoch}
+         BEGIN SELECT RAISE(FAIL, 'synthetic snapshot write failure'); END;"
+    )).unwrap();
+    db
+}
+
+#[test]
+fn failed_pending_snapshot_prevents_publish_and_retry_survives_reopen() {
+    let mut room = three_member_room();
+    room.mock.state.lock().unwrap().enforce_epoch = true;
+    let before = room.runtime_a.summary("room").unwrap().mls_epoch;
+    let count = room.mock.commits().len();
+    let db = fail_snapshot_epoch(&room.home_a, before);
+    let identity = format!("agent:{}", room.agent_b);
+    assert!(matches!(
+        room.runtime_a
+            .revoke_steward("room", identity.as_bytes(), &mut room.store_a),
+        Err(quetzalcoatl_types::QuetzalcoatlError::StorageError { .. })
+    ));
+    assert_eq!(
+        room.mock.state.lock().unwrap().requests.len(),
+        count,
+        "must not send before durable pending"
+    );
+    drop(room.runtime_a);
+    drop(room.store_a);
+    db.execute_batch("DROP TRIGGER fail_mls_snapshot").unwrap();
+    let (mut runtime, mut store) =
+        reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+    assert_eq!(
+        runtime
+            .revoke_steward("room", identity.as_bytes(), &mut store)
+            .unwrap()
+            .rotated_epoch,
+        before + 1
+    );
+    assert_eq!(room.mock.commits().len(), count + 1);
+}
+
+#[test]
+fn failed_merged_snapshot_retries_durably_in_process_and_after_reopen() {
+    for restart in [false, true] {
+        let mut room = three_member_room();
+        room.mock.state.lock().unwrap().enforce_epoch = true;
+        let before = room.runtime_a.summary("room").unwrap().mls_epoch;
+        let count = room.mock.commits().len();
+        let db = fail_snapshot_epoch(&room.home_a, before + 1);
+        let identity = format!("agent:{}", room.agent_b);
+        assert!(matches!(
+            room.runtime_a
+                .revoke_steward("room", identity.as_bytes(), &mut room.store_a),
+            Err(quetzalcoatl_types::QuetzalcoatlError::StorageError { .. })
+        ));
+        assert_eq!(room.mock.commits().len(), count + 1);
+        let wire = room.mock.commits().last().unwrap().clone();
+        // The persistence error is NOT swallowed on an in-process retry either.
+        assert!(
+            room.runtime_a
+                .revoke_steward("room", identity.as_bytes(), &mut room.store_a)
+                .is_err()
+        );
+        db.execute_batch("DROP TRIGGER fail_mls_snapshot").unwrap();
+        if restart {
+            drop(room.runtime_a);
+            drop(room.store_a);
+            (room.runtime_a, room.store_a) =
+                reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+        }
+        assert_eq!(
+            room.runtime_a
+                .revoke_steward("room", identity.as_bytes(), &mut room.store_a)
+                .unwrap()
+                .rotated_epoch,
+            before + 1
+        );
+        assert_eq!(room.mock.commits().len(), count + 1);
+        assert_eq!(room.mock.commits().last().unwrap(), &wire);
+        drop(room.runtime_a);
+        drop(room.store_a);
+        let (mut runtime, mut store) =
+            reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+        assert!(!runtime.summary("room").unwrap().members.contains(&identity));
+        assert_eq!(
+            runtime
+                .revoke_steward("room", identity.as_bytes(), &mut store)
+                .unwrap()
+                .rotated_epoch,
+            before + 1
+        );
+        assert_eq!(room.mock.commits().len(), count + 1);
+    }
+}
+
+#[test]
+fn invite_unknown_publication_reopens_and_returns_original_welcome() {
+    for appended in [false, true] {
+        let mut room = three_member_room();
+        {
+            let mut state = room.mock.state.lock().unwrap();
+            state.enforce_epoch = true;
+            state.lose_commit_response = appended;
+            if !appended {
+                state.commit_status = 500;
+            }
+        }
+        let d_home = temp_home("invite-unknown");
+        let d_agent = AgentId::new_v4();
+        let mut d_store = open_store(&d_home);
+        let mut d = GroupRoomRuntime::new(d_home, d_agent, DeviceId::new_v4(), "d1".repeat(32));
+        let kp = d
+            .invite_key_package("room")
+            .unwrap()
+            .key_package_b64
+            .unwrap();
+        let count = room.mock.commits().len();
+        room.runtime_a
+            .add_member("room", &kp, d_agent, true, &mut room.store_a)
+            .unwrap_err();
+        let wire =
+            room.mock.state.lock().unwrap().requests.last().unwrap()["ciphertext_b64"].clone();
+        drop(room.runtime_a);
+        drop(room.store_a);
+        room.mock.set_commit_status(201);
+        let (mut runtime, mut store) =
+            reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+        let handoff = runtime
+            .add_member("room", &kp, d_agent, true, &mut store)
+            .unwrap();
+        assert_eq!(handoff.commit_b64.as_deref(), wire.as_str());
+        d.join(
+            "room",
+            handoff.welcome_b64.as_deref().unwrap(),
+            handoff.ratchet_tree_b64.as_deref().unwrap(),
+            &mut d_store,
+        )
+        .unwrap();
+        assert_eq!(d.summary("room").unwrap().mls_epoch, 3);
+        assert_eq!(room.mock.commits().len(), count + 1);
+        runtime
+            .add_member("room", &kp, d_agent, true, &mut store)
+            .unwrap();
+        assert_eq!(room.mock.commits().len(), count + 1);
+    }
+}
+
+#[test]
+fn proposal_commit_reopens_with_original_pending_for_both_unknown_outcomes() {
+    for appended in [false, true] {
+        let mut room = three_member_room();
+        room.mock.state.lock().unwrap().enforce_epoch = true;
+        room.runtime_c.leave("room", &mut room.store_c).unwrap();
+        let count = room.mock.commits().len();
+        if appended {
+            room.mock.state.lock().unwrap().lose_commit_response = true;
+        } else {
+            room.mock.set_commit_status(500);
+        }
+        room.runtime_a
+            .sync_watermark("room", &mut room.store_a)
+            .unwrap_err();
+        let wire = room
+            .mock
+            .state
+            .lock()
+            .unwrap()
+            .requests
+            .last()
+            .unwrap()
+            .clone();
+        drop(room.runtime_a);
+        drop(room.store_a);
+        room.mock.set_commit_status(201);
+        let (mut runtime, mut store) =
+            reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+        let summary = runtime.sync_watermark("room", &mut store).unwrap();
+        assert_eq!(summary.mls_epoch, 3);
+        assert!(!summary.members.contains(&format!("agent:{}", room.agent_c)));
+        assert_eq!(room.mock.commits().len(), count + 1);
+        assert_eq!(room.mock.commits().last().unwrap(), &wire);
     }
 }
 

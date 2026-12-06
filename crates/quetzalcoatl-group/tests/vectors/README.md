@@ -14,6 +14,9 @@ bash scripts/tests/openmls_kat.sh test /path/outside/repository/kat-evidence
 和固定上游向量，提取到全新仓库外目录；`test` 使用离线 Cargo、独立 HOME/XDG/运行态目录、
 无默认路由的 network namespace。Cargo 串行 `-j1`，复用原 target/profile；目标盘和证据盘的
 可用空间低于 2GiB 时终止当前子进程组，不清理共享缓存。不要从 Rust 测试内嵌套调用这个脚本。
+脚本从仓库 `rust-toolchain.toml` 读取channel，显式设置外部Cargo进程的 `RUSTUP_TOOLCHAIN`，
+覆盖继承值但不改用户默认工具链。不安装缺失工具链：离线检查后在仓库外目录记录实际rustc/cargo版本与
+active toolchain，分别写入prepare/test的toolchain JSON与日志。
 
 ## 来源与选择
 

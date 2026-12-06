@@ -47,6 +47,9 @@ env['CARGO_HOME'] = env.get('CARGO_HOME', str(Path.home() / '.cargo'))
 env['RUSTUP_HOME'] = env.get('RUSTUP_HOME', str(Path.home() / '.rustup'))
 env['CARGO_TARGET_DIR'] = str(Path(env.get('CARGO_TARGET_DIR', root / 'target')).resolve())
 env['CARGO_BUILD_JOBS'] = '1'
+inherited_toolchain = env.get('RUSTUP_TOOLCHAIN')
+toolchain = tomllib.loads((root / 'rust-toolchain.toml').read_text())['toolchain']['channel']
+env['RUSTUP_TOOLCHAIN'] = toolchain
 def interrupted(signum, _frame):
     raise SystemExit(128 + signum)
 signal.signal(signal.SIGTERM, interrupted)
@@ -104,6 +107,22 @@ def download(url, path, checksum=None):
     if checksum:
         assert digest(data) == checksum, f'checksum mismatch: {path}'
     return data
+
+# All commands run OUTSIDE the repository. Do not rely on rustup's directory
+# discovery or change its global default. Missing toolchains fail offline.
+run(['rustup', 'which', '--toolchain', toolchain, 'cargo'], mode + '-cargo-path', cwd=evidence, offline=True)
+run(['rustup', 'show', 'active-toolchain'], mode + '-active-toolchain', cwd=evidence, offline=True)
+run(['rustc', '--version', '--verbose'], mode + '-rustc-version', cwd=evidence, offline=True)
+run(['cargo', '--version', '--verbose'], mode + '-cargo-version', cwd=evidence, offline=True)
+active = (evidence / (mode + '-active-toolchain.log')).read_text().splitlines()[0]
+assert active.split()[0].startswith(toolchain + '-'), 'external cwd selected a different toolchain'
+(evidence / (mode + '-toolchain.json')).write_text(json.dumps({
+    'repository_channel': toolchain, 'inherited_override': inherited_toolchain,
+    'effective_override': env['RUSTUP_TOOLCHAIN'], 'external_cwd': str(evidence),
+    'active_toolchain': active,
+    'rustc': (evidence / (mode + '-rustc-version.log')).read_text(),
+    'cargo': (evidence / (mode + '-cargo-version.log')).read_text(),
+}, indent=2) + '\n')
 
 if mode == 'prepare':
     assert not source.exists(), 'use a fresh evidence directory; never overwrite a previous KAT run'
