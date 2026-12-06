@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/store"
 )
 
 // 设备之间传递的封存钥匙（条目钥匙、纪元钥匙）。

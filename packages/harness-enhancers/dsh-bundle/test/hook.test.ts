@@ -5,9 +5,9 @@ import { runHook } from "../lib/hook.js";
 
 const node = process.execPath;
 
-test("qz 不在时返回 null", async () => {
+test("glit 不在时返回 null", async () => {
   const reply = await runHook({ hook_event_name: "Stop" }, {
-    command: "/nonexistent/definitely-not-qz",
+    command: "/nonexistent/definitely-not-glit",
     timeoutMs: 2_000,
   });
   assert.equal(reply, null);

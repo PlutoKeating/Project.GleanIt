@@ -447,7 +447,7 @@ func NewLocalBlobStore(rootDir, publicBaseURL string, hmacSecret [32]byte, st St
 			Endpoint:        strings.TrimRight(publicBaseURL, "/"),
 			Region:          "auto",
 			Bucket:          "",
-			AccessKeyID:     "quetzalcoatl-hub-local",
+			AccessKeyID:     "gleanit-hub-local",
 			SecretAccessKey: hex.EncodeToString(hmacSecret[:]),
 			UsePathStyle:    false,
 		},

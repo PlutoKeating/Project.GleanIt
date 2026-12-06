@@ -5,9 +5,9 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
+use gleanit_daemon::sea_governance::{Device, DevicesView};
 use gtk::prelude::*;
 use gtk4 as gtk;
-use quetzalcoatl_daemon::sea_governance::{Device, DevicesView};
 
 use crate::api::ApiError;
 use crate::aside::Provenance;
@@ -73,22 +73,22 @@ impl DevicesPage {
     fn row(&self, device: &Device, now: u64) -> gtk::Box {
         let current = self.selected.borrow().as_deref() == Some(device.id.as_str());
         let row = hbox(0);
-        row.add_css_class("qz-row");
+        row.add_css_class("gleanit-row");
         row.set_widget_name(&format!("device-row-{}", device.id));
         let content = vbox(6);
-        content.add_css_class("qz-row-pad");
-        content.append(&text(&device.name, &["qz-row-text"]));
+        content.add_css_class("gleanit-row-pad");
+        content.append(&text(&device.name, &["gleanit-row-text"]));
         let meta = hbox(14);
         meta.append(&line(
             &device.last_seen_ms.map_or_else(
                 || String::from("从没在线过"),
                 |seen| format!("最近在线 {}", format_ago(seen, now)),
             ),
-            &["qz-meta"],
+            &["gleanit-meta"],
         ));
         meta.append(&line(
             &format!("{} 加入", format_date(device.added_ms)),
-            &["qz-meta"],
+            &["gleanit-meta"],
         ));
         if device.holds_control {
             meta.append(&state_word(Tone::Quiet, "可以管理别的设备"));
@@ -102,7 +102,7 @@ impl DevicesPage {
         let revoke = button_outline("吊销", true);
         revoke.set_widget_name("device-revoke");
         revoke.set_valign(gtk::Align::Center);
-        revoke.add_css_class("qz-row-action");
+        revoke.add_css_class("gleanit-row-action");
         crate::a11y::set_label(&revoke, &format!("吊销「{}」", device.name));
         let weak = self.me.clone();
         let target = device.clone();
@@ -191,15 +191,15 @@ impl DevicesPage {
         let this_current = self.selected.borrow().as_deref() == Some(data.this_device.id.as_str());
         let this_cell = cell();
         let head = hbox(8);
-        let title = heading("这台设备", &["qz-cell-title"]);
+        let title = heading("这台设备", &["gleanit-cell-title"]);
         title.set_hexpand(true);
         head.append(&title);
         head.append(&state_word(Tone::Quiet, "正在用"));
         this_cell.append(&head);
-        this_cell.append(&text(&data.this_device.name, &["qz-body"]));
+        this_cell.append(&text(&data.this_device.name, &["gleanit-body"]));
         this_cell.append(&line(
             &format!("{} 加入", format_date(data.this_device.added_ms)),
-            &["qz-meta"],
+            &["gleanit-meta"],
         ));
         let weak = self.me.clone();
         let this_id = data.this_device.id.clone();
@@ -210,7 +210,7 @@ impl DevicesPage {
 
         let hub_cell = cell();
         let head = hbox(8);
-        let title = heading("同步", &["qz-cell-title"]);
+        let title = heading("同步", &["gleanit-cell-title"]);
         title.set_hexpand(true);
         head.append(&title);
         head.append(&match (&hub.url, hub.connected) {
@@ -227,10 +227,10 @@ impl DevicesPage {
                     "连不上同步服务。这台设备上的改动会先留在本机，连上之后再对账。"
                 }
             },
-            &["qz-body"],
+            &["gleanit-body"],
         ));
         if let Some(url) = &hub.url {
-            hub_cell.append(&line(&hub_host(url), &["qz-meta"]));
+            hub_cell.append(&line(&hub_host(url), &["gleanit-meta"]));
         }
         let grid = rail(&[this_widget, hub_cell.upcast()], 2);
         grid.set_widget_name("this-device-rail");
@@ -246,11 +246,11 @@ impl DevicesPage {
             ));
             content.append(&command_block(
                 "在这台设备的终端开始配对：",
-                "qz pair start",
+                "glit pair start",
             ));
         } else {
             let list = vbox(0);
-            list.add_css_class("qz-list");
+            list.add_css_class("gleanit-list");
             list.set_widget_name("other-devices");
             for device in &others {
                 list.append(&self.row(device, now));

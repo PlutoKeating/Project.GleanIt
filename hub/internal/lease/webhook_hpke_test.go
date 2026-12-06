@@ -20,8 +20,8 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"quetzalcoatl-hub/internal/lease"
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/lease"
+	"gleanit-hub/internal/store"
 )
 
 // hpkeVectorFile 复刻 spec/vectors/hpke_xwing.json 中 Webhook 入站所需的字段。

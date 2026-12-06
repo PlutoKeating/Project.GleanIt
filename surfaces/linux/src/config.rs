@@ -3,9 +3,9 @@
 //! 桌面端持久化配置：窗口尺寸、最大化状态与上次停留的页。
 //!
 //! 配置目录优先级（全部只读环境变量，不写回）：
-//! 1. `QUETZALCOATL_DESKTOP_CONFIG_DIR`（显式覆盖，测试与便携部署用）；
-//! 2. `XDG_CONFIG_HOME/quetzalcoatl-desktop`；
-//! 3. `$HOME/.config/quetzalcoatl-desktop`。
+//! 1. `GLEANIT_DESKTOP_CONFIG_DIR`（显式覆盖，测试与便携部署用）；
+//! 2. `XDG_CONFIG_HOME/gleanit-desktop`；
+//! 3. `$HOME/.config/gleanit-desktop`。
 //!
 //! 落盘采用「同目录、按进程唯一的临时文件 + rename」的原子替换（应用允许多实例，
 //! 临时名必须含 pid 以免互相覆盖）；损坏或字段缺失的 JSON 整体回退默认配置，
@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// 显式配置目录覆盖（测试与便携安装使用）。
-pub const CONFIG_DIR_ENV: &str = "QUETZALCOATL_DESKTOP_CONFIG_DIR";
+pub const CONFIG_DIR_ENV: &str = "GLEANIT_DESKTOP_CONFIG_DIR";
 /// 配置文件文件名。
 pub const CONFIG_FILE_NAME: &str = "desktop.json";
 
@@ -97,11 +97,11 @@ impl DesktopConfig {
         if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
             && !xdg.is_empty()
         {
-            return Some(PathBuf::from(xdg).join("quetzalcoatl-desktop"));
+            return Some(PathBuf::from(xdg).join("gleanit-desktop"));
         }
         std::env::var_os("HOME")
             .filter(|home| !home.is_empty())
-            .map(|home| PathBuf::from(home).join(".config/quetzalcoatl-desktop"))
+            .map(|home| PathBuf::from(home).join(".config/gleanit-desktop"))
     }
 
     /// 默认配置文件路径（无家目录时为 `None`，此时不持久化）。

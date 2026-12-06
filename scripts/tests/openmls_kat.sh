@@ -54,7 +54,7 @@ def interrupted(signum, _frame):
     raise SystemExit(128 + signum)
 signal.signal(signal.SIGTERM, interrupted)
 for name, folder in [('HOME', 'os-home'), ('XDG_CONFIG_HOME', 'config'), ('XDG_DATA_HOME', 'data'),
-                     ('XDG_CACHE_HOME', 'cache'), ('QUETZALCOATL_HOME', 'synthetic-home')]:
+                     ('XDG_CACHE_HOME', 'cache'), ('GLEANIT_HOME', 'synthetic-home')]:
     env[name] = str(evidence / folder)
     Path(env[name]).mkdir(exist_ok=True)
 

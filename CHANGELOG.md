@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.9
+
+- 工程统一为 GleanIt：CLI 真二进制 `glit`、守护进程 `gleanitd`、`gleanit-*` 包与服务。
+- 安装、卸载、宿主接入与本机治理入口同步新命名，默认 `~/.gleanit`，运行时环境变量 `GLEANIT_*`，CLI/安装器开关 `GLIT_*`。
+- Linux x64 / arm64 发行包使用 `gleanit-2.1.9-linux-<arch>.tar.gz`；沿用正式 Ed25519 信任根，R2 与 GitHub 发布同一签名原件。
+- 全新安装协议：不提供旧命令别名、旧数据目录回退或命名迁移。
+
 ## 2.1.8
 
 - 本次仅发行 Linux x64 / arm64 完整运行时：含 `qz`、`quetzalcoatld`、沙箱包装器、托盘与内嵌 `bin/web` 治理资源。Windows、macOS、独立 GTK4 / Web / Hub / dsh 包不参与本轮发行，也不阻塞 Linux 签名与发布。

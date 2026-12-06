@@ -20,7 +20,7 @@ function sumsFor(version: string, asset: string, bytes: Buffer): string {
 
 test("验签通过，篡改与错误 tag 被拒", () => {
   const { privateKey, b64url } = keypair();
-  const sums = Buffer.from(sumsFor("2.1.2", "quetzalcoatl-2.1.2-linux-x64.tar.gz", Buffer.from("x")));
+  const sums = Buffer.from(sumsFor("2.1.2", "gleanit-2.1.2-linux-x64.tar.gz", Buffer.from("x")));
   const sig = sign(null, sums, privateKey);
   assert.equal(verifyManifest(sums, sig, b64url, "v2.1.2"), true);
   assert.equal(verifyManifest(sums, sig, b64url, "v2.1.3"), false);
@@ -28,16 +28,16 @@ test("验签通过，篡改与错误 tag 被拒", () => {
 });
 
 test("清单按文件名取摘要", () => {
-  const sums = sumsFor("2.1.2", "quetzalcoatl-2.1.2-win32-x64.zip", Buffer.from("z"));
-  assert.equal(manifestDigest(sums, "quetzalcoatl-2.1.2-win32-x64.zip"), createHash("sha256").update("z").digest("hex"));
+  const sums = sumsFor("2.1.2", "gleanit-2.1.2-win32-x64.zip", Buffer.from("z"));
+  assert.equal(manifestDigest(sums, "gleanit-2.1.2-win32-x64.zip"), createHash("sha256").update("z").digest("hex"));
   assert.equal(manifestDigest(sums, "missing"), null);
 });
 
-test("完整引导：验签、解包、调用 qz install 并写含 qz_bin 的状态", async () => {
-  const root = mkdtempSync(join(tmpdir(), "qz-bootstrap-"));
+test("完整引导：验签、解包、调用 glit install 并写含 glit_bin 的状态", async () => {
+  const root = mkdtempSync(join(tmpdir(), "glit-bootstrap-"));
   const home = join(root, "home");
   const version = "2.1.2";
-  const asset = `quetzalcoatl-${version}-linux-x64.tar.gz`;
+  const asset = `gleanit-${version}-linux-x64.tar.gz`;
   const archive = Buffer.from("archive");
   const sums = sumsFor(version, asset, archive);
   const { privateKey, b64url } = keypair();
@@ -50,19 +50,19 @@ test("完整引导：验签、解包、调用 qz install 并写含 qz_bin 的状
   }) as typeof fetch;
   const result = await bootstrap({
     version,
-    env: { QUETZALCOATL_HOME: home },
+    env: { GLEANIT_HOME: home },
     platform: "linux",
     arch: "x64",
     pubkey: b64url,
     fetchImpl,
     extract: async (_archive, dir) => {
       mkdirSync(join(dir, "bin"), { recursive: true });
-      writeFileSync(join(dir, "bin", "qz"), "");
-      writeFileSync(join(dir, "bin", "quetzalcoatld"), "");
-      writeFileSync(join(dir, "bin", "quetzalcoatl-tray"), "");
+      writeFileSync(join(dir, "bin", "glit"), "");
+      writeFileSync(join(dir, "bin", "gleanitd"), "");
+      writeFileSync(join(dir, "bin", "gleanit-tray"), "");
     },
-    runInstall: async (qz, args) => {
-      calls.push([qz, ...args]);
+    runInstall: async (glit, args) => {
+      calls.push([glit, ...args]);
     },
   });
   assert.equal(result, "ready");
@@ -71,14 +71,14 @@ test("完整引导：验签、解包、调用 qz install 并写含 qz_bin 的状
   assert.ok(calls[0]?.includes("--tray"));
   const state = JSON.parse(readFileSync(join(home, "install", "bootstrap.json"), "utf8"));
   assert.equal(state.status, "ready");
-  assert.match(state.qz_bin, /bin[\\/]qz$/);
+  assert.match(state.glit_bin, /bin[\\/]glit$/);
 });
 
 test("下载失败只写状态，不抛出", async () => {
-  const home = mkdtempSync(join(tmpdir(), "qz-bootstrap-fail-"));
+  const home = mkdtempSync(join(tmpdir(), "glit-bootstrap-fail-"));
   const result = await bootstrap({
     version: "2.1.2",
-    env: { QUETZALCOATL_HOME: home },
+    env: { GLEANIT_HOME: home },
     platform: "linux",
     arch: "x64",
     fetchImpl: (async () => {
@@ -93,10 +93,10 @@ test("下载失败只写状态，不抛出", async () => {
 
 test("Windows 请求 windows-x64.zip，Linux arm64 请求 linux-arm64.tar.gz", async () => {
   for (const [platform, arch, expected] of [
-    ["win32", "x64", "quetzalcoatl-2.1.3-windows-x64.zip"],
-    ["linux", "arm64", "quetzalcoatl-2.1.3-linux-arm64.tar.gz"],
+    ["win32", "x64", "gleanit-2.1.3-windows-x64.zip"],
+    ["linux", "arm64", "gleanit-2.1.3-linux-arm64.tar.gz"],
   ] as const) {
-    const home = mkdtempSync(join(tmpdir(), "qz-asset-"));
+    const home = mkdtempSync(join(tmpdir(), "glit-asset-"));
     const { privateKey, b64url } = keypair();
     const body = Buffer.from("payload");
     const sums = `${createHash("sha256").update(body).digest("hex")}  ${expected}\ncommit ${"b".repeat(40)} v2.1.3\n`;
@@ -109,17 +109,17 @@ test("Windows 请求 windows-x64.zip，Linux arm64 请求 linux-arm64.tar.gz", a
       if (url.endsWith("SHA256SUMS.sig")) return new Response(sig, { status: 200 });
       return new Response(body, { status: 200 });
     }) as typeof fetch;
-    await bootstrap({ version: "2.1.3", env: { QUETZALCOATL_HOME: home }, platform, arch, pubkey: b64url, fetchImpl });
+    await bootstrap({ version: "2.1.3", env: { GLEANIT_HOME: home }, platform, arch, pubkey: b64url, fetchImpl });
     const asset = requested.find((url) => url.endsWith(".zip") || url.endsWith(".tar.gz"));
     assert.equal(asset, `https://github.com/PlutoKeating/Project.GleanIt/releases/download/v2.1.3/${expected}`);
   }
 });
 
 test("没有发布资产的平台直接失败并写明原因", async () => {
-  const home = mkdtempSync(join(tmpdir(), "qz-darwin-"));
+  const home = mkdtempSync(join(tmpdir(), "glit-darwin-"));
   const result = await bootstrap({
     version: "2.1.3",
-    env: { QUETZALCOATL_HOME: home },
+    env: { GLEANIT_HOME: home },
     platform: "darwin",
     arch: "arm64",
     fetchImpl: (async () => {

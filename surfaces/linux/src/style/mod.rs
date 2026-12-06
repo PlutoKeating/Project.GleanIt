@@ -50,7 +50,7 @@ fn font_dir() -> Option<PathBuf> {
                 .map(|home| PathBuf::from(home).join(".cache"))
         })?;
     Some(
-        base.join("quetzalcoatl-desktop")
+        base.join("gleanit-desktop")
             .join(format!("fonts-{}", env!("CARGO_PKG_VERSION"))),
     )
 }

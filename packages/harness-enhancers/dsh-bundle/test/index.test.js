@@ -9,6 +9,6 @@ test("子代理按 header.origin 与 delegationDepth 判定", () => {
 });
 
 test("只认自己的 MCP 工具名", () => {
-  assert.equal(ownToolName("mcp__quetzalcoatl__recall"), "mcp__quetzalcoatl__recall");
+  assert.equal(ownToolName("mcp__gleanit__recall"), "mcp__gleanit__recall");
   assert.equal(ownToolName("mcp__other__x"), null);
 });

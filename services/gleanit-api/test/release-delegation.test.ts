@@ -14,7 +14,7 @@ const api = "/api/distribution/v1";
 const keys = generateKeyPairSync("ed25519");
 const key = keys.publicKey.export({ format: "jwk" }).x!;
 const sha = (body: string) => createHash("sha256").update(body).digest("hex");
-const archive = (tag: string, arch: string) => `quetzalcoatl-${tag.slice(1)}-linux-${arch}.tar.gz`;
+const archive = (tag: string, arch: string) => `gleanit-${tag.slice(1)}-linux-${arch}.tar.gz`;
 const stable = "v2.1.5",
   preview = "v2.1.6";
 let mf: Miniflare, bucket: R2Bucket;
@@ -111,14 +111,14 @@ it("serves the complete manifest produced by gen-sums, including each Windows co
         [".zip", "-Setup.exe", "-full.nupkg"].map((s) => `windows-${a}${s}`),
       ),
     ];
-    for (const role of roles) writeFileSync(join(dir, `quetzalcoatl-2.1.6-${role}`), role);
+    for (const role of roles) writeFileSync(join(dir, `gleanit-2.1.6-${role}`), role);
     execFileSync("bash", ["../../scripts/gen-sums.sh", dir, "--tag", preview, "--commit", "f".repeat(40)], {
       env: {
         ...process.env,
         RELEASE_SIGNING_KEY: keys.privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
       },
     });
-    const names = [...roles.map((r) => `quetzalcoatl-2.1.6-${r}`), "SHA256SUMS", "SHA256SUMS.sig"];
+    const names = [...roles.map((r) => `gleanit-2.1.6-${r}`), "SHA256SUMS", "SHA256SUMS.sig"];
     for (const name of names) await put(`files/${preview}/${name}`, readFileSync(join(dir, name), "utf8"));
     await index(null, {
       version: preview,
@@ -194,7 +194,7 @@ it("never exposes a staged private object or repairs an invalid index from stora
 });
 
 it("does not recommend a Windows Setup without its signed same-architecture update companion", async () => {
-  const name = "quetzalcoatl-2.1.5-windows-arm64-Setup.exe",
+  const name = "gleanit-2.1.5-windows-arm64-Setup.exe",
     body = "windows fixture";
   const sums = `${sha(body)}  ${name}\ncommit ${"f".repeat(40)} ${stable}\n`;
   await put(`files/${stable}/${name}`, body);
@@ -228,7 +228,7 @@ it.skipIf(
   !process.env.GLEANIT_INSTALLER &&
     sha(installer) === "cbd0db96692dc9e3037f421c9fe64c4356ed92eb660694e31ace296e27405182",
 )(
-  "installs from workerd with the real resolver, verifier and a safe qz archive",
+  "installs from workerd with the real resolver, verifier and a safe glit archive",
   async () => {
     const root = mkdtempSync(join(tmpdir(), "gleanit-reader-"));
     try {
@@ -247,7 +247,7 @@ it.skipIf(
       async function installable(version: string, arch: string) {
         const dir = join(root, version);
         mkdirSync(join(dir, "bin"), { recursive: true });
-        writeFileSync(join(dir, "bin/qz"), `#!/bin/sh\necho 'qz ${version.slice(1)}'\n`, { mode: 0o755 });
+        writeFileSync(join(dir, "bin/glit"), `#!/bin/sh\necho 'glit ${version.slice(1)}'\n`, { mode: 0o755 });
         const bytes = execFileSync("tar", ["czf", "-", "-C", dir, "bin"]);
         const name = archive(version, arch),
           digest = createHash("sha256").update(bytes).digest("hex");
@@ -276,10 +276,10 @@ it.skipIf(
           env: {
             PATH: `${shim}:${process.env.PATH}`,
             HOME: home,
-            QZ_ARCH: arch,
-            QZ_OS: "Linux",
-            QZ_SKIP_SERVICE: "1",
-            QZ_SKIP_CONNECT: "1",
+            GLIT_ARCH: arch,
+            GLIT_OS: "Linux",
+            GLIT_SKIP_SERVICE: "1",
+            GLIT_SKIP_CONNECT: "1",
             TMPDIR: process.env.TMPDIR ?? tmpdir(),
             REAL_CURL: curl,
             REQUESTS: requests,
@@ -288,7 +288,7 @@ it.skipIf(
           },
         };
         const result = await promisify(execFile)("bash", [fixture, "--no-desktop", ...args], options);
-        expect(readFileSync(join(home, ".local/share/quetzalcoatl/installed-version"), "utf8").trim()).toBe(
+        expect(readFileSync(join(home, ".local/share/gleanit/installed-version"), "utf8").trim()).toBe(
           version.slice(1),
         );
         expect(result.stdout).toContain("signature and sha256 verified");
@@ -309,11 +309,11 @@ it.skipIf(
           writeFileSync(requests, "");
           await expect(
             promisify(execFile)("bash", [fixture], {
-              env: { ...options.env, HOME: failedHome, QZ_ARCH: "arm64" },
+              env: { ...options.env, HOME: failedHome, GLIT_ARCH: "arm64" },
             }),
           ).rejects.toThrow();
           expect(readFileSync(requests, "utf8")).toBe(`${origin}${api}/channels/stable/linux-arm64\n`);
-          expect(existsSync(join(failedHome, ".local/bin/qz"))).toBe(false);
+          expect(existsSync(join(failedHome, ".local/bin/glit"))).toBe(false);
         }
       }
     } finally {

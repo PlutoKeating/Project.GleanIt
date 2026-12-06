@@ -20,7 +20,7 @@ export declare function sessionCwd(header: SessionHeader, fallback: string): str
  * @returns 待检查的命令片段，按出现顺序。
  */
 export declare function commandTargetsOf(args: unknown): string[];
-/** `terminal_send` 把文字直接写进持久终端，同样可以打出 `qz hook`。 */
+/** `terminal_send` 把文字直接写进持久终端，同样可以打出 `glit hook`。 */
 export declare function isTerminalSend(toolName: string): boolean;
 /**
  * 一次调用里可以被用来冒充的入口：shell 命令，以及 `terminal_send` 的 text。
@@ -30,7 +30,7 @@ export declare function isTerminalSend(toolName: string): boolean;
  */
 export declare function shellTargetsOf(toolName: string, args: unknown): string[];
 /**
- * 一条命令行（或终端输入）是否在调用只供宿主使用的 `qz` 子命令。
+ * 一条命令行（或终端输入）是否在调用只供宿主使用的 `glit` 子命令。
  * @param text 命令行或终端要送出的文字。
  * @returns 命中时返回 true。
  */

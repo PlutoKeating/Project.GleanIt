@@ -27,7 +27,7 @@ import (
 
 	"github.com/gtank/ristretto255"
 	"golang.org/x/crypto/chacha20poly1305"
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/store"
 )
 
 var ErrNotImplemented = errors.New("not implemented")
@@ -404,7 +404,7 @@ func (s *Service) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Requ
 		"challenge_id":  chalID,
 		"challenge_b64": base64.RawURLEncoding.EncodeToString(chalBytes[:]),
 		"rp_id":         s.cfg.RPID,
-		"rp_name":       "Quetzalcoatl",
+		"rp_name":       "GleanIt",
 		"prf_salt_hex":  hex.EncodeToString(prfSalt[:]),
 	})
 }

@@ -101,9 +101,9 @@ pub fn dot(tone: Tone) -> gtk::Box {
     mark.set_valign(gtk::Align::Center);
     mark.set_halign(gtk::Align::Start);
     mark.add_css_class(if tone == Tone::Quiet {
-        "qz-ring"
+        "gleanit-ring"
     } else {
-        "qz-dot"
+        "gleanit-dot"
     });
     mark.add_css_class(tone.class());
     mark
@@ -114,13 +114,13 @@ pub fn dot(tone: Tone) -> gtk::Box {
 pub fn state_word(tone: Tone, word: &str) -> gtk::Box {
     let holder = hbox(8);
     holder.set_valign(gtk::Align::Center);
-    holder.add_css_class("qz-state-word");
+    holder.add_css_class("gleanit-state-word");
     holder.append(&dot(tone));
     let label = gtk::Label::new(Some(word));
     label.set_xalign(0.0);
     label.set_wrap(true);
     label.set_wrap_mode(pango::WrapMode::WordChar);
-    label.add_css_class("qz-state");
+    label.add_css_class("gleanit-state");
     label.add_css_class(tone.class());
     holder.append(&label);
     a11y::set_label(&holder, word);
@@ -131,7 +131,7 @@ pub fn state_word(tone: Tone, word: &str) -> gtk::Box {
 #[must_use]
 pub fn hairline() -> gtk::Box {
     let rule = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    rule.add_css_class("qz-hairline-h");
+    rule.add_css_class("gleanit-hairline-h");
     rule
 }
 
@@ -139,7 +139,7 @@ pub fn hairline() -> gtk::Box {
 #[must_use]
 pub fn vline() -> gtk::Box {
     let rule = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    rule.add_css_class("qz-hairline-v");
+    rule.add_css_class("gleanit-hairline-v");
     rule.set_hexpand(false);
     rule.set_halign(gtk::Align::Center);
     rule
@@ -149,7 +149,7 @@ pub fn vline() -> gtk::Box {
 #[must_use]
 pub fn button_white(label: &str) -> gtk::Button {
     let button = gtk::Button::with_label(label);
-    button.add_css_class("qz-btn-white");
+    button.add_css_class("gleanit-btn-white");
     button
 }
 
@@ -157,7 +157,7 @@ pub fn button_white(label: &str) -> gtk::Button {
 #[must_use]
 pub fn button_outline(label: &str, compact: bool) -> gtk::Button {
     let button = gtk::Button::with_label(label);
-    button.add_css_class("qz-btn-outline");
+    button.add_css_class("gleanit-btn-outline");
     if compact {
         button.add_css_class("is-compact");
     }
@@ -168,7 +168,7 @@ pub fn button_outline(label: &str, compact: bool) -> gtk::Button {
 #[must_use]
 pub fn button_text(label: &str) -> gtk::Button {
     let button = gtk::Button::with_label(label);
-    button.add_css_class("qz-btn-text");
+    button.add_css_class("gleanit-btn-text");
     button
 }
 
@@ -176,7 +176,7 @@ pub fn button_text(label: &str) -> gtk::Button {
 #[must_use]
 pub fn link_arrow(label: &str) -> gtk::Button {
     let button = gtk::Button::new();
-    button.add_css_class("qz-link-arrow");
+    button.add_css_class("gleanit-link-arrow");
     button.set_halign(gtk::Align::Start);
     let row = hbox(8);
     row.append(&gtk::Label::new(Some(label)));
@@ -190,7 +190,7 @@ pub fn link_arrow(label: &str) -> gtk::Button {
 #[must_use]
 pub fn pick(content: &impl IsA<gtk::Widget>, current: bool, line_mark: bool) -> gtk::Button {
     let button = gtk::Button::new();
-    button.add_css_class("qz-pick");
+    button.add_css_class("gleanit-pick");
     if line_mark {
         button.add_css_class("is-line");
     }
@@ -207,7 +207,7 @@ pub fn pick(content: &impl IsA<gtk::Widget>, current: bool, line_mark: bool) -> 
 #[must_use]
 pub fn cell() -> gtk::Box {
     let holder = vbox(8);
-    holder.add_css_class("qz-cell");
+    holder.add_css_class("gleanit-cell");
     holder.set_hexpand(true);
     holder.set_valign(gtk::Align::Fill);
     holder
@@ -249,7 +249,7 @@ pub fn rail_columns(columns: u32, width: i32) -> u32 {
 #[must_use]
 pub fn rail(cells: &[gtk::Widget], columns: u32) -> gtk::Box {
     let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    holder.add_css_class("qz-rail");
+    holder.add_css_class("gleanit-rail");
     holder.set_hexpand(true);
     // 单元格左侧的发丝线画在格子外一像素：栅格把越界的部分裁掉，只留格与格之间的线。
     holder.set_overflow(gtk::Overflow::Hidden);
@@ -299,20 +299,20 @@ pub fn section(
     content: &impl IsA<gtk::Widget>,
 ) -> gtk::Box {
     let block = vbox(14);
-    block.add_css_class("qz-view-section");
+    block.add_css_class("gleanit-view-section");
     block.set_margin_top(32);
     let head = vbox(4);
     let title_label = heading(
         title,
         if minor {
-            &["qz-section-title", "is-minor"]
+            &["gleanit-section-title", "is-minor"]
         } else {
-            &["qz-section-title"]
+            &["gleanit-section-title"]
         },
     );
     head.append(&title_label);
     if let Some(note) = note {
-        head.append(&text(note, &["qz-section-note"]));
+        head.append(&text(note, &["gleanit-section-note"]));
     }
     block.append(&head);
     block.append(content);
@@ -324,7 +324,7 @@ pub fn section(
 pub fn rail_head(title: &str, trailing: &[gtk::Widget]) -> gtk::Box {
     let row = hbox(12);
     row.set_margin_bottom(12);
-    let name = heading(title, &["qz-rail-title"]);
+    let name = heading(title, &["gleanit-rail-title"]);
     name.set_hexpand(false);
     row.append(&name);
     for widget in trailing {
@@ -346,8 +346,8 @@ impl PageHead {
         root.set_margin_bottom(8);
         let left = vbox(8);
         left.set_hexpand(true);
-        left.append(&heading(title, &["qz-title"]));
-        left.append(&text(lead, &["qz-view-lead"]));
+        left.append(&heading(title, &["gleanit-title"]));
+        left.append(&text(lead, &["gleanit-view-lead"]));
         root.append(&left);
         let state = vbox(0);
         state.set_valign(gtk::Align::End);
@@ -400,17 +400,17 @@ pub fn deflist(rows: &[Fact]) -> gtk::Box {
     let list = vbox(0);
     for fact in rows {
         let row = hbox(16);
-        row.add_css_class("qz-deflist-row");
-        let term = line(&fact.term, &["qz-deflist-term"]);
+        row.add_css_class("gleanit-deflist-row");
+        let term = line(&fact.term, &["gleanit-deflist-term"]);
         term.set_width_chars(8);
         term.set_valign(gtk::Align::Start);
         row.append(&term);
         let value = text(
             &fact.value,
             if fact.mono {
-                &["qz-deflist-value", "is-mono"]
+                &["gleanit-deflist-value", "is-mono"]
             } else {
-                &["qz-deflist-value"]
+                &["gleanit-deflist-value"]
             },
         );
         value.set_hexpand(true);
@@ -424,7 +424,7 @@ pub fn deflist(rows: &[Fact]) -> gtk::Box {
 #[must_use]
 pub fn code_chip(command: &str) -> gtk::Label {
     let chip = gtk::Label::new(Some(command));
-    chip.add_css_class("qz-code-chip");
+    chip.add_css_class("gleanit-code-chip");
     chip.set_selectable(true);
     chip
 }
@@ -433,11 +433,11 @@ pub fn code_chip(command: &str) -> gtk::Label {
 #[must_use]
 pub fn command_block(label: &str, command: &str) -> gtk::Box {
     let block = vbox(8);
-    block.append(&text(label, &["qz-body"]));
+    block.append(&text(label, &["gleanit-body"]));
     let frame = hbox(12);
-    frame.add_css_class("qz-cmd");
+    frame.add_css_class("gleanit-cmd");
     let body = gtk::Label::new(Some(command));
-    body.add_css_class("qz-cmd-text");
+    body.add_css_class("gleanit-cmd-text");
     body.set_xalign(0.0);
     body.set_hexpand(true);
     body.set_selectable(true);
@@ -484,15 +484,15 @@ impl Situation<'_> {
     pub fn build(&self) -> gtk::Box {
         let block = vbox(if self.compact { 10 } else { 16 });
         block.set_widget_name(&format!("situation-{}", self.kind));
-        block.add_css_class("qz-situation");
+        block.add_css_class("gleanit-situation");
         if self.compact {
             block.add_css_class("is-compact");
         }
         block.set_margin_top(if self.compact { 4 } else { 8 });
         block.set_margin_bottom(if self.compact { 4 } else { 8 });
         block.append(&state_word(self.tone, self.word));
-        block.append(&heading(self.title, &["qz-situation-title"]));
-        block.append(&text(self.body, &["qz-situation-body"]));
+        block.append(&heading(self.title, &["gleanit-situation-title"]));
+        block.append(&text(self.body, &["gleanit-situation-body"]));
         if !self.steps.is_empty() {
             let cells: Vec<gtk::Widget> = self
                 .steps
@@ -500,9 +500,9 @@ impl Situation<'_> {
                 .enumerate()
                 .map(|(index, step)| {
                     let step_cell = cell();
-                    step_cell.append(&line(&ordinal(index), &["qz-cell-num"]));
-                    step_cell.append(&text(step.title, &["qz-cell-title"]));
-                    step_cell.append(&text(step.text, &["qz-body"]));
+                    step_cell.append(&line(&ordinal(index), &["gleanit-cell-num"]));
+                    step_cell.append(&text(step.title, &["gleanit-cell-title"]));
+                    step_cell.append(&text(step.text, &["gleanit-body"]));
                     step_cell.upcast::<gtk::Widget>()
                 })
                 .collect();
@@ -534,12 +534,12 @@ pub fn segmented(
     on_select: impl Fn(&'static str) + 'static,
 ) -> gtk::Box {
     let tray = hbox(2);
-    tray.add_css_class("qz-segmented");
+    tray.add_css_class("gleanit-segmented");
     tray.set_halign(gtk::Align::Start);
     let on_select = std::rc::Rc::new(on_select);
     for (key, label) in options.iter().copied() {
         let segment = gtk::Button::with_label(label);
-        segment.add_css_class("qz-segment");
+        segment.add_css_class("gleanit-segment");
         if key == active {
             segment.add_css_class("is-active");
         }
@@ -554,10 +554,10 @@ pub fn segmented(
 #[must_use]
 pub fn field(label: &str, control: &impl IsA<gtk::Widget>, hint: Option<&str>) -> gtk::Box {
     let block = vbox(6);
-    block.append(&text(label, &["qz-field-label"]));
+    block.append(&text(label, &["gleanit-field-label"]));
     block.append(control);
     if let Some(hint) = hint {
-        block.append(&text(hint, &["qz-field-hint"]));
+        block.append(&text(hint, &["gleanit-field-hint"]));
     }
     block
 }
@@ -566,7 +566,7 @@ pub fn field(label: &str, control: &impl IsA<gtk::Widget>, hint: Option<&str>) -
 #[must_use]
 pub fn input_shell(inner: &impl IsA<gtk::Widget>, secret: bool) -> gtk::Box {
     let shell = hbox(0);
-    shell.add_css_class("qz-input");
+    shell.add_css_class("gleanit-input");
     if secret {
         shell.add_css_class("is-secret");
     }
@@ -578,7 +578,7 @@ pub fn input_shell(inner: &impl IsA<gtk::Widget>, secret: bool) -> gtk::Box {
 /// 一行出错或提示的文字（琥珀）；出错总同时说明原因。
 #[must_use]
 pub fn amber_hint(message: &str) -> gtk::Label {
-    let hint = text(message, &["qz-field-hint", "is-amber"]);
+    let hint = text(message, &["gleanit-field-hint", "is-amber"]);
     a11y::set_label(&hint, message);
     hint
 }
@@ -600,16 +600,16 @@ pub fn timeline_item(
     compact: bool,
 ) -> gtk::Overlay {
     let body = vbox(4);
-    body.add_css_class("qz-timeline-item");
+    body.add_css_class("gleanit-timeline-item");
     if compact {
         body.add_css_class("is-compact");
     }
     if let Some(time) = time {
-        body.append(&line(time, &["qz-timeline-time"]));
+        body.append(&line(time, &["gleanit-timeline-time"]));
     }
     body.append(content);
     let tick = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    tick.add_css_class("qz-tick");
+    tick.add_css_class("gleanit-tick");
     match tone {
         TickTone::Neutral => {}
         TickTone::Amber => tick.add_css_class("is-amber"),
@@ -641,10 +641,10 @@ pub fn cap_label_width(root: &impl IsA<gtk::Widget>, chars: i32) {
     }
 }
 
-/// 设计系统的六色字标（`.qz-wordmark`）：自上而下六条色带，裁进字形里。
+/// 设计系统的六色字标（`.gleanit-wordmark`）：自上而下六条色带，裁进字形里。
 /// GTK 的样式表做不到「背景裁进文字」，这里用快照逐条裁剪、按带着色画同一段文字，
-/// 结果是矢量的渲染节点，放大缩小都清晰。数值与 `tokens/colors.css` 的 `--qz-spectrum-*`
-/// 及 `components.css` 的 `--qz-wm-top`、`--qz-wm-band` 一致。
+/// 结果是矢量的渲染节点，放大缩小都清晰。数值与 `tokens/colors.css` 的 `--gleanit-spectrum-*`
+/// 及 `components.css` 的 `--gleanit-wm-top`、`--gleanit-wm-band` 一致。
 #[must_use]
 pub fn spectrum_wordmark(text: &str, size_px: f64) -> gtk::Picture {
     const DARK: [(f32, f32, f32); 6] = [

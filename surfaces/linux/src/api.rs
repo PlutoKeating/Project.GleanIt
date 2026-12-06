@@ -2,7 +2,7 @@
 
 //! 治理面与守护进程之间的接口（`docs/GOVERNANCE_SURFACE.md` 第 3 节）。
 //!
-//! 单脊柱持有者：这里只经本机认证 IPC（`quetzalcoatl_daemon::IpcClient`）调用 `sea_*` 方法，
+//! 单脊柱持有者：这里只经本机认证 IPC（`gleanit_daemon::IpcClient`）调用 `sea_*` 方法，
 //! 进程内绝不打开 `spine.sqlite`。守护进程每次启动都会换令牌与端口，所以每次调用都现读
 //! 运行态文件；调用在工作线程里阻塞，结果回到 GTK 主上下文再交给界面。
 //! 没有任何把一句话发给他的方法。
@@ -10,13 +10,13 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gtk::{gio, glib};
-use gtk4 as gtk;
-use quetzalcoatl_daemon::sea_governance::{
+use gleanit_daemon::sea_governance::{
     AuditPage, Baseline, BaselineSigned, DevicesView, EntryWrite, HostsView, MemoriesPage,
     MemoryDetail, SeaOverview, SeaSelf, SeaUs, SeaUser,
 };
-use quetzalcoatl_daemon::{DirectiveDraft, IpcClient, IpcRequest, IpcResponse};
+use gleanit_daemon::{DirectiveDraft, IpcClient, IpcRequest, IpcResponse};
+use gtk::{gio, glib};
+use gtk4 as gtk;
 
 /// 读取与写入的时限：治理面是本机调用，超过它就当作联系不上。
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);

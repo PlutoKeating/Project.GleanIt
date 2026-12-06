@@ -66,7 +66,7 @@ class PublicArchiveContractTest(unittest.TestCase):
             assets.append({"name": name, "state": "uploaded", "size": 1, "digest": "sha256:" + "0" * 64,
                            "browser_download_url": f"https://github.com/PlutoKeating/Project.GleanIt/releases/download/{tag}/{name}"})
         release = {"tag_name": tag, "draft": False, "assets": assets}
-        self.assertEqual(len(public.release_assets(release, tag)), 15)
+        self.assertEqual(len(public.release_assets(release, tag)), 4)
         assets[0]["browser_download_url"] = "https://example.invalid/not-the-release"
         with self.assertRaisesRegex(ValueError, "download URL"):
             public.release_assets(release, tag)

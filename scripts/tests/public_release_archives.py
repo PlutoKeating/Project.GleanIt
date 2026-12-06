@@ -47,7 +47,7 @@ def select_handoff(tag, commit, runs, artifacts):
 
 
 def expected_names(tag):
-    return {f"quetzalcoatl-{tag[1:]}-{role}" for role in producer.LEGACY_ROLES} | {"SHA256SUMS", "SHA256SUMS.sig"}
+    return {f"gleanit-{tag[1:]}-{role}" for role in producer.ROLES} | {"SHA256SUMS", "SHA256SUMS.sig"}
 
 
 def release_assets(release, tag):
@@ -66,7 +66,7 @@ def release_assets(release, tag):
             raise ValueError(f"unexpected GitHub asset download URL for {tag}: {name}")
         assets[name] = asset
     if set(assets) != expected_names(tag):
-        raise ValueError(f"GitHub release {tag} is not the exact 15-file signed inventory")
+        raise ValueError(f"GitHub release {tag} is not the exact 4-file signed inventory")
     return assets
 
 
@@ -104,7 +104,7 @@ def prepare(tag, output):
         download(assets[name], dist / name)
     lines = (dist / "SHA256SUMS").read_bytes().decode("ascii").splitlines()
     commit_line = re.fullmatch(rf"commit ([a-f0-9]{{40}}) {re.escape(tag)}", lines[-1] if lines else "")
-    if not commit_line or len(lines) != 14:
+    if not commit_line or len(lines) != len(producer.ROLES) + 1:
         raise ValueError(f"unexpected signed manifest shape for {tag}")
     commit = commit_line.group(1)
     query = urlencode({"event": "push", "head_sha": commit, "per_page": 10})
@@ -124,12 +124,12 @@ def prepare(tag, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("tags", nargs="*", default=["v2.1.5", "v2.1.6"])
+    parser.add_argument("tags", nargs="*", default=["v2.1.9"])
     args = parser.parse_args()
     producer.workflow_contract(SCRIPTS.parent / ".github/workflows/release.yml")
     for tag in args.tags:
         if not re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", tag):
-            parser.error(f"this migration helper accepts ordinary tags only: {tag}")
+            parser.error(f"this acceptance helper accepts ordinary tags only: {tag}")
         prepare(tag, args.output)
 
 

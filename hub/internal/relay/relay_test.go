@@ -36,7 +36,7 @@ import (
 	"golang.org/x/crypto/chacha20"
 	"golang.org/x/crypto/chacha20poly1305"
 	"lukechampine.com/blake3"
-	"quetzalcoatl-hub/internal/relay"
+	"gleanit-hub/internal/relay"
 )
 
 func mustDecodeHexSpaced(t *testing.T, raw string) []byte {
@@ -714,7 +714,7 @@ func TestWSRelayDatagramForwardingDuplicateEndpointAndEndpointGone(t *testing.T)
 
 	// Ping (0x09) -> Pong (0x0a)
 	var pingPayload [8]byte
-	copy(pingPayload[:], "qz-ping!")
+	copy(pingPayload[:], "glit-ping!")
 	pingBytes, err := relay.EncodeClientToRelayMsg(relay.ClientToRelayMsg{
 		Type:     relay.FramePing,
 		PingPong: pingPayload,

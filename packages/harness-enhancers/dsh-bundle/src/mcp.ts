@@ -1,4 +1,4 @@
-// 直接注册 dsh 工具，再用一次性 stdio JSON-RPC 调用 `qz mcp`。
+// 直接注册 dsh 工具，再用一次性 stdio JSON-RPC 调用 `glit mcp`。
 // 不使用 mcpManager（0.2.2 才有），也不使用 dsh-mcp-client（其 peer 声明不接受 0.2.1）。
 
 import { spawn } from "node:child_process";
@@ -8,9 +8,9 @@ export interface ToolsContext {
   readonly tools: { register(tool: unknown): void };
 }
 
-export function callMcpTool(qz: string, tool: string, args: Record<string, unknown>, timeoutMs = 10_000): Promise<string> {
+export function callMcpTool(glit: string, tool: string, args: Record<string, unknown>, timeoutMs = 10_000): Promise<string> {
   return new Promise((resolve) => {
-    const child = spawn(qz, ["mcp", "--host", "dsh"], { stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(glit, ["mcp", "--host", "dsh"], { stdio: ["pipe", "pipe", "ignore"] });
     let buffer = "";
     let done = false;
     const finish = (text: string): void => {
@@ -21,8 +21,8 @@ export function callMcpTool(qz: string, tool: string, args: Record<string, unkno
       resolve(text);
     };
     const timer = setTimeout(() => finish("工具调用超时"), timeoutMs);
-    child.on("error", () => finish("无法启动 qz mcp"));
-    child.stdin.on("error", () => finish("qz mcp 已退出"));
+    child.on("error", () => finish("无法启动 glit mcp"));
+    child.stdin.on("error", () => finish("glit mcp 已退出"));
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
       buffer += chunk;
@@ -57,9 +57,9 @@ export function callMcpTool(qz: string, tool: string, args: Record<string, unkno
         }
       }
     });
-    child.on("close", () => finish("qz mcp 没有返回结果"));
+    child.on("close", () => finish("glit mcp 没有返回结果"));
     const send = (value: Record<string, unknown>): void => { child.stdin.write(`${JSON.stringify(value)}\n`); };
-    send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "quetzalcoatl-dsh", version: "1" } } });
+    send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "gleanit-dsh", version: "1" } } });
     send({ jsonrpc: "2.0", method: "notifications/initialized" });
     send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: tool, arguments: args } });
   });
@@ -83,9 +83,9 @@ const SPECS: ToolSpec[] = [
   { short: "delegate_status", description: "查看交办任务的进展", parameters: {} },
 ];
 
-export function registerTools(ctx: ToolsContext, qz: string): void {
+export function registerTools(ctx: ToolsContext, glit: string): void {
   for (const spec of SPECS) {
-    const name = `mcp__quetzalcoatl__${spec.short}`;
+    const name = `mcp__gleanit__${spec.short}`;
     ctx.tools.register(defineTool({
       name,
       description: spec.description,
@@ -94,7 +94,7 @@ export function registerTools(ctx: ToolsContext, qz: string): void {
         schema: { type: "string" },
         render: (_args: unknown, value: string) => [{ type: "text", text: value }],
       },
-      execute: async (args: Record<string, unknown>) => callMcpTool(qz, spec.short, args),
+      execute: async (args: Record<string, unknown>) => callMcpTool(glit, spec.short, args),
     }));
   }
 }

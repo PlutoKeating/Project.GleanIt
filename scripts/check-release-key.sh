@@ -56,7 +56,7 @@ done
 
 have openssl || die "missing dependency: openssl"
 
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/qz-check-key.XXXXXX") || die "could not create a temp dir"
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/glit-check-key.XXXXXX") || die "could not create a temp dir"
 
 if [ -z "$KEY_FILE" ] && [ -n "${RELEASE_SIGNING_KEY:-}" ]; then
   KEY_FILE="$TMP/release.pem"

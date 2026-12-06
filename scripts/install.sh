@@ -9,23 +9,23 @@
 # downloads or executes unsigned code.
 #
 # Options (also accepted as environment variables):
-#   --version X.Y.Z        QUETZALCOATL_VERSION      exact pin, also authorizes downgrade
+#   --version X.Y.Z        GLEANIT_VERSION      exact pin, also authorizes downgrade
 #   --channel stable|preview                         default: stable with same-arch preview backfill
-#   --prefix DIR           QUETZALCOATL_PREFIX       install prefix (default: ~/.local); binaries go to DIR/bin
-#   --no-desktop           QUETZALCOATL_NO_DESKTOP=1 do not write the desktop entry
+#   --prefix DIR           GLEANIT_PREFIX       install prefix (default: ~/.local); binaries go to DIR/bin
+#   --no-desktop           GLEANIT_NO_DESKTOP=1 do not write the desktop entry
 #   --cn | --no-cn | --mirror                        legacy flags; always the official origin
 #   --uninstall [--purge]  remove the service, the binaries and the state dir;
-#                          --purge also removes QUETZALCOATL_HOME (spine, memory, settings)
+#                          --purge also removes GLEANIT_HOME (spine, memory, settings)
 #   --print-platform       print "<os> <arch>" and exit (used by CI matrix checks)
 #   --help
 #
 # Environment knobs used by tests and packagers:
-#   QZ_RELEASE_BASE        local signing/CI fixture only: one http://127.0.0.1:PORT[/dir], requires a pin
-#   QZ_TEST_RELEASE_PUBKEY raw-32-byte Ed25519 public key (base64url) replacing the embedded one
-#   QZ_VERIFIER            auto (default) | openssl | perl
-#   QZ_SKIP_SERVICE=1      write the unit but do not call systemctl
-#   QZ_SKIP_CONNECT=1      do not attach to (or detach from) the hosts on this machine
-#   QZ_OS / QZ_ARCH        override platform detection (linux, x64|arm64)
+#   GLIT_RELEASE_BASE        local signing/CI fixture only: one http://127.0.0.1:PORT[/dir], requires a pin
+#   GLIT_TEST_RELEASE_PUBKEY raw-32-byte Ed25519 public key (base64url) replacing the embedded one
+#   GLIT_VERIFIER            auto (default) | openssl | perl
+#   GLIT_SKIP_SERVICE=1      write the unit but do not call systemctl
+#   GLIT_SKIP_CONNECT=1      do not attach to (or detach from) the hosts on this machine
+#   GLIT_OS / GLIT_ARCH        override platform detection (linux, x64|arm64)
 #
 # The whole program lives in main() and is invoked on the last line, so an
 # interrupted download can only cause a syntax error, never a half-run install.
@@ -35,7 +35,7 @@ set -o pipefail
 
 SITE="https://gleanit.plutokeating.beer"
 RELEASE_API="$SITE/api/distribution/v1"
-BRAND="quetzalcoatl"
+BRAND="gleanit"
 # Ed25519, raw 32 bytes, base64url. Same key as the release workflow secret
 # RELEASE_SIGNING_KEY. Rotating the key means updating this file and the docs
 # page reference/release-signing in lockstep.
@@ -44,12 +44,12 @@ RELEASE_PUBKEY="QbWLzC1yhOWroLTHtHiAAvVWq1UtWDiQP--D9wHaLU8"
 OS=""
 ARCH=""
 ASSET=""
-VERSION=${QUETZALCOATL_VERSION:-}
+VERSION=${GLEANIT_VERSION:-}
 CHANNEL=stable
 PINNED=0
 TAG=""
 PREFIX=""
-QZ_HOME=""
+GLIT_HOME=""
 TMP=""
 LOG=""
 MODE="install"
@@ -117,7 +117,7 @@ Usage: bash install.sh [options]
   --prefix DIR           install prefix, binaries land in DIR/bin (default: ~/.local)
   --no-desktop           do not write a desktop entry
   --cn | --no-cn | --mirror   compatibility flags; same official source
-  --uninstall [--purge]  remove service and binaries; --purge also removes QUETZALCOATL_HOME
+  --uninstall [--purge]  remove service and binaries; --purge also removes GLEANIT_HOME
   --print-platform       print "<os> <arch>" and exit
   --help                 this text
 USAGE
@@ -143,7 +143,7 @@ parse_args() {
         local mirror=''
         if [[ $1 = --mirror=* ]]; then mirror=${1#*=}
         elif [ $# -ge 2 ] && [[ $2 != -* ]]; then mirror=$2; shift; fi
-        case "${mirror%/}" in ''|"$SITE"|https://quetzal.plutokeating.beer) : ;; *) die 'custom --mirror URL is not supported' ;; esac
+        case "${mirror%/}" in ''|"$SITE"|https://gleanit.plutokeating.beer) : ;; *) die 'custom --mirror URL is not supported' ;; esac
         shift ;;
       --print-platform) PRINT_PLATFORM=1; shift ;;
       --help|-h) usage; exit 0 ;;
@@ -151,20 +151,20 @@ parse_args() {
     esac
   done
   case "$CHANNEL" in stable|preview) : ;; *) die "unknown channel: $CHANNEL" ;; esac
-  [ -n "${QUETZALCOATL_PREFIX:-}" ] && PREFIX=$QUETZALCOATL_PREFIX
-  [ -n "${QZ_PREFIX:-}" ] && PREFIX=$QZ_PREFIX
-  [ "${QUETZALCOATL_NO_DESKTOP:-0}" = 1 ] && NO_DESKTOP=1
+  [ -n "${GLEANIT_PREFIX:-}" ] && PREFIX=$GLEANIT_PREFIX
+  [ -n "${GLIT_PREFIX:-}" ] && PREFIX=$GLIT_PREFIX
+  [ "${GLEANIT_NO_DESKTOP:-0}" = 1 ] && NO_DESKTOP=1
 }
 
 # ---------------------------------------------------------------- platform
 detect_platform() {
   local os arch
-  os=${QZ_OS:-$(uname -s 2>/dev/null || echo unknown)}
+  os=${GLIT_OS:-$(uname -s 2>/dev/null || echo unknown)}
   case "$os" in
     Linux) OS=linux ;;
     *) die "unsupported operating system: $os (official one-line install is Linux only; macOS and Windows build from source)" ;;
   esac
-  arch=${QZ_ARCH:-$(uname -m 2>/dev/null || echo unknown)}
+  arch=${GLIT_ARCH:-$(uname -m 2>/dev/null || echo unknown)}
   case "$arch" in
     x86_64|amd64|x64) ARCH=x64 ;;
     arm64|aarch64) ARCH=arm64 ;;
@@ -178,10 +178,10 @@ resolve_paths() {
     /*) : ;;
     *) PREFIX="$PWD/$PREFIX" ;;
   esac
-  if [ -z "$QZ_HOME" ]; then
-    QZ_HOME=${QUETZALCOATL_HOME:-$HOME/.quetzalcoatl}
+  if [ -z "$GLIT_HOME" ]; then
+    GLIT_HOME=${GLEANIT_HOME:-$HOME/.gleanit}
   fi
-  STATE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/quetzalcoatl"
+  STATE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/gleanit"
   CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 }
 
@@ -252,9 +252,9 @@ channel_head() { # checked wire record, not an executable URL (see docs/RELEASE.
 }
 
 resolve_version() {
-  if [ -n "${QZ_RELEASE_BASE:-}" ]; then
-    [[ $QZ_RELEASE_BASE =~ ^http://127\.0\.0\.1:[0-9]+(/[A-Za-z0-9._-]+)*$ && -n $VERSION ]] || die 'QZ_RELEASE_BASE requires a single pinned loopback fixture'
-  elif [ -n "${QZ_TEST_RELEASE_PUBKEY:-}" ]; then
+  if [ -n "${GLIT_RELEASE_BASE:-}" ]; then
+    [[ $GLIT_RELEASE_BASE =~ ^http://127\.0\.0\.1:[0-9]+(/[A-Za-z0-9._-]+)*$ && -n $VERSION ]] || die 'GLIT_RELEASE_BASE requires a single pinned loopback fixture'
+  elif [ -n "${GLIT_TEST_RELEASE_PUBKEY:-}" ]; then
     die 'a test key requires a pinned loopback fixture'
   fi
   if [ -n "$VERSION" ]; then
@@ -292,11 +292,11 @@ version_is_older() {
 
 guard_downgrade() {
   local current banner
-  if [ "$PINNED" = 0 ] && [ -e "$PREFIX/bin/qz" ]; then
+  if [ "$PINNED" = 0 ] && [ -e "$PREFIX/bin/glit" ]; then
     current=$(cat "$STATE_DIR/installed-version" 2>/dev/null) && valid_version "$current" || die 'installed version unknown; use --version to replace explicitly'
     # Receipts in older installations are shared across --prefix values. Check the target
     # itself before trusting the receipt; never let an older prefix authorize a downgrade.
-    banner=$(timeout -k 1 5 "$PREFIX/bin/qz" --version 2>>"$LOG") &&
+    banner=$(timeout -k 1 5 "$PREFIX/bin/glit" --version 2>>"$LOG") &&
       version_banner_matches "$current" "$banner" || die 'cannot confirm installed version for this prefix; use --version to replace explicitly'
     if version_is_older "$VERSION" "$current"; then die "keeping installed v$current; use --version $VERSION to downgrade explicitly"; fi
   fi
@@ -475,13 +475,13 @@ PERL
 
 verify_signature() { # sums sig
   local sums=$1 sig=$2 pub=$RELEASE_PUBKEY mode
-  if [ -n "${QZ_TEST_RELEASE_PUBKEY:-}" ]; then
+  if [ -n "${GLIT_TEST_RELEASE_PUBKEY:-}" ]; then
     # 测试专用覆盖：必须显式打开闸门，避免生产里被环境变量悄悄换掉信任根。
-    [ "${QZ_ALLOW_TEST_PUBKEY:-0}" = 1 ] \
-      || die "QZ_TEST_RELEASE_PUBKEY is for tests only; set QZ_ALLOW_TEST_PUBKEY=1 to use it"
-    pub=$QZ_TEST_RELEASE_PUBKEY
+    [ "${GLIT_ALLOW_TEST_PUBKEY:-0}" = 1 ] \
+      || die "GLIT_TEST_RELEASE_PUBKEY is for tests only; set GLIT_ALLOW_TEST_PUBKEY=1 to use it"
+    pub=$GLIT_TEST_RELEASE_PUBKEY
   fi
-  mode=${QZ_VERIFIER:-auto}
+  mode=${GLIT_VERIFIER:-auto}
   case "$mode" in
     openssl) verify_openssl "$sums" "$sig" "$pub" ;;
     perl) verify_perl "$sums" "$sig" "$pub" ;;
@@ -498,7 +498,7 @@ sums_hash() { # sums asset tag -> hex, fails when the commit line or the asset i
 
 # ---------------------------------------------------------------- download + verify
 fetch_release() {
-  local base=${QZ_RELEASE_BASE:-$RELEASE_API/releases/$TAG} expected got
+  local base=${GLIT_RELEASE_BASE:-$RELEASE_API/releases/$TAG} expected got
   note "source: $base"
   fetch_file "$base/SHA256SUMS" "$TMP/SHA256SUMS" 60 && fetch_file "$base/SHA256SUMS.sig" "$TMP/SHA256SUMS.sig" 60 || die "could not download the signed manifest for $TAG"
   verify_signature "$TMP/SHA256SUMS" "$TMP/SHA256SUMS.sig" || die "SHA256SUMS signature verification failed for $TAG"
@@ -547,12 +547,12 @@ install_binaries() {
     chmod 0755 "$tmp" || die "could not chmod $name"
     mv -f "$tmp" "$PREFIX/bin/$name" || { rm -f "$tmp"; die "could not install $name"; }
   done
-  # Web 控制台随包安装：bin/web 与 quetzalcoatld 同目录，守护进程零环境变量即可托管。
+  # Web 控制台随包安装：bin/web 与 gleanitd 同目录，守护进程零环境变量即可托管。
   if [ -d "$stage/bin/web" ]; then
     rm -rf "$PREFIX/bin/web"
     cp -R "$stage/bin/web" "$PREFIX/bin/web" || die "could not install bin/web"
   fi
-  [ -x "$PREFIX/bin/qz" ] || die "the archive does not contain bin/qz"
+  [ -x "$PREFIX/bin/glit" ] || die "the archive does not contain bin/glit"
 }
 
 # 首次安装健康检查失败时，只撤掉这次拷进去的文件；不碰用户原有的其它文件。
@@ -566,10 +566,10 @@ remove_installed_binaries() {
   rmdir "$PREFIX/bin" 2>/dev/null || true
 }
 
-# A daemon started outside the service (an older `qz up`) keeps the spine lock, so the
+# A daemon started outside the service (an older `glit up`) keeps the spine lock, so the
 # service's new binary cannot start and the old version keeps running. Ask it to stop first.
 stop_stray_daemon() {
-  QUETZALCOATL_HOME="$QZ_HOME" "$PREFIX/bin/qz" down >>"$LOG" 2>&1 || true
+  GLEANIT_HOME="$GLIT_HOME" "$PREFIX/bin/glit" down >>"$LOG" 2>&1 || true
 }
 
 # systemd 对 % 做 specifier 展开，路径与 home 即使在引号里也必须转义。
@@ -582,68 +582,68 @@ systemd_escape() {
 }
 
 write_service_linux() {
-  local unit="$CONFIG_DIR/systemd/user/quetzalcoatld.service"
+  local unit="$CONFIG_DIR/systemd/user/gleanitd.service"
   mkdir -p "$(dirname "$unit")" || return 1
   {
     printf '[Unit]\n'
-    printf 'Description=GleanIt spine daemon (quetzalcoatld)\n'
+    printf 'Description=GleanIt spine daemon (gleanitd)\n'
     printf 'Documentation=%s/docs/reference/release-signing\n' "$SITE"
     printf 'After=network-online.target\n\n'
     printf '[Service]\n'
     printf 'Type=simple\n'
-    printf 'ExecStart="%s"\n' "$(systemd_escape "$PREFIX/bin/quetzalcoatld")"
-    printf 'Environment="QUETZALCOATL_HOME=%s"\n' "$(systemd_escape "$QZ_HOME")"
+    printf 'ExecStart="%s"\n' "$(systemd_escape "$PREFIX/bin/gleanitd")"
+    printf 'Environment="GLEANIT_HOME=%s"\n' "$(systemd_escape "$GLIT_HOME")"
     printf 'Restart=on-failure\n'
     printf 'RestartSec=3\n\n'
     printf '[Install]\n'
     printf 'WantedBy=default.target\n'
   } >"$unit" || return 1
   # 托盘是独立的桌面用户服务；无桌面会话时由 ConditionEnvironment 跳过，不影响守护进程。
-  if [ -x "$PREFIX/bin/quetzalcoatl-tray" ]; then
-    local tray_unit="$CONFIG_DIR/systemd/user/quetzalcoatl-tray.service"
+  if [ -x "$PREFIX/bin/gleanit-tray" ]; then
+    local tray_unit="$CONFIG_DIR/systemd/user/gleanit-tray.service"
     {
       printf '[Unit]\n'
       printf 'Description=GleanIt native system tray\n'
       printf 'ConditionEnvironment=DBUS_SESSION_BUS_ADDRESS\n\n'
       printf '[Service]\n'
-      printf 'ExecStart="%s"\n' "$(systemd_escape "$PREFIX/bin/quetzalcoatl-tray")"
-      printf 'Environment="QUETZALCOATL_HOME=%s"\n' "$(systemd_escape "$QZ_HOME")"
+      printf 'ExecStart="%s"\n' "$(systemd_escape "$PREFIX/bin/gleanit-tray")"
+      printf 'Environment="GLEANIT_HOME=%s"\n' "$(systemd_escape "$GLIT_HOME")"
       printf 'Restart=on-failure\nRestartSec=5\n\n'
       printf '[Install]\nWantedBy=default.target\n'
     } >"$tray_unit" || return 1
   fi
   say "  systemd user unit: $unit"
-  if [ "${QZ_SKIP_SERVICE:-0}" = 1 ]; then
-    note "QZ_SKIP_SERVICE=1: not calling systemctl"
+  if [ "${GLIT_SKIP_SERVICE:-0}" = 1 ]; then
+    note "GLIT_SKIP_SERVICE=1: not calling systemctl"
     return 0
   fi
   if have systemctl && systemctl --user daemon-reload >>"$LOG" 2>&1; then
     stop_stray_daemon
-    systemctl --user enable quetzalcoatld.service >>"$LOG" 2>&1 && systemctl --user restart quetzalcoatld.service >>"$LOG" 2>&1 \
-      || warn "could not start quetzalcoatld.service; run: systemctl --user enable --now quetzalcoatld"
-    if [ -f "$CONFIG_DIR/systemd/user/quetzalcoatl-tray.service" ]; then
-      systemctl --user enable --now quetzalcoatl-tray.service >>"$LOG" 2>&1 \
+    systemctl --user enable gleanitd.service >>"$LOG" 2>&1 && systemctl --user restart gleanitd.service >>"$LOG" 2>&1 \
+      || warn "could not start gleanitd.service; run: systemctl --user enable --now gleanitd"
+    if [ -f "$CONFIG_DIR/systemd/user/gleanit-tray.service" ]; then
+      systemctl --user enable --now gleanit-tray.service >>"$LOG" 2>&1 \
         || note "tray skipped until a desktop session is available"
     fi
   else
     # 没有用户 systemd 时也必须把守护进程拉起来，不能假装安装完成。
-    if QZ_NO_USER_SERVICE=1 QUETZALCOATL_HOME="$QZ_HOME" "$PREFIX/bin/qz" up >>"$LOG" 2>&1; then
+    if GLIT_NO_USER_SERVICE=1 GLEANIT_HOME="$GLIT_HOME" "$PREFIX/bin/glit" up >>"$LOG" 2>&1; then
       note "no user systemd; started the daemon directly for this session"
     else
-      die "could not start quetzalcoatld; see $LOG"
+      die "could not start gleanitd; see $LOG"
     fi
   fi
 }
 
 write_desktop_entry() {
   [ "$NO_DESKTOP" = 1 ] && { note "--no-desktop: no desktop entry"; return 0; }
-  [ -x "$PREFIX/bin/quetzalcoatl-desktop" ] || return 0
-  local app="$HOME/.local/share/applications/quetzalcoatl.desktop"
+  [ -x "$PREFIX/bin/gleanit-desktop" ] || return 0
+  local app="$HOME/.local/share/applications/gleanit.desktop"
   mkdir -p "$(dirname "$app")" || return 1
   {
     printf '[Desktop Entry]\nType=Application\nName=GleanIt\n'
     printf 'Comment=A sovereign, spine-backed agent body\n'
-    printf 'Exec=%s/bin/quetzalcoatl-desktop\n' "$PREFIX"
+    printf 'Exec=%s/bin/gleanit-desktop\n' "$PREFIX"
     printf 'Terminal=false\nCategories=Utility;\n'
   } >"$app" || return 1
   say "  desktop entry: $app"
@@ -657,10 +657,10 @@ version_banner_matches() {
 
 health_check() {
   local out
-  [ -x "$PREFIX/bin/qz" ] || return 1
+  [ -x "$PREFIX/bin/glit" ] || return 1
   out="$TMP/health.out"
-  timeout -k 1 30 "$PREFIX/bin/qz" --version >"$out" 2>>"$LOG" || return 1
-  # 精确版本令牌：允许 `qz 2.0.0` / `qz (GleanIt CLI) 2.0.0` / `v2.0.0`，
+  timeout -k 1 30 "$PREFIX/bin/glit" --version >"$out" 2>>"$LOG" || return 1
+  # 精确版本令牌：允许 `glit 2.0.0` / `glit (GleanIt CLI) 2.0.0` / `v2.0.0`，
   # 但 `2.0.0-alpha.1` 不得冒充 `2.0.0`（发布 tag 与二进制必须完全一致）。
   version_banner_matches "$VERSION" "$(cat "$out")"
 }
@@ -669,11 +669,11 @@ health_check() {
 # step with Internet access, including when unprivileged namespaces are disabled.
 ATTACHED=0
 connect_hosts() {
-  if [ "${QZ_SKIP_CONNECT:-0}" = 1 ]; then
-    note "QZ_SKIP_CONNECT=1: not attaching to hosts"
+  if [ "${GLIT_SKIP_CONNECT:-0}" = 1 ]; then
+    note "GLIT_SKIP_CONNECT=1: not attaching to hosts"
     return 0
   fi
-  if have unshare && QUETZALCOATL_HOME="$QZ_HOME" unshare --user --map-current-user --net -- "$PREFIX/bin/qz" connect >>"$LOG" 2>&1; then
+  if have unshare && GLEANIT_HOME="$GLIT_HOME" unshare --user --map-current-user --net -- "$PREFIX/bin/glit" connect >>"$LOG" 2>&1; then
     ATTACHED=1
   fi
   return 0
@@ -688,7 +688,7 @@ do_install() {
   say "  version  $VERSION"
   say "  platform $OS $ARCH"
   say "  prefix   $PREFIX"
-  say "  home     $QZ_HOME"
+  say "  home     $GLIT_HOME"
   say ""
 
   say "Downloading the signed release"
@@ -697,7 +697,7 @@ do_install() {
 
   mkdir -p "$TMP/stage" || die "could not create $TMP/stage"
   tar -xzf "$TMP/$ASSET" -C "$TMP/stage" >>"$LOG" 2>&1 || die "could not extract $ASSET"
-  [ -f "$TMP/stage/bin/qz" ] || die "unexpected archive layout: bin/qz missing"
+  [ -f "$TMP/stage/bin/glit" ] || die "unexpected archive layout: bin/glit missing"
 
   # The optimistic pre-download check can be stale. Lock the prefix directory's
   # inode (also shared by path aliases); never unlink a lock another process awaits.
@@ -714,17 +714,17 @@ do_install() {
       warn "the new version did not pass its health check; rolling back"
       restore_backup || die "health check failed and the rollback failed too; your previous binaries were not replaced safely"
       say "  rolled back to the previous version"
-      die "GleanIt $VERSION failed its health check (qz --version); the previous version was restored"
+      die "GleanIt $VERSION failed its health check (glit --version); the previous version was restored"
     fi
     remove_installed_binaries "$TMP/stage"
     if [ "$fresh" = 1 ]; then
-      die "GleanIt $VERSION failed its health check (qz --version); this first install was removed and nothing is active"
+      die "GleanIt $VERSION failed its health check (glit --version); this first install was removed and nothing is active"
     fi
-    die "GleanIt $VERSION failed its health check (qz --version); the files this run wrote were removed"
+    die "GleanIt $VERSION failed its health check (glit --version); the files this run wrote were removed"
   fi
 
   mkdir -p "$STATE_DIR" || die "could not create $STATE_DIR"
-  mkdir -p "$QZ_HOME" 2>/dev/null && chmod 700 "$QZ_HOME" 2>/dev/null || true
+  mkdir -p "$GLIT_HOME" 2>/dev/null && chmod 700 "$GLIT_HOME" 2>/dev/null || true
   printf '%s\n' "$VERSION" >"$STATE_DIR/installed-version" || die 'could not record installed version'
   exec 9<&-
   write_service_linux
@@ -738,12 +738,12 @@ do_install() {
     *) say "Add $PREFIX/bin to PATH." ;;
   esac
   if [ "$ATTACHED" = 1 ]; then
-    say "Ran offline host attachment. Check each host with: qz doctor"
-    say "  detach any time: qz connect --undo"
+    say "Ran offline host attachment. Check each host with: glit doctor"
+    say "  detach any time: glit connect --undo"
   else
-    say "No host attached yet. To attach separately (host tools may use the network), run: qz connect"
+    say "No host attached yet. To attach separately (host tools may use the network), run: glit connect"
   fi
-  say "Start the daemon if it is not running: qz up      Check every step: qz doctor"
+  say "Start the daemon if it is not running: glit up      Check every step: glit doctor"
   say "Docs: $SITE/docs/start/install"
 }
 
@@ -783,33 +783,33 @@ purge_guard() {
 }
 
 do_uninstall() {
-  local unit="$CONFIG_DIR/systemd/user/quetzalcoatld.service"
+  local unit="$CONFIG_DIR/systemd/user/gleanitd.service"
   say "Removing GleanIt"
 
-  if [ "${QZ_SKIP_SERVICE:-0}" != 1 ] && have systemctl; then
-    systemctl --user disable --now quetzalcoatld.service quetzalcoatl-tray.service >>"${LOG:-/dev/null}" 2>&1 || true
+  if [ "${GLIT_SKIP_SERVICE:-0}" != 1 ] && have systemctl; then
+    systemctl --user disable --now gleanitd.service gleanit-tray.service >>"${LOG:-/dev/null}" 2>&1 || true
   fi
-  # Detach from the hosts first, while qz is still there to do it: nothing of ours may stay
+  # Detach from the hosts first, while glit is still there to do it: nothing of ours may stay
   # behind in the user's host configuration.
-  if [ "${QZ_SKIP_CONNECT:-0}" != 1 ] && [ -x "$PREFIX/bin/qz" ]; then
-    QUETZALCOATL_HOME="$QZ_HOME" "$PREFIX/bin/qz" connect --undo >>"${LOG:-/dev/null}" 2>&1 || true
+  if [ "${GLIT_SKIP_CONNECT:-0}" != 1 ] && [ -x "$PREFIX/bin/glit" ]; then
+    GLEANIT_HOME="$GLIT_HOME" "$PREFIX/bin/glit" connect --undo >>"${LOG:-/dev/null}" 2>&1 || true
   fi
-  rm -f "$unit" "$CONFIG_DIR/systemd/user/quetzalcoatl-tray.service" "$HOME/.local/share/applications/quetzalcoatl.desktop"
-  rm -f "$PREFIX/bin/qz" "$PREFIX/bin/quetzalcoatld" "$PREFIX/bin/quetzalcoatl-sandbox-exec" "$PREFIX/bin/quetzalcoatl-desktop" "$PREFIX/bin/quetzalcoatl-tray"
+  rm -f "$unit" "$CONFIG_DIR/systemd/user/gleanit-tray.service" "$HOME/.local/share/applications/gleanit.desktop"
+  rm -f "$PREFIX/bin/glit" "$PREFIX/bin/gleanitd" "$PREFIX/bin/gleanit-sandbox-exec" "$PREFIX/bin/gleanit-desktop" "$PREFIX/bin/gleanit-tray"
   rm -rf "$PREFIX/bin/web"
   rm -rf "$STATE_DIR"
   say "  service, binaries and state removed"
 
   if [ "$PURGE" = 1 ]; then
-    purge_guard "$QZ_HOME"
+    purge_guard "$GLIT_HOME"
     if [ -d "$PURGE_TARGET" ]; then
       rm -rf -- "$PURGE_TARGET" || die "could not remove $PURGE_TARGET"
       say "  purged $PURGE_TARGET (spine, memory, settings)"
     else
-      note "$QZ_HOME does not exist"
+      note "$GLIT_HOME does not exist"
     fi
   else
-    say "  kept $QZ_HOME (add --purge to remove your spine, memory and settings)"
+    say "  kept $GLIT_HOME (add --purge to remove your spine, memory and settings)"
   fi
 }
 
@@ -822,13 +822,13 @@ main() {
   fi
   resolve_paths
   if [ "$MODE" = uninstall ]; then
-    TMP=$(mktemp -d "${TMPDIR:-/tmp}/quetzalcoatl.XXXXXX") || die "could not create a temp dir"
+    TMP=$(mktemp -d "${TMPDIR:-/tmp}/gleanit.XXXXXX") || die "could not create a temp dir"
     LOG="$TMP/uninstall.log"
     do_uninstall
     return 0
   fi
   require_tools
-  TMP=$(mktemp -d "${TMPDIR:-/tmp}/quetzalcoatl.XXXXXX") || die "could not create a temp dir"
+  TMP=$(mktemp -d "${TMPDIR:-/tmp}/gleanit.XXXXXX") || die "could not create a temp dir"
   LOG="$TMP/install.log"
   resolve_version
   guard_downgrade

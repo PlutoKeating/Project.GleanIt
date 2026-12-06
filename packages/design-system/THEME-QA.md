@@ -4,16 +4,16 @@
 
 **共同步骤**：系统选浅色，清空本应用的外观偏好 → 首屏深色 → 用键盘勾选「晨光主题」 → 切深链、刷新或退出重开 → 仍是晨光，控件为勾选 → 改系统外观不改变选择 → 取消勾选、重开仍为深色。外观值只允许 `dark | morning`；旧 `light` 首次读取后立即改写为 `morning`。Web 期望画布依次为 `#000000`、`#fffcf7`、`#000000`；非法偏好回深色；浏览器禁用读写存储时仍可在当前页来回切换。
 
-正式链路单独验收：Linux 安装 → `quetzalcoatld` → Coding Agent 宿主连接与状态 → 记忆治理。下面三种界面是辅助面，不能以截图或页面可用代替正式链路通过。官网、回环治理 Web 和 Linux GTK 分别使用自己的浏览器来源或桌面配置；在其中一面切换外观，另外两面保持原选择。
+正式链路单独验收：Linux 安装 → `gleanitd` → Coding Agent 宿主连接与状态 → 记忆治理。下面三种界面是辅助面，不能以截图或页面可用代替正式链路通过。官网、回环治理 Web 和 Linux GTK 分别使用自己的浏览器来源或桌面配置；在其中一面切换外观，另外两面保持原选择。
 
 | 入口 | 两种外观均须执行的主任务 | 当前证据 |
 |---|---|---|
 | 官网 `/`、`/en` | 320px 与桌面视口，切语言；复制安装命令到纯文本，比对完整字符。复制前后按钮至少 44px 高且命令不回流 | Task 4 自动：390/1440px、16 个路由/语言组合，两主题计算快照与截图通过 |
 | 文档 `/docs/start/install`、`/en/docs/guide/devices` | 直接打开深链、跟随侧栏与文内链接；检查标题、选区、代码、阅读导航和焦点在晨光下可读 | 未验 |
 | 下载 `/download`、`/en/download`、不存在的地址 | 验证下载入口、资源加载失败时的文字、404 返回；不把静态页面渲染当成正式下载成功 | 未验 |
-| 本机 `qz open` 的 `/#/devices`、其余导航页 | 阻断所有非 loopback 请求（含字体）并刷新；打开设备出处，打开并取消撤销对话框；无守护进程时检查错误与禁用态，外观仍可切换。确认与官网偏好独立 | Task 4 自动：47/47 Chromium；静态/auth/`sea_*` allowlist 与四种网络 API 自检通过 |
+| 本机 `glit open` 的 `/#/devices`、其余导航页 | 阻断所有非 loopback 请求（含字体）并刷新；打开设备出处，打开并取消撤销对话框；无守护进程时检查错误与禁用态，外观仍可切换。确认与官网偏好独立 | Task 4 自动：47/47 Chromium；静态/auth/`sea_*` allowlist 与四种网络 API 自检通过 |
 | Linux GTK 桌面与 GTK 托盘菜单 | 切主题、查看设备、窄窗导航、打开并取消对话框；隐藏窗口后打开托盘菜单并唤回，核对前景、背景及原选择 | Task 4 自动：Xvfb 双主题状态契约与托盘生命周期通过；可见会话仍未验 |
-| Windows WinUI 外壳 | Narrator 读出复选框名称与状态，键盘切换、关闭并重新打开；运行「打开本机治理面」，核对成功/无 `qz` 提示；另查系统高对比模式 | 未验实机 |
+| Windows WinUI 外壳 | Narrator 读出复选框名称与状态，键盘切换、关闭并重新打开；运行「打开本机治理面」，核对成功/无 `glit` 提示；另查系统高对比模式 | 未验实机 |
 | macOS SwiftUI 外壳 | VoiceOver 读出 Toggle 名称与状态，切换、退出并重新打开；运行「打开本机治理面」，检查按钮和结果文字 | 未验实机 |
 
 普通正文（含提示、占位符）实测对比度 ≥4.5:1；检查键盘可见焦点、减少动态效果与 320 CSS px 横向溢出。用同源两个标签页检查显式选择传播。Web 色彩、文字、开关状态与截图均要核对，不能只看 `data-theme`。Linux/Windows 独立系统托盘菜单由桌面面板 / Win32 绘制，单列系统集成走查，不宣称可强制换肤。iOS/Android 无现有客户端，不计入覆盖。
@@ -25,7 +25,7 @@
 ```sh
 (cd website && npm ci && npm run typecheck && npm test && npm run build:pages)
 (cd surfaces/web && npm ci && npm run build && npm test)
-xvfb-run -a cargo test -p quetzalcoatl-desktop
+xvfb-run -a cargo test -p gleanit-desktop
 ```
 
 Web 治理面的 `e2e/theme.spec.ts` 记录两种外观的设备页截图并拦截公网请求；`real-daemon.spec.ts` 核对真实守护进程的资源与握手。官网须另起本地静态服务打开 `website/pages-build/client`，再按表实测复制。WinUI 需 Windows + Visual Studio Appx/PRI 构建任务；SwiftUI 需 macOS 14+。不以 Linux 的静态检查替代两平台运行。

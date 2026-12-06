@@ -165,18 +165,18 @@ export function entryActions(options: EntryActionsOptions): HTMLElement {
   const failureNode = (): Child =>
     failure === null
       ? null
-      : h("p", { class: "qz-field-hint is-amber", "data-role": "entry-error" }, failure);
+      : h("p", { class: "gleanit-field-hint is-amber", "data-role": "entry-error" }, failure);
 
   const drawButtons = (): Child[] => [
     h(
       "div",
-      { class: "qz-actions" },
+      { class: "gleanit-actions" },
       ctx.guard(
         h(
           "button",
           {
             type: "button",
-            class: "qz-btn-outline is-compact",
+            class: "gleanit-btn-outline is-compact",
             "data-action": "edit",
             "data-focus-key": `edit:${id}`,
             onclick: () => {
@@ -195,7 +195,7 @@ export function entryActions(options: EntryActionsOptions): HTMLElement {
           "button",
           {
             type: "button",
-            class: "qz-btn-outline is-compact",
+            class: "gleanit-btn-outline is-compact",
             "aria-pressed": options.muted,
             "data-action": "mute",
             "data-focus-key": `mute:${id}`,
@@ -216,7 +216,7 @@ export function entryActions(options: EntryActionsOptions): HTMLElement {
           "button",
           {
             type: "button",
-            class: "qz-btn-outline is-compact",
+            class: "gleanit-btn-outline is-compact",
             "data-action": "erase",
             "data-focus-key": `erase:${id}`,
             onclick: () => {
@@ -273,23 +273,23 @@ export function entryActions(options: EntryActionsOptions): HTMLElement {
     };
     const form = h(
       "form",
-      { class: "qz-clause-form", novalidate: true, "data-role": "entry-editor" },
+      { class: "gleanit-clause-form", novalidate: true, "data-role": "entry-editor" },
       h(
         "div",
-        { class: "qz-field" },
-        h("label", { class: "qz-field-label", for: fieldId }, "改成"),
-        h("div", { class: "qz-input is-multiline" }, textarea),
+        { class: "gleanit-field" },
+        h("label", { class: "gleanit-field-label", for: fieldId }, "改成"),
+        h("div", { class: "gleanit-input is-multiline" }, textarea),
       ),
       failureNode(),
       h(
         "div",
-        { class: "qz-actions" },
+        { class: "gleanit-actions" },
         ctx.guard(
           h(
             "button",
             {
               type: "submit",
-              class: "qz-btn-outline is-compact",
+              class: "gleanit-btn-outline is-compact",
               "data-action": "save",
               "data-focus-key": `save:${id}`,
             },
@@ -298,7 +298,7 @@ export function entryActions(options: EntryActionsOptions): HTMLElement {
         ),
         h(
           "button",
-          { type: "button", class: "qz-btn-text", "data-action": "cancel-edit", onclick: close },
+          { type: "button", class: "gleanit-btn-text", "data-action": "cancel-edit", onclick: close },
           "取消",
         ),
       ),

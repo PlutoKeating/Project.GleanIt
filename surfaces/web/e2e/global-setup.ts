@@ -51,7 +51,7 @@ async function waitForHealth(baseUrl: string, stderr: () => string, timeoutMs = 
     await new Promise((done) => setTimeout(done, 250));
   }
   throw new Error(
-    `真实 quetzalcoatld 在 ${timeoutMs} ms 内未就绪（${lastError}）。守护进程 stderr:\n${stderr()}`,
+    `真实 gleanitd 在 ${timeoutMs} ms 内未就绪（${lastError}）。守护进程 stderr:\n${stderr()}`,
   );
 }
 
@@ -67,20 +67,20 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: `${toolchain}:${process.env.PATH ?? ""}`,
-    QUETZALCOATL_WEB_DIR: DIST,
+    GLEANIT_WEB_DIR: DIST,
   };
   const binary =
-    process.env.QUETZALCOATL_DAEMON_BIN ?? join(REPO_ROOT, "target/debug/quetzalcoatld");
+    process.env.GLEANIT_DAEMON_BIN ?? join(REPO_ROOT, "target/debug/gleanitd");
   // 没有指定二进制时每次都让 cargo 增量构建一次，免得拿旧的守护进程去测新的页面。
-  if (process.env.QUETZALCOATL_DAEMON_BIN === undefined) {
-    run(toolchainBin("cargo"), ["build", "-p", "quetzalcoatl-daemon", "--bin", "quetzalcoatld"], REPO_ROOT, env);
+  if (process.env.GLEANIT_DAEMON_BIN === undefined) {
+    run(toolchainBin("cargo"), ["build", "-p", "gleanit-daemon", "--bin", "gleanitd"], REPO_ROOT, env);
   }
   if (!existsSync(binary)) {
-    throw new Error(`未找到 quetzalcoatld 二进制: ${binary}`);
+    throw new Error(`未找到 gleanitd 二进制: ${binary}`);
   }
 
-  // 3. 临时 QUETZALCOATL_HOME + 回环随机端口启动真实守护进程。
-  const home = await mkdtemp(join(tmpdir(), "qz-web-e2e-"));
+  // 3. 临时 GLEANIT_HOME + 回环随机端口启动真实守护进程。
+  const home = await mkdtemp(join(tmpdir(), "gleanit-web-e2e-"));
   const logs: string[] = [];
   const child = spawn(binary, ["--home", home, "--ipc-addr", "127.0.0.1:0"], {
     env,
@@ -101,7 +101,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   while (Date.now() < deadline) {
     if (exitState.value) {
       throw new Error(
-        `真实 quetzalcoatld 启动即退出 (code=${exitState.value.code}, signal=${exitState.value.signal})。日志:\n${logs.join("")}`,
+        `真实 gleanitd 启动即退出 (code=${exitState.value.code}, signal=${exitState.value.signal})。日志:\n${logs.join("")}`,
       );
     }
     try {
@@ -119,7 +119,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   }
   if (!address) {
     child.kill("SIGTERM");
-    throw new Error(`真实 quetzalcoatld 未写出 run/daemon.json。日志:\n${logs.join("")}`);
+    throw new Error(`真实 gleanitd 未写出 run/daemon.json。日志:\n${logs.join("")}`);
   }
 
   const baseUrl = `http://${address}`;
@@ -131,9 +131,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     throw error;
   }
 
-  process.env.QZ_REAL_DAEMON_URL = baseUrl;
-  process.env.QZ_REAL_DAEMON_HOME = home;
-  console.log(`real quetzalcoatld ready at ${baseUrl} (home=${home})`);
+  process.env.GLIT_REAL_DAEMON_URL = baseUrl;
+  process.env.GLIT_REAL_DAEMON_HOME = home;
+  console.log(`real gleanitd ready at ${baseUrl} (home=${home})`);
 
   return async () => {
     child.kill("SIGTERM");

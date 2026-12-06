@@ -107,34 +107,34 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-release-x64-
 
-      - name: Build qz + quetzalcoatld + sandbox wrapper
+      - name: Build glit + gleanitd + sandbox wrapper
         run: |
           cargo build --release --locked \
-            -p quetzalcoatl-daemon --bins \
-            -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec \
-            -p quetzalcoatl-tray
+            -p gleanit-daemon --bins \
+            -p gleanit-sandbox --bin gleanit-sandbox-exec \
+            -p gleanit-tray
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: webdist
-          path: stage/quetzalcoatl-${{ needs.prepare.outputs.version }}-linux-x64/bin/web
+          path: stage/gleanit-${{ needs.prepare.outputs.version }}-linux-x64/bin/web
 
       - name: Stage and archive (CLI + Web console)
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          stage="stage/quetzalcoatl-$VERSION-linux-x64"
+          stage="stage/gleanit-$VERSION-linux-x64"
           mkdir -p "$stage/bin" dist
-          cp target/release/qz "$stage/bin/qz"
-          cp target/release/quetzalcoatld "$stage/bin/quetzalcoatld"
-          cp target/release/quetzalcoatl-sandbox-exec "$stage/bin/quetzalcoatl-sandbox-exec"
-          cp target/release/quetzalcoatl-tray "$stage/bin/quetzalcoatl-tray"
+          cp target/release/glit "$stage/bin/glit"
+          cp target/release/gleanitd "$stage/bin/gleanitd"
+          cp target/release/gleanit-sandbox-exec "$stage/bin/gleanit-sandbox-exec"
+          cp target/release/gleanit-tray "$stage/bin/gleanit-tray"
           chmod 0755 "$stage/bin/"*
-          # bin/web 与 quetzalcoatld 同目录：resolve_web_console_dir 零环境变量即可找到控制台。
+          # bin/web 与 gleanitd 同目录：resolve_web_console_dir 零环境变量即可找到控制台。
           test -f "$stage/bin/web/index.html" || { echo "::error::web console missing from stage"; exit 1; }
-          tar -czf "dist/quetzalcoatl-$VERSION-linux-x64.tar.gz" -C "$stage" .
-          tar -tzf "dist/quetzalcoatl-$VERSION-linux-x64.tar.gz" > stage-x64.list
+          tar -czf "dist/gleanit-$VERSION-linux-x64.tar.gz" -C "$stage" .
+          tar -tzf "dist/gleanit-$VERSION-linux-x64.tar.gz" > stage-x64.list
           grep -qx '\./bin/web/index.html' stage-x64.list \
             || { echo "::error::tarball is missing bin/web/index.html"; exit 1; }
           # 控制台是整棵静态树：只有 index.html 不算数。
@@ -144,7 +144,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-linux-x64
-          path: dist/quetzalcoatl-*
+          path: dist/gleanit-*
           if-no-files-found: error
           retention-days: 14
 
@@ -180,33 +180,33 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-cargo-release-arm64-
 
-      - name: Build qz + quetzalcoatld + sandbox wrapper
+      - name: Build glit + gleanitd + sandbox wrapper
         run: |
           cargo build --release --locked \
-            -p quetzalcoatl-daemon --bins \
-            -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec \
-            -p quetzalcoatl-tray
+            -p gleanit-daemon --bins \
+            -p gleanit-sandbox --bin gleanit-sandbox-exec \
+            -p gleanit-tray
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: webdist
-          path: stage/quetzalcoatl-${{ needs.prepare.outputs.version }}-linux-arm64/bin/web
+          path: stage/gleanit-${{ needs.prepare.outputs.version }}-linux-arm64/bin/web
 
       - name: Stage and archive (CLI + Web console)
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          stage="stage/quetzalcoatl-$VERSION-linux-arm64"
+          stage="stage/gleanit-$VERSION-linux-arm64"
           mkdir -p "$stage/bin" dist
-          cp target/release/qz "$stage/bin/qz"
-          cp target/release/quetzalcoatld "$stage/bin/quetzalcoatld"
-          cp target/release/quetzalcoatl-sandbox-exec "$stage/bin/quetzalcoatl-sandbox-exec"
-          cp target/release/quetzalcoatl-tray "$stage/bin/quetzalcoatl-tray"
+          cp target/release/glit "$stage/bin/glit"
+          cp target/release/gleanitd "$stage/bin/gleanitd"
+          cp target/release/gleanit-sandbox-exec "$stage/bin/gleanit-sandbox-exec"
+          cp target/release/gleanit-tray "$stage/bin/gleanit-tray"
           chmod 0755 "$stage/bin/"*
           test -f "$stage/bin/web/index.html" || { echo "::error::web console missing from stage"; exit 1; }
-          tar -czf "dist/quetzalcoatl-$VERSION-linux-arm64.tar.gz" -C "$stage" .
-          tar -tzf "dist/quetzalcoatl-$VERSION-linux-arm64.tar.gz" > stage-arm64.list
+          tar -czf "dist/gleanit-$VERSION-linux-arm64.tar.gz" -C "$stage" .
+          tar -tzf "dist/gleanit-$VERSION-linux-arm64.tar.gz" > stage-arm64.list
           grep -qx '\./bin/web/index.html' stage-arm64.list \
             || { echo "::error::tarball is missing bin/web/index.html"; exit 1; }
           # 控制台是整棵静态树：只有 index.html 不算数。
@@ -216,7 +216,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-linux-arm64
-          path: dist/quetzalcoatl-*
+          path: dist/gleanit-*
           if-no-files-found: error
           retention-days: 14
 
@@ -257,13 +257,13 @@ jobs:
           # 版本经 ldflags 注入：`/v1/meta` 与 `/metrics` 里的 server_version 就是发版号。
           CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath \
             -ldflags "-s -w -X main.version=$version" \
-            -o "../dist/quetzalcoatl-$version-hub-linux-${{ matrix.arch }}" \
-            ./cmd/quetzalcoatl-hub
+            -o "../dist/gleanit-$version-hub-linux-${{ matrix.arch }}" \
+            ./cmd/gleanit-hub
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-hub-${{ matrix.arch }}
-          path: dist/quetzalcoatl-*
+          path: dist/gleanit-*
           if-no-files-found: error
           retention-days: 14
 
@@ -301,26 +301,26 @@ jobs:
             ${{ runner.os }}-cargo-release-desktop-
 
       - name: Build release desktop binary
-        run: cargo build -p quetzalcoatl-desktop --release --locked
+        run: cargo build -p gleanit-desktop --release --locked
 
       - name: Stage and archive
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          stage="stage/quetzalcoatl-$VERSION-linux-desktop-x64"
+          stage="stage/gleanit-$VERSION-linux-desktop-x64"
           mkdir -p "$stage/bin" "$stage/share/applications" \
             "$stage/share/icons/hicolor/scalable/apps" dist
-          cp target/release/quetzalcoatl-desktop "$stage/bin/quetzalcoatl-desktop"
-          chmod 0755 "$stage/bin/quetzalcoatl-desktop"
-          cp surfaces/linux/resources/org.quetzalcoatl.Desktop.desktop "$stage/share/applications/"
-          cp surfaces/linux/resources/org.quetzalcoatl.Desktop.svg "$stage/share/icons/hicolor/scalable/apps/"
-          tar -czf "dist/quetzalcoatl-$VERSION-linux-desktop-x64.tar.gz" -C "$stage" .
+          cp target/release/gleanit-desktop "$stage/bin/gleanit-desktop"
+          chmod 0755 "$stage/bin/gleanit-desktop"
+          cp surfaces/linux/resources/org.gleanit.Desktop.desktop "$stage/share/applications/"
+          cp surfaces/linux/resources/org.gleanit.Desktop.svg "$stage/share/icons/hicolor/scalable/apps/"
+          tar -czf "dist/gleanit-$VERSION-linux-desktop-x64.tar.gz" -C "$stage" .
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-desktop-linux
-          path: dist/quetzalcoatl-*
+          path: dist/gleanit-*
           if-no-files-found: error
           retention-days: 14
 
@@ -347,7 +347,7 @@ jobs:
           npm ci
           npm run build
 
-      # 供 CLI 包内嵌 `bin/web/`：quetzalcoatld 在可执行文件同目录查找 web/，零环境变量即可托管控台。
+      # 供 CLI 包内嵌 `bin/web/`：gleanitd 在可执行文件同目录查找 web/，零环境变量即可托管控台。
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: webdist
@@ -384,10 +384,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: webdist
-          path: stage/quetzalcoatl-${{ needs.prepare.outputs.version }}-windows-x64/bin/web
+          path: stage/gleanit-${{ needs.prepare.outputs.version }}-windows-x64/bin/web
 
-      - name: Build qz.exe, quetzalcoatld.exe and sandbox wrapper
-        run: cargo build --release --locked -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec -p quetzalcoatl-tray -p quetzalcoatl-sandbox-mxc
+      - name: Build glit.exe, gleanitd.exe and sandbox wrapper
+        run: cargo build --release --locked -p gleanit-daemon --bins -p gleanit-sandbox --bin gleanit-sandbox-exec -p gleanit-tray -p gleanit-sandbox-mxc
 
       - name: Build the WinUI 3 governance shell (GleanIt window)
         working-directory: surfaces/windows
@@ -396,8 +396,8 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          stage="$GITHUB_WORKSPACE/stage/quetzalcoatl-$VERSION-windows-x64"
-          dotnet publish src/Quetzalcoatl.App/Quetzalcoatl.App.csproj \
+          stage="$GITHUB_WORKSPACE/stage/gleanit-$VERSION-windows-x64"
+          dotnet publish src/GleanIt.App/GleanIt.App.csproj \
             -c Release -p:Platform=x64 -r win-x64 --self-contained true \
             -o "$stage"
 
@@ -407,24 +407,24 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          stage="stage/quetzalcoatl-$VERSION-windows-x64"
+          stage="stage/gleanit-$VERSION-windows-x64"
           mkdir -p "$stage/bin" dist
-          cp target/release/qz.exe "$stage/bin/qz.exe"
-          cp target/release/quetzalcoatld.exe "$stage/bin/quetzalcoatld.exe"
-          cp target/release/quetzalcoatl-sandbox-exec.exe "$stage/bin/quetzalcoatl-sandbox-exec.exe"
-          cp target/release/quetzalcoatl-tray.exe "$stage/bin/quetzalcoatl-tray.exe"
-          cp target/release/quetzalcoatl-sandbox-mxc.exe "$stage/bin/quetzalcoatl-sandbox-mxc.exe"
-          cp "$stage/bin/qz.exe" "$stage/qz.exe"
-          test -f "$stage/Quetzalcoatl.App.exe" || { echo "::error::WinUI governance shell missing from stage"; exit 1; }
+          cp target/release/glit.exe "$stage/bin/glit.exe"
+          cp target/release/gleanitd.exe "$stage/bin/gleanitd.exe"
+          cp target/release/gleanit-sandbox-exec.exe "$stage/bin/gleanit-sandbox-exec.exe"
+          cp target/release/gleanit-tray.exe "$stage/bin/gleanit-tray.exe"
+          cp target/release/gleanit-sandbox-mxc.exe "$stage/bin/gleanit-sandbox-mxc.exe"
+          cp "$stage/bin/glit.exe" "$stage/glit.exe"
+          test -f "$stage/GleanIt.App.exe" || { echo "::error::WinUI governance shell missing from stage"; exit 1; }
           test -f "$stage/bin/web/index.html" || { echo "::error::web console missing"; exit 1; }
-          tar.exe -a -c -f "dist/quetzalcoatl-$VERSION-windows-x64.zip" -C "$stage" .
-          vpk pack --packId Quetzalcoatl.App --packVersion "$VERSION" --packDir "$stage"             --mainExe Quetzalcoatl.App.exe --packTitle GleanIt --packAuthors GleanIt             --outputDir velopack
+          tar.exe -a -c -f "dist/gleanit-$VERSION-windows-x64.zip" -C "$stage" .
+          vpk pack --packId GleanIt.App --packVersion "$VERSION" --packDir "$stage"             --mainExe GleanIt.App.exe --packTitle GleanIt --packAuthors GleanIt             --outputDir velopack
           setup=$(find velopack -maxdepth 1 -name '*-Setup.exe' | head -n1)
           [ -n "$setup" ] || { echo "::error::Velopack Setup.exe missing"; exit 1; }
-          cp "$setup" "dist/quetzalcoatl-$VERSION-windows-x64-Setup.exe"
+          cp "$setup" "dist/gleanit-$VERSION-windows-x64-Setup.exe"
           nupkg=$(find velopack -maxdepth 1 -name '*-full.nupkg' | head -n1)
           [ -n "$nupkg" ] || { echo "::error::Velopack nupkg missing"; exit 1; }
-          cp "$nupkg" "dist/quetzalcoatl-$VERSION-windows-x64-full.nupkg"
+          cp "$nupkg" "dist/gleanit-$VERSION-windows-x64-full.nupkg"
 
       - name: Install silently and check the layout
         shell: bash
@@ -433,52 +433,52 @@ jobs:
           DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
         run: |
           set -euo pipefail
-          target="$RUNNER_TEMP/qz-install"
-          home="$RUNNER_TEMP/qz-home"
+          target="$RUNNER_TEMP/glit-install"
+          home="$RUNNER_TEMP/glit-home"
           rm -rf "$target" "$home"
           mkdir -p "$home"
-          export QUETZALCOATL_HOME="$home"
+          export GLEANIT_HOME="$home"
           hook_log="$LOCALAPPDATA/GleanIt/logs/velopack-hook.log"
           if command -v cygpath >/dev/null 2>&1; then hook_log=$(cygpath -u "$hook_log"); fi
           rm -f "$hook_log"
-          # Velopack 调用主程序的 --veloapp-* 钩子：x64 外壳在 Program.Main 最前面转发给 qz.exe，
-          # 由 qz 登记安装、回执与自启任务；arm64 主程序本身就是 qz.exe。
+          # Velopack 调用主程序的 --veloapp-* 钩子：x64 外壳在 Program.Main 最前面转发给 glit.exe，
+          # 由 glit 登记安装、回执与自启任务；arm64 主程序本身就是 glit.exe。
           set +e
-          "dist/quetzalcoatl-$VERSION-windows-x64-Setup.exe" --silent --installto "$target"
+          "dist/gleanit-$VERSION-windows-x64-Setup.exe" --silent --installto "$target"
           rc=$?
           set -e
           if [ "$rc" -ne 0 ]; then
             echo "::error::Setup.exe exited $rc"
             exit "$rc"
           fi
-          test -f "$target/current/qz.exe"
-          test -f "$target/current/Quetzalcoatl.App.exe"
+          test -f "$target/current/glit.exe"
+          test -f "$target/current/GleanIt.App.exe"
           test -f "$target/Update.exe"
-          "$target/current/qz.exe" --version
+          "$target/current/glit.exe" --version
           if [ "$DRY_RUN" != "true" ]; then
-            "$target/current/qz.exe" --version | grep -F "$VERSION"
+            "$target/current/glit.exe" --version | grep -F "$VERSION"
           fi
           receipt="$home/install/receipt.json"
           test -f "$receipt" || { echo "::error::hook did not write $receipt"; exit 1; }
           grep -F "$VERSION" "$receipt" >/dev/null || { echo "::error::receipt does not record $VERSION"; exit 1; }
-          MSYS_NO_PATHCONV=1 schtasks /Query /TN "Quetzalcoatl Daemon" /FO LIST >/dev/null \
+          MSYS_NO_PATHCONV=1 schtasks /Query /TN "GleanIt Daemon" /FO LIST >/dev/null \
             || { echo "::error::hook did not create the daemon logon task"; exit 1; }
           test -f "$hook_log" || { echo "::error::hook log missing: $hook_log"; exit 1; }
           grep -F -- "--veloapp-install" "$hook_log" >/dev/null \
             || { echo "::error::hook log does not record the install hook"; exit 1; }
           set +e
-          "$target/current/Quetzalcoatl.App.exe" --veloapp-uninstall "$VERSION"
+          "$target/current/GleanIt.App.exe" --veloapp-uninstall "$VERSION"
           urc=$?
           set -e
           if [ "$urc" -ne 0 ]; then
             echo "::error::uninstall hook exited $urc"
             exit "$urc"
           fi
-          if MSYS_NO_PATHCONV=1 schtasks /Query /TN "Quetzalcoatl Daemon" /FO LIST >/dev/null 2>&1; then
+          if MSYS_NO_PATHCONV=1 schtasks /Query /TN "GleanIt Daemon" /FO LIST >/dev/null 2>&1; then
             echo "::error::uninstall hook left the daemon logon task behind"
             exit 1
           fi
-          status_json=$("$target/current/qz.exe" status --json)
+          status_json=$("$target/current/glit.exe" status --json)
           if ! grep -q '"online":false' <<<"$status_json"; then
             echo "::error::uninstall hook left the daemon running or status unreadable: $status_json"
             exit 1
@@ -489,7 +489,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows-x64
-          path: dist/quetzalcoatl-*
+          path: dist/gleanit-*
           if-no-files-found: error
           retention-days: 14
 
@@ -522,10 +522,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: webdist
-          path: stage/quetzalcoatl-${{ needs.prepare.outputs.version }}-windows-arm64/bin/web
+          path: stage/gleanit-${{ needs.prepare.outputs.version }}-windows-arm64/bin/web
 
-      - name: Build qz.exe, quetzalcoatld.exe and sandbox wrapper
-        run: cargo build --release --locked -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec -p quetzalcoatl-tray -p quetzalcoatl-sandbox-mxc
+      - name: Build glit.exe, gleanitd.exe and sandbox wrapper
+        run: cargo build --release --locked -p gleanit-daemon --bins -p gleanit-sandbox --bin gleanit-sandbox-exec -p gleanit-tray -p gleanit-sandbox-mxc
 
       - name: Stage, zip and pack the installer
         shell: bash
@@ -533,25 +533,25 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          stage="stage/quetzalcoatl-$VERSION-windows-arm64"
+          stage="stage/gleanit-$VERSION-windows-arm64"
           mkdir -p "$stage/bin" dist
-          cp target/release/qz.exe "$stage/bin/qz.exe"
-          cp target/release/quetzalcoatld.exe "$stage/bin/quetzalcoatld.exe"
-          cp target/release/quetzalcoatl-sandbox-exec.exe "$stage/bin/quetzalcoatl-sandbox-exec.exe"
-          cp target/release/quetzalcoatl-tray.exe "$stage/bin/quetzalcoatl-tray.exe"
-          cp target/release/quetzalcoatl-sandbox-mxc.exe "$stage/bin/quetzalcoatl-sandbox-mxc.exe"
-          cp "$stage/bin/qz.exe" "$stage/qz.exe"
+          cp target/release/glit.exe "$stage/bin/glit.exe"
+          cp target/release/gleanitd.exe "$stage/bin/gleanitd.exe"
+          cp target/release/gleanit-sandbox-exec.exe "$stage/bin/gleanit-sandbox-exec.exe"
+          cp target/release/gleanit-tray.exe "$stage/bin/gleanit-tray.exe"
+          cp target/release/gleanit-sandbox-mxc.exe "$stage/bin/gleanit-sandbox-mxc.exe"
+          cp "$stage/bin/glit.exe" "$stage/glit.exe"
           test -f "$stage/bin/web/index.html" || { echo "::error::web console missing"; exit 1; }
-          tar.exe -a -c -f "dist/quetzalcoatl-$VERSION-windows-arm64.zip" -C "$stage" .
+          tar.exe -a -c -f "dist/gleanit-$VERSION-windows-arm64.zip" -C "$stage" .
           # WinUI 3 的 arm64 构建仍按 docs/RELEASE.md 记为 Deferred：arm64 包保持 CLI/tray，
           # x64 包才带 GleanIt 治理外壳。恢复 arm64 验证机后再把 mainExe 换成该外壳。
-          vpk pack --packId Quetzalcoatl.App --packVersion "$VERSION" --packDir "$stage"             --mainExe qz.exe --packTitle GleanIt --packAuthors GleanIt             --outputDir velopack
+          vpk pack --packId GleanIt.App --packVersion "$VERSION" --packDir "$stage"             --mainExe glit.exe --packTitle GleanIt --packAuthors GleanIt             --outputDir velopack
           setup=$(find velopack -maxdepth 1 -name '*-Setup.exe' | head -n1)
           [ -n "$setup" ] || { echo "::error::Velopack Setup.exe missing"; exit 1; }
-          cp "$setup" "dist/quetzalcoatl-$VERSION-windows-arm64-Setup.exe"
+          cp "$setup" "dist/gleanit-$VERSION-windows-arm64-Setup.exe"
           nupkg=$(find velopack -maxdepth 1 -name '*-full.nupkg' | head -n1)
           [ -n "$nupkg" ] || { echo "::error::Velopack nupkg missing"; exit 1; }
-          cp "$nupkg" "dist/quetzalcoatl-$VERSION-windows-arm64-full.nupkg"
+          cp "$nupkg" "dist/gleanit-$VERSION-windows-arm64-full.nupkg"
 
       - name: Install silently and check the layout
         shell: bash
@@ -560,26 +560,26 @@ jobs:
           DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
         run: |
           set -euo pipefail
-          target="$RUNNER_TEMP/qz-install"
+          target="$RUNNER_TEMP/glit-install"
           set +e
-          "dist/quetzalcoatl-$VERSION-windows-arm64-Setup.exe" --silent --installto "$target"
+          "dist/gleanit-$VERSION-windows-arm64-Setup.exe" --silent --installto "$target"
           rc=$?
           set -e
           if [ "$rc" -ne 0 ]; then
             echo "::error::Setup.exe exited $rc"
             exit "$rc"
           fi
-          test -f "$target/current/qz.exe"
+          test -f "$target/current/glit.exe"
           test -f "$target/Update.exe"
-          "$target/current/qz.exe" --version
+          "$target/current/glit.exe" --version
           if [ "$DRY_RUN" != "true" ]; then
-            "$target/current/qz.exe" --version | grep -F "$VERSION"
+            "$target/current/glit.exe" --version | grep -F "$VERSION"
           fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows-arm64
-          path: dist/quetzalcoatl-*
+          path: dist/gleanit-*
           if-no-files-found: error
           retention-days: 14
 
@@ -609,12 +609,12 @@ jobs:
           npm run build
           npm pack
           mkdir -p ../../../dist
-          cp quetzalcoatl-dsh-bundle-*.tgz "../../../dist/quetzalcoatl-$VERSION-dsh-bundle.tgz"
+          cp gleanit-dsh-bundle-*.tgz "../../../dist/gleanit-$VERSION-dsh-bundle.tgz"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dsh-bundle
-          path: dist/quetzalcoatl-*
+          path: dist/gleanit-*
           if-no-files-found: error
           retention-days: 14
 
@@ -718,7 +718,7 @@ jobs:
           set -euo pipefail
           home=$(mktemp -d)
           port=18080
-          # 本地静态服务直接暴露已签名目录；不使用 QZ_TEST_RELEASE_PUBKEY，
+          # 本地静态服务直接暴露已签名目录；不使用 GLIT_TEST_RELEASE_PUBKEY，
           # 验证的正是 scripts/install.sh 内置的生产公钥与真实资产布局。
           python3 -m http.server "$port" --bind 127.0.0.1 --directory dist >"$home/http.log" 2>&1 &
           server=$!
@@ -727,14 +727,14 @@ jobs:
             curl -fsS -m 1 -o /dev/null "http://127.0.0.1:$port/SHA256SUMS" 2>/dev/null && break
             sleep 0.1
           done
-          HOME="$home" QZ_PREFIX="$home/prefix" QUETZALCOATL_HOME="$home/qzhome" \
-            QZ_RELEASE_BASE="http://127.0.0.1:$port" QZ_SKIP_SERVICE=1 \
+          HOME="$home" GLIT_PREFIX="$home/prefix" GLEANIT_HOME="$home/gleanit-home" \
+            GLIT_RELEASE_BASE="http://127.0.0.1:$port" GLIT_SKIP_SERVICE=1 \
             bash scripts/install.sh --version "$VERSION" --no-desktop
-          got=$("$home/prefix/bin/qz" --version)
-          echo "installed qz reports: $got"
+          got=$("$home/prefix/bin/glit" --version)
+          echo "installed glit reports: $got"
           esc=$(printf '%s' "$VERSION" | sed 's/[.]/\\./g')
           if ! printf '%s\n' "$got" | grep -Eq "(^|[^0-9A-Za-z.+-])v?${esc}([^0-9A-Za-z.+-]|$)"; then
-            echo "::error::installed qz does not report the release version $VERSION"
+            echo "::error::installed glit does not report the release version $VERSION"
             exit 1
           fi
 

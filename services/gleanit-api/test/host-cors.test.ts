@@ -9,8 +9,8 @@ import { ownsWorkerPath } from "../src/dispatch";
 
 const production = {
   APP_ENV: "production",
-  ALLOWED_HOSTS: "gleanit.plutokeating.beer,quetzal.plutokeating.beer",
-  CORS_ORIGINS: "https://gleanit.plutokeating.beer,https://quetzal.plutokeating.beer",
+  ALLOWED_HOSTS: "gleanit.plutokeating.beer",
+  CORS_ORIGINS: "https://gleanit.plutokeating.beer",
 } as unknown as Env;
 
 const development = {
@@ -22,9 +22,9 @@ const development = {
 const call = (env: Env, url: string, init: RequestInit = {}) => makeApp(env).request(url, init, env);
 
 describe("Host allowlist", () => {
-  it("生产接受 gleanit 与过渡期的 quetzal", async () => {
+  it("生产只接受 gleanit，旧入口不再放行", async () => {
     expect((await call(production, "https://gleanit.plutokeating.beer/health")).status).toBe(200);
-    expect((await call(production, "https://quetzal.plutokeating.beer/health")).status).toBe(200);
+    expect((await call(production, "https://quetzal.plutokeating.beer/health")).status).toBe(403);
   });
 
   it("生产拒绝 localhost / 127.0.0.1 与其他 Host", async () => {
@@ -98,11 +98,9 @@ describe("CORS", () => {
     });
 
   it("放行配置的来源", async () => {
+    expect((await preflight(production, "https://quetzal.plutokeating.beer")).headers.get("access-control-allow-origin")).toBeNull();
     expect((await preflight(production, "https://gleanit.plutokeating.beer")).headers.get("access-control-allow-origin")).toBe(
       "https://gleanit.plutokeating.beer",
-    );
-    expect((await preflight(production, "https://quetzal.plutokeating.beer")).headers.get("access-control-allow-origin")).toBe(
-      "https://quetzal.plutokeating.beer",
     );
   });
 

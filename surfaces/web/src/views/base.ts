@@ -64,17 +64,17 @@ export abstract class BaseView<T> implements View {
     this.#stateSlot = h("div", { "data-role": "view-state" });
     this.head = h(
       "header",
-      { class: "qz-view-head" },
+      { class: "gleanit-view-head" },
       h(
         "div",
         null,
-        h("h1", { class: "qz-title", tabindex: "-1", "data-role": "view-title" }, info.label),
-        h("p", { class: "qz-view-lead" }, info.lead),
+        h("h1", { class: "gleanit-title", tabindex: "-1", "data-role": "view-title" }, info.label),
+        h("p", { class: "gleanit-view-lead" }, info.lead),
       ),
       this.#stateSlot,
     );
     this.body = h("div", { "data-role": "view-body" });
-    this.element = h("div", { class: "qz-view", "data-view": info.key }, this.head, this.body);
+    this.element = h("div", { class: "gleanit-view", "data-view": info.key }, this.head, this.body);
   }
 
   async show(param: string | null): Promise<void> {
@@ -133,7 +133,7 @@ export abstract class BaseView<T> implements View {
   #renderWaiting(): void {
     this.showHead(true);
     this.element.dataset["state"] = "waiting";
-    this.body.replaceChildren(h("p", { class: "qz-meta", role: "status" }, "正在读取"));
+    this.body.replaceChildren(h("p", { class: "gleanit-meta", role: "status" }, "正在读取"));
     this.defaultProvenance();
   }
 

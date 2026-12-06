@@ -19,12 +19,12 @@ function fakeChild({ closeEarly = false } = {}) {
 }
 
 test("子进程立即退出时 2MB 输入不抛 EPIPE", async () => {
-  const hook = makeHook({ qzBin: "qz", timeoutMs: 50, spawnImpl: () => fakeChild({ closeEarly: true }) });
+  const hook = makeHook({ glitBin: "glit", timeoutMs: 50, spawnImpl: () => fakeChild({ closeEarly: true }) });
   const big = "x".repeat(2 * 1024 * 1024);
   assert.equal(await hook({ prompt: big }), null);
 });
 
 test("spawn 失败时返回 null", async () => {
-  const hook = makeHook({ qzBin: "qz", timeoutMs: 50, spawnImpl: () => { throw new Error("ENOENT"); } });
+  const hook = makeHook({ glitBin: "glit", timeoutMs: 50, spawnImpl: () => { throw new Error("ENOENT"); } });
   assert.equal(await hook({}), null);
 });

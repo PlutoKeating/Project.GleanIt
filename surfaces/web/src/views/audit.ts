@@ -84,7 +84,7 @@ export class AuditView extends BaseView<AuditPage> {
     let day = "";
     let rows: HTMLElement[] = [];
     const flush = (): void => {
-      if (rows.length > 0) groups.push(h("ol", { class: "qz-timeline" }, ...rows));
+      if (rows.length > 0) groups.push(h("ol", { class: "gleanit-timeline" }, ...rows));
       rows = [];
     };
     for (const item of this.#items) {
@@ -92,7 +92,7 @@ export class AuditView extends BaseView<AuditPage> {
       if (key !== day) {
         flush();
         day = key;
-        groups.push(h("h2", { class: "qz-timeline-day", "data-day": key }, formatDayHeading(item.at_ms, now)));
+        groups.push(h("h2", { class: "gleanit-timeline-day", "data-day": key }, formatDayHeading(item.at_ms, now)));
       }
       rows.push(this.#row(item));
     }
@@ -102,15 +102,15 @@ export class AuditView extends BaseView<AuditPage> {
       h("div", { "data-role": "audit-timeline", "data-roving": true }, ...groups),
       h(
         "div",
-        { class: "qz-list-foot" },
-        h("span", { class: "qz-meta", "data-role": "audit-shown" }, `已显示 ${this.#items.length} 条`),
+        { class: "gleanit-list-foot" },
+        h("span", { class: "gleanit-meta", "data-role": "audit-shown" }, `已显示 ${this.#items.length} 条`),
         this.#nextCursor === null
-          ? h("span", { class: "qz-meta" }, "这是最早的一条")
+          ? h("span", { class: "gleanit-meta" }, "这是最早的一条")
           : h(
               "button",
               {
                 type: "button",
-                class: "qz-btn-outline is-compact",
+                class: "gleanit-btn-outline is-compact",
                 disabled: this.#loadingMore,
                 "data-action": "load-more",
                 "data-focus-key": "load-more",
@@ -121,7 +121,7 @@ export class AuditView extends BaseView<AuditPage> {
       ),
       this.#failure === null
         ? null
-        : h("p", { class: "qz-field-hint is-amber", "data-role": "audit-error" }, this.#failure),
+        : h("p", { class: "gleanit-field-hint is-amber", "data-role": "audit-error" }, this.#failure),
     ]);
     this.#updateProvenance();
   }
@@ -132,27 +132,27 @@ export class AuditView extends BaseView<AuditPage> {
       "li",
       {
         class: cls(
-          "qz-timeline-item qz-row is-ledger",
+          "gleanit-timeline-item gleanit-row is-ledger",
           item.actor === "owner" && "is-amber",
           current && "is-current",
         ),
         "data-entry": String(item.seq),
         "data-actor": item.actor,
       },
-      h("time", { class: "qz-ledger-time", datetime: isoTime(item.at_ms) }, formatClock(item.at_ms)),
-      h("span", { class: "qz-ledger-kind" }, auditKindLabel(item.kind)),
+      h("time", { class: "gleanit-ledger-time", datetime: isoTime(item.at_ms) }, formatClock(item.at_ms)),
+      h("span", { class: "gleanit-ledger-kind" }, auditKindLabel(item.kind)),
       h(
         "button",
         {
           type: "button",
-          class: "qz-pick",
+          class: "gleanit-pick",
           "aria-current": current ? "true" : null,
           "data-focus-key": `audit:${item.seq}`,
           onclick: () => this.#select(item),
         },
-        h("span", { class: "qz-row-text" }, item.summary),
+        h("span", { class: "gleanit-row-text" }, item.summary),
       ),
-      h("span", { class: "qz-meta" }, actorLabel(item.actor)),
+      h("span", { class: "gleanit-meta" }, actorLabel(item.actor)),
     );
   }
 

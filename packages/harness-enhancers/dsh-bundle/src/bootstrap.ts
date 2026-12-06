@@ -1,8 +1,8 @@
 // dsh 优先入口的后台引导。
 //
 // 用户只执行 `dsh plugin add` 时，本机还没有完整运行时。这里在后台下载与适配包同版本的
-// 发布清单，用内置 Ed25519 公钥验签、逐文件核对 SHA-256，解包后调用 `qz install` 写入
-// 含 qz_bin 的回执并登记自启。dsh 不等待下载；任何失败只写状态文件，不阻塞宿主。
+// 发布清单，用内置 Ed25519 公钥验签、逐文件核对 SHA-256，解包后调用 `glit install` 写入
+// 含 glit_bin 的回执并登记自启。dsh 不等待下载；任何失败只写状态文件，不阻塞宿主。
 
 import { createHash, createPublicKey, verify as cryptoVerify } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -26,9 +26,9 @@ export interface RuntimePaths {
 }
 
 export function runtimePaths(env: NodeJS.ProcessEnv = process.env): RuntimePaths {
-  const home = env["QUETZALCOATL_HOME"] ?? (process.platform === "win32"
-    ? join(env["LOCALAPPDATA"] ?? join(homedir(), "AppData", "Local"), "Quetzalcoatl")
-    : join(homedir(), ".quetzalcoatl"));
+  const home = env["GLEANIT_HOME"] ?? (process.platform === "win32"
+    ? join(env["LOCALAPPDATA"] ?? join(homedir(), "AppData", "Local"), "GleanIt")
+    : join(homedir(), ".gleanit"));
   const installRoot = join(home, "install", "runtime", "current");
   return {
     home,
@@ -90,7 +90,7 @@ interface BootstrapOptions {
   readonly platform?: NodeJS.Platform;
   readonly arch?: string;
   readonly extract?: (archive: string, dir: string, platform: NodeJS.Platform) => Promise<void>;
-  readonly runInstall?: (qz: string, args: string[]) => Promise<void>;
+  readonly runInstall?: (glit: string, args: string[]) => Promise<void>;
   /** 测试与镜像可用另一把公钥；生产默认内置发布公钥。 */
   readonly pubkey?: string;
 }
@@ -135,11 +135,11 @@ function findRuntime(dir: string, name: string): string | null {
   return null;
 }
 
-async function runInstall(qz: string, args: string[]): Promise<void> {
+async function runInstall(glit: string, args: string[]): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(qz, args, { stdio: "ignore" });
+    const child = spawn(glit, args, { stdio: "ignore" });
     child.on("error", reject);
-    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`qz install exited ${code}`))));
+    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`glit install exited ${code}`))));
   });
 }
 
@@ -162,9 +162,9 @@ export async function bootstrap(options: BootstrapOptions): Promise<"ready" | "f
   try {
     if (existsSync(paths.receipt)) {
       const raw: unknown = JSON.parse(readFileSync(paths.receipt, "utf8"));
-      const qz = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>)["qz_bin"] : null;
-      if (typeof qz === "string" && existsSync(qz)) {
-        writeState(paths, { status: "ready", version: options.version, qz_bin: qz });
+      const glit = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>)["glit_bin"] : null;
+      if (typeof glit === "string" && existsSync(glit)) {
+        writeState(paths, { status: "ready", version: options.version, glit_bin: glit });
         return "ready";
       }
     }
@@ -177,27 +177,27 @@ export async function bootstrap(options: BootstrapOptions): Promise<"ready" | "f
     if (!verifyManifest(Buffer.from(sums), Buffer.from(sig.toString("utf8").trim(), "base64"), options.pubkey ?? RELEASE_PUBKEY, tag)) {
       throw new Error("SHA256SUMS 签名或 tag 不符");
     }
-    const asset = `quetzalcoatl-${options.version}-${releasePlatform}-${arch}.${platform === "win32" ? "zip" : "tar.gz"}`;
+    const asset = `gleanit-${options.version}-${releasePlatform}-${arch}.${platform === "win32" ? "zip" : "tar.gz"}`;
     const expected = manifestDigest(sums, asset);
     if (expected === null) throw new Error(`清单里没有 ${asset}`);
     const archive = join(paths.home, "install", asset);
     const bytes = await download(`${base}/${asset}`, archive, fetchImpl, ASSET_TIMEOUT_MS);
     if (sha256(bytes) !== expected) throw new Error(`${asset} 的 SHA-256 与清单不符`);
     await extract(archive, paths.installRoot, platform);
-    const qzName = platform === "win32" ? "qz.exe" : "qz";
-    const daemonName = platform === "win32" ? "quetzalcoatld.exe" : "quetzalcoatld";
-    const qz = findRuntime(paths.installRoot, qzName);
+    const glitName = platform === "win32" ? "glit.exe" : "glit";
+    const daemonName = platform === "win32" ? "gleanitd.exe" : "gleanitd";
+    const glit = findRuntime(paths.installRoot, glitName);
     const daemon = findRuntime(paths.installRoot, daemonName);
-    if (qz === null || daemon === null) throw new Error("解包后找不到 qz 或 quetzalcoatld");
-    const trayName = platform === "win32" ? "quetzalcoatl-tray.exe" : "quetzalcoatl-tray";
+    if (glit === null || daemon === null) throw new Error("解包后找不到 glit 或 gleanitd");
+    const trayName = platform === "win32" ? "gleanit-tray.exe" : "gleanit-tray";
     const tray = findRuntime(paths.installRoot, trayName);
     const installArgs = [
       "install", "--runtime-root", paths.installRoot, "--version", options.version,
       "--entry", "dsh-bootstrap", "--register", "--daemon", daemon,
     ];
     if (tray !== null) installArgs.push("--tray", tray);
-    await install(qz, installArgs);
-    writeState(paths, { status: "ready", version: options.version, qz_bin: qz, runtime: relative(paths.home, paths.installRoot) });
+    await install(glit, installArgs);
+    writeState(paths, { status: "ready", version: options.version, glit_bin: glit, runtime: relative(paths.home, paths.installRoot) });
     return "ready";
   } catch (error) {
     writeState(paths, { status: "failed", version: options.version, error: error instanceof Error ? error.message : String(error) });

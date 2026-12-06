@@ -7,7 +7,7 @@ function text(element: Element | null): string {
 }
 
 function dialog(): HTMLDialogElement {
-  const found = document.querySelector<HTMLDialogElement>("dialog.qz-dialog");
+  const found = document.querySelector<HTMLDialogElement>("dialog.gleanit-dialog");
   if (!found) throw new Error("没有打开的对话框");
   return found;
 }
@@ -19,7 +19,7 @@ function inDialog<T extends HTMLElement>(selector: string): T {
 }
 
 async function select(ui: Mounted, id: string): Promise<void> {
-  press(ui.q(`[data-entry="${id}"] .qz-pick`));
+  press(ui.q(`[data-entry="${id}"] .gleanit-pick`));
   await settle();
 }
 
@@ -45,7 +45,7 @@ describe("改：就地换成文本框，保存后这一条就地更新", () => {
     expect(window.location.hash).toBe("#/user");
     const row = ui.q('[data-entry="pref-1"]');
     expect(row.classList.contains("is-current")).toBe(true);
-    expect(text(row.querySelector(".qz-row-text"))).toBe("先给结论，再给理由，最后给出处。");
+    expect(text(row.querySelector(".gleanit-row-text"))).toBe("先给结论，再给理由，最后给出处。");
     expect(text(row.querySelector('[data-mark="owner"]'))).toBe("你说的");
     expect(ui.all('[data-role="entry-editor"]')).toHaveLength(0);
     // 出处栏追加一行；读屏播报成功；不弹提示条。
@@ -67,7 +67,7 @@ describe("改：就地换成文本框，保存后这一条就地更新", () => {
     await settle();
 
     expect(text(ui.q('[data-role="memory-text"]'))).toBe("先写契约，再写实现，最后补测试。");
-    expect(text(ui.q('[data-entry="mem-1"] .qz-row-text'))).toBe("先写契约，再写实现，最后补测试。");
+    expect(text(ui.q('[data-entry="mem-1"] .gleanit-row-text'))).toBe("先写契约，再写实现，最后补测试。");
     expect(text(ui.q('[data-entry="mem-1"] [data-mark="owner"]'))).toBe("你说的");
     expect(text(ui.q('[data-role="provenance-recent"]'))).toBe("刚刚由你修改");
     expect(ui.q('[data-entry="mem-1"]').classList.contains("is-current")).toBe(true);
@@ -104,7 +104,7 @@ describe("改：就地换成文本框，保存后这一条就地更新", () => {
     expect(text(ui.q('[data-role="entry-error"]'))).toBe("没有改成：脊柱暂时写不进去。");
     expect(ui.alerted()).toBe("没有改成：脊柱暂时写不进去。");
     expect(ui.q<HTMLTextAreaElement>('[data-role="entry-edit-text"]').value).toBe("做软件工程，也写 Go。");
-    expect(text(ui.q('[data-entry="fact-1"] .qz-row-text'))).toBe("做软件工程，主要写 Rust 和 TypeScript。");
+    expect(text(ui.q('[data-entry="fact-1"] .gleanit-row-text'))).toBe("做软件工程，主要写 Rust 和 TypeScript。");
     expect(ui.all('[data-role="provenance-recent"]')).toHaveLength(0);
   });
 
@@ -168,7 +168,7 @@ describe("抹除：必须二次确认", () => {
     expect(text(box)).toContain("它会从所有设备上消失，而且不可恢复。");
     expect(document.activeElement).toBe(inDialog('[data-role="dialog-cancel"]'));
     // 对话框里没有白色主按钮。
-    expect(box.querySelectorAll(".qz-btn-white")).toHaveLength(0);
+    expect(box.querySelectorAll(".gleanit-btn-white")).toHaveLength(0);
     // 还没有确认：什么都没写。
     expect(ui.api.callsTo("sea_entry_erase")).toHaveLength(0);
 
@@ -190,7 +190,7 @@ describe("抹除：必须二次确认", () => {
     ]);
     expect(document.querySelector("dialog")).toBeNull();
     expect(ui.all('[data-entry="mem-1"]')).toHaveLength(0);
-    expect(ui.all('[data-role="memory-list"] .qz-row')).toHaveLength(2);
+    expect(ui.all('[data-role="memory-list"] .gleanit-row')).toHaveLength(2);
     expect(text(ui.q('[data-role="memory-total"]'))).toBe("共 2 件");
     expect(ui.q('[data-entry="mem-2"]').classList.contains("is-current")).toBe(true);
     expect(text(ui.q('[data-role="provenance-recent"]'))).toBe("刚刚由你抹除");
@@ -204,7 +204,7 @@ describe("抹除：必须二次确认", () => {
     submit(inDialog<HTMLFormElement>("form"));
     await settle();
     expect(ui.all('[data-entry="fact-2"]')).toHaveLength(0);
-    expect(ui.all('[data-column="facts"] .qz-row')).toHaveLength(1);
+    expect(ui.all('[data-column="facts"] .gleanit-row')).toHaveLength(1);
     expect(text(ui.q('[data-role="provenance-recent"]'))).toBe("刚刚由你抹除");
     expect(ui.aside.dataset["selected"]).toBe("false");
   });
@@ -234,9 +234,9 @@ describe("签署：底线页唯一的白色主按钮", () => {
     submit(ui.q<HTMLFormElement>('[data-role="directive-editor"]'));
     await settle();
 
-    expect(ui.all('[data-role="directives"] .qz-clause')).toHaveLength(1);
+    expect(ui.all('[data-role="directives"] .gleanit-clause')).toHaveLength(1);
     expect(text(ui.q('[data-role="baseline-state"]'))).toBe("待签署");
-    expect(ui.all(".qz-btn-white")).toHaveLength(1);
+    expect(ui.all(".gleanit-btn-white")).toHaveLength(1);
     // 草稿不是写入：这时守护进程还什么都没收到。
     expect(api.callsTo("sea_baseline_sign")).toHaveLength(0);
 
@@ -282,7 +282,7 @@ describe("签署：底线页唯一的白色主按钮", () => {
     const state = ui.q('[data-role="baseline-state"]');
     expect(state.classList.contains("is-amber")).toBe(true);
     expect(text(state)).toBe("有改动待签署");
-    expect(text(ui.q('[data-entry="dir-2"] .qz-clause-text'))).toBe("关于家人、健康和财务的往事，不对外引用。");
+    expect(text(ui.q('[data-entry="dir-2"] .gleanit-clause-text'))).toBe("关于家人、健康和财务的往事，不对外引用。");
     expect(ui.q<HTMLButtonElement>('[data-action="sign"]').disabled).toBe(false);
     // 已经设过口令：只输一遍。
     expect(ui.all('[data-role="sign-passphrase-repeat"]')).toHaveLength(0);
@@ -306,7 +306,7 @@ describe("签署：底线页唯一的白色主按钮", () => {
     type(ui.q<HTMLTextAreaElement>('[data-role="directive-text"]'), "不确定就说不确定。");
     submit(ui.q<HTMLFormElement>('[data-role="directive-editor"]'));
     await settle();
-    expect(ui.all('[data-role="directives"] .qz-clause')).toHaveLength(3);
+    expect(ui.all('[data-role="directives"] .gleanit-clause')).toHaveLength(3);
 
     type(ui.q<HTMLInputElement>('[data-role="sign-passphrase"]'), "wrong");
     submit(ui.q<HTMLFormElement>('[data-role="sign-bar"]'));
@@ -314,13 +314,13 @@ describe("签署：底线页唯一的白色主按钮", () => {
     expect(text(ui.q('[data-role="sign-error"]'))).toBe("没有签成：口令不对。");
     expect(ui.alerted()).toBe("没有签成：口令不对。");
     expect(text(ui.q('[data-role="baseline-state"]'))).toBe("有改动待签署");
-    expect(ui.all('[data-role="directives"] .qz-clause')).toHaveLength(3);
+    expect(ui.all('[data-role="directives"] .gleanit-clause')).toHaveLength(3);
   });
 
   it("移除一条是草稿里的改动，签署之后才生效", async () => {
     const ui = await mount({ hash: "#/baseline" });
     press(ui.q('[data-entry="dir-1"] [data-action="remove-directive"]'));
-    expect(ui.all('[data-role="directives"] .qz-clause')).toHaveLength(1);
+    expect(ui.all('[data-role="directives"] .gleanit-clause')).toHaveLength(1);
     expect(text(ui.q('[data-role="baseline-state"]'))).toBe("有改动待签署");
     expect(ui.api.callsTo("sea_baseline_sign")).toHaveLength(0);
   });
@@ -335,7 +335,7 @@ describe("签署：底线页唯一的白色主按钮", () => {
     expect(text(ui.q('[data-role="directive-error"]'))).toBe("短题和短句都要写。");
     // 写了一半的内容还在。
     expect(ui.q<HTMLInputElement>('[data-role="directive-title"]').value).toBe("只有短题");
-    expect(ui.all('[data-role="directives"] .qz-clause')).toHaveLength(3);
+    expect(ui.all('[data-role="directives"] .gleanit-clause')).toHaveLength(3);
   });
 });
 
@@ -419,7 +419,7 @@ describe("吊销：再次确认，并要口令", () => {
     });
     expect(document.querySelector("dialog")).toBeNull();
     expect(ui.all('[data-entry="dev-old"]')).toHaveLength(0);
-    expect(ui.all('[data-role="other-devices"] .qz-row')).toHaveLength(1);
+    expect(ui.all('[data-role="other-devices"] .gleanit-row')).toHaveLength(1);
     expect(text(ui.q('[data-role="provenance-recent"]'))).toBe("刚刚由你吊销");
     expect(ui.said()).toBe("已吊销「旧笔记本」。");
   });
@@ -462,7 +462,7 @@ describe("他独处时：节律写在句子里", () => {
 
   it("选中他读到的一条：出处栏写明只作参考与出处", async () => {
     const ui = await mount({ hash: "#/self" });
-    ui.q<HTMLButtonElement>('[data-role="alone-read"] .qz-pick').click();
+    ui.q<HTMLButtonElement>('[data-role="alone-read"] .gleanit-pick').click();
     await settle();
     const provenance = text(document.querySelector('[data-role="provenance"]') ?? document.body);
     expect(provenance).toContain("只作参考");

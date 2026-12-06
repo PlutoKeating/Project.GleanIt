@@ -2,7 +2,7 @@
 
 //! 守护进程联系不上时的话：零术语、可操作。
 //!
-//! 整页保留上一次的内容；导航上方一行琥珀色状态词与下一步（在终端运行 `qz up`）；写动作不可用。
+//! 整页保留上一次的内容；导航上方一行琥珀色状态词与下一步（在终端运行 `glit up`）；写动作不可用。
 //! 原始错误、socket 路径等术语只进 stderr 日志，不进界面。
 
 use crate::api::ApiError;
@@ -10,12 +10,12 @@ use crate::api::ApiError;
 /// 导航上方那一行的琥珀状态词。
 pub const STATUS_WORD: &str = "联系不上";
 
-/// 导航上方那一行的说明（后面接着命令 `qz up`）。
+/// 导航上方那一行的说明（后面接着命令 `glit up`）。
 pub const STATUS_TEXT: &str =
     "本机的守护进程没有响应。页面保留着上一次读到的内容，写动作暂时不可用。在终端运行";
 
 /// 下一步要运行的命令。
-pub const NEXT_STEP_COMMAND: &str = "qz up";
+pub const NEXT_STEP_COMMAND: &str = "glit up";
 
 /// 整页读不出来时的标题。
 pub const UNREACHABLE_TITLE: &str = "联系不上本机的守护进程";
@@ -57,11 +57,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unreachable_points_at_qz_up_and_hides_technical_detail() {
+    fn unreachable_points_at_glit_up_and_hides_technical_detail() {
         let explained = explain(&ApiError::Unreachable(String::from(
             "socket /run/x refused",
         )));
-        assert_eq!(explained.next_step, Some("qz up"));
+        assert_eq!(explained.next_step, Some("glit up"));
         assert!(!explained.body.contains("socket"));
     }
 

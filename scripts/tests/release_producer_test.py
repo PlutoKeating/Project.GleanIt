@@ -25,7 +25,7 @@ class ProducerTest(unittest.TestCase):
         self.dist.mkdir()
         # Current Linux release has both runtime architectures; Web resources live inside each.
         for role in ('linux-x64.tar.gz', 'linux-arm64.tar.gz'):
-            (self.dist / ('quetzalcoatl-2.1.0-' + role)).write_bytes(role.encode())
+            (self.dist / ('gleanit-2.1.0-' + role)).write_bytes(role.encode())
         key = Path(tmp.name) / 'test.pem'
         subprocess.run(['openssl', 'genpkey', '-algorithm', 'ed25519', '-out', key], check=True)
         self.der = subprocess.check_output(['openssl', 'pkey', '-in', key, '-pubout', '-outform', 'DER'])
@@ -66,6 +66,12 @@ class ProducerTest(unittest.TestCase):
         subprocess.run(args, check=True)
         next(self.dist.glob('*.tar.gz')).unlink()
         self.assertNotEqual(subprocess.run(args, capture_output=True).returncode, 0)
+
+    def test_old_named_assets_are_not_a_new_release(self):
+        for asset in self.dist.glob('gleanit-*'):
+            asset.rename(asset.with_name(asset.name.replace('gleanit-', 'quetzalcoatl-', 1)))
+        with self.assertRaisesRegex(ValueError, 'invalid release inventory'):
+            self.batch()
 
     def test_wrong_commit_extra_file_tampered_asset_and_signature(self):
         with self.assertRaises(ValueError): self.batch('1' * 40)

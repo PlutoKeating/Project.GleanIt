@@ -12,9 +12,9 @@ import (
 )
 
 func TestPostgresWebhookIngressBatchIsAtomicAndCountsEvents(t *testing.T) {
-	dsn := os.Getenv("QUETZALCOATL_TEST_POSTGRES_DSN")
+	dsn := os.Getenv("GLEANIT_TEST_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("QUETZALCOATL_TEST_POSTGRES_DSN not set")
+		t.Skip("GLEANIT_TEST_POSTGRES_DSN not set")
 	}
 	st, err := NewPostgresStore(dsn)
 	if err != nil {
@@ -58,9 +58,9 @@ func TestPostgresWebhookIngressBatchIsAtomicAndCountsEvents(t *testing.T) {
 }
 
 func TestPostgresWebhookIngressBatchDuplicateRaceIsIdempotent(t *testing.T) {
-	dsn := os.Getenv("QUETZALCOATL_TEST_POSTGRES_DSN")
+	dsn := os.Getenv("GLEANIT_TEST_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("QUETZALCOATL_TEST_POSTGRES_DSN not set")
+		t.Skip("GLEANIT_TEST_POSTGRES_DSN not set")
 	}
 	st, err := NewPostgresStore(dsn)
 	if err != nil {

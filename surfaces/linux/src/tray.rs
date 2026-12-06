@@ -99,10 +99,10 @@ pub fn start(title: &str, callbacks: TrayCallbacks) -> TrayHandle {
         return unsupported(TrayStatus::BusUnavailable);
     };
     let item = StatusNotifierItem {
-        id: String::from("quetzalcoatl-desktop"),
+        id: String::from("gleanit-desktop"),
         title: title.to_owned(),
         status: String::from("Active"),
-        icon_name: String::from("org.quetzalcoatl.Desktop"),
+        icon_name: String::from("org.gleanit.Desktop"),
         menu,
         callbacks: std::sync::Arc::new(callbacks),
     };
@@ -131,7 +131,7 @@ pub fn start(title: &str, callbacks: TrayCallbacks) -> TrayHandle {
 
 fn unsupported(status: TrayStatus) -> TrayHandle {
     eprintln!(
-        "quetzalcoatl-desktop: 托盘降级为 `{}`（不影响窗口）",
+        "gleanit-desktop: 托盘降级为 `{}`（不影响窗口）",
         status.label()
     );
     TrayHandle {

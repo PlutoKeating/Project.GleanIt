@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/store"
 )
 
 // 应急恢复包：所有设备都丢了时，凭应急码与登录口令在新机器上把他找回来。

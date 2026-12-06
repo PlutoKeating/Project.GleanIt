@@ -71,17 +71,17 @@ export class MemoriesView extends BaseView<MemoriesPage> {
       }, SEARCH_DELAY_MS);
     });
     this.#tabs = h("div", {
-      class: "qz-segmented",
+      class: "gleanit-segmented",
       role: "tablist",
       "aria-label": "按状态看往事",
       "data-role": "memory-filter",
     });
     this.#tabs.addEventListener("keydown", (event) => this.#onTabKey(event));
-    this.#count = h("span", { class: "qz-meta", "data-role": "memory-total" });
+    this.#count = h("span", { class: "gleanit-meta", "data-role": "memory-total" });
     this.#toolbar = h(
       "div",
-      { class: "qz-toolbar" },
-      h("label", { class: "qz-input" }, searchIcon(), this.#search),
+      { class: "gleanit-toolbar" },
+      h("label", { class: "gleanit-input" }, searchIcon(), this.#search),
       this.#tabs,
       this.#count,
     );
@@ -271,7 +271,7 @@ export class MemoriesView extends BaseView<MemoriesPage> {
             type: "button",
             id: `sea-memories-tab-${item.key}`,
             role: "tab",
-            class: cls("qz-segment", active && "is-active"),
+            class: cls("gleanit-segment", active && "is-active"),
             "aria-selected": active,
             "aria-controls": "sea-memories-panel",
             tabindex: active ? 0 : -1,
@@ -304,7 +304,7 @@ export class MemoriesView extends BaseView<MemoriesPage> {
           title: "他还没有任何往事",
           body: "往事从相处里来。你在宿主里和他聊过的事，会被当作信号收回来，经过独立审查才写下。也可以把过去带进来。",
           steps: [
-            { title: "把他接进宿主", text: "在终端运行 qz connect。" },
+            { title: "把他接进宿主", text: "在终端运行 glit connect。" },
             { title: "照常相处", text: "聊过的会自己沉淀，不需要你确认。" },
             { title: "回来核对", text: "每一件都能在这里搜到、改掉、不主动提或抹除。" },
           ],
@@ -318,14 +318,14 @@ export class MemoriesView extends BaseView<MemoriesPage> {
     const split = h(
       "div",
       {
-        class: cls("qz-split", this.#selectedId !== null && "has-selection"),
+        class: cls("gleanit-split", this.#selectedId !== null && "has-selection"),
         "data-role": "memory-split",
       },
-      h("div", { class: "qz-split-list", "data-role": "memory-list" }, ...this.#listChildren()),
+      h("div", { class: "gleanit-split-list", "data-role": "memory-list" }, ...this.#listChildren()),
       h(
         "div",
-        { class: "qz-split-detail" },
-        h("div", { class: "qz-split-detail-inner", "data-role": "memory-detail" }, ...this.#detailChildren()),
+        { class: "gleanit-split-detail" },
+        h("div", { class: "gleanit-split-detail-inner", "data-role": "memory-detail" }, ...this.#detailChildren()),
       ),
     );
     redraw(this.#content, [split]);
@@ -347,27 +347,27 @@ export class MemoriesView extends BaseView<MemoriesPage> {
     return [
       h(
         "ul",
-        { class: "qz-list", "data-roving": true, "aria-label": "往事" },
+        { class: "gleanit-list", "data-roving": true, "aria-label": "往事" },
         ...this.#items.map((item) => {
           const current = item.id === this.#selectedId;
           return h(
             "li",
-            { class: cls("qz-row", current && "is-current"), "data-entry": item.id },
+            { class: cls("gleanit-row", current && "is-current"), "data-entry": item.id },
             h(
               "button",
               {
                 type: "button",
-                class: "qz-pick",
+                class: "gleanit-pick",
                 "aria-current": current ? "true" : null,
                 "data-focus-key": `memory:${item.id}`,
                 onclick: () => this.#select(item.id),
               },
-              h("span", { class: "qz-row-text" }, excerpt(item.text, 64)),
+              h("span", { class: "gleanit-row-text" }, excerpt(item.text, 64)),
             ),
             h(
               "div",
-              { class: "qz-row-meta" },
-              h("span", { class: "qz-meta" }, `${formatDate(item.since_ms)} · ${item.source.label}`),
+              { class: "gleanit-row-meta" },
+              h("span", { class: "gleanit-meta" }, `${formatDate(item.since_ms)} · ${item.source.label}`),
               item.by_owner ? ownerMark() : null,
               item.muted ? mutedMark() : null,
               isExpired(item, now) ? stateWord("neutral", "已过期") : null,
@@ -377,15 +377,15 @@ export class MemoriesView extends BaseView<MemoriesPage> {
       ),
       h(
         "div",
-        { class: "qz-list-foot" },
-        h("span", { class: "qz-meta", "data-role": "memory-shown" }, `已显示 ${this.#items.length} / ${this.#total}`),
+        { class: "gleanit-list-foot" },
+        h("span", { class: "gleanit-meta", "data-role": "memory-shown" }, `已显示 ${this.#items.length} / ${this.#total}`),
         this.#nextCursor === null
           ? null
           : h(
               "button",
               {
                 type: "button",
-                class: "qz-btn-outline is-compact",
+                class: "gleanit-btn-outline is-compact",
                 disabled: this.#loadingMore,
                 "data-action": "load-more",
                 "data-focus-key": "load-more",
@@ -396,7 +396,7 @@ export class MemoriesView extends BaseView<MemoriesPage> {
       ),
       this.#listFailure === null
         ? null
-        : h("p", { class: "qz-field-hint is-amber", "data-role": "memory-list-error" }, this.#listFailure),
+        : h("p", { class: "gleanit-field-hint is-amber", "data-role": "memory-list-error" }, this.#listFailure),
     ];
   }
 
@@ -469,7 +469,7 @@ export class MemoriesView extends BaseView<MemoriesPage> {
       "button",
       {
         type: "button",
-        class: "qz-btn-text qz-split-back",
+        class: "gleanit-btn-text gleanit-split-back",
         "data-role": "memory-back",
         "data-focus-key": "memory-back",
         onclick: () => {
@@ -510,26 +510,26 @@ export class MemoriesView extends BaseView<MemoriesPage> {
           }),
         ];
       }
-      return [back, h("p", { class: "qz-meta", role: "status" }, "正在读取这一件往事")];
+      return [back, h("p", { class: "gleanit-meta", role: "status" }, "正在读取这一件往事")];
     }
     const now = this.ctx.now();
     return [
       back,
       h(
         "article",
-        { class: "qz-detail", "aria-label": "选中的往事", "data-entry-detail": item.id },
+        { class: "gleanit-detail", "aria-label": "选中的往事", "data-entry-detail": item.id },
         h(
           "div",
-          { class: "qz-row-meta" },
-          item.topic === null ? null : h("span", { class: "qz-meta" }, item.topic),
+          { class: "gleanit-row-meta" },
+          item.topic === null ? null : h("span", { class: "gleanit-meta" }, item.topic),
           item.by_owner ? ownerMark() : null,
           item.muted ? mutedMark() : null,
           isExpired(item, now) ? stateWord("neutral", "已过期") : null,
         ),
-        h("p", { class: "qz-detail-text", "data-role": "memory-text" }, item.text),
+        h("p", { class: "gleanit-detail-text", "data-role": "memory-text" }, item.text),
         h(
           "dl",
-          { class: "qz-deflist" },
+          { class: "gleanit-deflist" },
           h("dt", null, "来历"),
           h("dd", null, sourceLabel(item)),
           h("dt", null, "生效"),
