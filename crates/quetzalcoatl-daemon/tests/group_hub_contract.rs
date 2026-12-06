@@ -46,6 +46,8 @@ struct MockState {
     requests: Vec<serde_json::Value>,
     enforce_epoch: bool,
     lose_commit_response: bool,
+    member_writes: Vec<serde_json::Value>,
+    members: BTreeMap<String, String>,
     delete_status: u16,
     delete_calls: usize,
     commit_status: u16,
@@ -287,6 +289,7 @@ fn route(
         guard.delete_calls += 1;
         let status = guard.delete_status;
         if status == 200 {
+            guard.members.remove(target.rsplit('/').next().unwrap());
             return (
                 200,
                 serde_json::json!({"group_id": "room", "agent_id": "agent", "deleted": true}),
@@ -311,6 +314,12 @@ fn route(
     }
     if method == "POST" && target.ends_with("/members") {
         let parsed: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+        let mut guard = state.lock().unwrap();
+        guard.member_writes.push(parsed.clone());
+        guard.members.insert(
+            parsed["agent_id"].as_str().unwrap().into(),
+            parsed["role"].as_str().unwrap().into(),
+        );
         return (
             201,
             serde_json::json!({
@@ -1545,6 +1554,472 @@ fn proposal_commit_reopens_with_original_pending_for_both_unknown_outcomes() {
         assert_eq!(room.mock.commits().len(), count + 1);
         assert_eq!(room.mock.commits().last().unwrap(), &wire);
     }
+}
+
+fn original_pending_welcome(store: &RusqliteWalStore) -> Vec<u8> {
+    let state: serde_json::Value =
+        serde_json::from_str(&store.get_private_blob("groups/mls/room").unwrap().unwrap()).unwrap();
+    serde_json::from_value(state["publication"]["action"]["Add"]["handoff"]["welcome"].clone())
+        .unwrap()
+}
+
+fn active_grants(home: &std::path::Path, agent: AgentId) -> usize {
+    let registry: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(home.join("group-rooms/registry.json")).unwrap())
+            .unwrap();
+    registry["stewards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|grant| {
+            grant["steward_agent_id"] == agent.to_string() && grant["revoked_at_ms"].is_null()
+        })
+        .count()
+}
+
+#[test]
+fn invite_handoff_survives_reopen_sync_and_later_proposal_epoch() {
+    let mut room = three_member_room();
+    room.mock.state.lock().unwrap().enforce_epoch = true;
+    let home_d = temp_home("fix2-d");
+    let agent_d = AgentId::new_v4();
+    let device_d = DeviceId::new_v4();
+    write_session(&home_d, room.mock.base_url(), agent_d, device_d);
+    let mut store_d = open_store(&home_d);
+    let mut d = GroupRoomRuntime::new(home_d, agent_d, device_d, "d2".repeat(32));
+    d.with_hub(room.mock.binding()).unwrap();
+    let kp = d
+        .invite_key_package("room")
+        .unwrap()
+        .key_package_b64
+        .unwrap();
+    room.mock.state.lock().unwrap().lose_commit_response = true;
+    room.runtime_a
+        .add_member("room", &kp, agent_d, true, &mut room.store_a)
+        .unwrap_err();
+    let welcome = original_pending_welcome(&room.store_a);
+    let original_commit = room.mock.commits().last().unwrap()["ciphertext_b64"].clone();
+    assert!(
+        !room
+            .mock
+            .state
+            .lock()
+            .unwrap()
+            .members
+            .contains_key(&agent_d.to_string())
+    );
+    assert_eq!(
+        room.runtime_c
+            .sync_watermark("room", &mut room.store_c)
+            .unwrap()
+            .mls_epoch,
+        3
+    );
+    room.runtime_c.leave("room", &mut room.store_c).unwrap();
+    drop(room.runtime_a);
+    drop(room.store_a);
+    let (mut a, mut store_a) = reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+    assert_eq!(a.sync_watermark("room", &mut store_a).unwrap().mls_epoch, 4);
+    let count = room.mock.commits().len();
+    let handoff = a
+        .add_member("room", &kp, agent_d, true, &mut store_a)
+        .expect("later sequential epoch must not erase the original invitation handoff");
+    assert_eq!(
+        base64_decode(handoff.welcome_b64.as_deref().unwrap()).unwrap(),
+        welcome
+    );
+    assert_eq!(handoff.commit_b64.as_deref(), original_commit.as_str());
+    assert_eq!(handoff.mls_epoch, 3, "return the original Welcome epoch");
+    assert_eq!(
+        room.mock.commits().len(),
+        count,
+        "retry must not publish another Add"
+    );
+    assert_eq!(
+        room.mock
+            .state
+            .lock()
+            .unwrap()
+            .members
+            .get(&agent_d.to_string())
+            .map(String::as_str),
+        Some("steward")
+    );
+    assert_eq!(active_grants(&room.home_a, agent_d), 1);
+    let registry: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(room.home_a.join("group-rooms/registry.json")).unwrap(),
+    )
+    .unwrap();
+    let grant = registry["stewards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|grant| grant["steward_agent_id"] == agent_d.to_string())
+        .unwrap();
+    assert_eq!(
+        grant["epoch_at_grant"], 4,
+        "authorization is granted in the current epoch, not the old Welcome epoch"
+    );
+    assert_eq!(
+        d.join(
+            "room",
+            handoff.welcome_b64.as_deref().unwrap(),
+            handoff.ratchet_tree_b64.as_deref().unwrap(),
+            &mut store_d
+        )
+        .unwrap()
+        .mls_epoch,
+        3
+    );
+    let caught_up = d.sync_watermark("room", &mut store_d).unwrap();
+    assert_eq!(caught_up.mls_epoch, 4);
+    assert!(
+        !caught_up
+            .members
+            .contains(&format!("agent:{}", room.agent_c))
+    );
+    let writes = room.mock.state.lock().unwrap().member_writes.len();
+    // Even a successful reply may be lost: close both owners and retry once more.
+    drop(a);
+    drop(store_a);
+    let (mut a, mut store_a) = reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+    let repeated = a
+        .add_member("room", &kp, agent_d, true, &mut store_a)
+        .unwrap();
+    assert_eq!(repeated, handoff);
+    assert_eq!(room.mock.commits().len(), count);
+    assert_eq!(room.mock.state.lock().unwrap().member_writes.len(), writes);
+    assert_eq!(active_grants(&room.home_a, agent_d), 1);
+    println!(
+        "FIX2 original_welcome=true invite_epoch=3 current_epoch=4 recipient_joined_and_caught_up=true extra_adds=0 active_grants=1"
+    );
+}
+
+struct Invitee {
+    agent: AgentId,
+    runtime: GroupRoomRuntime,
+    store: RusqliteWalStore,
+    key_package: String,
+}
+
+fn pending_invitee(mock: &MockHub, tag: &str, seed: &str) -> Invitee {
+    let home = temp_home(tag);
+    let agent = AgentId::new_v4();
+    let device = DeviceId::new_v4();
+    write_session(&home, mock.base_url(), agent, device);
+    let store = open_store(&home);
+    let mut runtime = GroupRoomRuntime::new(home, agent, device, seed.repeat(32));
+    runtime.with_hub(mock.binding()).unwrap();
+    let key_package = runtime
+        .invite_key_package("room")
+        .unwrap()
+        .key_package_b64
+        .unwrap();
+    Invitee {
+        agent,
+        runtime,
+        store,
+        key_package,
+    }
+}
+
+fn join_and_catch_up(
+    invitee: &mut Invitee,
+    handoff: &quetzalcoatl_daemon::group::GroupInviteOutcome,
+    epoch: u64,
+) {
+    assert_eq!(
+        invitee
+            .runtime
+            .join(
+                "room",
+                handoff.welcome_b64.as_deref().unwrap(),
+                handoff.ratchet_tree_b64.as_deref().unwrap(),
+                &mut invitee.store
+            )
+            .unwrap()
+            .mls_epoch,
+        handoff.mls_epoch
+    );
+    assert_eq!(
+        invitee
+            .runtime
+            .sync_watermark("room", &mut invitee.store)
+            .unwrap()
+            .mls_epoch,
+        epoch
+    );
+}
+
+#[test]
+fn multiple_unfinished_invites_keep_bound_results_across_reopens_and_commits() {
+    let mut room = three_member_room();
+    room.mock.state.lock().unwrap().enforce_epoch = true;
+    let mut d = pending_invitee(&room.mock, "fix2-multi-d", "d3");
+    let mut e = pending_invitee(&room.mock, "fix2-multi-e", "e3");
+    room.mock.state.lock().unwrap().lose_commit_response = true;
+    room.runtime_a
+        .add_member("room", &d.key_package, d.agent, true, &mut room.store_a)
+        .unwrap_err();
+    let welcome_d = original_pending_welcome(&room.store_a);
+    let requests = room.mock.state.lock().unwrap().requests.len();
+    let writes = room.mock.state.lock().unwrap().member_writes.len();
+    assert!(
+        room.runtime_a
+            .add_member("room", &d.key_package, e.agent, true, &mut room.store_a)
+            .is_err()
+    );
+    assert!(
+        room.runtime_a
+            .add_member("room", &d.key_package, d.agent, false, &mut room.store_a)
+            .is_err()
+    );
+    assert_eq!(room.mock.state.lock().unwrap().requests.len(), requests);
+    assert_eq!(room.mock.state.lock().unwrap().member_writes.len(), writes);
+    drop(room.runtime_a);
+    drop(room.store_a);
+    let (mut a, mut store_a) = reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+    assert_eq!(a.sync_watermark("room", &mut store_a).unwrap().mls_epoch, 3);
+    room.mock.state.lock().unwrap().lose_commit_response = true;
+    a.add_member("room", &e.key_package, e.agent, false, &mut store_a)
+        .unwrap_err();
+    let welcome_e = original_pending_welcome(&store_a);
+    assert_eq!(
+        room.runtime_b
+            .sync_watermark("room", &mut room.store_b)
+            .unwrap()
+            .mls_epoch,
+        4
+    );
+    room.runtime_b.leave("room", &mut room.store_b).unwrap();
+    drop(a);
+    drop(store_a);
+    let (mut a, mut store_a) = reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+    assert_eq!(a.sync_watermark("room", &mut store_a).unwrap().mls_epoch, 5);
+    let count = room.mock.commits().len();
+    let handoff_d = a
+        .add_member("room", &d.key_package, d.agent, true, &mut store_a)
+        .unwrap();
+    assert_eq!(
+        base64_decode(handoff_d.welcome_b64.as_deref().unwrap()).unwrap(),
+        welcome_d
+    );
+    assert_eq!(handoff_d.mls_epoch, 3);
+    drop(a);
+    drop(store_a);
+    let (mut a, mut store_a) = reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+    let handoff_e = a
+        .add_member("room", &e.key_package, e.agent, false, &mut store_a)
+        .unwrap();
+    assert_eq!(
+        base64_decode(handoff_e.welcome_b64.as_deref().unwrap()).unwrap(),
+        welcome_e
+    );
+    assert_eq!(handoff_e.mls_epoch, 4);
+    assert_eq!(room.mock.commits().len(), count);
+    join_and_catch_up(&mut d, &handoff_d, 5);
+    join_and_catch_up(&mut e, &handoff_e, 5);
+    assert_eq!(
+        d.runtime.summary("room").unwrap().members,
+        a.summary("room").unwrap().members
+    );
+    assert_eq!(
+        e.runtime.summary("room").unwrap().members,
+        a.summary("room").unwrap().members
+    );
+    assert_eq!(active_grants(&room.home_a, d.agent), 1);
+    assert_eq!(active_grants(&room.home_a, e.agent), 0);
+    let writes = room.mock.state.lock().unwrap().member_writes.len();
+    assert!(
+        a.add_member("room", &e.key_package, d.agent, false, &mut store_a)
+            .is_err()
+    );
+    assert!(
+        a.add_member("room", &e.key_package, e.agent, true, &mut store_a)
+            .is_err()
+    );
+    assert_eq!(
+        a.add_member("room", &d.key_package, d.agent, true, &mut store_a)
+            .unwrap(),
+        handoff_d
+    );
+    assert_eq!(
+        a.add_member("room", &e.key_package, e.agent, false, &mut store_a)
+            .unwrap(),
+        handoff_e
+    );
+    assert_eq!(room.mock.state.lock().unwrap().member_writes.len(), writes);
+    assert_eq!(room.mock.commits().len(), count);
+    let message = a
+        .send(
+            "room",
+            "synthetic post-catchup message",
+            all_agents_mention(),
+            SenderKind::OwnerHuman,
+            0,
+            false,
+            &mut store_a,
+        )
+        .unwrap();
+    for invitee in [&mut d, &mut e] {
+        assert_eq!(
+            invitee
+                .runtime
+                .decrypt_room_message(
+                    "room",
+                    message.ciphertext_b64.as_deref().unwrap(),
+                    message.server_seq,
+                    true,
+                    &mut invitee.store
+                )
+                .unwrap(),
+            "synthetic post-catchup message"
+        );
+    }
+    println!(
+        "FIX2 receipts=2 original_welcomes=true invite_epochs=3,4 current_epoch=5 actual_joins=2 extra_adds=0 intent_changes_rejected=true application_decrypted_by_both=true"
+    );
+}
+
+#[test]
+fn revoked_invite_cannot_reauthorize_even_after_new_invite_of_same_member() {
+    let mut room = three_member_room();
+    room.mock.state.lock().unwrap().enforce_epoch = true;
+    let mut d = pending_invitee(&room.mock, "fix2-revoked-d", "d4");
+    let original_key = d.key_package.clone();
+    let handoff = room
+        .runtime_a
+        .add_member("room", &original_key, d.agent, true, &mut room.store_a)
+        .unwrap();
+    join_and_catch_up(&mut d, &handoff, 3);
+    let identity = format!("agent:{}", d.agent);
+    room.runtime_a
+        .revoke_steward("room", identity.as_bytes(), &mut room.store_a)
+        .unwrap();
+    assert_eq!(active_grants(&room.home_a, d.agent), 0);
+    let count = room.mock.commits().len();
+    let writes = room.mock.state.lock().unwrap().member_writes.len();
+    drop(room.runtime_a);
+    drop(room.store_a);
+    let (mut a, mut store_a) = reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+    assert!(
+        a.add_member("room", &original_key, d.agent, true, &mut store_a)
+            .is_err()
+    );
+    assert_eq!(room.mock.commits().len(), count);
+    assert_eq!(room.mock.state.lock().unwrap().member_writes.len(), writes);
+    assert!(
+        !room
+            .mock
+            .state
+            .lock()
+            .unwrap()
+            .members
+            .contains_key(&d.agent.to_string())
+    );
+    // An explicit fresh KeyPackage is a new invitation. Its success cannot revive the old receipt.
+    d.runtime.leave("room", &mut d.store).unwrap();
+    let fresh_key = d
+        .runtime
+        .invite_key_package("room")
+        .unwrap()
+        .key_package_b64
+        .unwrap();
+    assert_ne!(fresh_key, original_key);
+    let fresh = a
+        .add_member("room", &fresh_key, d.agent, true, &mut store_a)
+        .unwrap();
+    assert_eq!(fresh.mls_epoch, 5);
+    d.key_package = fresh_key;
+    join_and_catch_up(&mut d, &fresh, 5);
+    drop(a);
+    drop(store_a);
+    let (mut a, mut store_a) = reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+    let writes = room.mock.state.lock().unwrap().member_writes.len();
+    assert!(
+        a.add_member("room", &original_key, d.agent, true, &mut store_a)
+            .is_err()
+    );
+    assert_eq!(room.mock.state.lock().unwrap().member_writes.len(), writes);
+    assert_eq!(active_grants(&room.home_a, d.agent), 1);
+}
+
+#[test]
+fn departed_member_old_invite_is_rejected_after_sync_and_reopen() {
+    let mut room = three_member_room();
+    room.mock.state.lock().unwrap().enforce_epoch = true;
+    let mut d = pending_invitee(&room.mock, "fix2-left-d", "d5");
+    let handoff = room
+        .runtime_a
+        .add_member("room", &d.key_package, d.agent, false, &mut room.store_a)
+        .unwrap();
+    join_and_catch_up(&mut d, &handoff, 3);
+    d.runtime.leave("room", &mut d.store).unwrap();
+    let writes = room.mock.state.lock().unwrap().member_writes.len();
+    // The retry itself must observe/commit the leave before any authorization tail.
+    assert!(
+        room.runtime_a
+            .add_member("room", &d.key_package, d.agent, false, &mut room.store_a)
+            .is_err()
+    );
+    assert_eq!(room.runtime_a.summary("room").unwrap().mls_epoch, 4);
+    assert!(
+        !room
+            .mock
+            .state
+            .lock()
+            .unwrap()
+            .members
+            .contains_key(&d.agent.to_string())
+    );
+    assert_eq!(room.mock.state.lock().unwrap().member_writes.len(), writes);
+    drop(room.runtime_a);
+    drop(room.store_a);
+    let (mut a, mut store_a) = reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+    let count = room.mock.commits().len();
+    assert!(
+        a.add_member("room", &d.key_package, d.agent, false, &mut store_a)
+            .is_err()
+    );
+    assert_eq!(room.mock.commits().len(), count);
+    assert_eq!(room.mock.state.lock().unwrap().member_writes.len(), writes);
+}
+
+#[test]
+fn invite_completion_snapshot_failure_keeps_bound_handoff_and_single_grant() {
+    let mut room = three_member_room();
+    room.mock.state.lock().unwrap().enforce_epoch = true;
+    let mut d = pending_invitee(&room.mock, "fix2-tail-io-d", "d6");
+    let hash = blake3::hash(&base64_decode(&d.key_package).unwrap())
+        .to_hex()
+        .to_string();
+    let db = rusqlite::Connection::open(room.home_a.join("spine.sqlite")).unwrap();
+    db.execute_batch(&format!("CREATE TRIGGER fail_invite_tail BEFORE INSERT ON private_blobs
+        WHEN NEW.blob_key = 'groups/mls/room' AND json_extract(NEW.payload_json, '$.invitations.\"{hash}\".authority_complete') = 1
+        BEGIN SELECT RAISE(FAIL, 'synthetic invite completion write failure'); END;")).unwrap();
+    let count = room.mock.commits().len();
+    assert!(matches!(
+        room.runtime_a
+            .add_member("room", &d.key_package, d.agent, true, &mut room.store_a),
+        Err(quetzalcoatl_types::QuetzalcoatlError::StorageError { .. })
+    ));
+    let welcome = original_pending_welcome(&room.store_a);
+    assert_eq!(active_grants(&room.home_a, d.agent), 1);
+    assert_eq!(room.mock.commits().len(), count + 1);
+    drop(room.runtime_a);
+    drop(room.store_a);
+    db.execute_batch("DROP TRIGGER fail_invite_tail").unwrap();
+    let (mut a, mut store_a) = reopen_owner(&room.home_a, room.agent_a, room.device_a, &room.mock);
+    let handoff = a
+        .add_member("room", &d.key_package, d.agent, true, &mut store_a)
+        .unwrap();
+    assert_eq!(
+        base64_decode(handoff.welcome_b64.as_deref().unwrap()).unwrap(),
+        welcome
+    );
+    assert_eq!(active_grants(&room.home_a, d.agent), 1);
+    assert_eq!(room.mock.commits().len(), count + 1);
+    join_and_catch_up(&mut d, &handoff, 3);
 }
 
 #[test]

@@ -236,6 +236,8 @@ qz import-v1 --soul-dir /path/to/v1-soul --db /path/to/v1-sessions.sqlite
 版本与回滚边界见 [架构](docs/ARCHITECTURE.md#10-群组)及 [安全模型](docs/SECURITY.md#9-供应链)。
 群Commit的未知发布结果通过spine私有表snapshot保留原pending/字节；重启核对Hub的实际epoch赢家，
 不凭同设备身份或HTTP失败清理候选。该恢复路径不使用签名事件日志重放。
+邀请Welcome和授权回执独立保存，后续正常epoch不会覆盖未交付结果；同KeyPackage只能恢复原收件人/授权意图，
+已撤销或离群的旧邀请不能重新授权。
 
 ## 7. 许可证
 

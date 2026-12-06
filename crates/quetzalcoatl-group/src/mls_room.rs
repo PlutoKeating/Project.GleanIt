@@ -308,6 +308,21 @@ pub struct GroupRoomEngine {
     group: MlsGroup,
     signer: RoomSigner,
     publication: Option<CommitPublication>,
+    invitations: BTreeMap<String, InvitationReceipt>,
+}
+
+/// 本机私有邀请回执；跨后续publication保留，不用返回成功或TTL推断收件人已收到。
+#[derive(Clone, Serialize, Deserialize)]
+pub struct InvitationReceipt {
+    pub recipient: AgentId,
+    pub as_steward: bool,
+    pub handoff: JoinHandoff,
+    pub parent_seq: u64,
+    hub_required: bool,
+    member_signature_key: Vec<u8>,
+    pub committed: bool,
+    pub authority_complete: bool,
+    cancelled: bool,
 }
 
 // The original wire bytes and operation are stored in the SAME private snapshot as
@@ -402,6 +417,7 @@ impl GroupRoomEngine {
             group,
             signer,
             publication: None,
+            invitations: BTreeMap::new(),
         })
     }
 
@@ -474,6 +490,7 @@ impl GroupRoomEngine {
             group,
             signer,
             publication: None,
+            invitations: BTreeMap::new(),
         })
     }
 
@@ -599,11 +616,129 @@ impl GroupRoomEngine {
         Ok(handoff)
     }
 
+    #[must_use]
+    pub fn has_invitation(&self, key_package: &[u8]) -> bool {
+        self.invitations
+            .contains_key(&blake3::hash(key_package).to_hex().to_string())
+    }
+
+    /// 绑定收件人/授权意图，在与MLS pending相同的snapshot中保存稳定交接结果。
+    pub fn prepare_invitation(
+        &mut self,
+        key_package: &[u8],
+        recipient: AgentId,
+        as_steward: bool,
+        parent_seq: u64,
+        has_hub: bool,
+    ) -> Result<InvitationReceipt> {
+        let hash = blake3::hash(key_package).to_hex().to_string();
+        self.cancel_departed_invitations();
+        if let Some(receipt) = self.invitations.get(&hash) {
+            if receipt.recipient != recipient
+                || receipt.as_steward != as_steward
+                || receipt.cancelled
+                || (receipt.hub_required && !has_hub)
+            {
+                return Err(QuetzalcoatlError::PermissionDenied {
+                    detail: String::from("邀请已撤销、意图不匹配或缺少Hub确认会话"),
+                });
+            }
+            return Ok(receipt.clone());
+        }
+        if let Some(CommitPublication {
+            action: CommitAction::Add {
+                key_package_hash, ..
+            },
+            ..
+        }) = &self.publication
+            && key_package_hash == &hash
+        {
+            return Err(QuetzalcoatlError::IntegrityViolation {
+                detail: String::from("旧邀请缺少收件人/授权绑定回执，拒绝推断原意图"),
+            });
+        }
+        let validated = openmls::prelude::KeyPackageIn::tls_deserialize_exact_bytes(key_package)
+            .map_err(|err| mls_error("解析邀请KeyPackage失败", err))?
+            .validate(
+                self.provider.crypto(),
+                openmls::prelude::ProtocolVersion::Mls10,
+            )
+            .map_err(|err| mls_error("邀请KeyPackage验签失败", err))?;
+        let member_signature_key = validated.leaf_node().signature_key().as_slice().to_vec();
+        let handoff = self.add_member(key_package)?;
+        let parent_seq = self.publication_parent_seq(parent_seq, has_hub)?;
+        let receipt = InvitationReceipt {
+            recipient,
+            as_steward,
+            committed: false,
+            handoff,
+            parent_seq,
+            hub_required: has_hub,
+            member_signature_key,
+            authority_complete: false,
+            cancelled: false,
+        };
+        self.invitations.insert(hash, receipt.clone());
+        Ok(receipt)
+    }
+
+    /// 已持久化授权尾步骤后再记完成；仍保留原回执以应对成功回复丢失。
+    pub fn complete_invitation(&mut self, key_package: &[u8]) -> Result<()> {
+        self.cancel_departed_invitations();
+        let receipt = self
+            .invitations
+            .get_mut(&blake3::hash(key_package).to_hex().to_string())
+            .ok_or_else(|| mls_error("邀请回执缺失", "refusing to infer delivery"))?;
+        if !receipt.committed || receipt.cancelled {
+            return Err(QuetzalcoatlError::PermissionDenied {
+                detail: String::from("邀请未确认或已撤销"),
+            });
+        }
+        receipt.authority_complete = true;
+        Ok(())
+    }
+
+    /// 撤销意图在外部DELETE前与私有snapshot一起落盘，旧回执永不重新授权。
+    pub fn cancel_invitations_for(&mut self, identity: &[u8]) {
+        for receipt in self.invitations.values_mut() {
+            if receipt.handoff.member_identity == identity {
+                receipt.cancelled = true;
+            }
+        }
+    }
+
+    fn cancel_departed_invitations(&mut self) {
+        let members: Vec<_> = self
+            .group
+            .members()
+            .map(|member| member.signature_key)
+            .collect();
+        for receipt in self.invitations.values_mut() {
+            if receipt.committed && !members.contains(&receipt.member_signature_key) {
+                receipt.cancelled = true;
+            }
+        }
+    }
+
     /// 提交本地待定 Commit（加人/踢人后必须调用，纪元才正式推进）。
     pub fn commit_pending(&mut self) -> Result<u64> {
         self.group
             .merge_pending_commit(&self.provider)
             .map_err(|err| mls_error("合并待定 Commit 失败", err))?;
+        if let Some(CommitPublication {
+            action:
+                CommitAction::Add {
+                    key_package_hash,
+                    handoff,
+                },
+            ..
+        }) = &self.publication
+            && self.mls_epoch() == handoff.epoch
+            && let Some(receipt) = self.invitations.get_mut(key_package_hash)
+        {
+            receipt.committed = true;
+        }
+        self.cancel_departed_invitations();
         Ok(self.mls_epoch())
     }
 
@@ -654,6 +789,16 @@ impl GroupRoomEngine {
         self.group
             .clear_pending_commit(self.provider.storage())
             .map_err(|err| mls_error("丢弃待定 Commit 失败", err))?;
+        if let Some(CommitPublication {
+            action: CommitAction::Add {
+                key_package_hash, ..
+            },
+            ..
+        }) = &self.publication
+            && let Some(receipt) = self.invitations.get_mut(key_package_hash)
+        {
+            receipt.cancelled = true;
+        }
         self.publication = None;
         Ok(())
     }
@@ -732,6 +877,7 @@ impl GroupRoomEngine {
                 self.group
                     .merge_staged_commit(&self.provider, *staged)
                     .map_err(|err| mls_error("合并群 Commit 失败", err))?;
+                self.cancel_departed_invitations();
                 Ok(IncomingMlsOutcome::CommitApplied)
             }
             ProcessedMessageContent::ProposalMessage(proposal) => {
@@ -847,6 +993,7 @@ impl GroupRoomEngine {
             epoch: self.mls_epoch(),
             entries: self.provider.snapshot_entries()?,
             publication: self.publication.clone(),
+            invitations: self.invitations.clone(),
         };
         let body =
             serde_json::to_string(&doc).map_err(|err| QuetzalcoatlError::SerializationError {
@@ -909,6 +1056,7 @@ impl GroupRoomEngine {
             group,
             signer,
             publication: doc.publication,
+            invitations: doc.invitations,
         })
     }
 }
@@ -922,6 +1070,8 @@ struct PersistedGroupState {
     entries: Vec<(String, String)>,
     #[serde(default)]
     publication: Option<CommitPublication>,
+    #[serde(default)]
+    invitations: BTreeMap<String, InvitationReceipt>,
 }
 
 fn serialize_message(message: &MlsMessageOut) -> Result<Vec<u8>> {
