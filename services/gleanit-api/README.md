@@ -175,14 +175,16 @@ npm run dev:devices
 
 ## Workers Builds 与发布镜像验收
 
-维护者授权后，在 Cloudflare **Workers Builds** 为 Worker `gleanit-api` 连接 GitHub `PlutoKeating/Project.GleanIt`，选择含已验收提交的远程分支。本地候选分支未推送时不能作为构建源。不要连接旧 Worker `gleanit`，也不要更改 Pages 的 Git 设置。
+2026-12-06 已在 Cloudflare **Workers Builds** 为正式 Worker `gleanit-api` 连接 GitHub `PlutoKeating/Project.GleanIt` 的 `main`。推送到该分支触发服务构建；预览构建关闭。Pages 的 Git 设置独立管理。
 
 | 构建设置 | 值 |
 |---|---|
 | Root directory | `services/gleanit-api` |
-| Node | 24（含 `node:sqlite`） |
+| Node | 构建变量 `NODE_VERSION=24`（含 `node:sqlite`） |
 | Build command | `npm ci && npm run build:worker`（使用本目录 `package-lock.json`，执行测试、类型检查与 Wrangler dry-run） |
-| Deploy command | `npm run deploy`（本目录 `wrangler.production.jsonc` 的目标为 `gleanit-api`） |
+| Deploy command | `npm run deploy -- --keep-vars`（展开为 `wrangler deploy -c wrangler.production.jsonc --keep-vars`，保留现网 vars；既有 Secret 不写入仓库） |
+
+部署凭据引用 Cloudflare 已有 Workers Builds token，不创建新令牌、不复制令牌值。构建不运行 Rust、官网或原生发行流程，不执行 D1 迁移。首次连接只保存配置，首个成功构建仍需核对构建日志的 Git SHA 与实际 Worker version；不能以连接成功代替部署验收。
 
 保留整个仓库 checkout：测试默认读取本次集成的 `scripts/install.sh`。Worker 单独构建不依赖官网；[发行联合验收](../../docs/RELEASE.md#发行联合验收)将 `GLEANIT_INSTALLER` 指向同一提交的 Pages 产物，从实际分发文件进入测试。
 
