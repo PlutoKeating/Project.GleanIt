@@ -1,5 +1,11 @@
 # GleanIt / glit 命名与 2.1.9 发行证据
 
+## 后续：dsh公开包发布缺口已关闭
+
+维护者完成npm登录与发布2FA后，`gleanit-dsh-bundle@2.1.9`已公开发布。registry完整tgz与封存原件逐字节一致，SHA256为`a47c91b4b0ec53441bc1d15d29498ca2978a13ec9168bc0e2ba88401a5eb896d`。包地址：<https://www.npmjs.com/package/gleanit-dsh-bundle/v/2.1.9>。
+
+在私有环境使用真实dsh0.2.1-rc.2，标准plugin add/list、管理器active、九工具注册以及真实工具管线remember/recall均通过，调用glit。18个安装文件与封存包一致；没有执行真实模型会话，没有修改用户实际profile。临时进程、缓存、profile及运行时副本已回收。下文404/E401为本次修复前的历史观察，不再作为现存阻塞。
+
 ## 范围
 
 - 基线：`d01a6a6507f0c78da0423f781c445f22c1a5b478`，分支 `feature/glit-naming`。
