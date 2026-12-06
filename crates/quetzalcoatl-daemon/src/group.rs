@@ -649,64 +649,110 @@ impl GroupRoomRuntime {
     ) -> Result<GroupInviteOutcome> {
         self.refresh_hub_session()?;
         let key_package = base64_decode(key_package_b64)?;
-        let (handoff, parent_seq) = {
+        let (invitation, saved) = {
             let room =
                 self.rooms
                     .get_mut(room_id)
                     .ok_or_else(|| QuetzalcoatlError::PermissionDenied {
                         detail: format!("群 {room_id} 尚未在本机创建/加入"),
                     })?;
-            let handoff = room.engine.add_member(&key_package)?;
-            let parent_seq = room.engine.publication_parent_seq(
+            let saved = room.engine.has_invitation(&key_package);
+            let invitation = room.engine.prepare_invitation(
+                &key_package,
+                agent_id,
+                as_steward,
                 room.semantic_read_seq,
                 self.hub_client
                     .as_ref()
                     .is_some_and(|client| client.session_token().is_some()),
             )?;
-            (handoff, parent_seq)
+            (invitation, saved)
         };
         // 先把待定 Commit 落盘：发布后崩溃可在重启时合并待定状态收敛。
         if let Some(room) = self.rooms.get(room_id) {
             room.engine.persist_to(store)?;
         }
-        // 结果不明时保留同一份pending及原字节；重启后核对原提交或原样重发。
-        let seq =
-            self.publish_mls_message(room_id, handoff.epoch, parent_seq, &handoff.commit, true)?;
-        self.note_published_seq(room_id, seq);
+        if !invitation.committed {
+            let handoff = &invitation.handoff;
+            if !self.rooms.get(room_id).is_some_and(|room| {
+                room.engine.publication_matches(
+                    handoff.epoch,
+                    invitation.parent_seq,
+                    &handoff.commit,
+                )
+            }) {
+                return Err(QuetzalcoatlError::IntegrityViolation {
+                    detail: String::from("邀请回执与待发布Commit不匹配"),
+                });
+            }
+            // 结果不明时复用原pending；已确认的旧邀请绝不重发Add或合并其它pending。
+            let seq = self.publish_mls_message(
+                room_id,
+                handoff.epoch,
+                invitation.parent_seq,
+                &handoff.commit,
+                true,
+            )?;
+            self.note_published_seq(room_id, seq);
+            if let Some(room) = self.rooms.get_mut(room_id) {
+                room.engine.commit_pending()?;
+                room.engine.persist_to(store)?;
+            }
+        }
+        if saved {
+            // Before retrying an authorization tail, observe later removals/leaves.
+            // Invitation receipts survive the normal commits produced by this sync.
+            self.sync_watermark(room_id, store)?;
+        }
         let room =
             self.rooms
                 .get_mut(room_id)
                 .ok_or_else(|| QuetzalcoatlError::PermissionDenied {
                     detail: format!("群 {room_id} 尚未在本机创建/加入"),
                 })?;
-        room.engine.commit_pending()?;
-        room.engine.persist_to(store)?;
-        let mls_epoch = room.engine.mls_epoch();
-        if as_steward
-            && !self.stewards.list_for_group(room_id).iter().any(|grant| {
-                grant.is_active()
-                    && grant.steward_agent_id == agent_id
-                    && grant.mls_identity == handoff.member_identity
-            })
-        {
-            let steward = StewardGrant::new(
-                room_id,
-                agent_id,
-                handoff.member_identity.clone(),
-                self.agent_id,
-                mls_epoch,
-                crate::daemon::now_unix_ms(),
-            )?;
-            // 授予可吊销托管权；`revoke-steward` 会立即剥夺并轮换纪元。
-            self.stewards.issue(steward)?;
+        let invitation = room.engine.prepare_invitation(
+            &key_package,
+            agent_id,
+            as_steward,
+            room.semantic_read_seq,
+            self.hub_client
+                .as_ref()
+                .is_some_and(|client| client.session_token().is_some()),
+        )?;
+        let handoff = invitation.handoff;
+        let mls_epoch = handoff.epoch;
+        let grant_epoch = room.engine.mls_epoch();
+        if !invitation.authority_complete {
+            if as_steward
+                && !self.stewards.list_for_group(room_id).iter().any(|grant| {
+                    grant.is_active()
+                        && grant.steward_agent_id == agent_id
+                        && grant.mls_identity == handoff.member_identity
+                })
+            {
+                let steward = StewardGrant::new(
+                    room_id,
+                    agent_id,
+                    handoff.member_identity.clone(),
+                    self.agent_id,
+                    grant_epoch,
+                    crate::daemon::now_unix_ms(),
+                )?;
+                // 授予可吊销托管权；`revoke-steward` 会立即剥夺并轮换纪元。
+                self.stewards.issue(steward)?;
+            }
+            if let Some(client) = &self.hub_client
+                && client.session_token().is_some()
+            {
+                let role = if as_steward { "steward" } else { "member" };
+                block_on(client.add_group_member(room_id, agent_id, role))?;
+            }
+            self.persist_registry()?;
+            if let Some(room) = self.rooms.get_mut(room_id) {
+                room.engine.complete_invitation(&key_package)?;
+                room.engine.persist_to(store)?;
+            }
         }
-        if let Some(client) = &self.hub_client
-            && client.session_token().is_some()
-        {
-            let role = if as_steward { "steward" } else { "member" };
-            block_on(client.add_group_member(room_id, agent_id, role))?;
-        }
-        self.persist_registry()?;
         Ok(GroupInviteOutcome {
             room_id: room_id.to_owned(),
             key_package_b64: None,
@@ -1556,6 +1602,12 @@ impl GroupRoomRuntime {
         };
         // Hub 先行：成员行还活着就绝不先踢 MLS/轮换纪元，否则 Hub 失败会让重试死在
         // “目标成员不在群”，Hub 授权永久残留。DELETE 幂等（404 视为成功）保证重试收敛。
+        // Persist the revocation intent BEFORE the external delete: a crash or
+        // unknown DELETE outcome cannot let an old invitation re-authorize it.
+        if let Some(room) = self.rooms.get_mut(room_id) {
+            room.engine.cancel_invitations_for(mls_identity);
+            room.engine.persist_to(store)?;
+        }
         if let Some(client) = &self.hub_client
             && client.session_token().is_some()
         {
