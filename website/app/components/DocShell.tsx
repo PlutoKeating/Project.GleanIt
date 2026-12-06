@@ -57,22 +57,22 @@ function DocsMenu({ lang, current }: { lang: Lang; current: string }) {
     if (menu.current) menu.current.open = false;
   }, [current]);
   return (
-    <details className="qz-menu" ref={menu}>
-      <summary className="qz-menu-trigger">
+    <details className="gleanit-menu" ref={menu}>
+      <summary className="gleanit-menu-trigger">
         <span>{t.docs.menu}</span>
         <Chevron />
       </summary>
-      <div className="qz-menu-popover" role="menu">
+      <div className="gleanit-menu-popover" role="menu">
         {DOC_NAV.map((item, i) => (
           <Link
             key={item.path}
             to={localized(lang, item.path)}
             role="menuitem"
-            className={item.path === current ? "qz-menu-item is-current site-nowrap" : "qz-menu-item site-nowrap"}
+            className={item.path === current ? "gleanit-menu-item is-current site-nowrap" : "gleanit-menu-item site-nowrap"}
             aria-current={item.path === current ? "page" : undefined}
           >
             <span>{item.label[lang]}</span>
-            <span className="qz-menu-item-meta">{String(i + 1).padStart(2, "0")}</span>
+            <span className="gleanit-menu-item-meta">{String(i + 1).padStart(2, "0")}</span>
           </Link>
         ))}
       </div>
@@ -80,7 +80,7 @@ function DocsMenu({ lang, current }: { lang: Lang; current: string }) {
   );
 }
 
-/** 文档三栏：不透明的侧栏 / 正文（.qz-prose）/ 本页目录。 */
+/** 文档三栏：不透明的侧栏 / 正文（.gleanit-prose）/ 本页目录。 */
 export function DocShell({ path, doc, children }: { path: string; doc: Doc; children?: ReactNode }) {
   const lang = useLang();
   const t = chrome[lang];
@@ -93,11 +93,11 @@ export function DocShell({ path, doc, children }: { path: string; doc: Doc; chil
   const next = index >= 0 ? DOC_NAV[index + 1] : undefined;
   return (
     <div className="site-docs">
-      <aside className="qz-sidenav site-docs-side">
+      <aside className="gleanit-sidenav site-docs-side">
         <nav className="site-sticky" aria-label={t.docs.sideLabel}>
           {navGroups().map((group) => (
-            <div key={group.section} className="qz-sidenav-group">
-              <span className="qz-sidenav-label">{t.docs.sections[group.section]}</span>
+            <div key={group.section} className="gleanit-sidenav-group">
+              <span className="gleanit-sidenav-label">{t.docs.sections[group.section]}</span>
               {group.items.map((item) => {
                 const to = localized(lang, item.path);
                 return (
@@ -113,25 +113,25 @@ export function DocShell({ path, doc, children }: { path: string; doc: Doc; chil
 
       <article className="site-docs-main">
         <div className="site-docs-menu">
-          <span className="qz-meta">{entry ? t.docs.sections[entry.section] : ""}</span>
+          <span className="gleanit-meta">{entry ? t.docs.sections[entry.section] : ""}</span>
           <DocsMenu lang={lang} current={path} />
         </div>
-        <header className="qz-prose">
+        <header className="gleanit-prose">
           <h1>{doc.title}</h1>
-          <p className="qz-lead">{doc.lead}</p>
+          <p className="gleanit-lead">{doc.lead}</p>
         </header>
-        <hr className="qz-seam site-seam" />
+        <hr className="gleanit-seam site-seam" />
         <Blocks blocks={doc.blocks} lang={lang} />
         {children}
         <nav className="site-pager" aria-label={t.docs.pagerLabel}>
           {prev ? (
-            <Link to={localized(lang, prev.path)} className="qz-link-arrow" rel="prev">
+            <Link to={localized(lang, prev.path)} className="gleanit-link-arrow" rel="prev">
               <ArrowLeft />
               <span>{prev.label[lang]}</span>
             </Link>
           ) : null}
           {next ? (
-            <Link to={localized(lang, next.path)} className="qz-link-arrow site-pager-next" rel="next">
+            <Link to={localized(lang, next.path)} className="gleanit-link-arrow site-pager-next" rel="next">
               <span>{next.label[lang]}</span>
               <ArrowRight />
             </Link>
@@ -141,8 +141,8 @@ export function DocShell({ path, doc, children }: { path: string; doc: Doc; chil
 
       <aside className="site-docs-toc">
         {headings.length > 0 ? (
-          <nav className="qz-toc site-sticky" aria-label={t.docs.tocLabel}>
-            <span className="qz-sidenav-label">{t.docs.tocLabel}</span>
+          <nav className="gleanit-toc site-sticky" aria-label={t.docs.tocLabel}>
+            <span className="gleanit-sidenav-label">{t.docs.tocLabel}</span>
             {headings.map((h) => (
               <a key={h.id} href={`#${h.id}`} aria-current={active === h.id ? "true" : undefined}>
                 {h.text}
@@ -150,7 +150,7 @@ export function DocShell({ path, doc, children }: { path: string; doc: Doc; chil
             ))}
           </nav>
         ) : (
-          <nav className="qz-toc site-sticky" aria-label={t.docs.tocLabel} />
+          <nav className="gleanit-toc site-sticky" aria-label={t.docs.tocLabel} />
         )}
       </aside>
     </div>

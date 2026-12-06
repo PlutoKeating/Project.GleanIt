@@ -1,12 +1,7 @@
 import { Link } from "react-router";
 import { Rail } from "~/components/Blocks";
-import { CommandBar } from "~/components/CommandBar";
 import { ArrowRight } from "~/components/icons";
-import { Figure } from "~/diagrams/Figure";
-import { LoopCompact, LoopWide } from "~/diagrams/Loop";
-import { HostTerminal, SeaStage } from "~/diagrams/Stage";
-import { TrajectoryCompact, TrajectoryWide } from "~/diagrams/Trajectory";
-import { INSTALL_COMMAND, langFromPath, localized, useLang } from "~/i18n/core";
+import { langFromPath, localized, useLang } from "~/i18n/core";
 import { pageMeta } from "~/lib/meta";
 import { messages } from "./i18n";
 
@@ -21,112 +16,68 @@ export default function Home() {
   const link = (path: string) => localized(lang, path);
   return (
     <>
-      {/* 访客此刻想知道：这是什么，怎么装。一句话、一行命令、一块舞台。 */}
-      <section className="qz-hero" data-qz-lit>
-        <div className="qz-container qz-hero-inner">
-          <h1 className="qz-display">{m.hero.title}</h1>
-          <p className="qz-lead">{m.hero.lead}</p>
-
-          <div className="qz-action-stack">
-            <div className="qz-action-row">
-              <CommandBar command={INSTALL_COMMAND} />
-              <Link to={link("/docs")} className="qz-link-arrow">
-                <span>{m.hero.docs}</span>
-                <ArrowRight />
+      <section className="gleanit-hero" data-gleanit-lit>
+        <div className="gleanit-container gleanit-hero-inner">
+          <h1 className="gleanit-display">{m.hero.title}</h1>
+          <p className="gleanit-lead">{m.hero.lead}</p>
+          <div className="gleanit-action-stack">
+            <div className="gleanit-action-row">
+              <Link to={link("/download")} className="gleanit-btn-white">
+                <span>{m.hero.start}</span>
+              </Link>
+              <Link to={link("/docs/guide/in-host")} className="gleanit-link-arrow">
+                <span>{m.hero.docs}</span><ArrowRight />
               </Link>
             </div>
-            <p className="qz-meta-line">
-              <code>{m.hero.meta.join(" · ")}</code>
-            </p>
+            <p className="gleanit-meta-line">{m.hero.meta}</p>
           </div>
-
-          <div className="qz-hero-stage">
-            <div className="qz-stage-wrap" data-qz-rim>
-              <div className="qz-stage-rim" aria-hidden="true" />
-              <div className="qz-stage" role="group" aria-label={m.stage.label}>
-                <div className="qz-stage-pane">
-                  <div className="qz-stage-label">
-                    <span className="qz-led" aria-hidden="true" />
-                    <span>{m.stage.host}</span>
-                  </div>
-                  <div className="site-stage-art">
-                    <HostTerminal lang={lang} />
-                  </div>
-                  <ul className="qz-milestones">
-                    {m.stage.steps.map((step, i) => (
-                      <li key={step} className={i === 1 ? "is-active" : undefined}>
-                        <span className={i === 1 ? "qz-tick is-ice" : "qz-tick"} aria-hidden="true" />
-                        <span>{step}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <div className="qz-stage-divider" aria-hidden="true" />
-                <div className="qz-stage-pane">
-                  <div className="qz-stage-label">
-                    <span className="qz-dot" aria-hidden="true" />
-                    <span>{m.stage.sea}</span>
-                  </div>
-                  <div className="site-stage-art">
-                    <SeaStage lang={lang} />
-                  </div>
-                </div>
+          <div className="gleanit-hero-stage">
+            <div className="gleanit-stage-wrap" data-gleanit-rim>
+              <div className="gleanit-stage-rim" aria-hidden="true" />
+              <div role="group" aria-label={m.stage.label}>
+                <Rail cols={2} cells={m.stage.cells} lang={lang} />
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 它怎么工作：一张回路图，三站与下面的三格逐列对齐。 */}
-      <section id="highlights" className="qz-section" data-qz-lit>
-        <div className="qz-container">
-          <div className="qz-section-head">
-            <h2 className="qz-title">{m.loop.title}</h2>
-            <p>{m.loop.lead}</p>
+      <section id="highlights" className="gleanit-section" data-gleanit-lit>
+        <div className="gleanit-container">
+          <div className="gleanit-section-head">
+            <h2 className="gleanit-title">{m.examples.title}</h2>
+            <p>{m.examples.lead}</p>
           </div>
-          <Figure bare wide={<LoopWide lang={lang} />} compact={<LoopCompact lang={lang} />} />
-          <div className="site-gap">
-            <Rail cols={3} cells={m.loop.cells} lang={lang} />
-          </div>
+          <Rail cols={3} cells={m.examples.cells} lang={lang} />
         </div>
       </section>
 
-      {/* 我在哪里碰到它：按离手的远近排开的四层。 */}
-      <section className="qz-section" data-qz-lit>
-        <div className="qz-container">
-          <div className="qz-section-head">
-            <h2 className="qz-title">{m.layers.title}</h2>
-            <p>{m.layers.lead}</p>
+      <section className="gleanit-section" data-gleanit-lit>
+        <div className="gleanit-container">
+          <div className="gleanit-section-head">
+            <h2 className="gleanit-title">{m.control.title}</h2>
+            <p>{m.control.lead}</p>
           </div>
-          <Rail cols={4} head={m.layers.head} cells={m.layers.cells} lang={lang} />
-          <div className="qz-prompt-rail site-gap">
-            <div className="qz-prompt-text">
-              <span className="qz-caret" dir="ltr" aria-hidden="true">
-                &gt;
-              </span>
-              <span>{m.layers.saying}</span>
-            </div>
-            <Link to={link("/docs/guide/in-host")} className="qz-btn-outline">
-              <span>{m.layers.all}</span>
-              <ArrowRight />
+          <Rail cols={3} cells={m.control.cells} lang={lang} />
+          <div className="gleanit-actions site-gap">
+            <Link to={link("/docs/guide/in-host")} className="gleanit-link-arrow">
+              <span>{m.control.all}</span><ArrowRight />
             </Link>
           </div>
         </div>
       </section>
 
-      <section className="qz-close" data-qz-lit>
-        <div className="qz-container qz-close-inner">
-          <h2 className="qz-monument">{m.close.title}</h2>
-          <p className="qz-close-note">{m.close.note}</p>
-          <div className="qz-action-stack">
-            <div className="qz-action-row">
-              <Link to={link("/docs/start/install")} className="qz-btn-outline">
-                <span>{m.close.install}</span>
-                <ArrowRight />
+      <section className="gleanit-close" data-gleanit-lit>
+        <div className="gleanit-container gleanit-close-inner">
+          <h2 className="gleanit-monument">{m.close.title}</h2>
+          <p className="gleanit-close-note">{m.close.note}</p>
+          <div className="gleanit-action-stack">
+            <div className="gleanit-action-row">
+              <Link to={link("/docs/start/install")} className="gleanit-btn-outline">
+                <span>{m.close.install}</span><ArrowRight />
               </Link>
-              <Link to={link("/download")} className="qz-link-arrow">
-                <span>{m.close.download}</span>
-                <ArrowRight />
+              <Link to={link("/download")} className="gleanit-link-arrow">
+                <span>{m.close.download}</span><ArrowRight />
               </Link>
             </div>
           </div>

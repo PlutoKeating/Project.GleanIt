@@ -19,11 +19,11 @@ export default function InfoPage() {
   const { pathname } = useLocation();
   const lang = langFromPath(pathname);
   const m = content(pathname);
-  return <article className="qz-section">
-    <div className="qz-container">
-      <div className="qz-section-head"><h1 className="qz-title">{m.title}</h1><p>{m.lead}</p></div>
+  return <article className="gleanit-section">
+    <div className="gleanit-container">
+      <div className="gleanit-section-head"><h1 className="gleanit-title">{m.title}</h1><p>{m.lead}</p></div>
       <Rail cols={2} cells={m.sections} lang={lang} />
-      <div className="qz-prose site-gap"><p><Inline text={m.further} lang={lang} /></p></div>
+      <div className="gleanit-prose site-gap"><p><Inline text={m.further} lang={lang} /></p></div>
     </div>
   </article>;
 }
