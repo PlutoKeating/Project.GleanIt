@@ -277,7 +277,7 @@ describe("POST /api/auth/events", () => {
     expect(config).toMatch(/"database_id":\s*"681b6ae5-7874-4091-a39b-141efc817202"/);
     expect(config).toMatch(/"CAUSALLY_ISSUER":\s*"https:\/\/id\.causally\.xyz"/);
     expect(config).toMatch(/"CAUSALLY_CLIENT_IDS":\s*"gleanit-runtime,gleanit-web"/);
-    expect(config).toMatch(/gleanit\.plutokeating\.beer,quetzal\.plutokeating\.beer/);
+    expect(config).toMatch(/"ALLOWED_HOSTS":\s*"gleanit\.plutokeating\.beer"/);
     expect(config).toMatch(/"workers_dev":\s*false/);
     expect(config).toMatch(/"preview_urls":\s*false/);
   });
