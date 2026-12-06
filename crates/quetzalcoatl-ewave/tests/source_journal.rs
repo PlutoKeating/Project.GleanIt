@@ -1384,3 +1384,349 @@ fn fix1_mixed_batch_applies_new_effects_without_reapplying_old_receipt() -> Test
     );
     Ok(())
 }
+
+struct MixedBatch {
+    db: Db,
+    spine: SpineEngine<RusqliteWalStore>,
+    expected: Conscience,
+    batch: SourceBatch,
+    receipt: CommittedAppend,
+    change: journal::SeaChangeEvent,
+    entries: Vec<SourceEntryRef>,
+}
+
+fn mixed_batch_fixture() -> Result<MixedBatch, Box<dyn Error>> {
+    use quetzalcoatl_crypto::{EntryKey, open_entry};
+    let (db, mut spine, before) = fixture()?;
+    let after = candidate(&before);
+    let first = batch(1, Disposition::Applied);
+    committed(journal::commit_with_source(
+        &mut spine,
+        &before,
+        &after,
+        &first,
+        &context(),
+    )?)?;
+    let new_memory = SourceEntryRef::from_parts(SeaLayer::Memory, &["mixed B memory"]);
+    let new_episode = SourceEntryRef::from_parts(SeaLayer::Episode, &["mixed B episode"]);
+    let mut next = batch(2, Disposition::Applied);
+    next.receipts[0].aggregate_key = opaque_id(IdDomain::Aggregate, &["mixed B aggregate"]);
+    next.receipts[0].source_object = opaque_id(IdDomain::Object, &["mixed B object"]);
+    next.receipts[0].entries = vec![new_memory.clone(), new_episode.clone()];
+    next.receipts.insert(0, first.receipts[0].clone());
+    let mut expected = after.clone();
+    expected
+        .memories
+        .push(memory(new_memory.id(), "mixed B body"));
+    let mut episode = after.episodes[0].clone();
+    episode.id = new_episode.id().into();
+    episode.channel = "mixed B".into();
+    expected.episodes.push(episode);
+    let receipt = committed(journal::commit_with_source(
+        &mut spine,
+        &after,
+        &expected,
+        &next,
+        &context(),
+    )?)?;
+    let event = spine.store().list_all_events()?.pop().ok_or("B2 event")?.0;
+    event.verify(spine.local_device().ed25519_public_key())?;
+    assert!(!event.payload_utf8.contains('\n'));
+    let change: journal::SeaChangeEvent = serde_json::from_str(&event.payload_utf8)?;
+    let mut puts = 0;
+    for delta in &change.deltas {
+        if let journal::SeaDelta::EntryPut { layer, id, sealed } = delta {
+            assert!(
+                id == new_memory.id() || id == new_episode.id(),
+                "B2 must omit EA"
+            );
+            let key = EntryKey::from_hex(
+                &spine
+                    .store()
+                    .get_private_blob(&journal::entry_key_blob_name(*layer, id))?
+                    .ok_or("key")?,
+            )?;
+            let body: serde_json::Value = serde_json::from_slice(&open_entry(&key, id, sealed)?)?;
+            assert_eq!(body["id"].as_str(), Some(id.as_str()));
+            puts += 1;
+        }
+    }
+    assert_eq!(puts, 2);
+    let mut entries = first.receipts[0].entries.clone();
+    entries.extend([new_memory, new_episode]);
+    Ok(MixedBatch {
+        db,
+        spine,
+        expected,
+        batch: next,
+        receipt,
+        change,
+        entries,
+    })
+}
+
+fn assert_mixed_result(
+    spine: &mut SpineEngine<RusqliteWalStore>,
+    batch: &SourceBatch,
+    receipt: &CommittedAppend,
+    device: DeviceId,
+    expected: &Conscience,
+    entries: &[SourceEntryRef],
+) -> TestResult {
+    let sources = journal::replay_sources(spine)?;
+    assert_eq!(
+        sources.receipt(&batch.namespace, &batch.batch_id),
+        Some(receipt)
+    );
+    assert_eq!(
+        sources.cursor(&batch.namespace, &batch.cursor_lane, device),
+        2
+    );
+    assert_eq!(journal::replay(spine)?.as_ref(), Some(expected));
+    assert!(journal::erased_entries(spine)?.is_empty());
+    for entry in entries {
+        assert_eq!(
+            journal::entry_history(spine, entry.layer, entry.id())?.len(),
+            1
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn fix2_exact_mixed_batch_duplicate_uses_its_carried_effects() -> TestResult {
+    let mut case = mixed_batch_fixture()?;
+    let device = case.spine.local_device().device_id();
+    assert_mixed_result(
+        &mut case.spine,
+        &case.batch,
+        &case.receipt,
+        device,
+        &case.expected,
+        &case.entries,
+    )?;
+    signed_change(&mut case.spine, &case.change)?;
+    assert_eq!(
+        case.spine.store().list_all_events()?.len(),
+        4,
+        "duplicate signature remains in read-only audit"
+    );
+    assert_mixed_result(
+        &mut case.spine,
+        &case.batch,
+        &case.receipt,
+        device,
+        &case.expected,
+        &case.entries,
+    )?;
+    assert!(case.db.0.exists());
+    Ok(())
+}
+
+fn clear_mixed_cache(case: &mut MixedBatch) -> TestResult {
+    let (cache, cursor) = case.batch.cache_keys(case.spine.local_device().device_id());
+    for name in [cache, cursor] {
+        case.spine.store_mut().delete_private_blob(&name)?;
+        assert!(case.spine.store().get_private_blob(&name)?.is_none());
+    }
+    Ok(())
+}
+
+fn mixed_replicas(
+    case: &mut MixedBatch,
+) -> Result<Vec<SpineEngine<RusqliteWalStore>>, Box<dyn Error>> {
+    let archive = case.db.0.join("fix2.zip");
+    case.spine
+        .export_zip(&archive, ZipExportOptions::default())?;
+    let mut restored = peer(&case.spine, &case.db.0.join("fix2-archive.sqlite"))?;
+    let count = case.spine.store().list_all_events()?.len();
+    assert_eq!(restored.import_zip(&archive, 1000)?, count);
+    let mut remote = peer(&case.spine, &case.db.0.join("fix2-remote.sqlite"))?;
+    let packs = case.spine.seal_checkpoint(None, 700)?;
+    assert!(!packs.is_empty());
+    for pack in packs {
+        remote.ingest_remote_packfile(
+            &pack,
+            case.spine.epoch_ring().current_epoch_key().ok_or("epoch")?,
+            case.spine.local_device().ed25519_public_key(),
+            1000,
+        )?;
+    }
+    assert_eq!(remote.store().list_all_events()?.len(), count);
+    Ok(vec![restored, remote])
+}
+
+#[test]
+fn fix2_mixed_exact_and_encoding_equivalent_repeats_rebuild_after_cache_loss_and_import()
+-> TestResult {
+    let mut case = mixed_batch_fixture()?;
+    let device = case.spine.local_device().device_id();
+    signed_change(&mut case.spine, &case.change)?;
+    let mut encoded = serde_json::to_value(&case.change)?;
+    let deltas = encoded["deltas"].as_array_mut().ok_or("deltas")?;
+    deltas.reverse();
+    for delta in deltas {
+        if delta["op"] == "entry_put" {
+            for field in ["nonce_hex", "ciphertext_hex"] {
+                delta["sealed"][field] = delta["sealed"][field]
+                    .as_str()
+                    .ok_or("hex")?
+                    .to_uppercase()
+                    .into();
+            }
+        }
+    }
+    let payload = serde_json::to_string_pretty(&encoded)?
+        .replace('\n', " ")
+        .replace("sea.change", r"sea.\u0063hange");
+    case.spine
+        .append_event(PackCompartment::Core, &payload, 600)?
+        .verify(case.spine.local_device().ed25519_public_key())?;
+    let audit = case.spine.store().list_all_events()?;
+    assert_eq!(audit.len(), 5);
+    assert!(audit[3].0.header.hlc > audit[2].0.header.hlc);
+    assert!(audit[4].0.header.hlc > audit[3].0.header.hlc);
+    clear_mixed_cache(&mut case)?;
+    assert_mixed_result(
+        &mut case.spine,
+        &case.batch,
+        &case.receipt,
+        device,
+        &case.expected,
+        &case.entries,
+    )?;
+    for mut target in mixed_replicas(&mut case)? {
+        assert_eq!(
+            journal::replay_sources(&target)?.receipt(&case.batch.namespace, &case.batch.batch_id),
+            Some(&case.receipt)
+        );
+        for entry in &case.entries {
+            let key_name = journal::entry_key_blob_name(entry.layer, entry.id());
+            assert!(target.store().get_private_blob(&key_name)?.is_none());
+            target.store_mut().put_private_blob(
+                &key_name,
+                &case
+                    .spine
+                    .store()
+                    .get_private_blob(&key_name)?
+                    .ok_or("key")?,
+            )?;
+        }
+        assert_mixed_result(
+            &mut target,
+            &case.batch,
+            &case.receipt,
+            device,
+            &case.expected,
+            &case.entries,
+        )?;
+    }
+    Ok(())
+}
+
+fn change_sealed_effect(
+    spine: &SpineEngine<RusqliteWalStore>,
+    delta: &mut journal::SeaDelta,
+) -> TestResult {
+    use quetzalcoatl_crypto::{EntryKey, open_entry, seal_entry};
+    let journal::SeaDelta::EntryPut { layer, id, sealed } = delta else {
+        return Err("expected put".into());
+    };
+    let key = EntryKey::from_hex(
+        &spine
+            .store()
+            .get_private_blob(&journal::entry_key_blob_name(*layer, id))?
+            .ok_or("key")?,
+    )?;
+    let mut body: serde_json::Value = serde_json::from_slice(&open_entry(&key, id, sealed)?)?;
+    body[if *layer == SeaLayer::Memory {
+        "content"
+    } else {
+        "channel"
+    }] = "FIX2-CHANGED-EFFECT".into();
+    let bytes = serde_json::to_vec(&body)?;
+    *sealed = seal_entry(&key, id, &bytes)?;
+    assert_eq!(open_entry(&key, id, sealed)?, bytes);
+    assert_eq!(body["id"].as_str(), Some(id.as_str()));
+    Ok(())
+}
+
+fn reject_mixed_readers(spine: &mut SpineEngine<RusqliteWalStore>, entries: &[SourceEntryRef]) {
+    assert_integrity(journal::replay_sources(spine));
+    assert_integrity(journal::erased_entries(spine));
+    assert_integrity(journal::replay(spine));
+    for entry in entries {
+        assert_integrity(journal::entry_history(spine, entry.layer, entry.id()));
+    }
+}
+
+#[test]
+fn fix2_changed_or_omitted_mixed_effects_fail_closed_locally_and_after_import() -> TestResult {
+    for attack in [
+        "change-memory-B",
+        "change-episode-B",
+        "omit-all-B",
+        "omit-memory-B",
+        "add-changed-A",
+        "add-original-A",
+    ] {
+        let mut case = mixed_batch_fixture()?;
+        let mut forged = case.change.clone();
+        match attack {
+            "change-memory-B" | "change-episode-B" => {
+                let layer = if attack == "change-memory-B" {
+                    SeaLayer::Memory
+                } else {
+                    SeaLayer::Episode
+                };
+                let delta = forged
+                    .deltas
+                    .iter_mut()
+                    .find(|d| matches!(d,journal::SeaDelta::EntryPut { layer:l,.. } if *l == layer))
+                    .ok_or("B put")?;
+                change_sealed_effect(&case.spine, delta)?;
+            }
+            "omit-all-B" => forged
+                .deltas
+                .retain(|d| !matches!(d, journal::SeaDelta::EntryPut { .. })),
+            "omit-memory-B" => forged.deltas.retain(|d| {
+                !matches!(
+                    d,
+                    journal::SeaDelta::EntryPut {
+                        layer: SeaLayer::Memory,
+                        ..
+                    }
+                )
+            }),
+            _ => {
+                let first: journal::SeaChangeEvent =
+                    serde_json::from_str(&case.spine.store().list_all_events()?[1].0.payload_utf8)?;
+                let mut old_effect = first
+                    .deltas
+                    .into_iter()
+                    .find(|d| {
+                        matches!(
+                            d,
+                            journal::SeaDelta::EntryPut {
+                                layer: SeaLayer::Memory,
+                                ..
+                            }
+                        )
+                    })
+                    .ok_or("EA")?;
+                if attack == "add-changed-A" {
+                    change_sealed_effect(&case.spine, &mut old_effect)?;
+                }
+                forged.deltas.push(old_effect);
+            }
+        }
+        signed_change(&mut case.spine, &forged)?;
+        clear_mixed_cache(&mut case)?;
+        reject_mixed_readers(&mut case.spine, &case.entries);
+        for mut target in mixed_replicas(&mut case)? {
+            // Envelope conflict is decidable without importing any entry keys.
+            reject_mixed_readers(&mut target, &case.entries);
+        }
+    }
+    Ok(())
+}

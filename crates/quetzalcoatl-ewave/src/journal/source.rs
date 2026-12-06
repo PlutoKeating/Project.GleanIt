@@ -195,7 +195,7 @@ impl SourceBatch {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SourceState {
-    batches: BTreeMap<(String, String), (SourceBatch, CommittedAppend)>,
+    batches: BTreeMap<(String, String), AcceptedBatch>,
     events: BTreeMap<(String, String), (SourceReceipt, CommittedAppend)>,
     revisions: BTreeMap<(String, String, u64), SourceReceipt>,
     cursors: BTreeMap<(String, String, DeviceId), u64>,
@@ -203,7 +203,7 @@ pub struct SourceState {
     deleted_sources: BTreeSet<(String, String)>,
     pub(super) seen_entries: BTreeSet<EntryRef>,
     pub(super) tombstones: BTreeSet<EntryRef>,
-    effects: BTreeMap<(String, String), BTreeMap<EntryRef, SealedEffect>>,
+    receipt_effects: BTreeMap<(String, String), SealedEffects>,
     applied_deltas: BTreeMap<ArtifactId, BTreeSet<usize>>,
 }
 
@@ -220,7 +220,17 @@ enum SealedEffect {
     },
     Remove,
 }
-type ReceiptEffects = (BTreeMap<EntryRef, SealedEffect>, BTreeSet<usize>);
+type SealedEffects = BTreeMap<EntryRef, SealedEffect>;
+type ReceiptEffects = (SealedEffects, BTreeSet<usize>);
+
+/// Rebuilt from the first accepted signed envelope, including its omissions.
+/// A receipt's original effects may have been carried by an earlier batch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AcceptedBatch {
+    batch: SourceBatch,
+    receipt: CommittedAppend,
+    carried_effects: Vec<SealedEffects>,
+}
 
 impl SourceState {
     pub(super) fn is_source_event(&self, event: ArtifactId) -> bool {
@@ -240,7 +250,7 @@ impl SourceState {
     pub fn receipt(&self, namespace: &str, batch: &str) -> Option<&CommittedAppend> {
         self.batches
             .get(&(namespace.into(), batch.into()))
-            .map(|(_, receipt)| receipt)
+            .map(|accepted| &accepted.receipt)
     }
     pub fn erased_entries(&self) -> &BTreeSet<EntryRef> {
         &self.tombstones
@@ -277,14 +287,14 @@ impl SourceState {
                 return Err(integrity("source aggregate revision conflict"));
             }
         }
-        if let Some((old, position)) = self
+        if let Some(accepted) = self
             .batches
             .get(&(batch.namespace.clone(), batch.batch_id.clone()))
         {
-            if old != batch {
+            if &accepted.batch != batch {
                 return Err(integrity("source batch identity conflict"));
             }
-            return Ok(Some(position.clone()));
+            return Ok(Some(accepted.receipt.clone()));
         }
         if !batch.receipts.is_empty()
             && batch.receipts.iter().all(|r| {
@@ -379,8 +389,16 @@ impl SourceState {
             return Err(integrity("signed source cursor discontinuity"));
         }
         self.associate(batch, deltas)?;
-        self.reduce_effects(batch, event.event_blake3, deltas, duplicate.is_some())?;
-        if duplicate.is_some() {
+        let carried_effects =
+            self.reduce_effects(batch, event.event_blake3, deltas, duplicate.is_some())?;
+        if let Some(receipt) = duplicate {
+            self.batches
+                .entry((batch.namespace.clone(), batch.batch_id.clone()))
+                .or_insert_with(|| AcceptedBatch {
+                    batch: batch.clone(),
+                    receipt,
+                    carried_effects,
+                });
             return Ok(());
         }
         let position = CommittedAppend {
@@ -412,7 +430,11 @@ impl SourceState {
         );
         self.batches.insert(
             (batch.namespace.clone(), batch.batch_id.clone()),
-            (batch.clone(), position),
+            AcceptedBatch {
+                batch: batch.clone(),
+                receipt: position,
+                carried_effects,
+            },
         );
         Ok(())
     }
@@ -486,12 +508,25 @@ impl SourceState {
         event: ArtifactId,
         deltas: &[SeaDelta],
         duplicate: bool,
-    ) -> Result<()> {
+    ) -> Result<Vec<SealedEffects>> {
         let effects = self.collect_effects(batch, deltas)?;
+        let carried_effects: Vec<_> = effects.iter().map(|(effect, _)| effect.clone()).collect();
+        if let Some(accepted) = self
+            .batches
+            .get(&(batch.namespace.clone(), batch.batch_id.clone()))
+        {
+            if accepted.carried_effects != carried_effects {
+                return Err(integrity(
+                    "same source batch carries different sealed effects",
+                ));
+            }
+            self.applied_deltas.insert(event, BTreeSet::new());
+            return Ok(carried_effects);
+        }
         let mut applied = BTreeSet::new();
         for (receipt, (effect, indices)) in batch.receipts.iter().zip(effects) {
             let identity = (batch.namespace.clone(), receipt.event_key.clone());
-            if let Some(original) = self.effects.get(&identity) {
+            if let Some(original) = self.receipt_effects.get(&identity) {
                 // A new mixed batch may refer to prior receipts without resending
                 // their effects; any resent effect must match the complete set.
                 if (duplicate || !effect.is_empty()) && original != &effect {
@@ -500,12 +535,12 @@ impl SourceState {
                     ));
                 }
             } else {
-                self.effects.insert(identity, effect);
+                self.receipt_effects.insert(identity, effect);
                 applied.extend(indices);
             }
         }
         self.applied_deltas.insert(event, applied);
-        Ok(())
+        Ok(carried_effects)
     }
 
     pub(super) fn associate(&mut self, batch: &SourceBatch, deltas: &[SeaDelta]) -> Result<()> {
