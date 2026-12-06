@@ -16,39 +16,39 @@ function release(tag: string, names: string[], prerelease = false): Release {
   return { tag_name: tag, draft: false, prerelease, assets: names.map(asset) };
 }
 
-/** 本产品的已签名发布：quetzalcoatl-* 资产 + 签名清单。 */
+/** 本产品的已签名发布：gleanit-* 资产 + 签名清单。 */
 function signed(tag: string, prerelease = false): Release {
   const version = tag.replace(/^v/, "");
   return release(
     tag,
-    [`quetzalcoatl-${version}-linux-x64.tar.gz`, "SHA256SUMS", "SHA256SUMS.sig"],
+    [`gleanit-${version}-linux-x64.tar.gz`, "SHA256SUMS", "SHA256SUMS.sig"],
     prerelease,
   );
 }
 
-/** V1 的旧发布：没有 quetzalcoatl-* 资产，只有签名清单。 */
-function legacyV1(tag = "v1.11.0"): Release {
-  return release(tag, ["quetzal-1.11.0-linux-x64.tar.gz", "SHA256SUMS", "SHA256SUMS.sig"]);
+/** 非本产品发布：其他品牌资产带有签名清单。 */
+function foreignRelease(tag = "v1.11.0"): Release {
+  return release(tag, ["other-1.11.0-linux-x64.tar.gz", "SHA256SUMS", "SHA256SUMS.sig"]);
 }
 
 describe("release selection", () => {
-  it("never resolves the legacy V1 release even when it is the only signed release", () => {
-    const qualified = [legacyV1()].filter(isInstallableRelease);
+  it("never resolves another product even when it is the only signed release", () => {
+    const qualified = [foreignRelease()].filter(isInstallableRelease);
     expect(qualified).toHaveLength(0);
     expect(pickLatest(qualified)).toBeUndefined();
   });
 
-  it("excludes a release with quetzalcoatl-* assets but no signature", () => {
-    const unsigned = release("v2.0.0", ["quetzalcoatl-2.0.0-linux-x64.tar.gz"]);
+  it("excludes a release with gleanit-* assets but no signature", () => {
+    const unsigned = release("v2.0.0", ["gleanit-2.0.0-linux-x64.tar.gz"]);
     expect(isBrandRelease(unsigned)).toBe(true);
     expect(isInstallableRelease(unsigned)).toBe(false);
 
-    const mixed = [unsigned, legacyV1()].filter(isInstallableRelease);
+    const mixed = [unsigned, foreignRelease()].filter(isInstallableRelease);
     expect(mixed).toHaveLength(0);
   });
 
   it("falls back to the newest qualifying prerelease when no stable release exists", () => {
-    const latest = pickLatest([legacyV1(), signed("v2.0.0-alpha.1", true)].filter(isInstallableRelease));
+    const latest = pickLatest([foreignRelease(), signed("v2.0.0-alpha.1", true)].filter(isInstallableRelease));
 
     expect(latest?.tag_name).toBe("v2.0.0-alpha.1");
     expect(isPrerelease(latest as Release)).toBe(true);

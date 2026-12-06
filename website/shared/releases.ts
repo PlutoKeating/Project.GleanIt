@@ -1,30 +1,29 @@
-// 发布版本共用的纯函数：官网 Worker 的 /api/releases 镜像与下载页直连 GitHub 的退路共用同一份逻辑，
+// 发布版本共用的纯函数：官网 Worker 的 /api/releases 镜像与下载页共用同一份逻辑，
 // 避免「Worker 封顶了、页面没封顶」这类两处不一致。
 //
 // 资产命名（发版工作流按此生成）：
-//   quetzalcoatl-<版本>-<linux|macos>-<x64|arm64>.tar.gz    qz / quetzalcoatld / quetzalcoatl-sandbox-exec
-//   quetzalcoatl-<版本>-windows-<x64|arm64>.zip             同上（.exe）
+//   gleanit-<版本>-<linux|macos>-<x64|arm64>.tar.gz          glit / gleanitd / gleanit-sandbox-exec
+//   gleanit-<版本>-windows-<x64|arm64>.zip                 同上（.exe）
 //   SHA256SUMS + SHA256SUMS.sig                            每个资产一行 sha256，外加一行 commit <sha> <tag>；Ed25519 签名
 // 只有带齐 SHA256SUMS 与 SHA256SUMS.sig 的发布才算「已签名」，下载页只展示这类发布。
-// 还必须属于**本产品品牌**（至少一个资产名以 `quetzalcoatl-` 开头）：同一仓库里 V1 的
-// `v1.11.0` 等旧发布没有这些资产，绝不能被解析成 latest。
+// 还必须属于本产品品牌（至少一个资产名以 `gleanit-` 开头），其他品牌资产不能成为 latest。
 
 export const REPO = "PlutoKeating/Project.GleanIt";
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${REPO}/releases`;
 export const GITHUB_LATEST_API = `${GITHUB_RELEASES_API}/latest`;
 // npm 上发布的引导包（安装脚本 / 运行基座的版本来源）。npm 与 GitHub 上线有先后，
 // 「最新」取两者中较老的那个，免得官网先推荐一个 npm 通道还装不到的版本。
-export const NPM_PACKAGE = "@plutokeating/quetzalcoatl";
+export const NPM_PACKAGE = "@plutokeating/gleanit";
 export const NPM_LATEST_API = `https://registry.npmjs.org/${NPM_PACKAGE.replace("/", "%2F")}/latest`;
 
 export const TAG_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/;
-export const PLATFORM_ASSET_RE = /^quetzalcoatl-\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-(?:linux|macos)-(?:x64|arm64)\.tar\.gz$/;
-export const WINDOWS_ASSET_RE = /^quetzalcoatl-\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-windows-(?:x64|arm64)\.zip$/;
+export const PLATFORM_ASSET_RE = /^gleanit-\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-(?:linux|macos)-(?:x64|arm64)\.tar\.gz$/;
+export const WINDOWS_ASSET_RE = /^gleanit-\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-windows-(?:x64|arm64)\.zip$/;
 export const MANIFEST_ASSET_RE = /^SHA256SUMS(?:\.sig)?$/;
 
 // Velopack 的 Setup.exe 与 nupkg、dsh 的 tgz 也随 Release 发布；只按文件名白名单放行。
-const WINDOWS_INSTALLER_RE = /^quetzalcoatl-\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-windows-(?:x64|arm64)-(?:Setup\.exe|full\.nupkg)$/;
-const DSH_BUNDLE_RE = /^quetzalcoatl-\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-dsh-bundle\.tgz$/;
+const WINDOWS_INSTALLER_RE = /^gleanit-\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-windows-(?:x64|arm64)-(?:Setup\.exe|full\.nupkg)$/;
+const DSH_BUNDLE_RE = /^gleanit-\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-dsh-bundle\.tgz$/;
 
 export function isAllowedAsset(name: string): boolean {
   return PLATFORM_ASSET_RE.test(name)
@@ -121,9 +120,9 @@ export function capReleases(list: Release[], npmVersion: string | undefined): Re
   });
 }
 
-/** 本产品品牌的发布：至少一个资产名以 `quetzalcoatl-` 开头。 */
+/** 本产品品牌的发布：至少一个资产名以 `gleanit-` 开头。 */
 export function isBrandRelease(release: Release): boolean {
-  return assetsOf(release).some((asset) => String(asset.name ?? "").startsWith("quetzalcoatl-"));
+  return assetsOf(release).some((asset) => String(asset.name ?? "").startsWith("gleanit-"));
 }
 
 /** 预发布：GitHub 标记为 prerelease，或标签带 `-suffix`。 */
@@ -189,14 +188,14 @@ export function rewriteAssets(origin: string, release: Release): Release {
   return { ...release, prerelease: isPrerelease(release), assets };
 }
 
-/** 保留历史/未来资产的解析能力；2.0.0 GA 实际只发布 Linux。 */
+/** 可解析的平台名；实际可下载平台以发行资产为准。 */
 export const PLATFORMS = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64", "windows-arm64"] as const;
 export type PlatformId = (typeof PLATFORMS)[number];
 
 export function assetNameFor(version: string, platform: PlatformId): string {
   return platform.startsWith("windows")
-    ? `quetzalcoatl-${version}-${platform}.zip`
-    : `quetzalcoatl-${version}-${platform}.tar.gz`;
+    ? `gleanit-${version}-${platform}.zip`
+    : `gleanit-${version}-${platform}.tar.gz`;
 }
 
 export function findPlatformAsset(release: Release, platform: PlatformId): ReleaseAsset | undefined {

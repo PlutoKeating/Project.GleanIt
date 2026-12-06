@@ -7,8 +7,8 @@ import { FOOTER_PAGES, isKnownPath, isReadingPath } from "~/lib/pages";
 export function OpticalLayers({ reading }: { reading: boolean }) {
   return (
     <>
-      <div className={reading ? "qz-optical-horizon is-reading qz-dusk" : "qz-optical-horizon qz-dusk"} aria-hidden="true" />
-      <div className="qz-grain" aria-hidden="true" />
+      <div className={reading ? "gleanit-optical-horizon is-reading gleanit-dusk" : "gleanit-optical-horizon gleanit-dusk"} aria-hidden="true" />
+      <div className="gleanit-grain" aria-hidden="true" />
     </>
   );
 }
@@ -33,15 +33,15 @@ function SiteNav() {
   const alternate = isKnownPath(pathname) ? alternatePath(pathname, other) + search + hash : localized(other, "/");
   const download = localized(lang, "/download");
   return (
-    <header className="qz-nav site-header">
+    <header className="gleanit-nav site-header">
       <div className="site-frame site-header-row">
-        <Link to={localized(lang, "/")} className="qz-brand" aria-label="GleanIt" dir="ltr">
+        <Link to={localized(lang, "/")} className="gleanit-brand" aria-label="GleanIt" dir="ltr">
           <svg className="site-brand-icon" aria-hidden="true" width="24" height="24" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="2.6">
             <circle cx="16" cy="15" r="8" /><path d="M18.5 19.5L24 25" strokeLinecap="round" />
           </svg>
-          <span className="qz-wordmark">GleanIt</span>
+          <span className="gleanit-wordmark">GleanIt</span>
         </Link>
-        <nav className="qz-nav-links site-header-links" aria-label={t.nav.label}>
+        <nav className="gleanit-nav-links site-header-links" aria-label={t.nav.label}>
           <Link to={localized(lang, "/#highlights")}>{lang === "zh" ? "亮点" : "Highlights"}</Link>
           <Link to={download} aria-current={pathname === download ? "page" : undefined}>
             {t.nav.download}
@@ -67,13 +67,13 @@ function SiteFooter() {
   );
 }
 
-/** 页面骨架：内容全部包在 .qz-page 里（透明、z-index 1），光学层从它后面透出来。 */
+/** 页面骨架：内容全部包在 .gleanit-page 里（透明、z-index 1），光学层从它后面透出来。 */
 export function SiteShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const t = chrome[langFromPath(pathname)];
   return (
-    <div className={isReadingPath(pathname) ? "qz-page site-reading" : "qz-page"}>
-      <a className="qz-btn-outline site-skip" href="#main">
+    <div className={isReadingPath(pathname) ? "gleanit-page site-reading" : "gleanit-page"}>
+      <a className="gleanit-btn-outline site-skip" href="#main">
         {t.skip}
       </a>
       <SiteNav />

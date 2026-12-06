@@ -7,11 +7,11 @@ import { TrajectoryCompact, TrajectoryWide } from "./Trajectory";
 /**
  * 一张图的宽、窄两版。SVG 里的字不会自己换行，缩得太小就读不了，
  * 所以容器窄于 640px 时换成竖排的那一版（按容器宽度切换，见 site.css）。
- * bare：不要 .qz-figure 的上下留白，用在图与下面的栅格连成一体的地方。
+ * bare：不要 .gleanit-figure 的上下留白，用在图与下面的栅格连成一体的地方。
  */
 export function Figure({ wide, compact, bare }: { wide: ReactNode; compact: ReactNode; bare?: boolean }) {
   return (
-    <figure className={bare ? "site-figure site-figure-bare" : "qz-figure site-figure"}>
+    <figure className={bare ? "site-figure site-figure-bare" : "gleanit-figure site-figure"}>
       <div className="site-figure-wide">{wide}</div>
       <div className="site-figure-compact">{compact}</div>
     </figure>

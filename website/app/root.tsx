@@ -31,7 +31,7 @@ function useOpticsOnNavigation(pathname: string) {
       first.current = false;
       return;
     }
-    const optics = (window as unknown as { QuetzalcoatlOptics?: Optics }).QuetzalcoatlOptics;
+    const optics = (window as unknown as { GleanItOptics?: Optics }).GleanItOptics;
     return optics?.init();
   }, [pathname]);
 }
@@ -64,7 +64,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <body>
         <OpticalLayers reading={isReadingPath(pathname)} />
         {/* 骨架放在 Layout 里而不是路由里：404.html 会在任意地址上水合，此时路由还没匹配上，
-            如果 .qz-page 由路由渲染，React 会把预渲染的那一份当成外来节点留下，页面就成了两份。 */}
+            如果 .gleanit-page 由路由渲染，React 会把预渲染的那一份当成外来节点留下，页面就成了两份。 */}
         <SiteShell>{children}</SiteShell>
         <ScrollRestoration />
         <Scripts />
@@ -85,13 +85,13 @@ export function ErrorBoundary() {
   const t = chrome[lang];
   const missing = isRouteErrorResponse(error) && error.status === 404;
   return (
-    <section className="qz-hero">
-      <div className="qz-container qz-hero-inner">
-        <h1 className="qz-display">{missing ? t.notFound.title : t.error.title}</h1>
-        <p className="qz-lead">{missing ? t.notFound.lead : t.error.lead}</p>
-        <div className="qz-action-stack">
-          <div className="qz-action-row">
-            <Link to={localized(lang, "/")} className="qz-btn-outline">
+    <section className="gleanit-hero">
+      <div className="gleanit-container gleanit-hero-inner">
+        <h1 className="gleanit-display">{missing ? t.notFound.title : t.error.title}</h1>
+        <p className="gleanit-lead">{missing ? t.notFound.lead : t.error.lead}</p>
+        <div className="gleanit-action-stack">
+          <div className="gleanit-action-row">
+            <Link to={localized(lang, "/")} className="gleanit-btn-outline">
               {t.notFound.home}
             </Link>
           </div>

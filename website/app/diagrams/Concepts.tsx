@@ -82,7 +82,7 @@ export function GovernanceCompact({ lang }: { lang: Lang }) {
   return (
     <Canvas id="governance-compact" w={360} h={410} label={t.aria}>
       <line x1="12.75" y1="20" x2="12.75" y2="46" stroke={ink.white} strokeWidth="1.5" />
-      <text x="22" y="38" fontFamily="var(--qz-font-sans)" fontSize="11.5">
+      <text x="22" y="38" fontFamily="var(--gleanit-font-sans)" fontSize="11.5">
         {t.pages.map((page, i) => (
           <tspan key={page} dx={i === 0 ? 0 : 8} fill={i === 0 ? ink.white : ink.secondary} fontWeight={i === 0 ? 500 : undefined}>
             {page}
@@ -327,7 +327,7 @@ function ExportBody({ id, t, cx, left, right, w }: { id: string; t: ExportLabels
       <Box x={cx - 100} y={28} w={200} h={60} active solid />
       <T x={cx} y={54} size={15} weight={500} anchor="middle" fill={ink.white}>{t.sea}</T>
       <T x={cx} y={74} size={12.5} anchor="middle">{t.seaNote}</T>
-      <T x={cx + 12} y={112} size={12.5} fill={ink.bright} mono>qz export</T>
+      <T x={cx + 12} y={112} size={12.5} fill={ink.bright} mono>glit export</T>
       <Node x={left} y={164} mark="pass" />
       <Node x={right} y={164} mark="end" />
       <T x={left} y={196} size={14.5} weight={500} anchor="middle" fill={ink.white}>{t.readable}</T>
