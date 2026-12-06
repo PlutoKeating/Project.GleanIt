@@ -181,7 +181,13 @@ fn cas_duplicate_keys_and_commit_failure_preserve_hlc_and_sequence() -> TestResu
         )],
         200,
     );
-    assert!(matches!(result, Err(LocalAppendError::NotCommitted(_))));
+    let Err(LocalAppendError::NotCommitted(quetzalcoatl_types::QuetzalcoatlError::StorageError {
+        detail,
+    })) = result
+    else {
+        return Err("expected the deferred SQLite FK error at COMMIT".into());
+    };
+    assert_eq!(detail, "SQLite 物化存储错误: FOREIGN KEY constraint failed");
     assert_eq!(spine.local_hlc(), hlc);
     assert!(spine.store().list_all_events()?.is_empty());
     assert_eq!(
@@ -243,6 +249,48 @@ fn committed_survives_pack_failure_and_busy_reader_without_claiming_physical_era
     spine.store_mut().delete_private_blob("old")?; // retry checkpoint, no new journal event
     assert_eq!(fs::metadata(db.0.join("spine.sqlite-wal"))?.len(), 0);
     assert_eq!(spine.seal_checkpoint(None, 202)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn fix1_busy_checkpoint_alone_marks_committed_pending_with_high_pack_threshold() -> TestResult {
+    let (db, mut spine, sql) = fixture()?;
+    spine.set_auto_pack_threshold(usize::MAX);
+    spine
+        .store_mut()
+        .put_private_blob("old", "busy-key-canary")?;
+    sql.execute_batch("BEGIN")?;
+    let old: String = sql.query_row(
+        "SELECT payload_json FROM private_blobs WHERE blob_key='old'",
+        [],
+        |r| r.get(0),
+    )?;
+    let receipt = spine.append_event_atomic(
+        PackCompartment::Core,
+        r#"{"kind":"delete-only"}"#,
+        vec![PrivateBlobCas::new("old".into(), Some(old), None)],
+        200,
+    )?;
+    assert!(!spine.local_packing_pending(PackCompartment::Core)?);
+    assert!(
+        receipt.maintenance_pending,
+        "busy checkpoint, not packing, must set pending"
+    );
+    assert!(spine.store().get_private_blob("old")?.is_none());
+    assert_eq!(
+        sql.query_row(
+            "SELECT payload_json FROM private_blobs WHERE blob_key='old'",
+            [],
+            |r| r.get::<_, String>(0)
+        )?,
+        "busy-key-canary"
+    );
+    assert!(fs::metadata(db.0.join("spine.sqlite-wal"))?.len() > 0);
+    let before = spine.store().list_all_events()?;
+    sql.execute_batch("ROLLBACK")?;
+    spine.store_mut().delete_private_blob("old")?;
+    assert_eq!(fs::metadata(db.0.join("spine.sqlite-wal"))?.len(), 0);
+    assert_eq!(spine.store().list_all_events()?, before);
     Ok(())
 }
 

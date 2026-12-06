@@ -170,12 +170,24 @@ sequenceDiagram
   revision/digest、Memory/Episode 引用和 applied/observed/source_deleted 状态。标识使用
   `opaque_id(IdDomain, parts)` 的有域分隔散列，不包含 token、raw subject 或正文；digest 的规范化输入
   由后续 consumer 定义。未知版本/字段、无效摘要与身份冲突失败关闭。来源只能修改其独占关联条目。
+  `SourceEntryRef` 的 id 为私有字段，经 `from_parts` 生成 `entry:` 域散列，反序列化拒绝 raw ID；
+  普通独立/宿主 `EntryRef` 的 ID 保持原状。来源 metadata 和 Debug 不输出输入的原始身份、短 token 或 key。
 - 私有 `sea.source/v1/cache/` 与 `cursor/` 只是最后批次和进度缓存；`replay_sources` 总是读签名历史，
   校验来源签名并重建 receipt、独立的 `(namespace, lane, device)` 游标、关联与永久墓碑，不从缓存选账号或授权。
   同 batch/event 同内容返回旧位置，冲突不推进游标；不同设备/lane 不取 max。
+  去重同时控制实际 EntryPut/EntryRemove 效果与 history：按 `(namespace,event_key)` 比较规范化密封操作集合，
+  包括操作类型、layer/id、解码后的 nonce/ciphertext 字节；不以 receipt 自报 digest 代替实际效果。
+  JSON 空白、字段顺序、转义、十六进制大小写与无重复条目的 delta 排序不影响比较；每个 effect 必须唯一归属于一条 receipt，
+  同条目多次 effect 或多 receipt 歧义在本地提交前和远端回放时均拒绝。
+  确切重复只保留首次效果与 history；混合批次可引用旧 receipt 而只提交新 receipt 的效果，正常首次与新 revision 继续应用。
+  source 记录的 schema_version 只作审计 metadata，不改写已初始化良知的 schema。
+  **同明文重新加密不视为确切重复**：它产生不同的密封操作，重复身份下失败关闭；重试保留原密文操作或经正常新 revision 写入。
+  该比较不需要条目钥匙，永久删除后仍能识别冲突密文，无需保存正文或明文摘要。
 - replay、entry_history 与 erased_entries 共用墓碑判定，先重建删除集合，再决定是否解密正文。
   source_deleted 和来源条目的永久 EntryRemove 阻止该来源身份及其关联条目复用，独立用户条目不受影响。
   未删除来源的新修订复用原钥匙，不以 EntryRemove 替换；已有签名 EntryPut 却缺少钥匙时拒绝重造。
+  解密后的正文 id 必须等于已签名 EntryPut/SourceEntryRef 的外层 id，核对后才 upsert 或返回条目 history；
+  AEAD 仅绑定外层 AAD，不能替代这项正文语义核对。Memory/Episode 指向独立或已删内部 id 的有效签名攻击均拒绝。
 - ZIP / Packfile 沿既有签名事件传输，无新增同步协议、cache 或凭据导出。包含墓碑的历史即使再导入旧事件、
   旧钥匙或更大 HLC 的旧密文也不会复活；仅有删除前孤立备份时，无法凭空得知后来的删除。
 
