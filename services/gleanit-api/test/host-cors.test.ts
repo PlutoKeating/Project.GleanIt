@@ -123,8 +123,8 @@ describe("wrangler 配置", () => {
     expect(config).toMatch(/"compatibility_date":\s*"2026-11-01"/);
     expect(config).toMatch(/"observability":\s*\{\s*"enabled":\s*true\s*\}/);
     expect(config).toMatch(/"APP_ENV":\s*"production"/);
-    expect(config).toMatch(/"ALLOWED_HOSTS":\s*"gleanit\.plutokeating\.beer,quetzal\.plutokeating\.beer"/);
-    expect(config).toMatch(/"CORS_ORIGINS":\s*"https:\/\/gleanit\.plutokeating\.beer,https:\/\/quetzal\.plutokeating\.beer"/);
+    expect(config).toMatch(/"ALLOWED_HOSTS":\s*"gleanit\.plutokeating\.beer"/);
+    expect(config).toMatch(/"CORS_ORIGINS":\s*"https:\/\/gleanit\.plutokeating\.beer"/);
     expect(config).toMatch(/"workers_dev":\s*false/);
     expect(config).toMatch(/"preview_urls":\s*false/);
     expect(config).toMatch(/"DEVICE_METADATA_ENABLED":\s*"0"/);

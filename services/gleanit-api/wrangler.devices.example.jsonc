@@ -26,7 +26,7 @@
     "APP_VERSION": "0.1.0",
     "CAUSALLY_ISSUER": "https://id.causally.xyz",
     "CAUSALLY_CLIENT_IDS": "gleanit-runtime,gleanit-web",
-    // quetzal 是切换前的旧域；网站路径 301 后从 ALLOWED_HOSTS / CORS_ORIGINS 删除。
+    // 正式域独占产品入口。
     "ALLOWED_HOSTS": "gleanit.plutokeating.beer",
     "CORS_ORIGINS": "https://gleanit.plutokeating.beer"
   },
