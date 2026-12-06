@@ -16,12 +16,12 @@ export default defineConfig({
       root.walkRules(rule => {
         // The dusk cones use literal colours. Keep every angle, stop and mask;
         // tint only the stops so dark ink stays readable on the light canvas.
-        if (rule.selector === '.qz-dusk') {
+        if (rule.selector === '.gleanit-dusk') {
           const stops: Record<string, string> = {
             '#da8d55': '#ffb788', '#8a5446': '#ffdbba', '#3d2934': '#ffead6',
             '#171320': '#fff5ea', '#251c29': '#e3d6f0', '#100e17': '#f4edf7',
           };
-          rule.walkDecls('--qz-optical-horizon', decl => {
+          rule.walkDecls('--gleanit-optical-horizon', decl => {
             decl.value = decl.value.replace(/#[\da-f]{6}/g, dark => stops[dark] ? `light-dark(${stops[dark]}, ${dark})` : dark);
           });
         }
@@ -29,9 +29,9 @@ export default defineConfig({
         if (rule.selector !== 'html[data-theme="morning"]') { rule.remove(); return; }
         rule.selector = 'html[data-theme="light"]';
         rule.walkDecls(decl => {
-          if (decl.prop === '--qz-stage-glass') {
-            decl.value = 'linear-gradient(180deg, var(--qz-glass-control) 0%, var(--qz-surface) 65%, transparent 100%)';
-          } else if (!/^(?:color-scheme|--qz-(?:ink|void|line|glass|fill|surface|well|inline-code|hairline|border|ice|amber|focus|selection)(?:-[\w-]+)?)$/.test(decl.prop)) {
+          if (decl.prop === '--gleanit-stage-glass') {
+            decl.value = 'linear-gradient(180deg, var(--gleanit-glass-control) 0%, var(--gleanit-surface) 65%, transparent 100%)';
+          } else if (!/^(?:color-scheme|--gleanit-(?:ink|void|line|glass|fill|surface|well|inline-code|hairline|border|ice|amber|focus|selection)(?:-[\w-]+)?)$/.test(decl.prop)) {
             decl.remove();
           }
         });

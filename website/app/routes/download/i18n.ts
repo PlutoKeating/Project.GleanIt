@@ -15,6 +15,7 @@ export type DownloadMessages = {
   windows: { note: string; installer: string };
   steps: { title: string; lead: string; cells: RailCell[] };
   release: {
+    channelNote: string;
     stable: string;
     preview: string;
     fallback: string;
@@ -33,9 +34,9 @@ export type DownloadMessages = {
 
 const zh: DownloadMessages = {
   metaTitle: "下载",
-  metaDescription: "一行命令安装 GleanIt。安装器先验证签名、再核对内容，最后一步自动接进本机已有的宿主。",
+  metaDescription: "选择 GleanIt 版本，在 Linux 上安装，再接入你常用的 AI 工具。稳定版与预览版分别提供安装命令。",
   title: { before: "下载 ", after: "" },
-  lead: "一行命令。安装器先验证签名，再核对内容，最后一步把它接进本机已有的宿主。",
+  lead: "选版本，复制命令安装，再接入你常用的 AI 工具。Linux 用户从这里开始。",
   os: { linux: "Linux", windows: "Windows" },
   under: {
     linux: ["x64 与 arm64 自动识别", "先验签，后安装"],
@@ -46,25 +47,27 @@ const zh: DownloadMessages = {
     installer: "下载 Windows 安装包",
   },
   steps: {
-    title: "安装器做的三件事",
-    lead: "顺序固定，每一步通过后才继续。",
+    title: "从安装到第一条记忆",
+    lead: "对话仍在 Claude Code、Codex、OpenCode 等工具里进行。",
     cells: [
-      { num: "01", title: "验证签名", text: "安装包的清单带签名，公钥写在安装器里，验签通过才安装。" },
-      { num: "02", title: "核对内容", text: "下载到的每个文件，都和签过名的清单逐一核对。" },
+      { num: "01", title: "选择版本", text: "默认选 stable。要试 preview 的更新，请先切换上方频道；下面的命令会随之变化。" },
+      { num: "02", title: "在终端安装", text: "复制上方命令，在 Linux 终端运行。安装器会识别 x64 或 arm64，并校验下载内容。", href: "/docs/start/install" },
       {
         num: "03",
         tone: "ice",
-        title: "接上宿主",
-        text: "安装的最后一步，自动把它接进本机已有的宿主。",
+        title: "确认工具接入",
+        text: "按接入指南检查你常用的工具，完成它要求的信任确认，再开一个新会话。",
+        href: "/docs/start/connect",
         accent: true,
       },
     ],
   },
   release: {
+    channelNote: "默认安装 stable，不一定是最新发布。想试较新的 preview，请先切换频道；当前所选版本显示在下方。",
     stable: "稳定版（推荐）",
     preview: "预览版",
     fallback: "稳定版暂无该架构安装包，本次提供预览版",
-    lead: "这里只列出带完整签名清单的发布。",
+    lead: "仅列出已签名发布。CI 发布不等于每台设备都已实测；安装后请确认后台运行与记忆读写，自动自启和工具接入也需在你的环境检查。详见[安装说明](/docs/start/install)。",
     loading: "正在读取版本信息",
     failed: "暂时无法验证发行信息，请稍后重试。",
     none: "目前还没有带完整签名清单的发布。",
@@ -75,18 +78,18 @@ const zh: DownloadMessages = {
     missing: "这个版本没有这个架构的安装包。",
   },
   close: {
-    title: "装好之后，打开你的宿主。",
-    note: "状态栏上出现他的名字，就是接上了。",
-    connect: "接上宿主",
+    title: "试着让 AI 记住一件小事",
+    note: "接入后说“记住：回答先给结论”。新开会话再问一次，检查偏好是否被用上。",
+    connect: "查看工具接入步骤",
   },
 };
 
 const en: DownloadMessages = {
   metaTitle: "Download",
   metaDescription:
-    "Install GleanIt with one command. The installer verifies the signature, checks the contents, and as its last step connects it to the hosts already on this machine.",
+    "Choose a GleanIt release, install on Linux, then connect your usual AI tool. Stable and preview have separate install commands.",
   title: { before: "Download ", after: "" },
-  lead: "One command. The installer verifies the signature, checks the contents, and as its last step connects it to the hosts already on this machine.",
+  lead: "Choose a release, run the install command, then connect your usual AI tool. Start here on Linux.",
   os: { linux: "Linux", windows: "Windows" },
   under: {
     linux: ["x64 and arm64 detected for you", "verified before it installs"],
@@ -97,33 +100,36 @@ const en: DownloadMessages = {
     installer: "Download the Windows installer",
   },
   steps: {
-    title: "Three things the installer does",
-    lead: "The order is fixed; each step must pass before the next begins.",
+    title: "From installation to your first memory",
+    lead: "Keep chatting in tools such as Claude Code, Codex and OpenCode.",
     cells: [
       {
         num: "01",
-        title: "Verify the signature",
-        text: "The package manifest is signed and the public key is written into the installer; installation starts after verification passes.",
+        title: "Choose a release",
+        text: "The default is stable. To try preview updates, switch the channel above first; the command changes with it.",
       },
       {
         num: "02",
-        title: "Check the contents",
-        text: "Every downloaded file is checked against the signed manifest.",
+        title: "Install in your terminal",
+        text: "Copy the command above and run it in a Linux terminal. The installer detects x64 or arm64 and verifies the download.",
+        href: "/docs/start/install",
       },
       {
         num: "03",
         tone: "ice",
-        title: "Connect the host",
-        text: "As its last step, the installer connects it to the hosts already on this machine.",
+        title: "Check your tool connection",
+        text: "Follow the connection guide for your usual tool, complete any trust confirmation it requires, then start a new session.",
+        href: "/docs/start/connect",
         accent: true,
       },
     ],
   },
   release: {
+    channelNote: "The default installs stable, which may not be the newest release. Switch to preview to try newer updates. The selected version appears below.",
     stable: "Stable (recommended)",
     preview: "Preview",
     fallback: "No stable package for this architecture. Offering preview",
-    lead: "Only releases with a complete signed manifest are listed here.",
+    lead: "Only signed releases are listed. Publication by CI is not a test on every device. After installation, check background operation and memory reads and writes, plus autostart and tool connections in your environment. See the [installation guide](/docs/start/install).",
     loading: "Reading release information",
     failed: "Release information could not be verified. Please retry later.",
     none: "There is no release with a complete signed manifest yet.",
@@ -134,9 +140,9 @@ const en: DownloadMessages = {
     missing: "This release has no package for this architecture.",
   },
   close: {
-    title: "Once it is installed, open your host.",
-    note: "When the name appears in the status bar, it is connected.",
-    connect: "Connect a host",
+    title: "Try one small thing to remember",
+    note: "Once connected, say “Remember: lead with the conclusion.” Ask again in a new session and check whether the preference is used.",
+    connect: "See tool connection steps",
   },
 };
 

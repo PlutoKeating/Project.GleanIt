@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useChrome } from "~/i18n/core";
 
-type Variant = "qz-btn-white" | "qz-btn-outline" | "qz-btn-copy";
+type Variant = "gleanit-btn-white" | "gleanit-btn-outline" | "gleanit-btn-copy";
 
 /** 把 CSS 时长读成毫秒。构建时压缩器会把 1800ms 改写成 1.8s，两种单位都要认。 */
 export function parseDuration(raw: string): number {
@@ -11,9 +11,9 @@ export function parseDuration(raw: string): number {
   return text.endsWith("ms") ? value : value * 1000;
 }
 
-/** 「已复制」停留多久由设计系统的 --qz-duration-feedback 决定，这里只读不写。 */
+/** 「已复制」停留多久由设计系统的 --gleanit-duration-feedback 决定，这里只读不写。 */
 function feedbackMs(): number {
-  return parseDuration(getComputedStyle(document.documentElement).getPropertyValue("--qz-duration-feedback"));
+  return parseDuration(getComputedStyle(document.documentElement).getPropertyValue("--gleanit-duration-feedback"));
 }
 
 /** 复制按钮：成功后加 .is-copied 并换成「已复制」，到时复原。只有颜色在变。 */

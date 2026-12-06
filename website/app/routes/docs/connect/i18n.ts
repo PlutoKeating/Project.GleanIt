@@ -9,8 +9,8 @@ export const messages: Messages = {
       blocks: [
         { kind: "figure", id: "session" },
         { kind: "h2", id: "connect", step: 1, text: "接上" },
-        { kind: "p", text: "安装时已经自动接过一次。之后新装了宿主，或者想重接一次，运行：" },
-        { kind: "cmd", head: "Terminal", text: "qz connect" },
+        { kind: "p", text: "安装器会尝试接入本机已有的工具。要检查接入、新增工具或重新接入，运行：" },
+        { kind: "cmd", head: "Terminal", text: "glit connect" },
         {
           kind: "p",
           text: "目前支持 Claude Code、Codex、OpenCode 与 DeepSeek Harness，本机装了哪个就接哪个。",
@@ -21,9 +21,9 @@ export const messages: Messages = {
         },
         {
           kind: "p",
-          text: "DeepSeek Harness 以标准 dsh 适配包的形式接上：`qz connect` 会让 dsh 在一个 profile 里安装 `quetzalcoatl-dsh-bundle`。它不碰你的补丁文件。已经开着的 dsh 重启后生效。默认的 profile 是 `web`；桌面版要用 `--profile desktop`：",
+          text: "DeepSeek Harness 以标准 dsh 适配包的形式接上：`glit connect` 会让 dsh 在一个 profile 里安装 `gleanit-dsh-bundle`。它不碰你的补丁文件。已经开着的 dsh 重启后生效。默认的 profile 是 `web`；桌面版要用 `--profile desktop`：",
         },
-        { kind: "cmd", head: "Terminal", text: "qz connect --profile desktop" },
+        { kind: "cmd", head: "Terminal", text: "glit connect --profile desktop" },
         { kind: "h2", id: "use", step: 2, text: "照常启动宿主" },
         { kind: "p", text: "接上之后，照常使用宿主。新增四件事：" },
         {
@@ -39,7 +39,7 @@ export const messages: Messages = {
         { kind: "h2", id: "check", step: 3, text: "确认" },
         {
           kind: "p",
-          text: "宿主状态栏上有他的名字，就是接上了。",
+          text: "查看工具里的接入状态，再保存一条测试偏好，并在新会话里询问它。确认能读到这条记忆后，再开始日常使用。",
         },
         { kind: "h2", id: "failure", text: "接不上的时候" },
         { kind: "p", text: "它出故障时，宿主照常工作。可以在托盘的右键菜单里重新启动守护进程。" },
@@ -48,7 +48,7 @@ export const messages: Messages = {
           kind: "p",
           text: "一步撤销，宿主回到接上之前的样子。DeepSeek Harness 那边只从 profile 里移除适配包，你自己的 `cordis.patch.yml` 一个字都不动。",
         },
-        { kind: "cmd", head: "Terminal", text: "qz connect --undo" },
+        { kind: "cmd", head: "Terminal", text: "glit connect --undo" },
       ],
     },
   },
@@ -60,8 +60,8 @@ export const messages: Messages = {
       blocks: [
         { kind: "figure", id: "session" },
         { kind: "h2", id: "connect", step: 1, text: "Connect" },
-        { kind: "p", text: "The installer already connected it once. If you add a host later, or want to connect again, run:" },
-        { kind: "cmd", head: "Terminal", text: "qz connect" },
+        { kind: "p", text: "The installer attempts to connect tools already on this machine. To check the connection, add a tool or reconnect, run:" },
+        { kind: "cmd", head: "Terminal", text: "glit connect" },
         {
           kind: "p",
           text: "Claude Code, Codex, OpenCode and DeepSeek Harness are supported; whichever is installed gets connected.",
@@ -72,9 +72,9 @@ export const messages: Messages = {
         },
         {
           kind: "p",
-          text: "DeepSeek Harness is connected as a standard dsh bundle: `qz connect` has dsh install `quetzalcoatl-dsh-bundle` into a profile. Your patch files are not touched. A running dsh picks it up after a restart. The default profile is `web`; for the desktop app use `--profile desktop`:",
+          text: "DeepSeek Harness is connected as a standard dsh bundle: `glit connect` has dsh install `gleanit-dsh-bundle` into a profile. Your patch files are not touched. A running dsh picks it up after a restart. The default profile is `web`; for the desktop app use `--profile desktop`:",
         },
-        { kind: "cmd", head: "Terminal", text: "qz connect --profile desktop" },
+        { kind: "cmd", head: "Terminal", text: "glit connect --profile desktop" },
         { kind: "h2", id: "use", step: 2, text: "Start your host as usual" },
         { kind: "p", text: "Once connected, keep using your host as usual. Four things are added:" },
         {
@@ -90,7 +90,7 @@ export const messages: Messages = {
         { kind: "h2", id: "check", step: 3, text: "Confirm" },
         {
           kind: "p",
-          text: "When the name is in the host status bar, it is connected.",
+          text: "Check the connection status in your tool, save a test preference, then ask about it in a new session. Confirm it can be recalled before using it day to day.",
         },
         { kind: "h2", id: "failure", text: "When it cannot connect" },
         { kind: "p", text: "If it is unavailable, your host keeps working. You can restart the daemon from the tray menu." },
@@ -99,7 +99,7 @@ export const messages: Messages = {
           kind: "p",
           text: "One step undoes it, and the host is back to how it was before. For DeepSeek Harness, that only removes the bundle from the profile; your own `cordis.patch.yml` is untouched.",
         },
-        { kind: "cmd", head: "Terminal", text: "qz connect --undo" },
+        { kind: "cmd", head: "Terminal", text: "glit connect --undo" },
       ],
     },
   },

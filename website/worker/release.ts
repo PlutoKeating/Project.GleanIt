@@ -116,7 +116,7 @@ type ReleaseLookup =
   | { status: "unavailable" };
 
 const githubHeaders = {
-  "User-Agent": "quetzalcoatl-site-mirror",
+  "User-Agent": "gleanit-site-mirror",
   Accept: "application/vnd.github+json",
   "X-GitHub-Api-Version": "2022-11-28",
 };
@@ -240,7 +240,7 @@ async function download(url: URL, request: Request, env: ReleaseEnv, ctx: Ctx): 
   const upstream = `https://github.com/${REPO}/releases/download/${tag}/${asset}`;
   let res: Response;
   try {
-    res = await fetchOf(env)(upstream, { cache: "no-store", redirect: "follow", headers: { "User-Agent": "quetzalcoatl-site-mirror" } });
+    res = await fetchOf(env)(upstream, { cache: "no-store", redirect: "follow", headers: { "User-Agent": "gleanit-site-mirror" } });
   } catch (e) {
     return text(502, `cannot reach GitHub: ${(e as Error).message}`);
   }
@@ -285,7 +285,7 @@ async function npmLatest(origin: string, env: ReleaseEnv, ctx: Ctx): Promise<str
   let version: string | undefined;
   try {
     const res = await fetchOf(env)(NPM_LATEST_API, {
-      headers: { Accept: "application/json", "User-Agent": "quetzalcoatl-site-mirror" },
+      headers: { Accept: "application/json", "User-Agent": "gleanit-site-mirror" },
     });
     if (res.ok) {
       const json = (await res.json()) as { version?: unknown };
@@ -366,7 +366,7 @@ async function releases(url: URL, request: Request, env: ReleaseEnv, ctx: Ctx): 
   const list = Array.isArray(data) ? (data as Release[]) : [];
   const npm = await npmLatest(url.origin, env, ctx);
   const capped = capReleases(list.map((release) => rewriteAssets(url.origin, release)), npm);
-  // 只保留本产品品牌且带完整签名的发布：同仓库 V1 的 v1.11.0 没有 quetzalcoatl-* 资产，
+  // 只保留本产品品牌且带完整签名的发布：没有 gleanit-* 资产的发布，
   // 不能出现在 /api/releases，更不能被 /api/releases/latest 选中。预发布保留（带 badge），
   // 在尚无稳定版时 latest 回退到最新预发布版本。
   const qualified = sortReleases(capped.filter(isInstallableRelease));

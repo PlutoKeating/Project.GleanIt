@@ -41,7 +41,7 @@ export function AssetDownload({ asset, m }: { asset: ReleaseAsset; m: DownloadMe
   const href = String(asset.browser_download_url ?? "");
   if (!href) return null;
   return (
-    <a href={href} className="qz-btn-outline" rel="noreferrer noopener">
+    <a href={href} className="gleanit-btn-outline" rel="noreferrer noopener">
       {assetActionLabel(asset, m)}
     </a>
   );
@@ -52,7 +52,7 @@ function windowsSetup(release: Release | undefined, platform: PlatformId): Relea
   if (!release) return undefined;
   const version = String(release.tag_name ?? "").replace(/^v/, "");
   if (!version) return undefined;
-  const wanted = `quetzalcoatl-${version}-${platform}-Setup.exe`;
+  const wanted = `gleanit-${version}-${platform}-Setup.exe`;
   return assetsOf(release).find((asset) => String(asset.name ?? "") === wanted);
 }
 
@@ -172,24 +172,24 @@ export default function Download() {
   return (
     <>
       {/* 访客此刻想要的只有一样：适合这台机器的那一行命令。版本与安装包就在它下面。 */}
-      <section className="qz-hero" data-qz-lit>
-        <div className="qz-container qz-hero-inner">
-          <h1 className="qz-display">
+      <section className="gleanit-hero" data-gleanit-lit>
+        <div className="gleanit-container gleanit-hero-inner">
+          <h1 className="gleanit-display">
             {m.title.before}
-            <span className="qz-wordmark" dir="ltr">
+            <span className="gleanit-wordmark" dir="ltr">
               GleanIt
             </span>
             {m.title.after}
           </h1>
-          <p className="qz-lead">{m.lead}</p>
+          <p className="gleanit-lead">{m.lead}</p>
 
-          <div className="qz-action-stack">
-            <div className="qz-actions">
+          <div className="gleanit-action-stack">
+            <div className="gleanit-actions">
               {(["stable", "preview"] as const).map((c) => (
                 <button
                   key={c}
                   type="button"
-                  className="qz-btn-outline"
+                  className="gleanit-btn-outline"
                   aria-pressed={c === channel}
                   onClick={() => setChannel(c)}
                 >
@@ -197,12 +197,13 @@ export default function Download() {
                 </button>
               ))}
             </div>
-            <div className="qz-actions">
+            <p className="gleanit-meta">{m.release.channelNote}</p>
+            <div className="gleanit-actions">
               {(["linux", "windows"] as const).map((choice) => (
                 <button
                   key={choice}
                   type="button"
-                  className="qz-btn-outline"
+                  className="gleanit-btn-outline"
                   aria-pressed={choice === os}
                   onClick={() => setOs(choice)}
                 >
@@ -211,13 +212,13 @@ export default function Download() {
               ))}
             </div>
             {os === "linux" ? (
-              <div className="qz-action-row">
+              <div className="gleanit-action-row">
                 <CommandBar command={command} />
               </div>
             ) : (
-              <p className="qz-meta">{m.windows.note}</p>
+              <p className="gleanit-meta">{m.windows.note}</p>
             )}
-            <p className="qz-meta-line">
+            <p className="gleanit-meta-line">
               {under.flatMap((item, i) => [
                 i > 0 ? (
                   <span key={`dot-${item}`} aria-hidden="true">
@@ -229,22 +230,22 @@ export default function Download() {
             </p>
           </div>
 
-          <div className="qz-hero-stage site-panel" {...releaseRegionProps(loading)}>
-            <div className="qz-rail-head">
-              <span className="qz-caret" dir="ltr" aria-hidden="true">
+          <div className="gleanit-hero-stage site-panel" {...releaseRegionProps(loading)}>
+            <div className="gleanit-rail-head">
+              <span className="gleanit-caret" dir="ltr" aria-hidden="true">
                 &gt;
               </span>
               <span dir="ltr" className="site-nowrap">
                 {version ? `v${version}` : m.os[os]}
               </span>
-              {releaseMeta ? <span className="qz-meta">{releaseMeta}</span> : null}
+              {releaseMeta ? <span className="gleanit-meta">{releaseMeta}</span> : null}
             </div>
-            <div className="qz-rail is-2">
+            <div className="gleanit-rail is-2">
               {packaged.map((platform) => {
                 const { release, asset, fallback } = offerFor(platform, channel, latest, preview);
                 const url = asset ? String(asset.browser_download_url ?? "") : "";
                 return (
-                  <div key={platform} className="qz-cell">
+                  <div key={platform} className="gleanit-cell">
                     <h3 dir="ltr">{ARCH_LABEL[platform] ?? platform}</h3>
                     <p>
                       {fallback
@@ -261,35 +262,35 @@ export default function Download() {
               })}
             </div>
             {state.status === "error" ? (
-              <button type="button" className="qz-btn-outline site-gap" onClick={load}>
+              <button type="button" className="gleanit-btn-outline site-gap" onClick={load}>
                 {m.release.retry}
               </button>
             ) : null}
-            <p className="qz-meta site-gap">{m.release.lead}</p>
+            <p className="gleanit-meta site-gap"><Inline text={m.release.lead} lang={lang} /></p>
           </div>
         </div>
       </section>
 
-      {/* 凭什么敢用一行命令装：安装器按固定顺序做的三件事。 */}
-      <section className="qz-section" data-qz-lit>
-        <div className="qz-container">
-          <div className="qz-section-head">
-            <h2 className="qz-title">{m.steps.title}</h2>
+      {/* 先选版本，再安装，最后检查实际工具接入。 */}
+      <section className="gleanit-section" data-gleanit-lit>
+        <div className="gleanit-container">
+          <div className="gleanit-section-head">
+            <h2 className="gleanit-title">{m.steps.title}</h2>
             <p>{m.steps.lead}</p>
           </div>
           <Rail cols={3} cells={m.steps.cells} lang={lang} />
         </div>
       </section>
 
-      <section className="qz-close" data-qz-lit>
-        <div className="qz-container qz-close-inner">
-          <h2 className="qz-monument">{m.close.title}</h2>
-          <p className="qz-close-note">
+      <section className="gleanit-close" data-gleanit-lit>
+        <div className="gleanit-container gleanit-close-inner">
+          <h2 className="gleanit-monument">{m.close.title}</h2>
+          <p className="gleanit-close-note">
             <Inline text={m.close.note} lang={lang} />
           </p>
-          <div className="qz-action-stack">
-            <div className="qz-action-row">
-              <Link to={link("/docs/start/connect")} className="qz-btn-outline">
+          <div className="gleanit-action-stack">
+            <div className="gleanit-action-row">
+              <Link to={link("/docs/start/connect")} className="gleanit-btn-outline">
                 <span>{m.close.connect}</span>
                 <ArrowRight />
               </Link>

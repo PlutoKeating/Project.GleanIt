@@ -1,23 +1,23 @@
 /* 官网的版面胶水。
-   视觉语言全部来自 packages/design-system（tokens 与 .qz-* 组件）；这里只放设计系统尚未提供的
+   视觉语言全部来自 packages/design-system（tokens 与 .gleanit-* 组件）；这里只放设计系统尚未提供的
    「怎么摆」：文档三栏的栅格与吸顶、图的宽窄两版切换、几处间距。规则：
-   - 只用 --qz-* token，不出现颜色字面量；
-   - 只定义 .site-* 类，不改写任何 .qz-* 组件。
+   - 只用 --gleanit-* token，不出现颜色字面量；
+   - 只定义 .site-* 类，不改写任何 .gleanit-* 组件。
    这些版面一旦稳定，应回写进设计系统（见 website/README.md 的「缺口」一节）。 */
 
 /* 锚点跳转时，标题不被吸顶的导航盖住 */
 html {
-  scroll-padding-top: calc(var(--qz-nav-height) + var(--qz-space-6));
+  scroll-padding-top: calc(var(--gleanit-nav-height) + var(--gleanit-space-6));
 }
 
 /* ── 跳到正文 ───────────────────────────────────────────────────────── */
 
 .site-skip {
   position: absolute;
-  top: var(--qz-space-3);
-  inset-inline-start: var(--qz-gutter-compact);
-  z-index: var(--qz-z-popover);
-  background: var(--qz-void);
+  top: var(--gleanit-space-3);
+  inset-inline-start: var(--gleanit-gutter-compact);
+  z-index: var(--gleanit-z-popover);
+  background: var(--gleanit-void);
   opacity: 0;
   pointer-events: none;
 }
@@ -36,8 +36,8 @@ html {
 /* 文档保留阅读模式的导航背景；全站使用同一导航高度。 */
 
 .site-reading {
-  --qz-glass-nav: var(--qz-glass-nav-reading);
-  --qz-blur-nav: var(--qz-blur-nav-reading);
+  --gleanit-glass-nav: var(--gleanit-glass-nav-reading);
+  --gleanit-blur-nav: var(--gleanit-blur-nav-reading);
 }
 
 .site-header { height: auto; }
@@ -70,7 +70,7 @@ html {
   height: 44px;
 }
 html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3.5a9 9 0 1 0 10.8 10.8Z"); }
-.site-footer { border-top: 1px solid var(--qz-hairline); padding-block: 32px; }
+.site-footer { border-top: 1px solid var(--gleanit-hairline); padding-block: 32px; }
 .site-footer-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 24px; font-size: 1rem; }
 .site-footer-links a:hover { text-decoration: underline; }
 @media (max-width: 450px) {
@@ -78,7 +78,7 @@ html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3
 }
 @media (max-width: 355px) {
   .site-header-links { flex-basis: 100%; justify-content: space-between; }
-  html { scroll-padding-top: calc(88px + var(--qz-space-6)); }
+  html { scroll-padding-top: calc(88px + var(--gleanit-space-6)); }
 }
 
 /* ── 文档三栏：侧栏 / 正文 / 目录 ───────────────────────────────────── */
@@ -86,24 +86,24 @@ html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3
 .site-docs {
   flex: 1 0 auto;
   display: grid;
-  grid-template-columns: var(--qz-read-sidebar) minmax(0, 1fr) calc(var(--qz-read-sidebar) - var(--qz-space-9));
+  grid-template-columns: var(--gleanit-read-sidebar) minmax(0, 1fr) calc(var(--gleanit-read-sidebar) - var(--gleanit-space-9));
 }
 
 .site-docs-main {
   min-width: 0;
-  padding: var(--qz-space-8) var(--qz-gutter) var(--qz-space-10);
+  padding: var(--gleanit-space-8) var(--gleanit-gutter) var(--gleanit-space-10);
 }
 
 /* 侧栏与目录各自吸在导航下面，内容超出时自己滚 */
 .site-sticky {
   position: sticky;
-  top: calc(var(--qz-nav-height) + var(--qz-space-7));
-  max-height: calc(100vh - var(--qz-nav-height) - var(--qz-space-7));
+  top: calc(var(--gleanit-nav-height) + var(--gleanit-space-7));
+  max-height: calc(100vh - var(--gleanit-nav-height) - var(--gleanit-space-7));
   overflow-y: auto;
 }
 
 .site-docs-toc {
-  padding: var(--qz-space-7) var(--qz-space-6) var(--qz-space-9) 0;
+  padding: var(--gleanit-space-7) var(--gleanit-space-6) var(--gleanit-space-9) 0;
 }
 
 /* 窄屏上代替侧栏的那一行：分组名 + 「全部文档」菜单 */
@@ -111,8 +111,8 @@ html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3
   display: none;
   align-items: center;
   justify-content: space-between;
-  gap: var(--qz-space-4);
-  margin-bottom: var(--qz-space-7);
+  gap: var(--gleanit-space-4);
+  margin-bottom: var(--gleanit-space-7);
 }
 
 .site-nowrap {
@@ -120,24 +120,24 @@ html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3
 }
 
 .site-seam {
-  margin-top: var(--qz-read-paragraph-gap);
+  margin-top: var(--gleanit-read-paragraph-gap);
 }
 
 /* 正文流里不属于长文的块（发丝线栅格、图） */
 .site-block {
-  max-width: var(--qz-read-content);
-  margin-top: var(--qz-read-paragraph-gap);
+  max-width: var(--gleanit-read-content);
+  margin-top: var(--gleanit-read-paragraph-gap);
 }
 
 .site-pager {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: var(--qz-space-4);
-  max-width: var(--qz-read-content);
-  margin-top: var(--qz-space-9);
-  padding-top: var(--qz-space-5);
-  border-top: var(--qz-stroke-hair) solid var(--qz-hairline);
+  gap: var(--gleanit-space-4);
+  max-width: var(--gleanit-read-content);
+  margin-top: var(--gleanit-space-9);
+  padding-top: var(--gleanit-space-5);
+  border-top: var(--gleanit-stroke-hair) solid var(--gleanit-hairline);
 }
 
 .site-pager-next {
@@ -179,11 +179,11 @@ html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3
 /* ── 小间距 ─────────────────────────────────────────────────────────── */
 
 .site-gap {
-  margin-top: var(--qz-space-7);
+  margin-top: var(--gleanit-space-7);
 }
 
 .site-gap-lg {
-  margin-top: var(--qz-space-8);
+  margin-top: var(--gleanit-space-8);
 }
 
 /* 单元格标题里的方向箭头 */
@@ -197,13 +197,13 @@ html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3
 /* 单元格里的一行等宽示例 */
 .site-cell-line {
   display: block;
-  margin-top: var(--qz-space-3);
+  margin-top: var(--gleanit-space-3);
 }
 
 /* 单元格末尾的一个次级操作 */
 .site-cell-action {
   display: flex;
-  margin-top: var(--qz-space-4);
+  margin-top: var(--gleanit-space-4);
 }
 
 /* 分段控件切换出来的内容整块换，不做过渡 */
@@ -214,7 +214,7 @@ html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3
 
 @media (max-width: 1360px) {
   .site-docs {
-    grid-template-columns: var(--qz-read-sidebar) minmax(0, 1fr);
+    grid-template-columns: var(--gleanit-read-sidebar) minmax(0, 1fr);
   }
 
   .site-docs-toc {
@@ -238,6 +238,6 @@ html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3
 
 @media (max-width: 720px) {
   .site-docs-main {
-    padding: var(--qz-space-7) var(--qz-gutter-compact) var(--qz-space-9);
+    padding: var(--gleanit-space-7) var(--gleanit-gutter-compact) var(--gleanit-space-9);
   }
 }

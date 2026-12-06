@@ -12,19 +12,19 @@ export default function NotFound() {
   const lang = useLang();
   const t = chrome[lang];
   return (
-    <section className="qz-hero" data-qz-lit>
-      <div className="qz-container qz-hero-inner">
-        <p className="qz-meta" dir="ltr">
+    <section className="gleanit-hero" data-gleanit-lit>
+      <div className="gleanit-container gleanit-hero-inner">
+        <p className="gleanit-meta" dir="ltr">
           404
         </p>
-        <h1 className="qz-display">{t.notFound.title}</h1>
-        <p className="qz-lead">{t.notFound.lead}</p>
-        <div className="qz-action-stack">
-          <div className="qz-action-row">
-            <Link to={localized(lang, "/")} className="qz-btn-white">
+        <h1 className="gleanit-display">{t.notFound.title}</h1>
+        <p className="gleanit-lead">{t.notFound.lead}</p>
+        <div className="gleanit-action-stack">
+          <div className="gleanit-action-row">
+            <Link to={localized(lang, "/")} className="gleanit-btn-white">
               {t.notFound.home}
             </Link>
-            <Link to={localized(lang, "/docs")} className="qz-link-arrow">
+            <Link to={localized(lang, "/docs")} className="gleanit-link-arrow">
               <span>{t.notFound.docs}</span>
               <ArrowRight />
             </Link>
