@@ -224,6 +224,11 @@ qz import-v1 --soul-dir /path/to/v1-soul --db /path/to/v1-sessions.sqlite
 
 完整威胁模型与边界见 [docs/SECURITY.md](docs/SECURITY.md)。
 
+本地 SQLite 固定使用 `rusqlite =0.43.0`（关闭默认 features，启用 `bundled`），锁定
+`libsqlite3-sys 0.40.0` / SQLite **3.54.1**，覆盖已知 WAL-reset 与 RUSTSEC-2026-0459 的修复范围。
+`local_atomic_append` 测试读取实际 `sqlite_version()` / `sqlite_source_id()`，防止意外链接回旧运行库；
+事务、删除规则与 `synchronous=NORMAL` 不变，版本检测不替代行为回归或断电耐久验证。
+
 ## 7. 许可证
 
 本项目采用严格物理隔离的双层许可：
@@ -260,6 +265,7 @@ qz import-v1 --soul-dir /path/to/v1-soul --db /path/to/v1-sessions.sqlite
 
 ```bash
 cargo deny check licenses bans sources
+cargo deny check advisories
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
