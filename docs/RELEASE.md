@@ -64,7 +64,7 @@ git tag -s v2.0.0 -m "Quetzalcoatl 2.0.0"   # 签名 tag；无 GPG 时由维护�
 git push origin v2.0.0                       # 需维护者显式授权
 ```
 
-- 仅对新建、不移动的 `v*` tag 构建。维护者应限制 tag 创建者、禁止覆盖和删除。首个 attempt 构建 13 件资产，验签后上传不可覆盖的 `release-bundle`。`publish-github` 和 `publish-r2` 各自只依赖 `sign`，从原 run 按同一个数字 artifact ID 下载；archive digest 不符即失败。两端在消费前均按安装器公钥、源提交、tag、清单和实际文件再验证。GitHub 的 prerelease 标记按版本后缀确定，不参与 R2 渠道选择。
+- 仅对新建、不移动的 `v*` tag 构建。维护者应限制 tag 创建者、禁止覆盖和删除。当前 Linux-only 发行在首个 attempt 构建两件运行时包，验签后将两件包与两件签名元数据上传为不可覆盖的 `release-bundle`。`publish-github` 和 `publish-r2` 各自只依赖 `sign`，从原 run 按同一个数字 artifact ID 下载；archive digest 不符即失败。两端在消费前均按安装器公钥、源提交、tag、清单和实际文件再验证。GitHub 的 prerelease 标记按版本后缀确定，不参与 R2 渠道选择。
 - `workflow_dispatch`（输入 `version`，例如 `2.0.0`）：同一套构建与签名，**不创建 Release**，
   资产以 `release-bundle` workflow artifact 形式保留 30 天，用于演练。
 - 演练同样需要 `RELEASE_SIGNING_KEY`；没有 Secret 时 `sign` job 会以明确错误失败，
@@ -74,28 +74,33 @@ git push origin v2.0.0                       # 需维护者显式授权
 
 在 Actions 中打开原 run 的失败发布 job，选择 **Re-run this job**（或 `gh run rerun <run-id> --job <job-id>`）。核对 tag、commit、run ID、`sign` 输出的 artifact ID；不新派发 workflow、不重跑所有 job、不从另一个目的地取包。签名包过期（保留 30 天）、签名前失败或无法确认 ID 即停止，由维护者决定后续版本，不移动原 tag。
 
-- GitHub：先建 draft；同名对象只有状态为 uploaded、大小与服务端 SHA-256 全部相符才复用。只补缺失文件，回读确认全部 15 件后再公开。冲突、starter、摘要缺失或应答中断时停止；检查该 release 的资产与原 artifact 后，仅重试 GitHub。脚本不删除或覆盖资产，R2 状态不变。
+- GitHub：先建 draft；同名对象只有状态为 uploaded、大小与服务端 SHA-256 全部相符才复用。只补缺失文件，回读确认整批原件（当前四件；历史全平台包十五件）后再公开。冲突、starter、摘要缺失或应答中断时停止；检查该 release 的资产与原 artifact 后，仅重试 GitHub。脚本不删除或覆盖资产，R2 状态不变。
 - **R2 已在本地接线，生产未验收、未切换**。`publish-r2` 在同一个 job 内生成 plan，再调用 `python3 scripts/release_writer.py publish "$RUNNER_TEMP/gleanit-release.json" dist`。仅该步骤取得 `gleanit-official-release` environment 的 `GLEANIT_PUBLISH_TOKEN`，经正式域写入现有 `gleanit-api`。受保护 environment 的 tag 限制、逐批审批、私有 `RELEASES` 绑定与发行窄路由须由维护者另行配置，不创建 Worker。仅重试原 run 的失败目标；旧 run 不会获得新 workflow。
-- Writer 输入：`schemaVersion:1`、`product:gleanit`、`version`（含 v）、`sourceCommit`、`runId`、`artifactId`、`manifestSha256`（原始 `SHA256SUMS` 字节）、`files`。15 个 file 各有 `name`、`key=files/<tag>/<name>`、`size` 和小写十六进制 `sha256`。原签名文本不转码，plan 不作为第 16 个发布对象。run / artifact ID 作追踪，不是凭据或发布序号。
+- Writer 输入：`schemaVersion:1`、`product:gleanit`、`version`（含 v）、`sourceCommit`、`runId`、`artifactId`、`manifestSha256`（原始 `SHA256SUMS` 字节）、`files`。当前四个 file（历史完整清单仍为十五个）各有 `name`、`key=files/<tag>/<name>`、`size` 和小写十六进制 `sha256`。只接受精确的 Linux 双架构或历史全平台集合，拒绝缺件、额外文件与重复。原签名文本不转码，plan 不作为发布对象。run / artifact ID 作追踪，不是凭据或发布序号。
 - writer 只能写 GleanIt **独立私有发行桶**。写入必须传 R2 原生 SHA-256；复用对象前核对原生摘要与大小，异字节拒绝覆盖，完整回读核验后才条件更新 `channels.json`。由 writer 分配序号、处理代数竞争和幂等重试，不从 tag 后缀推导槽位。初始化、发布/撤回/清理的凭据隔离与故障恢复见[写入合同](../services/gleanit-api/RELEASE_WRITER.md)。
 
 ## 4. 资产清单（名称稳定，安装器依赖）
 
-### 2.1.7 升级边界
+### 2.1.8 升级边界
 
-本版从已批准的当前源码构建新原生包，不重标 `2.1.5` / `2.1.6` 资产；Cargo 工作区与锁文件统一为 `2.1.7`。
+本版仅从当前源码构建 Linux x64 / arm64 运行时包，不重标旧资产；Cargo 工作区与锁文件统一为 `2.1.8`。
+`2.1.7` Windows x64 打包失败，未签名也未发布，原 tag、run 与未签名 artifact 保留。
+当前工作流只将 Linux 双架构包列入签名依赖；`bin/web` 作为运行时必需资源构建并内嵌，不产出独立 Web 包。
+Windows/macOS、独立 GTK4、Hub 和 dsh 包均不参与本次发行；不修复或验证 Windows 安装器。
 GitHub 与 R2 消费同一 run 的 `release-bundle`，只有各目标实际回读成功才算对应发布完成。
 按现有 writer 轮转，若发布前仍为 stable=`v2.1.5`、preview=`v2.1.6`，成功后是
-stable=`v2.1.6`、preview=`v2.1.7`；默认安装不会因此选择 `2.1.7`。新版本可显式安装：
+stable=`v2.1.6`、preview=`v2.1.8`；默认安装不会因此选择 `2.1.8`。新版本可显式安装：
 
 ```bash
-curl -fsSL https://gleanit.plutokeating.beer/install | bash -s -- --version 2.1.7
+curl -fsSL https://gleanit.plutokeating.beer/install | bash -s -- --version 2.1.8
 ```
 
 群状态不提供 OpenMLS 0.8 旧快照迁移或旧客户端兼容，新格式只验证同版本恢复。
 旧程序不能读取新版写出的群快照；恢复须保留全部新写入并使用支持当前格式的程序，
 不能通过清空 home、回退旧备份或自动重建群处理。细则见 [群组存储边界](ARCHITECTURE.md#10-群组)。
 完整跨设备 DirectIp 大 Pack、gossip、严格 NAT 联合验收仍未完成；本次发包不改变该边界。
+
+下表保留历史资产命名合同；本轮仅产出 Linux 两个 CLI bundle、`SHA256SUMS` 和 `SHA256SUMS.sig`。
 
 `arch` 取值固定为 `x64` / `arm64`（与 `scripts/install.sh` 的架构识别一致；
 `x64` 对应 Go 的 `amd64`）。

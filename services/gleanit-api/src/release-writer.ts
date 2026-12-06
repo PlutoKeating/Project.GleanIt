@@ -24,12 +24,15 @@ const ok = (data: unknown, status = 200) => Response.json(data, {status, headers
 const validTag = (s: string) => s.length <= 128 && tag.test(s);
 const hash = (s: unknown) => typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
 const numId = (s: unknown) => typeof s === "string" && /^[1-9][0-9]{0,24}$/.test(s);
-const roles = ["linux-desktop-x64.tar.gz", "web.tar.gz", "dsh-bundle.tgz", ...["x64", "arm64"].flatMap(a =>
+const linuxRoles = ["linux-x64.tar.gz", "linux-arm64.tar.gz"];
+// Keep historical receipts readable for idempotent publication and retirement.
+const legacyRoles = ["linux-desktop-x64.tar.gz", "web.tar.gz", "dsh-bundle.tgz", ...["x64", "arm64"].flatMap(a =>
   [`linux-${a}.tar.gz`, `hub-linux-${a}`, `windows-${a}.zip`, `windows-${a}-Setup.exe`, `windows-${a}-full.nupkg`])];
 function planOf(p: Plan, version: string): Plan {
   need(p && p.product === "gleanit" && p.schemaVersion === 1 && p.version === version && hash(p.manifestSha256)
     && typeof p.sourceCommit === "string" && /^[a-f0-9]{40}$/.test(p.sourceCommit) && numId(p.runId) && numId(p.artifactId)
-    && Array.isArray(p.files) && p.files.length === 15, 422, "invalid release plan");
+    && Array.isArray(p.files) && [linuxRoles.length + 2, legacyRoles.length + 2].includes(p.files.length), 422, "invalid release plan");
+  const roles = p.files.length === linuxRoles.length + 2 ? linuxRoles : legacyRoles;
   const names = new Set([...roles.map(r => `quetzalcoatl-${version.slice(1)}-${r}`), "SHA256SUMS", "SHA256SUMS.sig"]);
   const files = p.files.map(f => {
     need(f && names.delete(f.name) && f.key === `files/${version}/${f.name}` && Number.isSafeInteger(f.size)
@@ -81,7 +84,7 @@ async function begin(req: Request, b: R2Bucket, version: string, base: number, d
   const signed = await signedInventory(version, bytes, sig).catch(() => { throw new Refusal(422, "signature or signed inventory invalid"); });
   const sumsFile = plan.files.find(f => f.name === "SHA256SUMS")!, sigFile = plan.files.find(f => f.name === "SHA256SUMS.sig")!;
   const signature = textBytes(sig);
-  need(signed.commit === plan.sourceCommit && signed.entries.length === 13 && signed.entries.every(e =>
+  need(signed.commit === plan.sourceCommit && signed.entries.length === plan.files.length - 2 && signed.entries.every(e =>
     plan.files.some(f => f.name === e.name && f.sha256 === e.sha256)) && sumsFile.size === bytes.byteLength &&
     sumsFile.sha256 === plan.manifestSha256 && await digest(bytes) === sumsFile.sha256 &&
     sigFile.size === signature.byteLength && await digest(signature) === sigFile.sha256, 422, "batch does not match signed bytes");

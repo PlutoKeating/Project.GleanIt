@@ -4,6 +4,8 @@ GleanIt 的云端元数据与发行 Worker。静态官网、文档与 `/install`
 
 同一 Worker 的窄写路由、生产者命令、独立撤回/清理、初始化和最终验收见 [release writer v1](RELEASE_WRITER.md)。
 
+当前 Linux-only 发行使用两件运行时包加两件签名元数据；writer 精确接受该集合，同时保留历史全平台完整批次的回执兼容。reader 无需放宽签名或对象校验，缺失、重复或额外文件仍拒绝。此适配不更改设备、账号、D1 或 DO 业务。
+
 ## 两阶段部署边界
 
 1. **仅发行**：默认 `wrangler.jsonc` 不声明 D1、DO 或迁移。设备开关缺省或不等于字符串 `1` 时，连账号删除回调在内的元数据路由均不注册。获准后仅绑定私有 `RELEASES`、三个独立发行 Secret 和下述窄发行 Route。发行 reader 只接收桶，writer 只接收该桶与三项发行能力，不传入整个 Worker 环境。

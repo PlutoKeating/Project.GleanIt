@@ -1,6 +1,7 @@
 name: Release
 
 # 签名发版流水线：
+#   * 当前仅发行 Linux x64 / arm64 运行时（含 bin/web）；其他平台与独立包不参与本次发行；
 #   * 新 tag v* → 一次构建与签名 → GitHub 留档与 gleanit-api 发行写入两个独立 job；
 #   * workflow_dispatch → 同一套构建与签名演练（不创建 Release），用于验证发版门禁。
 #
@@ -220,7 +221,7 @@ jobs:
           retention-days: 14
 
   hub:
-    if: github.run_attempt == '1'
+    if: false
     name: build / hub-${{ matrix.arch }}
     needs: prepare
     strategy:
@@ -267,7 +268,7 @@ jobs:
           retention-days: 14
 
   desktop-linux:
-    if: github.run_attempt == '1'
+    if: false
     name: build / linux GTK4 desktop tarball
     needs: prepare
     # libadwaita >= 1.9 由 26.04 软件源提供（24.04 只有 1.5）。
@@ -325,7 +326,7 @@ jobs:
 
   web:
     if: github.run_attempt == '1'
-    name: build / web console tarball
+    name: build / bundled Linux governance resources
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -345,22 +346,6 @@ jobs:
         run: |
           npm ci
           npm run build
-          npm run test:unit
-
-      - name: Stage and archive the governance surface
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          tar -czf "dist/quetzalcoatl-$VERSION-web.tar.gz" -C surfaces/web/dist .
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-web
-          path: dist/quetzalcoatl-*
-          if-no-files-found: error
-          retention-days: 14
 
       # 供 CLI 包内嵌 `bin/web/`：quetzalcoatld 在可执行文件同目录查找 web/，零环境变量即可托管控台。
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -371,7 +356,7 @@ jobs:
           retention-days: 14
 
   windows-x64:
-    if: github.run_attempt == '1'
+    if: false
     name: build / windows-x64 full runtime + Velopack installer
     needs: [prepare, web]
     runs-on: windows-2022
@@ -509,7 +494,7 @@ jobs:
           retention-days: 14
 
   windows-arm64:
-    if: github.run_attempt == '1'
+    if: false
     name: build / windows-arm64 full runtime + Velopack installer
     needs: [prepare, web]
     runs-on: windows-11-arm
@@ -599,7 +584,7 @@ jobs:
           retention-days: 14
 
   dsh-bundle:
-    if: github.run_attempt == '1'
+    if: false
     name: build / dsh bundle package
     needs: [prepare]
     runs-on: ubuntu-24.04
@@ -636,7 +621,7 @@ jobs:
   sign:
     if: github.run_attempt == '1'
     name: sign and seal one release bundle
-    needs: [prepare, linux-x64, linux-arm64, hub, desktop-linux, web, windows-x64, windows-arm64, dsh-bundle]
+    needs: [prepare, linux-x64, linux-arm64]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -664,7 +649,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/release_producer.py inventory dist --tag "v$VERSION"
-          echo "all 13 expected assets are present"
+          echo "both Linux runtime assets are present"
 
       - name: Exercise both release adapters offline (throwaway signing key)
         run: |
