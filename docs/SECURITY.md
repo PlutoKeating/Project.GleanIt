@@ -3,16 +3,16 @@
 本文是威胁模型与安全边界说明，不是"已通过第三方审计"的声明。当前没有任何外部安全审计，
 所有结论均来自仓库内可复现的代码与测试。
 
-GleanIt 是公开产品名；Quetzalcoatl 是内部运行时与版本代号。威胁模型、资产路径、环境变量与
-协议标识保持现有名称。
+项目名 GleanIt，运行时资产、目录与环境变量采用 `gleanit` / `GLEANIT_*`，CLI 采用 `glit` / `GLIT_*`。
+原始规范向量、签名原件及其密码学域标签保持字节身份；不提供旧数据路径回退。
 
 ## 1. 资产
 
 | 资产 | 位置 | 泄露后果 |
 | --- | --- | --- |
-| 长期记忆与关系 | `$QUETZALCOATL_HOME/spine.sqlite` + E2EE Packfile | 不可逆隐私损失 |
+| 长期记忆与关系 | `$GLEANIT_HOME/spine.sqlite` + E2EE Packfile | 不可逆隐私损失 |
 | 良知 `ROOT`/`OPERATOR` 指令 | 签名清单 + 受保护指令 | 行为被远程劫持 |
-| OAuth `refresh_token` | 仅 `quetzalcoatld` 进程内存 / 家目录受控文件 | 账号被长期接管 |
+| OAuth `refresh_token` | 仅 `gleanitd` 进程内存 / 家目录受控文件 | 账号被长期接管 |
 | SayIt / JellIt Product token | 本机 `private_blobs` 中当前设备 X-Wing 密封的 JSON | 对应产品授权被冒用 |
 | 设备与纪元密钥 | 本机钥匙串或加密文件；Hub 仅存包裹密文 | 历史密文可解 |
 | 通道凭据 | 进程内存；`ChannelIngressKey` 槽 | 冒充身份发信 |
@@ -40,7 +40,7 @@ GleanIt 是公开产品名；Quetzalcoatl 是内部运行时与版本代号。�
 ```mermaid
 flowchart LR
   subgraph Host["本机（受信边界）"]
-    Daemon["quetzalcoatld<br/>唯一脊柱持有者"]
+    Daemon["gleanitd<br/>唯一脊柱持有者"]
     Cred["真实 OAuth 令牌"]
   end
   subgraph Sandbox["沙箱（不可信执行）"]
@@ -61,7 +61,7 @@ flowchart LR
 
 1. 沙箱内任何进程都不得直接打开 `spine.sqlite`、钥匙串或真实令牌文件。
 2. Hub 永远不解密 Packfile，也不持有任何根密钥。
-3. 客户端进程不得绕过 `quetzalcoatld` 直接写脊柱。
+3. 客户端进程不得绕过 `gleanitd` 直接写脊柱。
 
 ## 4. 沙箱边界
 
@@ -91,14 +91,14 @@ flowchart LR
 
 ## 6. 凭据代理（零凭据沙箱）
 
-`crates/quetzalcoatl-sandbox/src/broker.rs` 的 `CredentialBroker`：
+`crates/gleanit-sandbox/src/broker.rs` 的 `CredentialBroker`：
 
-1. 真实 `~/.claude` / `~/.codex` 长期令牌由 `quetzalcoatld` 托管；
+1. 真实 `~/.claude` / `~/.codex` 长期令牌由 `gleanitd` 托管；
 2. 沙箱只挂载剥离 `refresh_token` 的 `CLAUDE_CONFIG_DIR` / `CODEX_HOME` 存根；
 3. 出站请求经回环网关，按 origin + path 白名单在**发送瞬间**替换为真令牌；
 4. 白名单外请求拒绝并记录 `CREDENTIAL_REJECTED`；正文与令牌绝不进 `Debug`/日志；
 5. Coding Agent 发现阶段在无 `DBUS_SESSION_BUS_ADDRESS` 的 SSH/容器环境禁止触碰
-   `libsecret`/`secret-tool`，避免无限阻塞（`crates/quetzalcoatl-harness`）。
+   `libsecret`/`secret-tool`，避免无限阻塞（`crates/gleanit-harness`）。
 
 ## 7. 良知权威与治理
 
@@ -184,8 +184,8 @@ test-utils 仅用于外部测试进程，不改生产依赖或 registry 缓存�
 
 1. API Key、OAuth 令牌、私钥、真实个人记忆/人格样本、设备标识符、私有 IP/MAC 一律禁止入库。
 2. 测试夹具 100% 合成；领域包内置签名使用由包 ID 派生的**合成演示钥匙**，并在
-   `crates/quetzalcoatl-domains/src/demo_keys.rs` 钉扎到唯一内置正文摘要。
-3. 运行态数据只写 `QUETZALCOATL_HOME`；临时目录优先 `/var/tmp`，避免 `bwrap --tmpfs /tmp` 抹除
+   `crates/gleanit-domains/src/demo_keys.rs` 钉扎到唯一内置正文摘要。
+3. 运行态数据只写 `GLEANIT_HOME`；临时目录优先 `/var/tmp`，避免 `bwrap --tmpfs /tmp` 抹除
    OAuth 存根。
 4. 导出归档同时包含可读 Markdown 与密文脊柱；分享前须自行确认不含敏感正文。
 5. Product token 只接受固定产品与用途组合，并绑定

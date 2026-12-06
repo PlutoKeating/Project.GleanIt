@@ -42,8 +42,8 @@
 ## 如何启用
 
 ```bash
-qz domain use eldercare-guardian
-qz domain show eldercare-guardian
+glit domain use eldercare-guardian
+glit domain show eldercare-guardian
 ```
 
 启用前请务必用**监护人自持密钥**重签 `pack.json` 的 `safetyEnvelope`，并把紧急联系人占位 ID

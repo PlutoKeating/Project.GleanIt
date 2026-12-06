@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"quetzalcoatl-hub/internal/ops"
-	"quetzalcoatl-hub/internal/relay"
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/ops"
+	"gleanit-hub/internal/relay"
+	"gleanit-hub/internal/store"
 )
 
 const testMetricsToken = "test-metrics-token-0123456789"
@@ -105,8 +105,8 @@ func parseSamples(t *testing.T, body string) map[string]string {
 				t.Fatalf("line is not a valid sample: %q", line)
 			}
 			name := m[1]
-			if !strings.HasPrefix(name, "quetzalcoatl_hub_") {
-				t.Fatalf("metric %q lacks the quetzalcoatl_hub_ prefix", name)
+			if !strings.HasPrefix(name, "gleanit_hub_") {
+				t.Fatalf("metric %q lacks the gleanit_hub_ prefix", name)
 			}
 			if !helped[name] || typed[name] == "" {
 				t.Fatalf("sample %q is not preceded by HELP and TYPE", name)
@@ -114,7 +114,7 @@ func parseSamples(t *testing.T, body string) map[string]string {
 			if (typed[name] == "counter") != strings.HasSuffix(name, "_total") {
 				t.Fatalf("metric %q: counters and only counters end in _total (type %s)", name, typed[name])
 			}
-			if m[2] != "" && name != "quetzalcoatl_hub_build_info" {
+			if m[2] != "" && name != "gleanit_hub_build_info" {
 				t.Fatalf("only build_info may carry labels, got %q", line)
 			}
 			samples[name+m[2]] = m[3]
@@ -155,7 +155,7 @@ func TestMetricsLoopbackOnlyWhenNoTokenConfigured(t *testing.T) {
 			if rec.Code != tc.want {
 				t.Fatalf("status = %d, want %d", rec.Code, tc.want)
 			}
-			if tc.want == http.StatusNotFound && strings.Contains(rec.Body.String(), "quetzalcoatl_hub_") {
+			if tc.want == http.StatusNotFound && strings.Contains(rec.Body.String(), "gleanit_hub_") {
 				t.Fatalf("rejected request leaked metrics: %q", rec.Body.String())
 			}
 		})
@@ -202,7 +202,7 @@ func TestMetricsBearerTokenWhenConfigured(t *testing.T) {
 				t.Fatalf("status = %d, want %d", rec.Code, tc.want)
 			}
 			if tc.want != http.StatusOK {
-				if strings.Contains(rec.Body.String(), "quetzalcoatl_hub_") {
+				if strings.Contains(rec.Body.String(), "gleanit_hub_") {
 					t.Fatalf("rejected request leaked metrics: %q", rec.Body.String())
 				}
 				if !strings.HasPrefix(rec.Header().Get("WWW-Authenticate"), "Bearer") {
@@ -275,30 +275,30 @@ func TestMetricsExposeEveryPromisedSeries(t *testing.T) {
 	}
 	samples := parseSamples(t, rec.Body.String())
 
-	if !strings.Contains(rec.Body.String(), `quetzalcoatl_hub_build_info{version="2.0.0-\"quoted\"\\path",goversion="go`) {
+	if !strings.Contains(rec.Body.String(), `gleanit_hub_build_info{version="2.0.0-\"quoted\"\\path",goversion="go`) {
 		t.Fatalf("build_info label is missing or not escaped:\n%s", rec.Body.String())
 	}
 	want := map[string]string{
-		"quetzalcoatl_hub_start_time_seconds":               "1800000000",
-		"quetzalcoatl_hub_uptime_seconds":                   "90.5",
-		"quetzalcoatl_hub_store_up":                         "1",
-		"quetzalcoatl_hub_accounts":                         "5",
-		"quetzalcoatl_hub_agents":                           "8",
-		"quetzalcoatl_hub_agents_near_quota":                "1",
-		"quetzalcoatl_hub_spine_packs":                      "120",
-		"quetzalcoatl_hub_spine_stored_bytes":               "123456789",
-		"quetzalcoatl_hub_spine_quota_bytes":                "8589934592",
-		"quetzalcoatl_hub_agent_default_quota_bytes":        "1073741824",
-		"quetzalcoatl_hub_leases_active":                    "4",
-		"quetzalcoatl_hub_webhook_ingress_queue_depth":      "17",
-		"quetzalcoatl_hub_relay_connections":                "3",
-		"quetzalcoatl_hub_relay_connections_accepted_total": "11",
-		"quetzalcoatl_hub_relay_forwarded_frames_total":     "40",
-		"quetzalcoatl_hub_relay_forwarded_bytes_total":      "4096",
-		"quetzalcoatl_hub_relay_dropped_frames_total":       "2",
-		"quetzalcoatl_hub_qad_enabled":                      "1",
-		"quetzalcoatl_hub_qad_requests_total":               "9",
-		"quetzalcoatl_hub_qad_reports_total":                "7",
+		"gleanit_hub_start_time_seconds":               "1800000000",
+		"gleanit_hub_uptime_seconds":                   "90.5",
+		"gleanit_hub_store_up":                         "1",
+		"gleanit_hub_accounts":                         "5",
+		"gleanit_hub_agents":                           "8",
+		"gleanit_hub_agents_near_quota":                "1",
+		"gleanit_hub_spine_packs":                      "120",
+		"gleanit_hub_spine_stored_bytes":               "123456789",
+		"gleanit_hub_spine_quota_bytes":                "8589934592",
+		"gleanit_hub_agent_default_quota_bytes":        "1073741824",
+		"gleanit_hub_leases_active":                    "4",
+		"gleanit_hub_webhook_ingress_queue_depth":      "17",
+		"gleanit_hub_relay_connections":                "3",
+		"gleanit_hub_relay_connections_accepted_total": "11",
+		"gleanit_hub_relay_forwarded_frames_total":     "40",
+		"gleanit_hub_relay_forwarded_bytes_total":      "4096",
+		"gleanit_hub_relay_dropped_frames_total":       "2",
+		"gleanit_hub_qad_enabled":                      "1",
+		"gleanit_hub_qad_requests_total":               "9",
+		"gleanit_hub_qad_reports_total":                "7",
 	}
 	for name, value := range want {
 		if got, ok := samples[name]; !ok || got != value {
@@ -314,11 +314,11 @@ func TestMetricsExposeEveryPromisedSeries(t *testing.T) {
 func TestMetricsOmitQADCountersWhenDiscoveryIsDisabled(t *testing.T) {
 	rec := scrape(t, newTestMetrics(t, ops.MetricsConfig{}), "127.0.0.1:50000", nil)
 	samples := parseSamples(t, rec.Body.String())
-	if samples["quetzalcoatl_hub_qad_enabled"] != "0" {
-		t.Fatalf("qad_enabled = %q, want 0", samples["quetzalcoatl_hub_qad_enabled"])
+	if samples["gleanit_hub_qad_enabled"] != "0" {
+		t.Fatalf("qad_enabled = %q, want 0", samples["gleanit_hub_qad_enabled"])
 	}
 	for name := range samples {
-		if strings.HasPrefix(name, "quetzalcoatl_hub_qad_") && name != "quetzalcoatl_hub_qad_enabled" {
+		if strings.HasPrefix(name, "gleanit_hub_qad_") && name != "gleanit_hub_qad_enabled" {
 			t.Fatalf("disabled discovery must not expose %s", name)
 		}
 	}
@@ -333,15 +333,15 @@ func TestMetricsStayUpWhenTheStoreFails(t *testing.T) {
 		t.Fatalf("a failing store must not take /metrics down, status = %d", rec.Code)
 	}
 	samples := parseSamples(t, rec.Body.String())
-	if samples["quetzalcoatl_hub_store_up"] != "0" {
-		t.Fatalf("store_up = %q, want 0", samples["quetzalcoatl_hub_store_up"])
+	if samples["gleanit_hub_store_up"] != "0" {
+		t.Fatalf("store_up = %q, want 0", samples["gleanit_hub_store_up"])
 	}
-	for _, name := range []string{"quetzalcoatl_hub_accounts", "quetzalcoatl_hub_agents", "quetzalcoatl_hub_spine_packs", "quetzalcoatl_hub_leases_active"} {
+	for _, name := range []string{"gleanit_hub_accounts", "gleanit_hub_agents", "gleanit_hub_spine_packs", "gleanit_hub_leases_active"} {
 		if _, ok := samples[name]; ok {
 			t.Fatalf("%s must be omitted rather than reported as 0 while the store is down", name)
 		}
 	}
-	if samples["quetzalcoatl_hub_relay_connections"] != "3" {
+	if samples["gleanit_hub_relay_connections"] != "3" {
 		t.Fatalf("relay series must survive a store failure")
 	}
 	if strings.Contains(rec.Body.String(), "secret-dsn-detail") {
@@ -352,7 +352,7 @@ func TestMetricsStayUpWhenTheStoreFails(t *testing.T) {
 	failing.err = nil
 	failing.totals = store.Totals{Accounts: 2}
 	samples = parseSamples(t, scrape(t, h, "127.0.0.1:50000", nil).Body.String())
-	if samples["quetzalcoatl_hub_store_up"] != "1" || samples["quetzalcoatl_hub_accounts"] != "2" {
+	if samples["gleanit_hub_store_up"] != "1" || samples["gleanit_hub_accounts"] != "2" {
 		t.Fatalf("store did not recover on the next scrape: %v", samples)
 	}
 }
@@ -371,12 +371,12 @@ func TestMetricsReuseStoreTotalsWithinTheCacheWindow(t *testing.T) {
 
 	source.totals = store.Totals{Accounts: 2}
 	clock.now = clock.now.Add(4999 * time.Millisecond)
-	if samples := parseSamples(t, scrape(t, h, "127.0.0.1:50000", nil).Body.String()); samples["quetzalcoatl_hub_accounts"] != "1" {
-		t.Fatalf("cache expired early: %v", samples["quetzalcoatl_hub_accounts"])
+	if samples := parseSamples(t, scrape(t, h, "127.0.0.1:50000", nil).Body.String()); samples["gleanit_hub_accounts"] != "1" {
+		t.Fatalf("cache expired early: %v", samples["gleanit_hub_accounts"])
 	}
 	clock.now = clock.now.Add(time.Millisecond)
-	if samples := parseSamples(t, scrape(t, h, "127.0.0.1:50000", nil).Body.String()); samples["quetzalcoatl_hub_accounts"] != "2" {
-		t.Fatalf("cache did not expire at the TTL: %v", samples["quetzalcoatl_hub_accounts"])
+	if samples := parseSamples(t, scrape(t, h, "127.0.0.1:50000", nil).Body.String()); samples["gleanit_hub_accounts"] != "2" {
+		t.Fatalf("cache did not expire at the TTL: %v", samples["gleanit_hub_accounts"])
 	}
 	if got := source.calls.Load(); got != 2 {
 		t.Fatalf("store hit %d times, want 2", got)
@@ -428,15 +428,15 @@ func TestMetricsNeverExposeIdentifiers(t *testing.T) {
 	samples := parseSamples(t, body)
 
 	for name, value := range map[string]string{
-		"quetzalcoatl_hub_store_up":                    "1",
-		"quetzalcoatl_hub_accounts":                    "1",
-		"quetzalcoatl_hub_agents":                      "1",
-		"quetzalcoatl_hub_agents_near_quota":           "1",
-		"quetzalcoatl_hub_spine_packs":                 "1",
-		"quetzalcoatl_hub_spine_stored_bytes":          "950",
-		"quetzalcoatl_hub_spine_quota_bytes":           "1000",
-		"quetzalcoatl_hub_leases_active":               "1",
-		"quetzalcoatl_hub_webhook_ingress_queue_depth": "1",
+		"gleanit_hub_store_up":                    "1",
+		"gleanit_hub_accounts":                    "1",
+		"gleanit_hub_agents":                      "1",
+		"gleanit_hub_agents_near_quota":           "1",
+		"gleanit_hub_spine_packs":                 "1",
+		"gleanit_hub_spine_stored_bytes":          "950",
+		"gleanit_hub_spine_quota_bytes":           "1000",
+		"gleanit_hub_leases_active":               "1",
+		"gleanit_hub_webhook_ingress_queue_depth": "1",
 	} {
 		if samples[name] != value {
 			t.Errorf("%s = %q, want %q", name, samples[name], value)

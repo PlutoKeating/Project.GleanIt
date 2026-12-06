@@ -47,7 +47,7 @@ async function hues(page: Page): Promise<string[]> {
     ] as const;
     for (const element of document.querySelectorAll<HTMLElement>("#app *")) {
       // 光谱字标是系统里唯一不是信号的颜色；它靠背景图上色，这里按类名排除。
-      if (element.closest(".qz-wordmark")) continue;
+      if (element.closest(".gleanit-wordmark")) continue;
       const style = getComputedStyle(element);
       if (style.display === "none" || style.visibility === "hidden") continue;
       for (const property of properties) {
@@ -84,7 +84,7 @@ test.describe("握手与骨架", () => {
 
   test("三栏：导航在左、正文居中、出处在右；两侧是不透明的纯黑", async ({ page }) => {
     await open(page, "self");
-    const nav = await page.locator("header.qz-app-nav").boundingBox();
+    const nav = await page.locator("header.gleanit-app-nav").boundingBox();
     const main = await page.locator("main").boundingBox();
     const aside = await provenance(page).boundingBox();
     if (!nav || !main || !aside) throw new Error("三栏没有都渲染出来");
@@ -97,7 +97,7 @@ test.describe("握手与骨架", () => {
 
     const grounds = await page.evaluate(() => ({
       body: getComputedStyle(document.body).backgroundColor,
-      nav: getComputedStyle(document.querySelector("header.qz-app-nav") as Element).backgroundColor,
+      nav: getComputedStyle(document.querySelector("header.gleanit-app-nav") as Element).backgroundColor,
       aside: getComputedStyle(document.querySelector('[data-role="provenance"]') as Element).backgroundColor,
       main: getComputedStyle(document.querySelector("main") as Element).backgroundColor,
     }));
@@ -106,8 +106,8 @@ test.describe("握手与骨架", () => {
     expect(grounds.aside).toBe("rgb(0, 0, 0)");
     // 光只落在正文这一栏：它是透明的，底下是固定的光学地平线。
     expect(grounds.main).toBe("rgba(0, 0, 0, 0)");
-    await expect(page.locator(".qz-optical-horizon")).toHaveCount(1);
-    await expect(page.locator(".qz-grain")).toHaveCount(1);
+    await expect(page.locator(".gleanit-optical-horizon")).toHaveCount(1);
+    await expect(page.locator(".gleanit-grain")).toHaveCount(1);
   });
 
   test("当前页在导航里有一条 1.5px 的白线", async ({ page }) => {
@@ -121,7 +121,7 @@ test.describe("握手与骨架", () => {
         color: style.borderInlineStartColor,
         // 1.5px 在 1 倍屏上会被浏览器取整到整像素：量它画出来没有，再量设计系统声明的宽度。
         drawn: Number.parseFloat(style.borderInlineStartWidth) >= 1,
-        declared: getComputedStyle(document.documentElement).getPropertyValue("--qz-stroke-accent").trim(),
+        declared: getComputedStyle(document.documentElement).getPropertyValue("--gleanit-stroke-accent").trim(),
       };
     });
     expect(edge).toEqual({ color: "rgb(255, 255, 255)", drawn: true, declared: "1.5px" });
@@ -161,7 +161,7 @@ test.describe("九个视图的主路径", () => {
     await open(page);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Ehecatl");
     await expect(page.locator('[data-role="days-together"]')).toHaveText("相处第 214 天");
-    const cells = page.locator('[data-role="overview-rail"] > .qz-cell');
+    const cells = page.locator('[data-role="overview-rail"] > .gleanit-cell');
     await expect(cells).toHaveCount(3);
     const boxes = await cells.evaluateAll((elements) =>
       elements.map((element) => element.getBoundingClientRect()).map(({ x, y }) => ({ x, y })),
@@ -170,8 +170,8 @@ test.describe("九个视图的主路径", () => {
     expect(new Set(boxes.map((box) => Math.round(box.y))).size).toBe(1);
     expect(boxes[0]?.x).toBeLessThan(boxes[1]?.x ?? 0);
     expect(boxes[1]?.x).toBeLessThan(boxes[2]?.x ?? 0);
-    await expect(page.locator('[data-cell="pending"] .qz-state')).toHaveText("3 件");
-    await expect(page.locator('[data-cell="sync"] .qz-state')).toHaveText("已同步");
+    await expect(page.locator('[data-cell="pending"] .gleanit-state')).toHaveText("3 件");
+    await expect(page.locator('[data-cell="sync"] .gleanit-state')).toHaveText("已同步");
 
     // 「等你的事」里的每一件都指向能处理它的那一页。
     await page.locator('[data-cell="pending"] a', { hasText: "处变化等你看" }).click();
@@ -181,19 +181,19 @@ test.describe("九个视图的主路径", () => {
 
   test("他：核心价值的栅格，和可以展开证据链的变化时间线", async ({ page }) => {
     await open(page, "self");
-    await expect(page.locator('[data-role="core-values"] .qz-cell')).toHaveCount(5);
-    await expect(page.locator('[data-role="core-values"] .qz-cell-num').first()).toHaveText("01");
-    await expect(page.locator('[data-role="changes"] .qz-timeline-item')).toHaveCount(4);
+    await expect(page.locator('[data-role="core-values"] .gleanit-cell')).toHaveCount(5);
+    await expect(page.locator('[data-role="core-values"] .gleanit-cell-num').first()).toHaveText("01");
+    await expect(page.locator('[data-role="changes"] .gleanit-timeline-item')).toHaveCount(4);
 
     const change = page.locator('[data-entry="chg-4"]');
     await change.locator('[data-action="evidence"]').click();
-    await expect(change.locator('[data-role="evidence"] .qz-signal')).toHaveCount(3);
+    await expect(change.locator('[data-role="evidence"] .gleanit-signal')).toHaveCount(3);
     await expect(change.locator('[data-action="evidence"]')).toHaveAttribute("aria-expanded", "true");
     await expect(provenance(page).locator('[data-role="provenance-title"]')).toHaveText(
       "把「守住边界」从性情升为核心",
     );
 
-    await page.locator('[data-entry="cv-2"] .qz-pick').click();
+    await page.locator('[data-entry="cv-2"] .gleanit-pick').click();
     await expect(page.locator('[data-entry="cv-2"]')).toHaveClass(/is-current/u);
     await expect(provenance(page)).toContainText("7 次相处");
   });
@@ -207,7 +207,7 @@ test.describe("九个视图的主路径", () => {
     expect(right.x).toBeGreaterThan(left.x + left.width - 2);
 
     const row = page.locator('[data-entry="pref-1"]');
-    await row.locator(".qz-pick").click();
+    await row.locator(".gleanit-pick").click();
     await expect(provenance(page)).toContainText("Claude Code");
     await expect(provenance(page)).toContainText("没有被纠正过");
 
@@ -217,7 +217,7 @@ test.describe("九个视图的主路径", () => {
     await editor.fill("先给结论，再给理由，最后给出处。");
     await row.locator('[data-action="save"]').click();
 
-    await expect(row.locator(".qz-row-text")).toHaveText("先给结论，再给理由，最后给出处。");
+    await expect(row.locator(".gleanit-row-text")).toHaveText("先给结论，再给理由，最后给出处。");
     await expect(row.locator('[data-mark="owner"]')).toHaveText("你说的");
     await expect(provenance(page).locator('[data-role="provenance-recent"]')).toHaveText("刚刚由你修改");
     await expect(provenance(page)).toContainText("纠正 · 你");
@@ -225,14 +225,14 @@ test.describe("九个视图的主路径", () => {
     // 没有跳转；刷新之后改动还在：它真的写进了守护进程。
     expect(new URL(page.url()).hash).toBe("#/user");
     await page.reload();
-    await expect(page.locator('[data-entry="pref-1"] .qz-row-text')).toHaveText(
+    await expect(page.locator('[data-entry="pref-1"] .gleanit-row-text')).toHaveText(
       "先给结论，再给理由，最后给出处。",
     );
   });
 
   test("我们：承诺的栅格，和一根用键盘也能拨的刻度；下限之外去不了", async ({ page }) => {
     await open(page, "us");
-    await expect(page.locator('[data-role="commitments"] .qz-cell')).toHaveCount(4);
+    await expect(page.locator('[data-role="commitments"] .gleanit-cell')).toHaveCount(4);
     const scale = page.locator('[data-role="focus-scale"]');
     await expect(page.locator('input[type="range"]')).toHaveCount(1);
     await expect(scale).toHaveValue("38");
@@ -256,7 +256,7 @@ test.describe("九个视图的主路径", () => {
 
     // 不可越过的线画在刻度上，位置与下限一致。
     const geometry = await page.evaluate(() => {
-      const track = document.querySelector(".qz-scale-track")?.getBoundingClientRect();
+      const track = document.querySelector(".gleanit-scale-track")?.getBoundingClientRect();
       const limit = document.querySelector('[data-role="scale-limit"]')?.getBoundingClientRect();
       if (!track || !limit) return null;
       return (limit.left - track.left) / track.width;
@@ -272,13 +272,13 @@ test.describe("九个视图的主路径", () => {
     if (!list || !detail) throw new Error("主从两侧没有都渲染出来");
     expect(detail.x).toBeGreaterThan(list.x + list.width - 2);
 
-    await expect(page.locator('[data-role="memory-list"] .qz-row')).toHaveCount(50);
+    await expect(page.locator('[data-role="memory-list"] .gleanit-row')).toHaveCount(50);
     await expect(page.locator('[data-role="memory-total"]')).toHaveText("共 57 件");
-    await expect(page.locator('[data-role="memory-list"] .qz-row').first()).toHaveClass(/is-current/u);
+    await expect(page.locator('[data-role="memory-list"] .gleanit-row').first()).toHaveClass(/is-current/u);
     await expect(page.locator('[data-role="memory-text"]')).toHaveText("倾向于先写接口契约，再写实现。");
 
     await page.locator('[data-action="load-more"]').click();
-    await expect(page.locator('[data-role="memory-list"] .qz-row')).toHaveCount(57);
+    await expect(page.locator('[data-role="memory-list"] .gleanit-row')).toHaveCount(57);
     await expect(page.locator('[data-action="load-more"]')).toHaveCount(0);
 
     await page.getByRole("searchbox", { name: "搜索往事" }).fill("咖啡");
@@ -321,7 +321,7 @@ test.describe("九个视图的主路径", () => {
     await expect(provenance(page).locator('[data-role="provenance-recent"]')).toHaveText("刚刚由你抹除");
     // 选中移到了下一条，焦点也在那里。
     await expect(page.locator('[data-entry="mem-002"]')).toHaveClass(/is-current/u);
-    await expect(page.locator('[data-entry="mem-002"] .qz-pick')).toBeFocused();
+    await expect(page.locator('[data-entry="mem-002"] .gleanit-pick')).toBeFocused();
 
     const stored = await (await page.request.get("/__mock/state")).json();
     expect(stored.entries.some((entry: { id: string }) => entry.id === "mem-001")).toBe(false);
@@ -333,8 +333,8 @@ test.describe("九个视图的主路径", () => {
     const state = page.locator('[data-role="baseline-state"]');
     await expect(state).toHaveText(/^自 \d{4}-\d{2}-\d{2} 起生效$/u);
     await expect(state).toHaveCSS("color", "rgb(186, 230, 253)");
-    await expect(page.locator('[data-role="directives"] .qz-clause')).toHaveCount(3);
-    await expect(page.locator('[data-section="deployment"] .qz-cell')).toHaveCount(2);
+    await expect(page.locator('[data-role="directives"] .gleanit-clause')).toHaveCount(3);
+    await expect(page.locator('[data-section="deployment"] .gleanit-cell')).toHaveCount(2);
     await expect(page.locator('[data-action="sign"]')).toBeDisabled();
 
     await page.locator('[data-entry="dir-3"] [data-action="edit-directive"]').click();
@@ -372,7 +372,7 @@ test.describe("九个视图的主路径", () => {
     await page.locator('[data-role="directive-title"]').fill("不替我做不可逆的决定");
     await page.locator('[data-role="directive-text"]').fill("涉及钱和删除数据的事，必须等我亲口确认。");
     await page.locator('[data-action="finish-directive"]').click();
-    await expect(page.locator('[data-role="directives"] .qz-clause')).toHaveCount(1);
+    await expect(page.locator('[data-role="directives"] .gleanit-clause')).toHaveCount(1);
 
     await page.locator('[data-role="sign-passphrase"]').fill("a-new-passphrase");
     await page.locator('[data-role="sign-passphrase-repeat"]').fill("a-new-passphrase");
@@ -384,21 +384,21 @@ test.describe("九个视图的主路径", () => {
 
   test("宿主：每个宿主一行四格；通的冰蓝，不通的琥珀并写明下一步", async ({ page }) => {
     await open(page, "hosts");
-    const checks = page.locator('[data-host="codex"] [data-role="host-checks"] > .qz-cell');
+    const checks = page.locator('[data-host="codex"] [data-role="host-checks"] > .gleanit-cell');
     await expect(checks).toHaveCount(4);
     const ys = await checks.evaluateAll((cells) => cells.map((cell) => Math.round(cell.getBoundingClientRect().y)));
     expect(new Set(ys).size).toBe(1);
     await expect(checks.locator("h3")).toHaveText(["送核心", "送往事", "收信号", "压缩后不丢"]);
 
     const failing = page.locator('[data-host="codex"] [data-check="signal"]');
-    await expect(failing.locator(".qz-state")).toHaveText("不通");
-    await expect(failing.locator(".qz-state")).toHaveCSS("color", "rgb(229, 160, 61)");
-    await expect(failing).toContainText("qz connect");
+    await expect(failing.locator(".gleanit-state")).toHaveText("不通");
+    await expect(failing.locator(".gleanit-state")).toHaveCSS("color", "rgb(229, 160, 61)");
+    await expect(failing).toContainText("glit connect");
     const passing = page.locator('[data-host="claude-code"] [data-check="core"]');
-    await expect(passing.locator(".qz-state")).toHaveText("通");
-    await expect(passing.locator(".qz-state")).toHaveCSS("color", "rgb(186, 230, 253)");
+    await expect(passing.locator(".gleanit-state")).toHaveText("通");
+    await expect(passing.locator(".gleanit-state")).toHaveCSS("color", "rgb(186, 230, 253)");
 
-    await failing.locator(".qz-pick").click();
+    await failing.locator(".gleanit-pick").click();
     await expect(provenance(page).locator('[data-role="provenance-title"]')).toHaveText("Codex · 收信号");
     await expect(provenance(page)).toContainText("下一步");
     // 装了没接上、没装：各只占一行，不铺四格。
@@ -410,8 +410,8 @@ test.describe("九个视图的主路径", () => {
   test("设备：这台在最上；吊销要再次确认并输入口令", async ({ page }) => {
     await open(page, "devices");
     await expect(page.locator('[data-role="this-device"]')).toContainText("书房的台式机");
-    const rows = page.locator('[data-role="other-devices"] .qz-row');
-    await expect(rows.locator(".qz-row-text")).toHaveText(["随身的笔记本", "客厅的小主机", "旧笔记本"]);
+    const rows = page.locator('[data-role="other-devices"] .gleanit-row');
+    await expect(rows.locator(".gleanit-row-text")).toHaveText(["随身的笔记本", "客厅的小主机", "旧笔记本"]);
     const top = await page.locator('[data-role="this-device"]').boundingBox();
     const others = await page.locator('[data-role="other-devices"]').boundingBox();
     expect(top?.y ?? 0).toBeLessThan(others?.y ?? 0);
@@ -439,30 +439,30 @@ test.describe("九个视图的主路径", () => {
     await expect(page.locator('[data-entry="mem-001"] [data-mark="muted"]')).toHaveCount(1);
 
     await go(page, "audit");
-    await expect(page.locator(".qz-timeline-day").first()).toContainText("今天");
-    const first = page.locator('[data-role="audit-timeline"] .qz-row').first();
-    await expect(first.locator(".qz-ledger-kind")).toHaveText("不主动提");
+    await expect(page.locator(".gleanit-timeline-day").first()).toContainText("今天");
+    const first = page.locator('[data-role="audit-timeline"] .gleanit-row').first();
+    await expect(first.locator(".gleanit-ledger-kind")).toHaveText("不主动提");
     await expect(first).toHaveAttribute("data-actor", "owner");
     await expect(first.locator("time")).toHaveText(/^\d{2}:\d{2}$/u);
     // 一行：时间、动作、对象在同一条基线附近。
     const line = await first.evaluate((row) => {
-      const tops = ["time", ".qz-ledger-kind", ".qz-pick"].map(
+      const tops = ["time", ".gleanit-ledger-kind", ".gleanit-pick"].map(
         (selector) => row.querySelector(selector)?.getBoundingClientRect().top ?? 0,
       );
       return Math.max(...tops) - Math.min(...tops);
     });
     expect(line).toBeLessThan(8);
 
-    await first.locator(".qz-pick").click();
+    await first.locator(".gleanit-pick").click();
     await expect(provenance(page)).toContainText("倾向于先写接口契约，再写实现。");
     await provenance(page).getByRole("link", { name: "在往事里看它" }).click();
     await expect(page.locator('#app[data-view="memories"]')).toBeVisible();
     await expect(page.locator('[data-role="memory-text"]')).toHaveText("倾向于先写接口契约，再写实现。");
 
     await go(page, "audit");
-    await expect(page.locator('[data-role="audit-timeline"] .qz-row')).toHaveCount(50);
+    await expect(page.locator('[data-role="audit-timeline"] .gleanit-row')).toHaveCount(50);
     await page.locator('[data-action="load-more"]').click();
-    await expect(page.locator('[data-role="audit-timeline"] .qz-row')).not.toHaveCount(50);
+    await expect(page.locator('[data-role="audit-timeline"] .gleanit-row')).not.toHaveCount(50);
   });
 });
 
@@ -473,7 +473,7 @@ test.describe("键盘", () => {
     await expect(page.locator('[data-role="skip-link"]')).toBeFocused();
     await expect(page.locator('[data-role="skip-link"]')).toHaveCSS("opacity", "1");
     await page.keyboard.press("Tab");
-    await expect(page.locator(".qz-brand")).toBeFocused();
+    await expect(page.locator(".gleanit-brand")).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(page.locator('nav a[data-nav="self"]')).toBeFocused();
     // 看得见的焦点：1px 冰蓝的描边。
@@ -507,13 +507,13 @@ test.describe("键盘", () => {
     await page.keyboard.press("Tab");
     await expect(page.getByRole("tab", { name: "全部" })).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(page.locator('[data-entry="mem-001"] .qz-pick')).toBeFocused();
+    await expect(page.locator('[data-entry="mem-001"] .gleanit-pick')).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowDown");
-    await expect(page.locator('[data-entry="mem-003"] .qz-pick')).toBeFocused();
+    await expect(page.locator('[data-entry="mem-003"] .gleanit-pick')).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.locator('[data-entry="mem-003"]')).toHaveClass(/is-current/u);
-    await expect(page.locator('[data-entry="mem-003"] .qz-pick')).toBeFocused();
+    await expect(page.locator('[data-entry="mem-003"] .gleanit-pick')).toBeFocused();
     await expect(page.locator('[data-role="memory-text"]')).toHaveText("技术书先读目录和最后一章。");
 
     // 50 条往事之后的下一站是「再看」，再下一站就是右侧的三个动作。
@@ -523,9 +523,9 @@ test.describe("键盘", () => {
     await expect(page.locator('[data-role="memory-detail"] [data-action="edit"]')).toBeFocused();
 
     // 选中的条目有看得见的焦点环。
-    await page.locator('[data-entry="mem-003"] .qz-pick').focus();
+    await page.locator('[data-entry="mem-003"] .gleanit-pick').focus();
     await page.keyboard.press("ArrowUp");
-    const ring = await page.locator('[data-entry="mem-002"] .qz-pick').evaluate((element) => {
+    const ring = await page.locator('[data-entry="mem-002"] .gleanit-pick').evaluate((element) => {
       const style = getComputedStyle(element, "::after");
       return { style: style.outlineStyle, color: style.outlineColor };
     });
@@ -573,7 +573,7 @@ test.describe("窄屏（≤ 900px）", () => {
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
       expect(overflow, `「${view || "总览"}」有横向滚动`).toBeLessThanOrEqual(0);
-      const nav = await page.locator("header.qz-app-nav").boundingBox();
+      const nav = await page.locator("header.gleanit-app-nav").boundingBox();
       const main = await page.locator("main").boundingBox();
       const aside = await provenance(page).boundingBox();
       if (!nav || !main || !aside) throw new Error("骨架没有渲染完整");
@@ -593,7 +593,7 @@ test.describe("窄屏（≤ 900px）", () => {
     await expect(entries).toHaveCount(8);
     const tops = await entries.evaluateAll((links) => links.map((link) => Math.round(link.getBoundingClientRect().top)));
     expect(new Set(tops).size).toBe(1);
-    const scroller = page.locator("nav.qz-sidenav");
+    const scroller = page.locator("nav.gleanit-sidenav");
     const before = await scroller.evaluate((element) => ({
       scrollWidth: element.scrollWidth,
       clientWidth: element.clientWidth,
@@ -611,11 +611,11 @@ test.describe("窄屏（≤ 900px）", () => {
   test("选中一条：出处跟到它正下方，三个动作也在那里", async ({ page }) => {
     await open(page, "user");
     const row = page.locator('[data-entry="pref-2"]');
-    await row.locator(".qz-pick").click();
+    await row.locator(".gleanit-pick").click();
     await expect(row.locator('[data-role="provenance"]')).toBeVisible();
     await expect(row.locator('[data-role="provenance-title"]')).toHaveText("评审代码时直说问题，不铺垫。");
     await expect(row.locator('[data-role="entry-actions"] button')).toHaveText(["改", "不主动提", "抹除"]);
-    const pick = await row.locator(".qz-pick").boundingBox();
+    const pick = await row.locator(".gleanit-pick").boundingBox();
     const aside = await provenance(page).boundingBox();
     const next = await page.locator('[data-entry="pref-3"]').boundingBox();
     if (!pick || !aside || !next) throw new Error("没有量到位置");
@@ -623,7 +623,7 @@ test.describe("窄屏（≤ 900px）", () => {
     expect(aside.y + aside.height).toBeLessThanOrEqual(next.y + 1);
 
     // 取消选中，出处回到正文下方。
-    await row.locator(".qz-pick").click();
+    await row.locator(".gleanit-pick").click();
     await expect(row.locator('[data-role="provenance"]')).toHaveCount(0);
     await expect(provenance(page)).toBeVisible();
   });
@@ -637,7 +637,7 @@ test.describe("窄屏（≤ 900px）", () => {
 
     await go(page, "hosts");
     const xs = await page
-      .locator('[data-host="codex"] [data-role="host-checks"] > .qz-cell')
+      .locator('[data-host="codex"] [data-role="host-checks"] > .gleanit-cell')
       .evaluateAll((cells) => cells.map((cell) => Math.round(cell.getBoundingClientRect().x)));
     expect(new Set(xs).size).toBe(1);
   });
@@ -646,9 +646,9 @@ test.describe("窄屏（≤ 900px）", () => {
     await open(page, "memories");
     await expect(page.locator('[data-role="memory-list"]')).toBeVisible();
     await expect(page.locator('[data-role="memory-detail"]')).toBeHidden();
-    await expect(page.locator(".qz-row.is-current")).toHaveCount(0);
+    await expect(page.locator(".gleanit-row.is-current")).toHaveCount(0);
 
-    await page.locator('[data-entry="mem-002"] .qz-pick').click();
+    await page.locator('[data-entry="mem-002"] .gleanit-pick').click();
     await expect(page.locator('[data-role="memory-list"]')).toBeHidden();
     await expect(page.locator('[data-role="memory-text"]')).toHaveText("早上先处理需要专注的事。");
     await expect(page.locator('[data-role="memory-back"]')).toBeFocused();
@@ -657,12 +657,12 @@ test.describe("窄屏（≤ 900px）", () => {
 
     await page.locator('[data-role="memory-back"]').click();
     await expect(page.locator('[data-role="memory-list"]')).toBeVisible();
-    await expect(page.locator('[data-entry="mem-002"] .qz-pick')).toBeFocused();
+    await expect(page.locator('[data-entry="mem-002"] .gleanit-pick')).toBeFocused();
   });
 
   test("刻度在窄屏上仍然是一根横向的滑杆，手指够得着", async ({ page }) => {
     await open(page, "us");
-    const track = await page.locator(".qz-scale-track").boundingBox();
+    const track = await page.locator(".gleanit-scale-track").boundingBox();
     if (!track) throw new Error("没有刻度");
     expect(track.width).toBeGreaterThan(280);
     expect(track.height).toBeGreaterThanOrEqual(36);
@@ -674,7 +674,7 @@ test.describe("状态", () => {
     await reset(request, "fresh");
     await open(page);
     await expect(page.locator('[data-role="days-together"]')).toHaveText("相处第 1 天");
-    await expect(page.locator('[data-cell="hosts"]')).toContainText("qz connect");
+    await expect(page.locator('[data-cell="hosts"]')).toContainText("glit connect");
 
     const expected: Array<[string, string, string]> = [
       ["self", "self-empty", "他还没有长出自己的样子"],
@@ -692,8 +692,8 @@ test.describe("状态", () => {
       await expect(situation).toBeVisible();
       await expect(situation.getByRole("heading")).toHaveText(title);
       // 不是一行灰字：有状态词、有标题、有一段说明。
-      await expect(situation.locator(".qz-state")).toBeVisible();
-      const body = (await situation.locator(".qz-situation-body").textContent()) ?? "";
+      await expect(situation.locator(".gleanit-state")).toBeVisible();
+      const body = (await situation.locator(".gleanit-situation-body").textContent()) ?? "";
       expect(body.length, view).toBeGreaterThan(30);
       await expect(provenance(page).locator('[data-role="provenance-lead"]')).not.toBeEmpty();
     }
@@ -703,20 +703,20 @@ test.describe("状态", () => {
     page,
   }) => {
     await open(page, "user");
-    await page.locator('[data-entry="pref-1"] .qz-pick').click();
+    await page.locator('[data-entry="pref-1"] .gleanit-pick').click();
     await expect(page.locator('[data-entry="pref-1"] [data-action="edit"]')).toBeEnabled();
 
     await page.route("**/rpc", (route) => route.abort("connectionrefused"));
     await page.route("**/auth/local", (route) => route.abort("connectionrefused"));
     await go(page, "hosts");
     await expect(page.locator('[data-situation="unreachable"]')).toBeVisible();
-    await expect(page.locator('[data-situation="unreachable"] .qz-cmd-text')).toHaveText("qz up");
+    await expect(page.locator('[data-situation="unreachable"] .gleanit-cmd-text')).toHaveText("glit up");
 
     const status = page.locator('[data-role="daemon-status"]');
     await expect(status).toBeVisible();
-    await expect(status.locator(".qz-state")).toHaveText("联系不上守护进程");
-    await expect(status.locator(".qz-state")).toHaveCSS("color", "rgb(229, 160, 61)");
-    await expect(status).toContainText("qz up");
+    await expect(status.locator(".gleanit-state")).toHaveText("联系不上守护进程");
+    await expect(status.locator(".gleanit-state")).toHaveCSS("color", "rgb(229, 160, 61)");
+    await expect(status).toContainText("glit up");
     // 它在导航入口的上方。
     const statusBox = await status.boundingBox();
     const navBox = await page.locator("nav").boundingBox();
@@ -724,7 +724,7 @@ test.describe("状态", () => {
 
     // 读过的那一页保留着上一次的内容，写动作全部停用。
     await go(page, "user");
-    await expect(page.locator('[data-column="preferences"] .qz-row')).toHaveCount(5);
+    await expect(page.locator('[data-column="preferences"] .gleanit-row')).toHaveCount(5);
     await expect(page.locator('[data-situation="unreachable"]')).toHaveCount(0);
     for (const action of ["edit", "mute", "erase"]) {
       await expect(page.locator(`[data-entry="pref-1"] [data-action="${action}"]`)).toBeDisabled();
@@ -747,7 +747,7 @@ test.describe("状态", () => {
 
     await page.unroute("**/auth/local");
     await page.locator('[data-role="situation-action"]').click();
-    await expect(page.locator('[data-role="memory-list"] .qz-row')).toHaveCount(50);
+    await expect(page.locator('[data-role="memory-list"] .gleanit-row')).toHaveCount(50);
     await expect(page.locator('[data-role="daemon-status"]')).toBeHidden();
   });
 
@@ -776,9 +776,9 @@ test.describe("状态", () => {
     });
     await open(page, "self");
     const situation = page.locator('[data-situation="not-ready"]');
-    await expect(situation.locator(".qz-state")).toHaveText("接口未就绪");
+    await expect(situation.locator(".gleanit-state")).toHaveText("接口未就绪");
     await expect(situation).toContainText("sea_self");
-    await expect(situation.locator('[data-role="situation-steps"] .qz-cell')).toHaveCount(3);
+    await expect(situation.locator('[data-role="situation-steps"] .gleanit-cell')).toHaveCount(3);
     await expect(page.locator('[data-role="daemon-status"]')).toBeHidden();
   });
 
@@ -821,7 +821,7 @@ test.describe("产品不变量与设计系统的硬规则", () => {
           .locator('input:not([type="range"]), textarea, [contenteditable="true"], [role="textbox"]')
           .evaluateAll((elements) => elements.map((element) => element.getAttribute("data-role") ?? ""));
         for (const role of inputs) expect(ALLOWED, `「${label}」里有不该有的输入框`).toContain(role);
-        await expect(page.locator(".qz-btn-white"), `「${label}」`).toHaveCount(
+        await expect(page.locator(".gleanit-btn-white"), `「${label}」`).toHaveCount(
           view === "baseline" && scenario === "full" ? 1 : 0,
         );
         await expect(page.getByRole("button", { name: /发送|发给|说一句|聊/u })).toHaveCount(0);
@@ -832,26 +832,26 @@ test.describe("产品不变量与设计系统的硬规则", () => {
 
   test("把每一种编辑状态都打开，也没有第二个白色按钮，没有别的输入框", async ({ page }) => {
     await open(page, "user");
-    await page.locator('[data-entry="pref-1"] .qz-pick').click();
+    await page.locator('[data-entry="pref-1"] .gleanit-pick').click();
     await page.locator('[data-entry="pref-1"] [data-action="edit"]').click();
-    await expect(page.locator(".qz-btn-white")).toHaveCount(0);
+    await expect(page.locator(".gleanit-btn-white")).toHaveCount(0);
     await expect(page.locator("textarea")).toHaveCount(1);
 
     await go(page, "memories");
     await page.locator('[data-role="memory-detail"] [data-action="erase"]').click();
     await expect(page.getByRole("dialog")).toBeVisible();
-    await expect(page.locator(".qz-btn-white")).toHaveCount(0);
+    await expect(page.locator(".gleanit-btn-white")).toHaveCount(0);
     await page.keyboard.press("Escape");
 
     await go(page, "baseline");
     await page.locator('[data-action="add-directive"]').click();
-    await expect(page.locator(".qz-btn-white")).toHaveCount(1);
-    await expect(page.locator(".qz-btn-white")).toHaveText("签署");
+    await expect(page.locator(".gleanit-btn-white")).toHaveCount(1);
+    await expect(page.locator(".gleanit-btn-white")).toHaveText("签署");
 
     await go(page, "devices");
     await page.locator('[data-action="revoke"]').first().click();
     await expect(page.getByRole("dialog")).toBeVisible();
-    await expect(page.locator(".qz-btn-white")).toHaveCount(0);
+    await expect(page.locator(".gleanit-btn-white")).toHaveCount(0);
     await expect(page.getByRole("dialog").locator("input")).toHaveAttribute("type", "password");
   });
 
@@ -864,7 +864,7 @@ test.describe("产品不变量与设计系统的硬规则", () => {
     }
     // 把交互状态也带上：选中、展开、编辑、对话框。
     await go(page, "user");
-    await page.locator('[data-entry="pref-2"] .qz-pick').click();
+    await page.locator('[data-entry="pref-2"] .gleanit-pick').click();
     await page.locator('[data-entry="pref-2"] [data-action="edit"]').click();
     for (const hue of await hues(page)) seen.add(hue);
     await go(page, "devices");
@@ -886,9 +886,9 @@ test.describe("产品不变量与设计系统的硬规则", () => {
           const style = getComputedStyle(element);
           const weight = Number(style.fontWeight);
           // 字重 600 只属于字标。
-          if (weight > 500 && !element.closest(".qz-brand")) heavy.push(`${element.tagName}.${element.className}`);
+          if (weight > 500 && !element.closest(".gleanit-brand")) heavy.push(`${element.tagName}.${element.className}`);
           if (style.boxShadow !== "none") shadows.push(`${element.tagName}.${element.className}`);
-          if (/^H[1-6]$/u.test(element.tagName) && weight !== 500 && !element.classList.contains("qz-sr-only")) {
+          if (/^H[1-6]$/u.test(element.tagName) && weight !== 500 && !element.classList.contains("gleanit-sr-only")) {
             headings.push(`${element.tagName}:${weight}`);
           }
         }
@@ -898,7 +898,7 @@ test.describe("产品不变量与设计系统的硬规则", () => {
           headings,
           // 光学脚本与刻度经 CSSOM 写自定义属性；除此之外不该有任何内联声明。
           inline: Array.from(document.querySelectorAll<HTMLElement>("#app [style]")).flatMap((element) =>
-            Array.from(element.style).filter((name) => !name.startsWith("--qz-")),
+            Array.from(element.style).filter((name) => !name.startsWith("--gleanit-")),
           ),
         };
       });

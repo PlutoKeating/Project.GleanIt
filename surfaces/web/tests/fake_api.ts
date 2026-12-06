@@ -184,7 +184,7 @@ export function fullFixture(): Fixture {
           checks: [
             { key: "core", ok: true, detail: "核心与底线在每次调用之前送达。" },
             { key: "recall", ok: true, detail: "上一轮带进去 6 条往事。" },
-            { key: "signal", ok: false, detail: "没有收到上一轮的信号。在终端运行 qz connect。" },
+            { key: "signal", ok: false, detail: "没有收到上一轮的信号。在终端运行 glit connect。" },
             { key: "compaction", ok: true, detail: "压缩之后重新送了一遍核心。" },
           ],
         },

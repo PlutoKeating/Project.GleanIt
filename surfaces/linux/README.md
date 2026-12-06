@@ -1,6 +1,6 @@
 # Linux 治理面（`surfaces/linux`）
 
-`quetzalcoatl-desktop` 是 GleanIt 在 Linux 上的原生治理面：GTK4 + 动态链接 `libadwaita-1`。
+`gleanit-desktop` 是 GleanIt 在 Linux 上的原生治理面：GTK4 + 动态链接 `libadwaita-1`。
 它只做治理，不做聊天：没有对话输入框，也没有自建 agent 循环。
 
 ## 1. 九页
@@ -25,7 +25,7 @@
 
 - 只经本机认证 IPC 调用守护进程的 `sea_*` 方法，绝不直接打开 `spine.sqlite`。
 - 守护进程在线时是薄客户端；离线时保留上次内容并停用写动作。
-- 窗口尺寸、最大化状态与上次停留页写在 `$XDG_CONFIG_HOME/quetzalcoatl-desktop/desktop.json`；
+- 窗口尺寸、最大化状态与上次停留页写在 `$XDG_CONFIG_HOME/gleanit-desktop/desktop.json`；
   位置交给 Wayland/合成器，客户端不指定绝对坐标。
 
 ## 3. 安装、构建与运行
@@ -34,9 +34,9 @@
 系统依赖：GTK 4.14+、动态链接 `libadwaita-1`（LGPL-2.1）。
 
 ```bash
-cargo build -p quetzalcoatl-desktop --release
+cargo build -p gleanit-desktop --release
 cargo install --path surfaces/linux --locked   # 可选：安装到 ~/.cargo/bin
-./target/release/quetzalcoatl-desktop
+./target/release/gleanit-desktop
 ```
 
 九页快捷键：`Ctrl+1` 到 `Ctrl+9` 切换页面，`Ctrl+R` 重读。
@@ -44,7 +44,7 @@ cargo install --path surfaces/linux --locked   # 可选：安装到 ~/.cargo/bin
 无头自检：
 
 ```bash
-xvfb-run -a ./target/release/quetzalcoatl-desktop --self-test --home /tmp/qz-linux-smoke
+xvfb-run -a ./target/release/gleanit-desktop --self-test --home /tmp/gleanit-linux-smoke
 ```
 
 ## 4. 无障碍
@@ -57,7 +57,7 @@ xvfb-run -a ./target/release/quetzalcoatl-desktop --self-test --home /tmp/qz-lin
 ## 5. 测试
 
 ```bash
-xvfb-run -a cargo test -p quetzalcoatl-desktop
+xvfb-run -a cargo test -p gleanit-desktop
 ```
 
 覆盖 ELF 动态链接合规（`libadwaita-1` 必须动态链接以满足 LGPL-2.1）与无头 UI 契约。

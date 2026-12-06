@@ -1,6 +1,6 @@
 // 构建：一份脚本、一份样式、设计系统的字体与光学脚本。
 // 视觉语言只有一份：样式、字体与光学脚本都在构建时取自 packages/design-system，这里不另存副本。
-// 产出纯静态资源，无内联脚本、无内联样式、无远程依赖，由 quetzalcoatld 同源托管。
+// 产出纯静态资源，无内联脚本、无内联样式、无远程依赖，由 gleanitd 同源托管。
 import { build } from "esbuild";
 import { appendFile, copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -55,23 +55,23 @@ function themeDeclarations(source) {
     .filter(Boolean)
     .filter((declaration) => {
       const property = declaration.split(":", 1)[0]?.trim() ?? "";
-      return property === "color-scheme" || /^--qz-(?:void|ink|glass|fill|line|surface|well|hairline|border|ice|amber|focus|link-hover|inline-code|selection)[\w-]*$/u.test(property);
+      return property === "color-scheme" || /^--gleanit-(?:void|ink|glass|fill|line|surface|well|hairline|border|ice|amber|focus|link-hover|inline-code|selection)[\w-]*$/u.test(property);
     })
     .map((declaration) =>
-      declaration.startsWith("--qz-stage-glass:")
-        ? "--qz-stage-glass:linear-gradient(180deg,var(--qz-glass-control) 0%,var(--qz-surface) 65%,transparent 100%)"
+      declaration.startsWith("--gleanit-stage-glass:")
+        ? "--gleanit-stage-glass:linear-gradient(180deg,var(--gleanit-glass-control) 0%,var(--gleanit-surface) 65%,transparent 100%)"
         : declaration,
     );
 }
 
 function lightDusk(source) {
-  const block = source.match(/\.qz-dusk\s*\{([\s\S]*?)\}/u)?.[1];
-  const horizon = block?.match(/--qz-optical-horizon:\s*([\s\S]*?);/u)?.[1];
+  const block = source.match(/\.gleanit-dusk\s*\{([\s\S]*?)\}/u)?.[1];
+  const horizon = block?.match(/--gleanit-optical-horizon:\s*([\s\S]*?);/u)?.[1];
   if (!horizon) throw new Error("设计系统缺少 dusk 光学调色板");
   const tinted = horizon.replace(/#[\da-f]{6}\b/giu, (color) =>
-    `color-mix(in srgb,${color},var(--qz-void) 68%)`,
+    `color-mix(in srgb,${color},var(--gleanit-void) 68%)`,
   );
-  return `html[data-theme="light"] .qz-dusk{--qz-optical-horizon:${tinted}}`;
+  return `html[data-theme="light"] .gleanit-dusk{--gleanit-optical-horizon:${tinted}}`;
 }
 
 const morning = await readFile(join(design, "tokens/morning.css"), "utf8");

@@ -60,7 +60,7 @@ def main():
             name = file['name']
             if name in ('SHA256SUMS', 'SHA256SUMS.sig'):
                 continue
-            if not re.fullmatch(r'quetzalcoatl-[A-Za-z0-9.\-]+', name):
+            if not re.fullmatch(r'gleanit-[A-Za-z0-9.\-]+', name):
                 parser.error('invalid asset path')
             path = args.dist/name
             if path.is_symlink() or not path.is_file() or path.stat().st_size != file['size']:

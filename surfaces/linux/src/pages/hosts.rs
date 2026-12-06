@@ -6,9 +6,9 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
+use gleanit_daemon::sea_governance::{HostCheck, HostView, HostsView};
 use gtk::prelude::*;
 use gtk4 as gtk;
-use quetzalcoatl_daemon::sea_governance::{HostCheck, HostView, HostsView};
 
 use crate::api::ApiError;
 use crate::aside::Provenance;
@@ -107,12 +107,12 @@ impl HostsPage {
         };
         let inner = cell();
         let head = hbox(8);
-        let title = heading(info.label, &["qz-cell-title"]);
+        let title = heading(info.label, &["gleanit-cell-title"]);
         title.set_hexpand(true);
         head.append(&title);
         head.append(&state);
         inner.append(&head);
-        inner.append(&text(&sentence, &["qz-body"]));
+        inner.append(&text(&sentence, &["gleanit-body"]));
         let weak = self.me.clone();
         let host_id = host.host.clone();
         let key = info.key;
@@ -136,7 +136,7 @@ impl HostsPage {
         };
         let mut trailing: Vec<gtk::Widget> = vec![state.upcast()];
         if let Some(version) = &host.version {
-            trailing.push(line(version, &["qz-meta"]).upcast());
+            trailing.push(line(version, &["gleanit-meta"]).upcast());
         }
         group.append(&rail_head(&host.name, &trailing));
         // 没接上时四项都不通、原因相同：只说一句该做什么，不铺四格一样的「不通」。
@@ -161,10 +161,10 @@ impl HostsPage {
                 } else {
                     "这台设备上没有装它。装上之后在终端运行"
                 },
-                &["qz-section-note"],
+                &["gleanit-section-note"],
             ));
-            note.append(&code_chip("qz connect"));
-            note.append(&text("，四项检查会列在这里。", &["qz-section-note"]));
+            note.append(&code_chip("glit connect"));
+            note.append(&text("，四项检查会列在这里。", &["gleanit-section-note"]));
             group.append(&note);
         }
         group
@@ -202,14 +202,14 @@ impl HostsPage {
                         },
                         Step {
                             title: "把他接进去",
-                            text: "在终端运行 qz connect。",
+                            text: "在终端运行 glit connect。",
                         },
                         Step {
                             title: "回来看四项",
                             text: "每个宿主会在这里列出四项检查，逐项写明通不通。",
                         },
                     ],
-                    command: Some(("在终端把他接进本机的宿主：", "qz connect")),
+                    command: Some(("在终端把他接进本机的宿主：", "glit connect")),
                     facts: Vec::new(),
                     compact: false,
                 },
@@ -226,7 +226,7 @@ impl HostsPage {
         for host in &data.hosts {
             body.append(&self.host_group(host));
         }
-        let doctor = command_block("逐个宿主查这四项：", "qz doctor");
+        let doctor = command_block("逐个宿主查这四项：", "glit doctor");
         body.append(&section(
             "重新体检",
             true,

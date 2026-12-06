@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 文档一致性门禁：确保 README / docs 中引用的仓库路径、crate 包名、脚本与 qz 子命令真实存在。
+# 文档一致性门禁：确保 README / docs 中引用的仓库路径、crate 包名、脚本与 glit 子命令真实存在。
 #
 # 为什么需要它：文档漂移比编译错误更难发现——一个已删除的 crate、一个改名的脚本，读者照着做
 # 就会失败。本脚本只依赖 bash + coreutils/grep/sed，不联网、不写仓库。
@@ -9,7 +9,7 @@
 #      website/ .opencode/）必须存在；
 #   2. Markdown 相对链接目标必须存在；
 #   3. `cargo ... -p <name>` / `--package <name>` 必须是 workspace 内真实包名；
-#   4. 文档里出现的 `qz <subcommand>` 必须是 `qz` USAGE 中登记的子命令；
+#   4. 文档里出现的 `glit <subcommand>` 必须是 `glit` USAGE 中登记的子命令；
 #   5. `docs/*.md` 必须能从 README 索引到。
 #
 # 约定：路径引用请写在行内代码中（反引号），不要写进围栏代码块；围栏块里的命令参数不做路径校验。
@@ -21,7 +21,7 @@ cd "$ROOT" || exit 1
 
 N=0
 FAILED=0
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/qz-docs-links.XXXXXX") || exit 1
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/glit-docs-links.XXXXXX") || exit 1
 trap 'rm -rf "$WORK"' EXIT
 
 ok() { N=$((N + 1)); printf 'ok %d - %s\n' "$N" "$1"; }
@@ -85,7 +85,7 @@ fi
 
 # ---- 2. 脊柱 JSONL 字段名与 ledger.rs 一致 --------------------------------
 # 说明：`docs/PROTOCOL.md` §2 的 ```json 块描述脊柱事件线格式。这里抽取其中的键名，
-# 逐一要求它们在 `crates/quetzalcoatl-spine/src/ledger.rs` 中以带引号字面量出现；
+# 逐一要求它们在 `crates/gleanit-spine/src/ledger.rs` 中以带引号字面量出现；
 # `kind` 是 payload 内容示例（不是信封字段），显式跳过。
 : >"$WORK/proto_keys"
 awk '
@@ -106,7 +106,7 @@ if [ -s "$WORK/proto_keys" ]; then
   while IFS= read -r key; do
     [ "$key" = "kind" ] && continue
     proto_checked=$((proto_checked + 1))
-    if ! grep -qF "\\\"$key\\\"" crates/quetzalcoatl-spine/src/ledger.rs; then
+    if ! grep -qF "\\\"$key\\\"" crates/gleanit-spine/src/ledger.rs; then
       printf 'docs/PROTOCOL.md: 脊柱 JSONL 字段 `%s` 未在 ledger.rs 中出现\n' "$key" >>"$WORK/badproto"
     fi
   done <"$WORK/proto_keys"
@@ -174,31 +174,31 @@ else
   ok "cargo 包名全部存在于 workspace（$(wc -l <"$WORK/packages" | tr -d ' ') 个包）"
 fi
 
-# ---- 5. qz 子命令 ----------------------------------------------------------
-: >"$WORK/qzcmds"
+# ---- 5. glit 子命令 ----------------------------------------------------------
+: >"$WORK/glitcmds"
 awk '
   /^Commands:/ { inblock = 1; next }
   inblock && /^"/ { inblock = 0 }
   inblock && /^  [a-z][a-z0-9-]*[ \t]+/ { print $1 }
-' crates/quetzalcoatl-daemon/src/bin/qz.rs >"$WORK/qzcmds"
-[ -s "$WORK/qzcmds" ] || { printf 'FAIL: 无法解析 qz USAGE 子命令表\n'; exit 1; }
+' crates/gleanit-daemon/src/bin/glit.rs >"$WORK/glitcmds"
+[ -s "$WORK/glitcmds" ] || { printf 'FAIL: 无法解析 glit USAGE 子命令表\n'; exit 1; }
 
-: >"$WORK/badqz"
+: >"$WORK/badglit"
 for doc in $DOCS; do
-  grep -oE '(^|[^A-Za-z0-9_-])qz[[:space:]]+[a-z][a-z0-9-]*' "$doc" 2>/dev/null |
+  grep -oE '(^|[^A-Za-z0-9_-])glit[[:space:]]+[a-z][a-z0-9-]*' "$doc" 2>/dev/null |
     while IFS= read -r match; do
-      sub=$(printf '%s' "$match" | sed -E 's/.*qz[[:space:]]+//')
+      sub=$(printf '%s' "$match" | sed -E 's/.*glit[[:space:]]+//')
       [ -n "$sub" ] || continue
-      if ! grep -qxF "$sub" "$WORK/qzcmds"; then
-        printf '%s: 引用了未登记的 qz 子命令 `%s`\n' "$doc" "$sub" >>"$WORK/badqz"
+      if ! grep -qxF "$sub" "$WORK/glitcmds"; then
+        printf '%s: 引用了未登记的 glit 子命令 `%s`\n' "$doc" "$sub" >>"$WORK/badglit"
       fi
     done
 done
-if [ -s "$WORK/badqz" ]; then
-  cp "$WORK/badqz" "$WORK/why"
-  fail "qz 子命令全部已在 USAGE 登记"
+if [ -s "$WORK/badglit" ]; then
+  cp "$WORK/badglit" "$WORK/why"
+  fail "glit 子命令全部已在 USAGE 登记"
 else
-  ok "qz 子命令全部已在 USAGE 登记（$(wc -l <"$WORK/qzcmds" | tr -d ' ') 个）"
+  ok "glit 子命令全部已在 USAGE 登记（$(wc -l <"$WORK/glitcmds" | tr -d ' ') 个）"
 fi
 
 # ---- 6. docs 索引完整性 -----------------------------------------------------

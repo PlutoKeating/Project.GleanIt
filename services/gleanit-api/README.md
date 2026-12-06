@@ -4,7 +4,7 @@ GleanIt 的云端元数据与发行 Worker。静态官网、文档与 `/install`
 
 同一 Worker 的窄写路由、生产者命令、独立撤回/清理、初始化和最终验收见 [release writer v1](RELEASE_WRITER.md)。
 
-当前 Linux-only 发行使用两件运行时包加两件签名元数据；writer 精确接受该集合，同时保留历史全平台完整批次的回执兼容。reader 无需放宽签名或对象校验，缺失、重复或额外文件仍拒绝。此适配不更改设备、账号、D1 或 DO 业务。
+当前 Linux-only 发行使用两件 `gleanit-<version>-linux-{x64,arm64}.tar.gz` 运行时包加两件签名元数据；writer 精确接受该集合，不接收旧包名。reader 的签名与对象校验不变，缺失、重复或额外文件仍拒绝。部署新 reader 前按既有管理员路径撤回旧槽，保留代数、回执与禁发记录；不改设备、账号、D1 或 DO 业务。
 
 ## 两阶段部署边界
 
@@ -74,16 +74,16 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 
 `POST roster` 体为 `{height,parent,signature,change}`，严格限制字段与 4 KiB 大小。`change` 完整保留 Rust `SignedMembershipChange` 的 JSON：公钥/根签名为字节数组；X-Wing 只含 BLAKE3 摘要，绝不上传密钥包。内签名仍是既有 BLAKE3 derive-key 域和规范 JSON。外签名由**同一根私钥**签署 UTF-8 `gleanit/roster/v1:<sub_hash>:<agent>:<height>:<parent>:<change.root_signature_hex>`；不含换行，hex 和连字符 UUID 小写，整数为十进制。创世 height=1，parent=64 个 `0`。tip 为外签名字节的 SHA-256 小写 hex。每次变更高度加一；普通加入沿用 epoch，撤销必须加一，不能撤销最后一台，不重用设备 ID 或 Ed25519 钥匙。
 
-`GET roster?after=N` 每次最多 64 条，含当前见证头、`witness_epoch` 和 `freshness: global_latest_unknown`。从创世重放到目标高度，用 Rust [`verify_prefix`](../../crates/quetzalcoatl-crypto/src/roster.rs) 和本机已固定的根及最近 `(height,tip)` 检查，成功再原子替换本地检查点。分页不锁头；收齐后仍须核对目标高度与 tip。有效前缀仅证明「已见到这里」，离线或两条未相遇的分支不能证明全球最新。跨语言[公开向量](../../spec/vectors/roster_v1.json)只含合成公开字段。
+`GET roster?after=N` 每次最多 64 条，含当前见证头、`witness_epoch` 和 `freshness: global_latest_unknown`。从创世重放到目标高度，用 Rust [`verify_prefix`](../../crates/gleanit-crypto/src/roster.rs) 和本机已固定的根及最近 `(height,tip)` 检查，成功再原子替换本地检查点。分页不锁头；收齐后仍须核对目标高度与 tip。有效前缀仅证明「已见到这里」，离线或两条未相遇的分支不能证明全球最新。跨语言[公开向量](../../spec/vectors/roster_v1.json)只含合成公开字段。
 
 租约体为 `{device_id,tip,expected_witness,expires_at,signature}`。活跃设备签署 UTF-8 `gleanit/lease/v1:<sub_hash>:<agent>:<device_id>:<tip>:<expected_witness>:<expires_at>`（相同编码规则，毫秒 Unix 时间）。每次成功连同续租都推进围栏值；旧值重放、过时头、未核验者、过期或超出 30 秒的请求均不授权。旧租约有效期未结束前不把它让给其他设备。成功响应是当前 DO 的 `witness_local_only`，不证明全球最新，也不授予数据面访问权。
 
 ### Daemon 元数据客户端（待集中验收）
 
-1. 在设备上独立确认 `sub_hash`、Agent UUID、根公钥和最近可信检查点。在显式设置 `QUETZALCOATL_HOME` 后，使用 `quetzalcoatl-registry-pin --confirm-out-of-band SUB_SHA256 AGENT_UUID ROOT_HEX HEIGHT TIP_HEX` 将公开材料首次插入本地 `fabric/registry-trust.sqlite3`。全新 Agent 的起点是 `0` 和 64 个 `0`；已有设备使用已保存或带外确认的检查点。不要用服务器刚给出的根或快照来重建丢失的信任材料。此命令不联网、不读私钥、不覆盖旧行。保护本地数据库及备份：它防网络回放，无法检测整台主机连同数据库一起回滚。
-2. 向 `fabric/registry.token` 提供本产品具备 `gleanit.devices.read`、`gleanit.devices.write` 的访问令牌（Unix 0600），设置 `QUETZALCOATL_REGISTRY_SUB_HASH` 与 `QUETZALCOATL_LEASE_WITNESS=registry`，启动 daemon。令牌只读入本机客户端，向固定的 GleanIt HTTPS origin 发送，无重定向；令牌更新后重启。启动时另核对本机主权根，未配置锚、无令牌、设备不匹配或不可用均无见证租约。
-3. 每次取得/续租都拉取有界分页（每页最多 64 条、此版每个快照最多 4096 条），按保留的检查点重放双签名链，核对本设备 Ed25519 与 X-Wing 公钥摘要。事务比较并更新本地最高检查点后才签署请求；看到本机被撤销时也保留该检查点。无有效回执不显示持有者；过期按墙钟及本机单调时钟检查，不提前释放或经 Hub 移交。`qz nodes --json` 与 `qz status --json` 中 `registry_witness_local_only` 只说明持有见证租约，不说明传输已启用。无确认时为 `registry_unverified`。
-4. 未选择模式或值未知时不启动网络见证。仅 `QUETZALCOATL_LEASE_WITNESS=legacy-hub` 允许使用原 Hub 配置与会话；隔离旧环境，不与 registry 同时启用。Registry 客户端使用独立心跳，仅发送 GET 名册与 POST 设备签名证明，绝不调用旧数据同步心跳。此接线不以元数据回执打开 Packfile、Outbox 重放或 DirectIp 数据路径。
+1. 在设备上独立确认 `sub_hash`、Agent UUID、根公钥和最近可信检查点。在显式设置 `GLEANIT_HOME` 后，使用 `gleanit-registry-pin --confirm-out-of-band SUB_SHA256 AGENT_UUID ROOT_HEX HEIGHT TIP_HEX` 将公开材料首次插入本地 `fabric/registry-trust.sqlite3`。全新 Agent 的起点是 `0` 和 64 个 `0`；已有设备使用已保存或带外确认的检查点。不要用服务器刚给出的根或快照来重建丢失的信任材料。此命令不联网、不读私钥、不覆盖旧行。保护本地数据库及备份：它防网络回放，无法检测整台主机连同数据库一起回滚。
+2. 向 `fabric/registry.token` 提供本产品具备 `gleanit.devices.read`、`gleanit.devices.write` 的访问令牌（Unix 0600），设置 `GLEANIT_REGISTRY_SUB_HASH` 与 `GLEANIT_LEASE_WITNESS=registry`，启动 daemon。令牌只读入本机客户端，向固定的 GleanIt HTTPS origin 发送，无重定向；令牌更新后重启。启动时另核对本机主权根，未配置锚、无令牌、设备不匹配或不可用均无见证租约。
+3. 每次取得/续租都拉取有界分页（每页最多 64 条、此版每个快照最多 4096 条），按保留的检查点重放双签名链，核对本设备 Ed25519 与 X-Wing 公钥摘要。事务比较并更新本地最高检查点后才签署请求；看到本机被撤销时也保留该检查点。无有效回执不显示持有者；过期按墙钟及本机单调时钟检查，不提前释放或经 Hub 移交。`glit nodes --json` 与 `glit status --json` 中 `registry_witness_local_only` 只说明持有见证租约，不说明传输已启用。无确认时为 `registry_unverified`。
+4. 未选择模式或值未知时不启动网络见证。仅 `GLEANIT_LEASE_WITNESS=legacy-hub` 允许使用原 Hub 配置与会话；隔离旧环境，不与 registry 同时启用。Registry 客户端使用独立心跳，仅发送 GET 名册与 POST 设备签名证明，绝不调用旧数据同步心跳。此接线不以元数据回执打开 Packfile、Outbox 重放或 DirectIp 数据路径。
 
 ### ADR-020 发现控制面（本地候选）
 
@@ -94,7 +94,7 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 - 登记：`["gleanit/presence/v1",sub_hash,agent,device_id,tip,issued_at,nonce,candidates,nat,relay]`。`issued_at` 为 Unix 毫秒，最多超前 2 秒，有效期 60 秒；`nonce` 为随机 UUID v4。候选最多 8 个不重复的 UDP `IPv4:port` / `[IPv6]:port`，端口 1–65535，排除回环、未指定、多播、IPv4 映射与带作用域的 IPv6 地址。`nat` 取 `unknown/open/cone/symmetric`，`relay` 为布尔值。原请求重试返回同一 `{nonce,expires_at}`，不延长有效期；时间倒退或同一时刻不同声明拒绝。
 - 协调：`["gleanit/meet/v1",sub_hash,agent,device_id,peer,tip,slot,nonce]`。`nonce` 必须匹配自己的最新登记，`slot=floor(Unix毫秒/10000)`。同一账号、Agent、当前 tip 下的两个活跃成员均须登记至打洞时刻之后。返回 `slot`、`punch_at=(slot+1)*10000`、该设备对本轮随机 `handshake_nonce` 与按设备 ID 排序的两份 `members` 签名声明。重试/对向查询共用一次轮次；任一方重新登记后本轮失效，等下一轮。过期或名册变化返回 409，撤销或签名不符返回 403。
 - 保存与清除：唯一写者是同一账号的 DeviceRegistry；每个设备仅保留最新声明，每对设备只保留当前轮次与两份签名引用。DO alarm 按过期索引分批清理；请求独立检查有效期，不依赖 alarm 准时。账号删除清空同一 DO 和 alarm。D1 不增表、不保存候选；发现不使用 R2。
-- Rust 接入：[`DiscoveryClient`](../../crates/quetzalcoatl-fabric/src/registry_witness/discovery.rs) 借用固定 HTTPS 源、禁重定向的 registry 客户端。[daemon 的协调循环](../../crates/quetzalcoatl-fabric/src/rendezvous.rs) 使用已重放并固定检查点的名册，在地址变化及周期 tick 调 `heartbeat`，对尚未直连的成员调 `rendezvous`。地址不变时半个 TTL 续期，丢失回执原样重试。`PunchHint` 只启动本轮拨号；每个 peer 保持 `DirectWait`，失败按 1 到 60 秒退避。切换条件及未验收项见[直连接入交接](../../crates/quetzalcoatl-fabric/tests/directip-acceptance.md)。元数据 API 不接受用户 payload。
+- Rust 接入：[`DiscoveryClient`](../../crates/gleanit-fabric/src/registry_witness/discovery.rs) 借用固定 HTTPS 源、禁重定向的 registry 客户端。[daemon 的协调循环](../../crates/gleanit-fabric/src/rendezvous.rs) 使用已重放并固定检查点的名册，在地址变化及周期 tick 调 `heartbeat`，对尚未直连的成员调 `rendezvous`。地址不变时半个 TTL 续期，丢失回执原样重试。`PunchHint` 只启动本轮拨号；每个 peer 保持 `DirectWait`，失败按 1 到 60 秒退避。切换条件及未验收项见[直连接入交接](../../crates/gleanit-fabric/tests/directip-acceptance.md)。元数据 API 不接受用户 payload。
 
 ## 绑定与资源
 
@@ -175,7 +175,7 @@ npm run dev:devices
 
 ## Workers Builds 与发布镜像验收
 
-维护者授权后，在 Cloudflare **Workers Builds** 为 Worker `gleanit-api` 连接 GitHub `PlutoKeating/Project.GleanIt`，选择含已验收提交的远程分支。本地候选分支未推送时不能作为构建源。不要连接旧 Worker `quetzalcoatl`，也不要更改 Pages 的 Git 设置。
+维护者授权后，在 Cloudflare **Workers Builds** 为 Worker `gleanit-api` 连接 GitHub `PlutoKeating/Project.GleanIt`，选择含已验收提交的远程分支。本地候选分支未推送时不能作为构建源。不要连接旧 Worker `gleanit`，也不要更改 Pages 的 Git 设置。
 
 | 构建设置 | 值 |
 |---|---|

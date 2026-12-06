@@ -13,8 +13,8 @@ const EVERY_HASH = ALL_VIEWS.map((view) => hrefFor(view.key));
 describe("骨架：三栏各有固定职责", () => {
   it("左是导航、中是正文、右是出处，各是一个地标", async () => {
     const ui = await mount();
-    expect(ui.root.classList.contains("qz-app")).toBe(true);
-    expect(ui.all("header.qz-app-nav")).toHaveLength(1);
+    expect(ui.root.classList.contains("gleanit-app")).toBe(true);
+    expect(ui.all("header.gleanit-app-nav")).toHaveLength(1);
     expect(ui.all("nav")).toHaveLength(1);
     expect(ui.q("nav").getAttribute("aria-label")).toBe("页面");
     expect(ui.all("main")).toHaveLength(1);
@@ -48,12 +48,12 @@ describe("骨架：三栏各有固定职责", () => {
       "设备",
       "记录",
     ]);
-    const brand = ui.q<HTMLAnchorElement>(".qz-brand");
+    const brand = ui.q<HTMLAnchorElement>(".gleanit-brand");
     expect(brand.getAttribute("href")).toBe("#/");
-    expect(brand.querySelector(".qz-wordmark")?.textContent).toBe("GleanIt");
+    expect(brand.querySelector(".gleanit-wordmark")?.textContent).toBe("GleanIt");
     expect(brand.getAttribute("aria-current")).toBe("page");
     // 光谱字标只出现这一处。
-    expect(ui.all(".qz-wordmark")).toHaveLength(1);
+    expect(ui.all(".gleanit-wordmark")).toHaveLength(1);
   });
 
   it("换页：当前入口带 aria-current，标题成为焦点，页面标题跟着变", async () => {
@@ -61,7 +61,7 @@ describe("骨架：三栏各有固定职责", () => {
     await ui.go("#/memories");
     expect(ui.q('nav a[data-nav="memories"]').getAttribute("aria-current")).toBe("page");
     expect(ui.all('nav a[aria-current="page"]')).toHaveLength(1);
-    expect(ui.q(".qz-brand").hasAttribute("aria-current")).toBe(false);
+    expect(ui.q(".gleanit-brand").hasAttribute("aria-current")).toBe(false);
     expect(document.title).toBe("往事 · GleanIt");
     expect(document.activeElement).toBe(ui.q("main h1"));
     expect(ui.q("main h1").textContent).toBe("往事");
@@ -122,14 +122,14 @@ describe("出处栏永不留空", () => {
   it("窄屏下出处跟到选中的那一条里面；取消选中就回到正文下方", async () => {
     const ui = await mount({ hash: "#/user", narrow: true });
     expect(ui.aside.previousElementSibling).toBe(ui.main);
-    ui.q<HTMLButtonElement>('[data-entry="pref-1"] .qz-pick').click();
+    ui.q<HTMLButtonElement>('[data-entry="pref-1"] .gleanit-pick').click();
     await settle();
     const row = ui.q('[data-entry="pref-1"]');
     expect(row.contains(ui.aside)).toBe(true);
     expect(ui.aside.classList.contains("is-following")).toBe(true);
     expect(ui.q('[data-role="provenance-title"]').textContent).toBe("回答先给结论，再给理由。");
 
-    ui.q<HTMLButtonElement>('[data-entry="pref-1"] .qz-pick').click();
+    ui.q<HTMLButtonElement>('[data-entry="pref-1"] .gleanit-pick').click();
     await settle();
     expect(ui.aside.previousElementSibling).toBe(ui.main);
     expect(ui.aside.classList.contains("is-following")).toBe(false);
@@ -137,7 +137,7 @@ describe("出处栏永不留空", () => {
 
   it("宽屏下出处始终留在右栏", async () => {
     const ui = await mount({ hash: "#/user" });
-    ui.q<HTMLButtonElement>('[data-entry="pref-1"] .qz-pick').click();
+    ui.q<HTMLButtonElement>('[data-entry="pref-1"] .gleanit-pick').click();
     await settle();
     expect(ui.aside.previousElementSibling).toBe(ui.main);
     expect(ui.aside.dataset["selected"]).toBe("true");
@@ -161,8 +161,8 @@ describe("导航上的信号点：只表示有事在等你", () => {
   it("信号点带着读屏能读到的文字，颜色不是唯一信号", async () => {
     const ui = await mount();
     const signal = ui.q('nav a[data-nav="self"] [data-role="nav-signal"]');
-    expect(signal.querySelector(".qz-sr-only")?.textContent).toBe("1 处变化等你看");
-    expect(signal.querySelector(".qz-dot.is-amber")).not.toBeNull();
+    expect(signal.querySelector(".gleanit-sr-only")?.textContent).toBe("1 处变化等你看");
+    expect(signal.querySelector(".gleanit-dot.is-amber")).not.toBeNull();
     expect(ui.all('[data-role="nav-signal"]')).toHaveLength(1);
   });
 });
@@ -175,7 +175,7 @@ describe("守护进程联系不上", () => {
     expect(ui.root.dataset["connection"]).toBe("unreachable");
     const situation = ui.q('[data-situation="unreachable"]');
     expect(situation.textContent).toContain("联系不上本机的守护进程");
-    expect(situation.querySelector(".qz-cmd-text")?.textContent).toBe("qz up");
+    expect(situation.querySelector(".gleanit-cmd-text")?.textContent).toBe("glit up");
     expect(situation.querySelector('[data-role="situation-action"]')?.textContent).toBe("重试");
     // 页面的名字还在，出处栏也没有留空。
     expect(ui.q("main h1").textContent).toBe("往事");
@@ -189,18 +189,18 @@ describe("守护进程联系不上", () => {
     const ui = await mount({ api });
     const status = ui.q('[data-role="daemon-status"]');
     expect(status.hidden).toBe(false);
-    expect(status.querySelector(".qz-state.is-amber")?.textContent).toBe("联系不上守护进程");
-    expect(status.querySelector(".qz-code-chip")?.textContent).toBe("qz up");
+    expect(status.querySelector(".gleanit-state.is-amber")?.textContent).toBe("联系不上守护进程");
+    expect(status.querySelector(".gleanit-code-chip")?.textContent).toBe("glit up");
     // 它在导航栏里、导航入口之前。
     const nav = ui.q("nav");
     expect(status.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(ui.q("header.qz-app-nav").contains(status)).toBe(true);
+    expect(ui.q("header.gleanit-app-nav").contains(status)).toBe(true);
   });
 
   it("中途断开：整页保留上一次的内容，所有写动作不可用；连上之后恢复", async () => {
     const api = new FakeApi();
     const ui = await mount({ api, hash: "#/user", retryMs: 20 });
-    ui.q<HTMLButtonElement>('[data-entry="pref-1"] .qz-pick').click();
+    ui.q<HTMLButtonElement>('[data-entry="pref-1"] .gleanit-pick').click();
     await settle();
     const writes = (): HTMLButtonElement[] => ui.all<HTMLButtonElement>("[data-write]");
     expect(writes().length).toBeGreaterThanOrEqual(3);
@@ -214,7 +214,7 @@ describe("守护进程联系不上", () => {
     await ui.go("#/user");
     await vi.waitFor(() => expect(ui.root.dataset["connection"]).toBe("unreachable"));
     // 上一次的内容还在。
-    expect(ui.all('[data-column="preferences"] .qz-row')).toHaveLength(2);
+    expect(ui.all('[data-column="preferences"] .gleanit-row')).toHaveLength(2);
     expect(ui.all('[data-situation="unreachable"]')).toHaveLength(0);
     expect(writes().length).toBeGreaterThanOrEqual(3);
     expect(writes().every((control) => control.disabled)).toBe(true);
@@ -259,9 +259,9 @@ describe("接口返回错误", () => {
       api.failNext(method, "PERMISSION_DENIED", "该方法不允许经 Web 控制台调用", 403);
       await ui.go(hrefFor(page.key));
       const situation = ui.q('[data-situation="not-ready"]');
-      expect(situation.querySelector(".qz-state")?.textContent, page.key).toBe("接口未就绪");
+      expect(situation.querySelector(".gleanit-state")?.textContent, page.key).toBe("接口未就绪");
       expect(situation.textContent).toContain(method);
-      expect(situation.querySelectorAll('[data-role="situation-steps"] .qz-cell')).toHaveLength(3);
+      expect(situation.querySelectorAll('[data-role="situation-steps"] .gleanit-cell')).toHaveLength(3);
       expect(ui.q("main h1").textContent).toBe(page.label);
       // 守护进程是联系得上的：不出现「联系不上」那一行。
       expect(ui.root.dataset["connection"]).toBe("online");
@@ -307,12 +307,12 @@ describe("品牌名与兼容标识", () => {
     }
   });
 
-  it("保留 optics 全局名、qz 命令与同源静态资源", () => {
-    expect(read("../src/app.ts")).toContain("globalThis.QuetzalcoatlOptics");
-    expect(read("../src/env.d.ts")).toContain("declare var QuetzalcoatlOptics");
+  it("保留 optics 全局名、glit 命令与同源静态资源", () => {
+    expect(read("../src/app.ts")).toContain("globalThis.GleanItOptics");
+    expect(read("../src/env.d.ts")).toContain("declare var GleanItOptics");
     expect(read("../index.html")).toContain('src="/assets/optics.js"');
-    expect(read("../src/ui/situation.ts")).toContain("qz up");
-    expect(read("../src/ui/situation.ts")).toContain("qz down");
+    expect(read("../src/ui/situation.ts")).toContain("glit up");
+    expect(read("../src/ui/situation.ts")).toContain("glit down");
   });
 });
 
@@ -351,8 +351,8 @@ describe("产品不变量", () => {
     const ui = await mount();
     for (const view of ALL_VIEWS) {
       await ui.go(hrefFor(view.key));
-      expect(ui.all(".qz-btn-white"), view.key).toHaveLength(view.key === "baseline" ? 1 : 0);
-      if (view.key === "baseline") expect(ui.q(".qz-btn-white").textContent).toBe("签署");
+      expect(ui.all(".gleanit-btn-white"), view.key).toHaveLength(view.key === "baseline" ? 1 : 0);
+      if (view.key === "baseline") expect(ui.q(".gleanit-btn-white").textContent).toBe("签署");
     }
   });
 
@@ -360,7 +360,7 @@ describe("产品不变量", () => {
     const ui = await mount({ api: new FakeApi(freshFixture()) });
     for (const view of ALL_VIEWS) {
       await ui.go(hrefFor(view.key));
-      expect(ui.all(".qz-btn-white").length, view.key).toBeLessThanOrEqual(1);
+      expect(ui.all(".gleanit-btn-white").length, view.key).toBeLessThanOrEqual(1);
     }
   });
 

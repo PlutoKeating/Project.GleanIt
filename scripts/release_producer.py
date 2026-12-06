@@ -10,11 +10,6 @@ import tempfile
 
 
 ROLES = ['linux-x64.tar.gz', 'linux-arm64.tar.gz']
-# Historical signed bundles remain verifiable; new unsigned builds must be Linux-only.
-LEGACY_ROLES = ('linux-x64.tar.gz linux-arm64.tar.gz hub-linux-x64 hub-linux-arm64 '
-         'linux-desktop-x64.tar.gz web.tar.gz windows-x64-Setup.exe windows-x64.zip '
-         'windows-x64-full.nupkg windows-arm64-Setup.exe windows-arm64.zip '
-          'windows-arm64-full.nupkg dsh-bundle.tgz').split()
 
 
 def workflow_contract(path):
@@ -66,10 +61,8 @@ def inventory(dist, tag, signed):
     ident = rf'(?:{number}|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)'
     if not re.fullmatch(rf'v{number}\.{number}\.{number}(?:-{ident}(?:\.{ident})*)?', tag):
         raise ValueError('invalid release tag')
-    names = {f'quetzalcoatl-{tag[1:]}-{role}' for role in ROLES}
+    names = {f'gleanit-{tag[1:]}-{role}' for role in ROLES}
     paths = sorted(dist.iterdir())
-    if signed and len(paths) == len(LEGACY_ROLES) + 2:
-        names = {f'quetzalcoatl-{tag[1:]}-{role}' for role in LEGACY_ROLES}
     if ({p.name for p in paths} != (names | {'SHA256SUMS', 'SHA256SUMS.sig'} if signed else names) or
             any(p.is_symlink() or not p.is_file() or not p.stat().st_size for p in paths)):
         raise ValueError('invalid release inventory: missing, unexpected or empty file')

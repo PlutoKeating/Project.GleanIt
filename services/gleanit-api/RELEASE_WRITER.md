@@ -2,7 +2,7 @@
 
 仅在现有 `gleanit-api` 的 `/api/distribution/v1/writer/*` 接收写入。writer 只拿 `RELEASES` 和发行能力令牌，沿用 reader 的索引验证、同一内置 Ed25519 公钥、同 tag 清单解析和原生 R2 SHA-256 回读。CI 不需要 Cloudflare 账号令牌、S3 key、D1、业务桶、部署权、签名私钥或撤回权。禁止桶公开访问、生命周期清理、旁路写入及缓存 writer 响应。不要新建 Worker。
 
-`2.1.8` 起本轮仅发行 Linux x64 / arm64 两件运行时包及两件签名元数据。新构建 inventory 只允许这两件包；writer 和签名验证器同时保留历史十三件包加两件元数据的完整集合，以便读取旧回执、幂等重试与安全退场。两种集合都必须完整、无重复、无额外文件；reader 的签名与 R2 摘要验证不变。清单适配需先部署到既有 Worker，再批准新 Linux 批次。
+`2.1.9` 起全新命名发行仅接收 Linux x64 / arm64 两件 `gleanit-*` 运行时包及两件签名元数据。集合必须完整、无重复、无额外文件，旧包名不进入新 reader/writer。部署新 reader 前由现有受控管理员路径撤回旧两槽，不重置代数或删除历史回执；新包、reader 与正式 `/install` 同批切换。原签名对象与 GitHub 历史 tag 不变。
 
 ## 生产者接线
 
@@ -48,44 +48,17 @@ python3 scripts/release_writer.py withdraw v2.1.6    # 仅运维，先确认目�
 python3 scripts/release_writer.py gc v2.1.6          # 不需 CI artifact/发布能力；不推进代数
 ```
 
-## 集中验收（本阶段未执行）
+## 本次切换验收
 
-1. 合入生产者、writer 与 reader 后，用锁定依赖、Node 24、Python ≥3.11、OpenSSL 和 Bash 在本地运行：
+运行 `python3 -B scripts/tests/release_producer_test.py -v`，并在本目录运行
+`npm run typecheck && npm test -- test/release-writer.test.ts test/release-delegation.test.ts`。
+合成夹具使用临时 Ed25519 密钥、实际 producer/writer、workerd/R2 和安装脚本，覆盖两架构 inventory、轮转、签名与摘要失败、并发、幂等重试、撤回、清理和真实下载。
 
-   ```sh
-   python3 -B scripts/tests/release_producer_test.py -v
-   (cd services/gleanit-api && npm ci && npm run typecheck && npm test -- test/release-writer.test.ts test/release-delegation.test.ts)
-   ```
+新正式原件可用 `bash scripts/tests/official_release_final.sh public "$WORK/releases"` 下载和验签；默认验证 v2.1.9。
+历史发行的原始验收脚本与命令见 [v2.1.8 的合同](https://github.com/PlutoKeating/Project.GleanIt/blob/v2.1.8/services/gleanit-api/RELEASE_WRITER.md)，不得用新包名重标历史签名。
 
-   合成用例在临时 producer/Worker 替换公钥，使用真实签名脚本、plan CLI、runner、workerd 和 R2。测试钥不通过 Worker 配置注入。涵盖三版及两普通 tag 的轮转、签名/commit 不符、缺件、跨权、并发提交、重试、撤回和 GC。
-
-2. 真包：从公开 GitHub Release 取 `v2.1.5`、`v2.1.6` **全部原件**和原始签名，按真实 tag/commit/run/artifact ID 生成 A、B plan；不重新构建或签名，也不需要 GitHub token。先执行：
-
-   ```sh
-   bash scripts/tests/official_release_final.sh public "$WORK/public-releases"
-   ```
-
-   再用 `wrangler.releases.example.jsonc` 在独立本地持久化目录创建空测试桶、初始化上面的索引并设置临时独立能力，通过 `wrangler dev --local` 启动未替换公钥的 Worker。设 `GLEANIT_WRITER_ORIGIN=http://127.0.0.1:<本地端口>`、`GLEANIT_PUBLISH_TOKEN`，执行：
-
-   ```sh
-   python3 scripts/tests/release_writer_archives.py \
-     "$WORK/public-releases/v2.1.5.json" "$WORK/public-releases/v2.1.5" \
-     "$WORK/public-releases/v2.1.6.json" "$WORK/public-releases/v2.1.6"
-   ```
-
-   脚本拒绝非回环入口；它经真实 runner 导入，核对两槽顺序并逐件下载全部 30 个对象验证 SHA/字节数。随后按仓库 `docs/RELEASE.md` 从同一 Pages `/install` 做两架构安装。实包不可得、原始 artifact 身份不可核实、原生架构不可运行时记录阻塞，不以合成结果替代。
-
-3. 生产切换前另行授权绑定独立桶与窄路由、配置 secrets 与受保护 job；核对最大实际单包能通过账号的 Worker HTTP body 上限，R2 create-only/ETag/原生校验与撤回缓存行为符合隔离环境实测。单请求超限必须停发，本协议未实现 multipart。未修改默认部署配置、生产桶或 Route。
-
-## 控制面待办（均需维护者另行授权）
-
-仓库内 `wrangler.production.jsonc` 已声明私有 `gleanit-releases` 的 `RELEASES` 绑定及正式域 `/api/*`、`/dl/*` Route；本地代码不补做线上配置。上线前按下列顺序操作：
-
-1. 在 Cloudflare R2 确认 `gleanit-releases` 是 GleanIt 独立发行桶且没有未知对象；在发布能力尚未配置、没有并发 writer 时，仅一次写入“初始化、轮转与失败恢复”中的 genesis `channels.json`，随后回读逐字节核对。已有对象或索引时停止，不覆盖、不重置代数。
-2. 分别生成三个独立的 32 字节 base64url 能力（`python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`，每次单独执行），在 `gleanit-api` Worker Secrets 中设置 `RELEASE_PUBLISH_TOKEN`、`RELEASE_WITHDRAW_TOKEN`、`RELEASE_GC_TOKEN`。三值不得相同，不写入 Wrangler vars、文件或命令历史。
-3. 在 GitHub → Settings → Environments 新建 `gleanit-official-release`：Required reviewers 只选维护者；Deployment branches and tags 设为 Selected branches and tags，并仅允许 `v*` tag；关闭管理员绕过。该 environment 只设置 `GLEANIT_PUBLISH_TOKEN`，值与 Worker 的 `RELEASE_PUBLISH_TOKEN` 相同。撤回与 GC 能力不进入 GitHub Actions。
-4. 先执行 `npm ci && npm run build:worker`；经维护者授权后才运行 `npm run deploy` 部署 `gleanit-api`。部署后从正式域确认 writer 未带令牌返回 401、空索引的 `/api/releases/latest` 返回 404、频道端点返回签名合同规定的 `none`，不用生产令牌做探测。
-5. 未来新 tag 的 `publish-github` 可独立完成 GitHub 留档；`publish-r2` 必须等待 environment 人工批准，并按 tag 顺序一次放行一个。只重试原 run 的失败目标 job。撤回、GC 分别在运维终端注入对应能力后执行，互不复用。
+既有生产环境的签名钥、发行专桶和三个隔离 capability 保持不变。本次不轮换名字无关的 secret。
+维护者先在新签名包就绪后撤回旧槽，保留历史高水位；随后部署新 reader/writer、批准新批次、发布同阶段的安装脚本并回读正式域。任何阶段缺少真实回读都记录为未完成。
 
 ## 2026-12-03 生产控制面启用证据
 

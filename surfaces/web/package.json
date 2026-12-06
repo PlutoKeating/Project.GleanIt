@@ -1,6 +1,6 @@
 {
-  "name": "@quetzalcoatl/web",
-  "version": "2.1.6",
+  "name": "@gleanit/web",
+  "version": "2.1.9",
   "private": true,
   "type": "module",
   "description": "GleanIt 治理面（Web）：只有看和签",

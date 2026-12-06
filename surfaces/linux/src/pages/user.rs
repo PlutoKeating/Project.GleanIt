@@ -7,9 +7,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
+use gleanit_daemon::sea_governance::{MemoryItem, SeaUser};
 use gtk::prelude::*;
 use gtk4 as gtk;
-use quetzalcoatl_daemon::sea_governance::{MemoryItem, SeaUser};
 
 use crate::api::ApiError;
 use crate::aside::Provenance;
@@ -149,15 +149,15 @@ impl UserPage {
     fn row(&self, entry: &Entry) -> gtk::Box {
         let current = self.selected.borrow().as_deref() == Some(entry.id.as_str());
         let holder = vbox(0);
-        holder.add_css_class("qz-row");
+        holder.add_css_class("gleanit-row");
         holder.set_widget_name(&format!("entry-row-{}", entry.id));
         let content = vbox(6);
-        content.add_css_class("qz-row-pad");
-        content.append(&text(&entry.text, &["qz-row-text"]));
+        content.add_css_class("gleanit-row-pad");
+        content.append(&text(&entry.text, &["gleanit-row-text"]));
         let meta = hbox(12);
         meta.append(&line(
             &format!("自 {} 起", format_date(entry.since_ms)),
-            &["qz-meta"],
+            &["gleanit-meta"],
         ));
         if entry.by_owner {
             meta.append(&owner_mark());
@@ -205,12 +205,12 @@ impl UserPage {
         column.set_widget_name(&format!("column-{key}"));
         column.set_valign(gtk::Align::Start);
         let head = hbox(10);
-        let name = heading(title, &["qz-cell-title"]);
+        let name = heading(title, &["gleanit-cell-title"]);
         name.set_hexpand(true);
         head.append(&name);
-        head.append(&line(&format!("{} 条", entries.len()), &["qz-meta"]));
+        head.append(&line(&format!("{} 条", entries.len()), &["gleanit-meta"]));
         column.append(&head);
-        column.append(&text(sub, &["qz-section-note"]));
+        column.append(&text(sub, &["gleanit-section-note"]));
         if entries.is_empty() {
             column.append(&compact_empty(
                 &format!("{key}-empty"),
@@ -220,7 +220,7 @@ impl UserPage {
             ));
         } else {
             let list = vbox(0);
-            list.add_css_class("qz-list");
+            list.add_css_class("gleanit-list");
             for entry in entries {
                 list.append(&self.row(entry));
             }
@@ -247,7 +247,7 @@ impl UserPage {
                     steps: &[
                         Step {
                             title: "把他接进宿主",
-                            text: "在终端运行 qz connect。",
+                            text: "在终端运行 glit connect。",
                         },
                         Step {
                             title: "照常用你的工具",

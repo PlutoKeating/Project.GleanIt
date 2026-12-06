@@ -25,8 +25,8 @@ import (
 	"strings"
 	"time"
 
-	"quetzalcoatl-hub/internal/auth"
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/auth"
+	"gleanit-hub/internal/store"
 )
 
 const (
@@ -42,7 +42,7 @@ const (
 
 // WebhookIngressConfig 配置零知识入站。
 type WebhookIngressConfig struct {
-	// Secrets 是各通道平台 HMAC 密钥；生产从 QUETZALCOATL_HOME/secrets/* 或环境变量加载。
+	// Secrets 是各通道平台 HMAC 密钥；生产从 GLEANIT_HOME/secrets/* 或环境变量加载。
 	// 该映射绝不序列化、绝不打印。
 	Secrets map[string][]byte
 	// MaxBodyBytes 默认 256 KiB。

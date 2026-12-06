@@ -29,7 +29,7 @@ use crate::shell::Shell;
 use crate::tray::{self, TrayCallbacks, TrayHandle, TrayStatus};
 
 /// 应用 ID（与 `.desktop` 文件的 `StartupWMClass` 一致）。
-pub const APPLICATION_ID: &str = "org.quetzalcoatl.Desktop";
+pub const APPLICATION_ID: &str = "org.gleanit.Desktop";
 
 /// 窄屏版面的断点：窗口宽度不超过它时，导航收成顶部一行、出处落到正文下方。
 pub const NARROW_BREAKPOINT: &str = "max-width: 900sp";
@@ -37,7 +37,7 @@ pub const NARROW_BREAKPOINT: &str = "max-width: 900sp";
 /// 启动参数。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DesktopOptions {
-    /// Quetzalcoatl 家目录（`QUETZALCOATL_HOME` 或 `--home`）。
+    /// GleanIt 家目录（`GLEANIT_HOME` 或 `--home`）。
     pub home: PathBuf,
     /// 配置文件路径（`None` 时按 XDG 规则推导）。
     pub config_path: Option<PathBuf>,
@@ -95,7 +95,7 @@ pub fn build_desktop(options: DesktopOptions) -> Rc<RefCell<Desktop>> {
     let shell = Shell::new(Api::new(options.home.clone()));
     let toolbar = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
-    header.add_css_class("qz-header");
+    header.add_css_class("gleanit-header");
     let theme = gtk::CheckButton::with_label("晨光主题");
     theme.set_widget_name("theme-choice");
     crate::a11y::set_label(&theme, "晨光主题");
@@ -113,7 +113,7 @@ pub fn build_desktop(options: DesktopOptions) -> Rc<RefCell<Desktop>> {
         .default_height(config.height)
         .content(&toolbar)
         .build();
-    window.add_css_class("qz-window");
+    window.add_css_class("gleanit-window");
     window.set_size_request(360, 400);
     shell.attach_window(window.upcast_ref());
     if maximize_requested {
@@ -359,7 +359,7 @@ fn show_tray_menu(state: &Rc<RefCell<Desktop>>) {
                 .resizable(false)
                 .build();
             menu.add_css_class("tray-menu");
-            menu.add_css_class("qz-window");
+            menu.add_css_class("gleanit-window");
             if let Some(app) = &app {
                 menu.set_application(Some(app));
             }
@@ -371,7 +371,7 @@ fn show_tray_menu(state: &Rc<RefCell<Desktop>>) {
 
             let title = gtk::Label::new(Some("GleanIt"));
             title.set_xalign(0.0);
-            title.add_css_class("qz-cell-title");
+            title.add_css_class("gleanit-cell-title");
             crate::a11y::set_label(&title, "托盘菜单标题");
 
             let show = crate::ui::button_outline("显示主窗口", false);
@@ -525,7 +525,7 @@ fn schedule_self_test(app: &adw::Application, desktop: Rc<RefCell<Desktop>>) {
             visible
         };
         if !visible {
-            eprintln!("quetzalcoatl-desktop: 自检失败，主窗口未能显示");
+            eprintln!("gleanit-desktop: 自检失败，主窗口未能显示");
         }
         app.quit();
         glib::ControlFlow::Break

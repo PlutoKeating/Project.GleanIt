@@ -23,11 +23,11 @@
 ## 如何启用
 
 ```bash
-qz domain use personal-companion
-qz domain show personal-companion    # 查看种子良知、校验规则与监护人信封
+glit domain use personal-companion
+glit domain show personal-companion    # 查看种子良知、校验规则与监护人信封
 ```
 
-`personal-companion` 是**默认领域包**：从未执行过 `qz domain use` 的 Agent 自动回落到它，
+`personal-companion` 是**默认领域包**：从未执行过 `glit domain use` 的 Agent 自动回落到它，
 且不会改变任何既有行为（不会额外拦截、不会额外外发）。
 
 ## 监护人安全信封

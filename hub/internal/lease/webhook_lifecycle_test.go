@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"quetzalcoatl-hub/internal/auth"
-	"quetzalcoatl-hub/internal/lease"
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/auth"
+	"gleanit-hub/internal/lease"
+	"gleanit-hub/internal/store"
 )
 
 func seedSession(t *testing.T, st *store.SQLiteStore, accountID, agentID, deviceID, token string, nowMs int64) {

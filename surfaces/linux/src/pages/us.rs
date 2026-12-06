@@ -7,10 +7,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use gleanit_daemon::sea_governance::{Focus, SeaUs};
 use gtk::glib;
 use gtk::prelude::*;
 use gtk4 as gtk;
-use quetzalcoatl_daemon::sea_governance::{Focus, SeaUs};
 
 use crate::api::ApiError;
 use crate::aside::Provenance;
@@ -96,7 +96,7 @@ impl UsPage {
                     relation.commitments.len(),
                     percent(relation.trust)
                 ),
-                &["qz-meta"],
+                &["gleanit-meta"],
             );
             meta.set_hexpand(true);
             meta.set_xalign(1.0);
@@ -115,8 +115,8 @@ impl UsPage {
                         .as_ref()
                         .is_some_and(|(id, at)| id == &relation.id && *at == index);
                     let inner = crate::ui::cell();
-                    inner.append(&line(&ordinal(index), &["qz-cell-num"]));
-                    inner.append(&heading(commitment, &["qz-cell-title"]));
+                    inner.append(&line(&ordinal(index), &["gleanit-cell-num"]));
+                    inner.append(&heading(commitment, &["gleanit-cell-title"]));
                     let weak = self.me.clone();
                     let id = relation.id.clone();
                     pickable_cell(&inner, current, move || {
@@ -148,9 +148,12 @@ impl UsPage {
             let readout = readout.clone();
             move |position: f64| {
                 crate::ui::clear(&readout);
-                readout.append(&line(&format!("他自己 {}", 100.0 - position), &["qz-meta"]));
-                readout.append(&line("·", &["qz-meta"]));
-                readout.append(&line(&format!("我们 {position}"), &["qz-meta"]));
+                readout.append(&line(
+                    &format!("他自己 {}", 100.0 - position),
+                    &["gleanit-meta"],
+                ));
+                readout.append(&line("·", &["gleanit-meta"]));
+                readout.append(&line(&format!("我们 {position}"), &["gleanit-meta"]));
             }
         };
         paint(value);
@@ -192,7 +195,7 @@ impl UsPage {
 
         let adjustment = gtk::Adjustment::new(value, 0.0, limit.max(1.0), 1.0, 10.0, 0.0);
         let scale = gtk::Scale::new(gtk::Orientation::Horizontal, Some(&adjustment));
-        scale.add_css_class("qz-scale-input");
+        scale.add_css_class("gleanit-scale-input");
         scale.set_draw_value(false);
         scale.set_hexpand(true);
         scale.set_widget_name("focus-scale");
@@ -233,10 +236,10 @@ impl UsPage {
         });
 
         let ends = hbox(0);
-        ends.add_css_class("qz-scale-ends");
-        let left = line("他自己", &["qz-scale-ends"]);
+        ends.add_css_class("gleanit-scale-ends");
+        let left = line("他自己", &["gleanit-scale-ends"]);
         left.set_hexpand(true);
-        let right = line("我们", &["qz-scale-ends"]);
+        let right = line("我们", &["gleanit-scale-ends"]);
         ends.append(&left);
         ends.append(&right);
 
@@ -250,7 +253,7 @@ impl UsPage {
         } else {
             format!("下限：他至少留 {} 给自己", percent(focus.floor_self))
         };
-        let floor = line(&floor_text, &["qz-meta"]);
+        let floor = line(&floor_text, &["gleanit-meta"]);
         floor.set_widget_name("focus-floor");
         floor.set_hexpand(true);
         floor.set_xalign(1.0);

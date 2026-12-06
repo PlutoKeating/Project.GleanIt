@@ -13,7 +13,7 @@ function toneClass(tone: Tone): string {
 export function stateWord(tone: Tone, text: string): HTMLElement {
   return h(
     "span",
-    { class: `qz-state${toneClass(tone)}`, "data-tone": tone },
+    { class: `gleanit-state${toneClass(tone)}`, "data-tone": tone },
     h("i", { "aria-hidden": "true" }),
     text,
   );
@@ -22,8 +22,8 @@ export function stateWord(tone: Tone, text: string): HTMLElement {
 /** 6px 圆点；`neutral` 是空心环（没有发生、没有选中）。 */
 export function dot(tone: Tone): HTMLElement {
   return tone === "neutral"
-    ? h("span", { class: "qz-ring", "aria-hidden": "true" })
-    : h("span", { class: `qz-dot is-${tone}`, "aria-hidden": "true" });
+    ? h("span", { class: "gleanit-ring", "aria-hidden": "true" })
+    : h("span", { class: `gleanit-dot is-${tone}`, "aria-hidden": "true" });
 }
 
 /** 「你说的」：这一条由本人亲手写过或改过。 */
@@ -42,5 +42,5 @@ export function mutedMark(): HTMLElement {
 
 /** 句子里的一条命令：等宽、LTR。 */
 export function command(text: string): HTMLElement {
-  return h("code", { class: "qz-code-chip", dir: "ltr" }, text);
+  return h("code", { class: "gleanit-code-chip", dir: "ltr" }, text);
 }

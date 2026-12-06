@@ -114,26 +114,26 @@ export class GovernanceApp {
     this.#root = root;
     this.#now = options.now ?? (() => Date.now());
     this.#retryMs = options.retryMs ?? DEFAULT_RETRY_MS;
-    // 宽窄的分界只写在设计系统里：骨架在窄屏下把 --qz-app-layout 声明为 narrow，这里读它。
+    // 宽窄的分界只写在设计系统里：骨架在窄屏下把 --gleanit-app-layout 声明为 narrow，这里读它。
     this.#narrow =
       options.narrow ??
-      (() => getComputedStyle(root).getPropertyValue("--qz-app-layout").trim() === "narrow");
+      (() => getComputedStyle(root).getPropertyValue("--gleanit-app-layout").trim() === "narrow");
     this.#api = this.#observe(options.api);
 
     this.#status = h("div", {
-      class: "qz-app-status",
+      class: "gleanit-app-status",
       role: "status",
       hidden: true,
       "data-role": "daemon-status",
     });
     this.#brand = h(
       "a",
-      { class: "qz-brand", href: hrefFor("overview"), "data-nav": "overview" },
-      h("span", { class: "qz-wordmark" }, TITLE),
-      h("span", { class: "qz-sr-only" }, "总览"),
+      { class: "gleanit-brand", href: hrefFor("overview"), "data-nav": "overview" },
+      h("span", { class: "gleanit-wordmark" }, TITLE),
+      h("span", { class: "gleanit-sr-only" }, "总览"),
     );
-    this.#navList = h("ul", { class: "qz-app-nav-list" });
-    this.#main = h("main", { class: "qz-app-main", id: "sea-main", tabindex: "-1" });
+    this.#navList = h("ul", { class: "gleanit-app-nav-list" });
+    this.#main = h("main", { class: "gleanit-app-main", id: "sea-main", tabindex: "-1" });
     this.#provenance = new ProvenancePane(this.#narrow, (element) => {
       if (element.previousElementSibling !== this.#main) this.#main.after(element);
     });
@@ -174,7 +174,7 @@ export class GovernanceApp {
       "button",
       {
         type: "button",
-        class: "qz-theme-choice qz-btn-text",
+        class: "gleanit-theme-choice gleanit-btn-text",
         "aria-label": "晨光主题",
         "aria-pressed": morning,
         "data-role": "theme-toggle",
@@ -183,19 +183,19 @@ export class GovernanceApp {
       themeIcon(morning),
     );
     this.#root.replaceChildren(
-      h("a", { class: "qz-skip-link", href: "#sea-main", "data-role": "skip-link" }, "跳到正文"),
+      h("a", { class: "gleanit-skip-link", href: "#sea-main", "data-role": "skip-link" }, "跳到正文"),
       h(
         "header",
-        { class: "qz-app-nav" },
+        { class: "gleanit-app-nav" },
         h(
           "div",
-          { class: "qz-app-nav-inner" },
+          { class: "gleanit-app-nav-inner" },
           this.#status,
           h(
             "div",
-            { class: "qz-app-bar" },
-            h("div", { class: "qz-app-brand" }, this.#brand),
-            h("nav", { class: "qz-sidenav", "aria-label": "页面" }, this.#navList),
+            { class: "gleanit-app-bar" },
+            h("div", { class: "gleanit-app-brand" }, this.#brand),
+            h("nav", { class: "gleanit-sidenav", "aria-label": "页面" }, this.#navList),
             theme,
           ),
         ),
@@ -205,7 +205,7 @@ export class GovernanceApp {
       this.#announcer.polite,
       this.#announcer.assertive,
     );
-    this.#root.classList.add("qz-app");
+    this.#root.classList.add("gleanit-app");
     // 「跳到正文」只移动焦点，不改地址：地址里的 # 是页面路由。
     this.#root.querySelector<HTMLElement>('[data-role="skip-link"]')?.addEventListener("click", (event) => {
       event.preventDefault();
@@ -350,12 +350,12 @@ export class GovernanceApp {
     this.#status.hidden = false;
     this.#status.replaceChildren(
       stateWord("amber", "联系不上守护进程"),
-      h("p", null, "下面是上一次的内容，写动作暂时不可用。在终端运行 ", command("qz up"), "。"),
+      h("p", null, "下面是上一次的内容，写动作暂时不可用。在终端运行 ", command("glit up"), "。"),
       h(
         "button",
         {
           type: "button",
-          class: "qz-btn-outline is-compact",
+          class: "gleanit-btn-outline is-compact",
           "data-action": "reconnect",
           onclick: () => {
             void this.#loadOverview().catch(() => undefined);
@@ -380,10 +380,10 @@ export class GovernanceApp {
           children.push(
             h(
               "span",
-              { class: "qz-nav-signal", "data-role": "nav-signal" },
-              h("span", { class: "qz-dot is-amber", "aria-hidden": "true" }),
+              { class: "gleanit-nav-signal", "data-role": "nav-signal" },
+              h("span", { class: "gleanit-dot is-amber", "aria-hidden": "true" }),
               signal.count === null ? null : h("span", { "aria-hidden": "true" }, String(signal.count)),
-              h("span", { class: "qz-sr-only" }, signal.text),
+              h("span", { class: "gleanit-sr-only" }, signal.text),
             ),
           );
         }
@@ -459,6 +459,6 @@ export class GovernanceApp {
 
   #relight(): void {
     this.#unlight?.();
-    this.#unlight = globalThis.QuetzalcoatlOptics?.init(this.#main) ?? null;
+    this.#unlight = globalThis.GleanItOptics?.init(this.#main) ?? null;
   }
 }

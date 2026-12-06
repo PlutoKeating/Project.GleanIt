@@ -25,15 +25,11 @@ const validTag = (s: string) => s.length <= 128 && tag.test(s);
 const hash = (s: unknown) => typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
 const numId = (s: unknown) => typeof s === "string" && /^[1-9][0-9]{0,24}$/.test(s);
 const linuxRoles = ["linux-x64.tar.gz", "linux-arm64.tar.gz"];
-// Keep historical receipts readable for idempotent publication and retirement.
-const legacyRoles = ["linux-desktop-x64.tar.gz", "web.tar.gz", "dsh-bundle.tgz", ...["x64", "arm64"].flatMap(a =>
-  [`linux-${a}.tar.gz`, `hub-linux-${a}`, `windows-${a}.zip`, `windows-${a}-Setup.exe`, `windows-${a}-full.nupkg`])];
 function planOf(p: Plan, version: string): Plan {
   need(p && p.product === "gleanit" && p.schemaVersion === 1 && p.version === version && hash(p.manifestSha256)
     && typeof p.sourceCommit === "string" && /^[a-f0-9]{40}$/.test(p.sourceCommit) && numId(p.runId) && numId(p.artifactId)
-    && Array.isArray(p.files) && [linuxRoles.length + 2, legacyRoles.length + 2].includes(p.files.length), 422, "invalid release plan");
-  const roles = p.files.length === linuxRoles.length + 2 ? linuxRoles : legacyRoles;
-  const names = new Set([...roles.map(r => `quetzalcoatl-${version.slice(1)}-${r}`), "SHA256SUMS", "SHA256SUMS.sig"]);
+    && Array.isArray(p.files) && p.files.length === linuxRoles.length + 2, 422, "invalid release plan");
+  const names = new Set([...linuxRoles.map(r => `gleanit-${version.slice(1)}-${r}`), "SHA256SUMS", "SHA256SUMS.sig"]);
   const files = p.files.map(f => {
     need(f && names.delete(f.name) && f.key === `files/${version}/${f.name}` && Number.isSafeInteger(f.size)
       && f.size > 0 && hash(f.sha256), 422, "invalid release file");
@@ -158,7 +154,7 @@ async function dispatch(req: Request, env: Bindings) {
   }
   if (op === "file") {
     need(!active, 409, "batch already committed");
-    const file = r.plan.files.find(f => f.name === name && f.name.startsWith("quetzalcoatl-"));
+    const file = r.plan.files.find(f => f.name === name && f.name.startsWith("gleanit-"));
     need(file && req.body && req.headers.get("Content-Length") === String(file.size), 422, "unknown file or wrong length");
     await store(b, file, req.body);
     return ok({stored: file.name});

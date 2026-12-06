@@ -84,7 +84,7 @@ export class UserView extends BaseView<SeaUser> {
           title: "他还没有记下关于你的事",
           body: "偏好和事实都从相处里来：你怎么说话、在意什么、提到过什么。不用专门告诉他，也不用在这里填。",
           steps: [
-            { title: "把他接进宿主", text: "在终端运行 qz connect。" },
+            { title: "把他接进宿主", text: "在终端运行 glit connect。" },
             { title: "照常用你的工具", text: "聊过的会被当作信号收回来，经过审查才写下。" },
             { title: "回来核对", text: "他记下的每一条都在这里，可以改、不主动提或抹除。" },
           ],
@@ -97,7 +97,7 @@ export class UserView extends BaseView<SeaUser> {
     redraw(this.body, [
       h(
         "div",
-        { class: "qz-rail is-2", "data-role": "compare" },
+        { class: "gleanit-rail is-2", "data-role": "compare" },
         this.#column("preferences", "偏好", "他据此调整做法", preferences, {
           word: "还没有",
           title: "他还没有记下你的偏好",
@@ -132,19 +132,19 @@ export class UserView extends BaseView<SeaUser> {
           })
         : h(
             "ul",
-            { class: "qz-list", "data-roving": true, "aria-labelledby": headingId },
+            { class: "gleanit-list", "data-roving": true, "aria-labelledby": headingId },
             ...entries.map((entry) => this.#row(entry)),
           );
     return h(
       "section",
-      { class: "qz-cell", "data-column": key, "aria-labelledby": headingId },
+      { class: "gleanit-cell", "data-column": key, "aria-labelledby": headingId },
       h(
         "div",
-        { class: "qz-cell-head" },
-        h("h2", { class: "qz-cell-title", id: headingId }, title),
-        h("span", { class: "qz-meta" }, `${entries.length} 条`),
+        { class: "gleanit-cell-head" },
+        h("h2", { class: "gleanit-cell-title", id: headingId }, title),
+        h("span", { class: "gleanit-meta" }, `${entries.length} 条`),
       ),
-      h("p", { class: "qz-cell-sub" }, sub),
+      h("p", { class: "gleanit-cell-sub" }, sub),
       content,
     );
   }
@@ -153,30 +153,30 @@ export class UserView extends BaseView<SeaUser> {
     const current = entry.id === this.#selectedId;
     return h(
       "li",
-      { class: cls("qz-row", current && "is-current"), "data-entry": entry.id },
+      { class: cls("gleanit-row", current && "is-current"), "data-entry": entry.id },
       h(
         "button",
         {
           type: "button",
-          class: "qz-pick",
+          class: "gleanit-pick",
           "aria-current": current ? "true" : null,
           "aria-expanded": current,
           "data-focus-key": `entry:${entry.id}`,
           onclick: () => this.#select(entry.id),
         },
-        h("span", { class: "qz-row-text" }, entry.text),
+        h("span", { class: "gleanit-row-text" }, entry.text),
       ),
       h(
         "div",
-        { class: "qz-row-meta" },
-        h("span", { class: "qz-meta" }, `自 ${formatDate(entry.since_ms)} 起`),
+        { class: "gleanit-row-meta" },
+        h("span", { class: "gleanit-meta" }, `自 ${formatDate(entry.since_ms)} 起`),
         entry.by_owner ? ownerMark() : null,
         entry.muted ? mutedMark() : null,
       ),
       current
         ? h(
             "div",
-            { class: "qz-row-detail" },
+            { class: "gleanit-row-detail" },
             entryActions({
               ctx: this.ctx,
               id: entry.id,

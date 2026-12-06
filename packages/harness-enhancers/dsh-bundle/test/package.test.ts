@@ -25,13 +25,13 @@ test("没有占位符或机器相关路径", () => {
     assert.ok(!file.includes("{{"), "不得出现 {{ 占位符");
     assert.ok(!file.includes("}}"), "不得出现 }} 占位符");
     assert.ok(!file.includes("/home/"), "不得写死家目录路径");
-    assert.ok(!file.includes("QZ_BIN_RAW"), "不得回到模板替换式路径");
+    assert.ok(!file.includes("GLIT_BIN_RAW"), "不得回到模板替换式路径");
   }
 });
 
 test("补丁插入一个带注入的宿主插件", () => {
   assert.match(patch, /^\s*-\s*insert:/m);
-  assert.match(patch, /^\s*-\s*id:\s*quetzalcoatl\s*$/m);
+  assert.match(patch, /^\s*-\s*id:\s*gleanit\s*$/m);
   assert.match(patch, /^\s*name:\s*"\.\/lib\/index\.js"\s*$/m);
   assert.match(patch, /inject:\s*\[systemPrompt,\s*tools\]/);
   assert.ok(!patch.includes("mcpManager"), "不再依赖 0.2.2 才有的服务");
@@ -39,7 +39,7 @@ test("补丁插入一个带注入的宿主插件", () => {
 });
 
 test("包清单与 dsh bundle 声明", () => {
-  assert.equal(manifest["name"], "quetzalcoatl-dsh-bundle");
+  assert.equal(manifest["name"], "gleanit-dsh-bundle");
   assert.equal(manifest["version"], JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
   assert.equal(manifest["license"], "Apache-2.0");
   assert.equal(manifest["type"], "module");
@@ -72,7 +72,7 @@ test("平台子包带 os/cpu 约束", () => {
     const child: Record<string, unknown> = JSON.parse(
       readFileSync(join(root, "platform", dir, "package.json"), "utf8"),
     );
-    assert.equal(child["name"], `quetzalcoatl-dsh-bundle-${dir}`);
+    assert.equal(child["name"], `gleanit-dsh-bundle-${dir}`);
     assert.equal(child["version"], JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
     assert.equal(child["license"], "Apache-2.0");
     assert.deepEqual(child["os"], constraint.os);

@@ -35,8 +35,8 @@ describe("POST /api/auth/events", () => {
       DEVICE_REGISTRY: { idFromName: (name: string) => name, get: () => ({fetch: () => new Response(null,{status:204})}) },
       CAUSALLY_ISSUER: fake.issuer,
       CAUSALLY_CLIENT_IDS: CLIENT_IDS.join(","),
-      ALLOWED_HOSTS: "gleanit.plutokeating.beer,quetzal.plutokeating.beer",
-      CORS_ORIGINS: "https://gleanit.plutokeating.beer,https://quetzal.plutokeating.beer",
+      ALLOWED_HOSTS: "gleanit.plutokeating.beer",
+      CORS_ORIGINS: "https://gleanit.plutokeating.beer",
       APP_ENV: "production",
     }) as unknown as Env;
 

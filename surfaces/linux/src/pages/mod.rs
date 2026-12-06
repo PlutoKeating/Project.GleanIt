@@ -93,7 +93,7 @@ pub fn unavailable(body: &gtk::Box, error: &ApiError, retry: Rc<dyn Fn()>) {
                     },
                     Step {
                         title: "重启守护进程",
-                        text: "在终端先运行 qz down，再运行 qz up。",
+                        text: "在终端先运行 glit down，再运行 glit up。",
                     },
                     Step {
                         title: "回到这里",
@@ -165,11 +165,11 @@ pub fn goto_link(ctx: &Rc<Ctx>, label: &str, key: PageKey) -> gtk::Button {
 pub fn signal_row(tone: Tone, content: &str, meta: Option<&str>) -> gtk::Box {
     let row = hbox(10);
     row.append(&crate::ui::dot(tone));
-    let label = crate::ui::text(content, &["qz-body"]);
+    let label = crate::ui::text(content, &["gleanit-body"]);
     label.set_hexpand(true);
     row.append(&label);
     if let Some(meta) = meta {
-        let fact = crate::ui::text(meta, &["qz-meta"]);
+        let fact = crate::ui::text(meta, &["gleanit-meta"]);
         fact.set_halign(gtk::Align::End);
         fact.set_xalign(1.0);
         row.append(&fact);

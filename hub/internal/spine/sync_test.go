@@ -32,10 +32,10 @@ import (
 	"time"
 
 	"lukechampine.com/blake3"
-	"quetzalcoatl-hub/internal/auth"
-	"quetzalcoatl-hub/internal/lease"
-	"quetzalcoatl-hub/internal/spine"
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/auth"
+	"gleanit-hub/internal/lease"
+	"gleanit-hub/internal/spine"
+	"gleanit-hub/internal/store"
 )
 
 func findRepoRoot(t *testing.T) string {
@@ -178,7 +178,7 @@ func registerPasskeyAgent(t *testing.T, client *http.Client, baseURL, agentID, d
 
 	pkPriv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	pkPubBytes := elliptic.Marshal(elliptic.P256(), pkPriv.PublicKey.X, pkPriv.PublicKey.Y)
-	clientData := fmt.Sprintf(`{"type":"webauthn.create","challenge":%q,"origin":"https://hub.quetzalcoatl.example"}`, beg.ChallengeB64)
+	clientData := fmt.Sprintf(`{"type":"webauthn.create","challenge":%q,"origin":"https://hub.gleanit.example"}`, beg.ChallengeB64)
 	cdHash := sha256.Sum256([]byte(clientData))
 	rpHash := sha256.Sum256([]byte(beg.RPID))
 	authData := make([]byte, 37)
@@ -218,7 +218,7 @@ func TestSigV4PresignedPutSignerAndVerifier(t *testing.T) {
 	cfg := store.SigV4Config{
 		Endpoint:        "https://s3.us-east-1.amazonaws.com",
 		Region:          "auto",
-		Bucket:          "quetzalcoatl-packs",
+		Bucket:          "gleanit-packs",
 		AccessKeyID:     "AKIAIOSFODNN7EXAMPLE",
 		SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
 		UsePathStyle:    true,
@@ -303,8 +303,8 @@ func setupTestHub(t *testing.T, defaultQuotaBytes int64) (*httptest.Server, *sto
 	blobs.RegisterRoutes(mux)
 
 	authSvc, err := auth.NewService(st, blobs, auth.Config{
-		RPID:                      "hub.quetzalcoatl.example",
-		AllowedOrigins:            []string{"https://hub.quetzalcoatl.example"},
+		RPID:                      "hub.gleanit.example",
+		AllowedOrigins:            []string{"https://hub.gleanit.example"},
 		ServerIdentity:            "server:quetzalcoatl-hub:v2",
 		OPRFMasterSeed:            oprfSeed,
 		ServerOpaquePrivateScalar: opaquePriv,
@@ -893,12 +893,12 @@ func TestSQLiteAndPostgresSchemaParity(t *testing.T) {
 	}
 }
 
-func TestQuetzalcoatlHubBinaryLiveSubprocessE2E(t *testing.T) {
+func TestGleanItHubBinaryLiveSubprocessE2E(t *testing.T) {
 	hubRoot := filepath.Join(findRepoRoot(t), "hub")
 	tmpDir := t.TempDir()
-	binPath := filepath.Join(tmpDir, "quetzalcoatl-hub")
+	binPath := filepath.Join(tmpDir, "gleanit-hub")
 
-	buildCmd := exec.Command("go", "build", "-o", binPath, "./cmd/quetzalcoatl-hub")
+	buildCmd := exec.Command("go", "build", "-o", binPath, "./cmd/gleanit-hub")
 	buildCmd.Dir = hubRoot
 	buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
@@ -915,14 +915,14 @@ func TestQuetzalcoatlHubBinaryLiveSubprocessE2E(t *testing.T) {
 	baseURL := "http://" + addr
 	proc := exec.Command(binPath)
 	proc.Env = append(os.Environ(),
-		"QUETZALCOATL_HUB_ADDR="+addr,
-		"QUETZALCOATL_HUB_PUBLIC_URL="+baseURL,
-		"QUETZALCOATL_HUB_DATA_DIR="+filepath.Join(tmpDir, "data"),
-		"QUETZALCOATL_HUB_RP_ID=hub.quetzalcoatl.example",
-		"QUETZALCOATL_HUB_ALLOWED_ORIGINS=https://hub.quetzalcoatl.example",
+		"GLEANIT_HUB_ADDR="+addr,
+		"GLEANIT_HUB_PUBLIC_URL="+baseURL,
+		"GLEANIT_HUB_DATA_DIR="+filepath.Join(tmpDir, "data"),
+		"GLEANIT_HUB_RP_ID=hub.gleanit.example",
+		"GLEANIT_HUB_ALLOWED_ORIGINS=https://hub.gleanit.example",
 	)
 	if err := proc.Start(); err != nil {
-		t.Fatalf("start quetzalcoatl-hub subprocess: %v", err)
+		t.Fatalf("start gleanit-hub subprocess: %v", err)
 	}
 	waited := false
 	t.Cleanup(func() {
@@ -946,7 +946,7 @@ func TestQuetzalcoatlHubBinaryLiveSubprocessE2E(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if !ready {
-		t.Fatalf("quetzalcoatl-hub binary did not become healthy on %s", baseURL)
+		t.Fatalf("gleanit-hub binary did not become healthy on %s", baseURL)
 	}
 
 	const agentLive = "558f4a90-7c20-4d31-8b12-9a0b1c2d3e55"
@@ -985,8 +985,8 @@ func TestS3BlobStorePresignedPutCommitAndDeleteBlobsE2E(t *testing.T) {
 	clk := &fakeClock{now: time.UnixMilli(1_795_400_000_000)}
 	s3Cfg := store.SigV4Config{
 		Region:          "auto",
-		Bucket:          "quetzalcoatl-s3-test",
-		AccessKeyID:     "AKIAQUETZALCOATLTEST",
+		Bucket:          "gleanit-s3-test",
+		AccessKeyID:     "AKIAGLEANITTEST",
 		SecretAccessKey: "secret-key-for-mock-s3-presigned-put-test",
 		UsePathStyle:    true,
 	}
@@ -1066,13 +1066,13 @@ func TestS3BlobStorePresignedPutCommitAndDeleteBlobsE2E(t *testing.T) {
 	_, _ = rand.Read(secret[:])
 
 	authSvc, err := auth.NewService(st, s3Blobs, auth.Config{
-		RPID:                   "hub.quetzalcoatl.example",
-		AllowedOrigins:         []string{"https://hub.quetzalcoatl.example"},
+		RPID:                   "hub.gleanit.example",
+		AllowedOrigins:         []string{"https://hub.gleanit.example"},
 		OPRFMasterSeed:         secret,
 		PairingHMACSecret:      secret,
 		DefaultAgentQuotaBytes: 10 * 1024 * 1024,
-		OIDCIssuer:             "https://idp.quetzalcoatl.example",
-		OIDCClientID:           "quetzalcoatl-client",
+		OIDCIssuer:             "https://idp.gleanit.example",
+		OIDCClientID:           "gleanit-client",
 		OIDCPublicKeys:         map[string]any{"idp-1": &oidcKey.PublicKey},
 		WebhookPublicKeys:      map[string]any{"wh-1": &webhookKey.PublicKey},
 	}, clk.Now)
@@ -1092,7 +1092,7 @@ func TestS3BlobStorePresignedPutCommitAndDeleteBlobsE2E(t *testing.T) {
 	client := hubSrv.Client()
 
 	// Register via OIDC so we can trigger ES256 SET deletion at the end
-	verifier := "s3-oidc-pkce-verifier-0123456789-quetzalcoatl-v2"
+	verifier := "s3-oidc-pkce-verifier-0123456789-gleanit-v2"
 	vSum := sha256.Sum256([]byte(verifier))
 	_, obRaw := doJSON(t, client, http.MethodPost, hubSrv.URL+"/v1/auth/oidc/begin", "", map[string]any{
 		"code_challenge":        base64.RawURLEncoding.EncodeToString(vSum[:]),
@@ -1107,9 +1107,9 @@ func TestS3BlobStorePresignedPutCommitAndDeleteBlobsE2E(t *testing.T) {
 
 	hdrB, _ := json.Marshal(map[string]any{"alg": "ES256", "typ": "JWT", "kid": "idp-1"})
 	clmB, _ := json.Marshal(map[string]any{
-		"iss":   "https://idp.quetzalcoatl.example",
+		"iss":   "https://idp.gleanit.example",
 		"sub":   "s3-user-1",
-		"aud":   "quetzalcoatl-client",
+		"aud":   "gleanit-client",
 		"nonce": ob.Nonce,
 		"exp":   clk.Now().Add(10 * time.Minute).Unix(),
 	})
@@ -1197,8 +1197,8 @@ func TestS3BlobStorePresignedPutCommitAndDeleteBlobsE2E(t *testing.T) {
 	// Trigger ES256 SET account deletion -> MUST execute SigV4 DELETE against S3!
 	whHdr, _ := json.Marshal(map[string]any{"alg": "ES256", "typ": "JWT", "kid": "wh-1"})
 	whClm, _ := json.Marshal(map[string]any{
-		"iss": "https://idp.quetzalcoatl.example",
-		"aud": "quetzalcoatl-client",
+		"iss": "https://idp.gleanit.example",
+		"aud": "gleanit-client",
 		"sub": "s3-user-1",
 		"exp": clk.Now().Add(5 * time.Minute).Unix(),
 		"events": map[string]any{
@@ -1225,10 +1225,10 @@ func TestS3BlobStorePresignedPutCommitAndDeleteBlobsE2E(t *testing.T) {
 func TestHubSubprocessRestartPersistsSecretsAndEnvPublicKeys(t *testing.T) {
 	hubRoot := filepath.Join(findRepoRoot(t), "hub")
 	tmpDir := t.TempDir()
-	binPath := filepath.Join(tmpDir, "quetzalcoatl-hub")
+	binPath := filepath.Join(tmpDir, "gleanit-hub")
 	dataDir := filepath.Join(tmpDir, "hub-data")
 
-	buildCmd := exec.Command("go", "build", "-o", binPath, "./cmd/quetzalcoatl-hub")
+	buildCmd := exec.Command("go", "build", "-o", binPath, "./cmd/gleanit-hub")
 	buildCmd.Dir = hubRoot
 	buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
@@ -1254,15 +1254,15 @@ func TestHubSubprocessRestartPersistsSecretsAndEnvPublicKeys(t *testing.T) {
 	startHub := func() (*exec.Cmd, func()) {
 		proc := exec.Command(binPath)
 		proc.Env = append(os.Environ(),
-			"QUETZALCOATL_HUB_ADDR="+addr,
-			"QUETZALCOATL_HUB_PUBLIC_URL="+baseURL,
-			"QUETZALCOATL_HUB_DATA_DIR="+dataDir,
-			"QUETZALCOATL_HUB_RP_ID=hub.quetzalcoatl.example",
-			"QUETZALCOATL_HUB_ALLOWED_ORIGINS=https://hub.quetzalcoatl.example",
-			"QUETZALCOATL_HUB_OIDC_ISSUER=https://idp.quetzalcoatl.example",
-			"QUETZALCOATL_HUB_OIDC_CLIENT_ID=quetzalcoatl-client",
-			"QUETZALCOATL_HUB_OIDC_PUBKEYS_JSON="+string(oidcKeysJSON),
-			"QUETZALCOATL_HUB_WEBHOOK_PUBKEYS_JSON="+string(whKeysJSON),
+			"GLEANIT_HUB_ADDR="+addr,
+			"GLEANIT_HUB_PUBLIC_URL="+baseURL,
+			"GLEANIT_HUB_DATA_DIR="+dataDir,
+			"GLEANIT_HUB_RP_ID=hub.gleanit.example",
+			"GLEANIT_HUB_ALLOWED_ORIGINS=https://hub.gleanit.example",
+			"GLEANIT_HUB_OIDC_ISSUER=https://idp.gleanit.example",
+			"GLEANIT_HUB_OIDC_CLIENT_ID=gleanit-client",
+			"GLEANIT_HUB_OIDC_PUBKEYS_JSON="+string(oidcKeysJSON),
+			"GLEANIT_HUB_WEBHOOK_PUBKEYS_JSON="+string(whKeysJSON),
 		)
 		if err := proc.Start(); err != nil {
 			t.Fatalf("start hub: %v", err)
@@ -1303,8 +1303,8 @@ func TestHubSubprocessRestartPersistsSecretsAndEnvPublicKeys(t *testing.T) {
 	}
 
 	hc := &http.Client{Timeout: 5 * time.Second}
-	// Verify OIDC login works via QUETZALCOATL_HUB_OIDC_PUBKEYS_JSON
-	verifier := "restart-pkce-verifier-0123456789-quetzalcoatl"
+	// Verify OIDC login works via GLEANIT_HUB_OIDC_PUBKEYS_JSON
+	verifier := "restart-pkce-verifier-0123456789-gleanit"
 	vSum := sha256.Sum256([]byte(verifier))
 	_, obRaw := doJSON(t, hc, http.MethodPost, baseURL+"/v1/auth/oidc/begin", "", map[string]any{
 		"code_challenge":        base64.RawURLEncoding.EncodeToString(vSum[:]),
@@ -1319,9 +1319,9 @@ func TestHubSubprocessRestartPersistsSecretsAndEnvPublicKeys(t *testing.T) {
 
 	hdrB, _ := json.Marshal(map[string]any{"alg": "ES256", "typ": "JWT", "kid": "idp-env-1"})
 	clmB, _ := json.Marshal(map[string]any{
-		"iss":   "https://idp.quetzalcoatl.example",
+		"iss":   "https://idp.gleanit.example",
 		"sub":   "restart-oidc-sub",
-		"aud":   "quetzalcoatl-client",
+		"aud":   "gleanit-client",
 		"nonce": ob.Nonce,
 		"exp":   time.Now().Add(10 * time.Minute).Unix(),
 	})
@@ -1491,11 +1491,11 @@ func TestHubSubprocessRestartPersistsSecretsAndEnvPublicKeys(t *testing.T) {
 		t.Fatalf("Slot4 unwrap after restart failed: err=%v", err)
 	}
 
-	// Verify ES256 webhook deletion works via QUETZALCOATL_HUB_WEBHOOK_PUBKEYS_JSON
+	// Verify ES256 webhook deletion works via GLEANIT_HUB_WEBHOOK_PUBKEYS_JSON
 	whHdr, _ := json.Marshal(map[string]any{"alg": "ES256", "typ": "JWT", "kid": "wh-env-1"})
 	whClm, _ := json.Marshal(map[string]any{
-		"iss": "https://idp.quetzalcoatl.example",
-		"aud": "quetzalcoatl-client",
+		"iss": "https://idp.gleanit.example",
+		"aud": "gleanit-client",
 		"sub": "restart-oidc-sub",
 		"exp": time.Now().Add(5 * time.Minute).Unix(),
 		"events": map[string]any{

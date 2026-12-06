@@ -61,13 +61,13 @@ export class DevicesView extends BaseView<DevicesPayload> {
               compact: true,
               headingLevel: 3,
             }),
-            commandBlock("在这台设备的终端开始配对：", "qz pair start"),
+            commandBlock("在这台设备的终端开始配对：", "glit pair start"),
           ]
         : [
             h(
               "ul",
               {
-                class: "qz-list",
+                class: "gleanit-list",
                 "data-roving": true,
                 "data-role": "other-devices",
                 "aria-labelledby": "sea-devices-others",
@@ -79,18 +79,18 @@ export class DevicesView extends BaseView<DevicesPayload> {
     redraw(this.body, [
       h(
         "div",
-        { class: "qz-rail is-grid is-2", "data-role": "this-device" },
+        { class: "gleanit-rail is-grid is-2", "data-role": "this-device" },
         h(
           "section",
           {
-            class: cls("qz-cell is-pickable", thisCurrent && "is-current"),
+            class: cls("gleanit-cell is-pickable", thisCurrent && "is-current"),
             "data-entry": data.this_device.id,
             "aria-labelledby": "sea-devices-this",
           },
           h(
             "div",
-            { class: "qz-cell-head" },
-            h("h2", { class: "qz-cell-title", id: "sea-devices-this" }, "这台设备"),
+            { class: "gleanit-cell-head" },
+            h("h2", { class: "gleanit-cell-title", id: "sea-devices-this" }, "这台设备"),
             stateWord("neutral", "正在用"),
           ),
           h(
@@ -100,7 +100,7 @@ export class DevicesView extends BaseView<DevicesPayload> {
               "button",
               {
                 type: "button",
-                class: "qz-pick",
+                class: "gleanit-pick",
                 "aria-current": thisCurrent ? "true" : null,
                 "data-focus-key": `device:${data.this_device.id}`,
                 onclick: () => this.#select(data.this_device.id),
@@ -108,15 +108,15 @@ export class DevicesView extends BaseView<DevicesPayload> {
               data.this_device.name,
             ),
           ),
-          h("p", { class: "qz-cell-note" }, `${formatDate(data.this_device.added_ms)} 加入`),
+          h("p", { class: "gleanit-cell-note" }, `${formatDate(data.this_device.added_ms)} 加入`),
         ),
         h(
           "section",
-          { class: "qz-cell", "data-cell": "hub", "aria-labelledby": "sea-devices-hub" },
+          { class: "gleanit-cell", "data-cell": "hub", "aria-labelledby": "sea-devices-hub" },
           h(
             "div",
-            { class: "qz-cell-head" },
-            h("h2", { class: "qz-cell-title", id: "sea-devices-hub" }, "同步"),
+            { class: "gleanit-cell-head" },
+            h("h2", { class: "gleanit-cell-title", id: "sea-devices-hub" }, "同步"),
             hub.url === null
               ? stateWord("neutral", "没有接")
               : hub.connected
@@ -128,19 +128,19 @@ export class DevicesView extends BaseView<DevicesPayload> {
             : hub.connected
               ? h("p", null, "各台设备经它互相找到对方。它只转发密文，读不到内容。")
               : h("p", null, "连不上同步服务。这台设备上的改动会先留在本机，连上之后再对账。"),
-          hub.url === null ? null : h("p", { class: "qz-cell-note", dir: "ltr" }, hubHost(hub.url)),
+          hub.url === null ? null : h("p", { class: "gleanit-cell-note", dir: "ltr" }, hubHost(hub.url)),
         ),
       ),
       h(
         "section",
-        { class: "qz-view-section", "data-qz-lit": true, "aria-labelledby": "sea-devices-others", "data-section": "others" },
+        { class: "gleanit-view-section", "data-gleanit-lit": true, "aria-labelledby": "sea-devices-others", "data-section": "others" },
         h(
           "div",
-          { class: "qz-view-section-head" },
-          h("h2", { class: "qz-view-section-title", id: "sea-devices-others" }, "其余设备"),
+          { class: "gleanit-view-section-head" },
+          h("h2", { class: "gleanit-view-section-title", id: "sea-devices-others" }, "其余设备"),
           h(
             "p",
-            { class: "qz-view-section-note" },
+            { class: "gleanit-view-section-note" },
             others.length === 0 ? "没有" : `${others.length} 台 · 最近在线的在前`,
           ),
         ),
@@ -154,7 +154,7 @@ export class DevicesView extends BaseView<DevicesPayload> {
     const current = device.id === this.#selectedId;
     return h(
       "li",
-      { class: cls("qz-row has-action", current && "is-current"), "data-entry": device.id },
+      { class: cls("gleanit-row has-action", current && "is-current"), "data-entry": device.id },
       h(
         "div",
         null,
@@ -162,22 +162,22 @@ export class DevicesView extends BaseView<DevicesPayload> {
           "button",
           {
             type: "button",
-            class: "qz-pick",
+            class: "gleanit-pick",
             "aria-current": current ? "true" : null,
             "data-focus-key": `device:${device.id}`,
             onclick: () => this.#select(device.id),
           },
-          h("span", { class: "qz-row-text" }, device.name),
+          h("span", { class: "gleanit-row-text" }, device.name),
         ),
         h(
           "div",
-          { class: "qz-row-meta" },
+          { class: "gleanit-row-meta" },
           h(
             "span",
-            { class: "qz-meta" },
+            { class: "gleanit-meta" },
             device.last_seen_ms === null ? "从没在线过" : `最近在线 ${formatAgo(device.last_seen_ms, now)}`,
           ),
-          h("span", { class: "qz-meta" }, `${formatDate(device.added_ms)} 加入`),
+          h("span", { class: "gleanit-meta" }, `${formatDate(device.added_ms)} 加入`),
           device.holds_control ? stateWord("neutral", "可以管理别的设备") : null,
         ),
       ),
@@ -186,7 +186,7 @@ export class DevicesView extends BaseView<DevicesPayload> {
           "button",
           {
             type: "button",
-            class: "qz-btn-outline is-compact qz-row-action",
+            class: "gleanit-btn-outline is-compact gleanit-row-action",
             "data-action": "revoke",
             "data-focus-key": `revoke:${device.id}`,
             "aria-label": `吊销「${device.name}」`,
@@ -227,7 +227,7 @@ export class DevicesView extends BaseView<DevicesPayload> {
         this.ctx.overviewChanged();
         this.render();
         (
-          byData(this.body, "role", "other-devices")?.querySelector<HTMLElement>(".qz-pick") ??
+          byData(this.body, "role", "other-devices")?.querySelector<HTMLElement>(".gleanit-pick") ??
           byData(this.body, "focus-key", `device:${this.data?.this_device.id ?? ""}`)
         )?.focus();
       });

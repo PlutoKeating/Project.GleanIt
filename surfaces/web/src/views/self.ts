@@ -16,7 +16,7 @@ type Selection =
   | { kind: "read"; id: string }
   | null;
 
-/** 不打扰时段的几个选择：多数人只需要其中之一，要别的钟点用 qz reflect --quiet-hours。 */
+/** 不打扰时段的几个选择：多数人只需要其中之一，要别的钟点用 glit reflect --quiet-hours。 */
 const QUIET_CHOICES: readonly { key: string; label: string; hours: readonly number[] | null }[] = [
   { key: "none", label: "随时", hours: null },
   { key: "night", label: "夜里（23–8 点）", hours: [23, 8] },
@@ -64,7 +64,7 @@ export class SelfView extends BaseView<SeaSelf> {
           title: "他还没有长出自己的样子",
           body: "核心价值和性情不是填出来的。同一件事在多次相处里反复出现，经过冷却，才会沉淀成他的一部分。",
           steps: [
-            { title: "把他接进宿主", text: "在终端运行 qz connect，他会住进你已经在用的工具。" },
+            { title: "把他接进宿主", text: "在终端运行 glit connect，他会住进你已经在用的工具。" },
             { title: "照常相处", text: "不用专门教他。聊过的事会被当作信号收回来。" },
             { title: "回来看", text: "他的核心每变一次，这里就多一条，并写明来处。" },
           ],
@@ -79,7 +79,7 @@ export class SelfView extends BaseView<SeaSelf> {
       data.identity.length > 0
         ? h(
             "dl",
-            { class: "qz-deflist", "data-role": "identity" },
+            { class: "gleanit-deflist", "data-role": "identity" },
             ...data.identity.flatMap((item) => [h("dt", null, item.label), h("dd", null, item.text)]),
           )
         : null,
@@ -119,24 +119,24 @@ export class SelfView extends BaseView<SeaSelf> {
           })
         : h(
             "div",
-            { class: "qz-rail is-grid is-3", "data-role": "core-values" },
+            { class: "gleanit-rail is-grid is-3", "data-role": "core-values" },
             ...values.map((value, index) => {
               const current = this.#isCurrent("value", value.id);
               return h(
                 "div",
                 {
-                  class: cls("qz-cell is-pickable", current && "is-current"),
+                  class: cls("gleanit-cell is-pickable", current && "is-current"),
                   "data-entry": value.id,
                 },
-                h("span", { class: "qz-cell-num" }, ordinal(index)),
+                h("span", { class: "gleanit-cell-num" }, ordinal(index)),
                 h(
                   "h3",
-                  { class: "qz-cell-title" },
+                  { class: "gleanit-cell-title" },
                   h(
                     "button",
                     {
                       type: "button",
-                      class: "qz-pick",
+                      class: "gleanit-pick",
                       "aria-current": current ? "true" : null,
                       "data-focus-key": `value:${value.id}`,
                       onclick: () => this.#select({ kind: "value", id: value.id }),
@@ -144,18 +144,18 @@ export class SelfView extends BaseView<SeaSelf> {
                     value.statement,
                   ),
                 ),
-                h("p", { class: "qz-cell-note" }, `自 ${formatDate(value.since_ms)} 起`),
+                h("p", { class: "gleanit-cell-note" }, `自 ${formatDate(value.since_ms)} 起`),
               );
             }),
           );
     return h(
       "section",
-      { class: "qz-view-section", "data-qz-lit": true, "aria-labelledby": "sea-self-core" },
+      { class: "gleanit-view-section", "data-gleanit-lit": true, "aria-labelledby": "sea-self-core" },
       h(
         "div",
-        { class: "qz-view-section-head" },
-        h("h2", { class: "qz-view-section-title", id: "sea-self-core" }, "核心价值"),
-        h("p", { class: "qz-view-section-note" }, "一次施压改不了它；只有反复出现的证据可以。"),
+        { class: "gleanit-view-section-head" },
+        h("h2", { class: "gleanit-view-section-title", id: "sea-self-core" }, "核心价值"),
+        h("p", { class: "gleanit-view-section-note" }, "一次施压改不了它；只有反复出现的证据可以。"),
       ),
       content,
     );
@@ -164,21 +164,21 @@ export class SelfView extends BaseView<SeaSelf> {
   #temperamentSection(items: readonly TemperamentItem[]): HTMLElement {
     return h(
       "section",
-      { class: "qz-view-section", "data-qz-lit": true, "aria-labelledby": "sea-self-temperament" },
+      { class: "gleanit-view-section", "data-gleanit-lit": true, "aria-labelledby": "sea-self-temperament" },
       h(
         "div",
-        { class: "qz-view-section-head" },
-        h("h2", { class: "qz-view-section-title is-minor", id: "sea-self-temperament" }, "性情"),
-        h("p", { class: "qz-view-section-note" }, "他说话和做事的习惯，比核心更容易变。"),
+        { class: "gleanit-view-section-head" },
+        h("h2", { class: "gleanit-view-section-title is-minor", id: "sea-self-temperament" }, "性情"),
+        h("p", { class: "gleanit-view-section-note" }, "他说话和做事的习惯，比核心更容易变。"),
       ),
       h(
         "div",
-        { class: "qz-rail is-grid is-3", "data-role": "temperament" },
+        { class: "gleanit-rail is-grid is-3", "data-role": "temperament" },
         ...items.map((item) => {
           const current = this.#isCurrent("temperament", item.id);
           return h(
             "div",
-            { class: cls("qz-cell is-pickable", current && "is-current"), "data-entry": item.id },
+            { class: cls("gleanit-cell is-pickable", current && "is-current"), "data-entry": item.id },
             h(
               "p",
               null,
@@ -186,7 +186,7 @@ export class SelfView extends BaseView<SeaSelf> {
                 "button",
                 {
                   type: "button",
-                  class: "qz-pick",
+                  class: "gleanit-pick",
                   "aria-current": current ? "true" : null,
                   "data-focus-key": `temperament:${item.id}`,
                   onclick: () => this.#select({ kind: "temperament", id: item.id }),
@@ -194,7 +194,7 @@ export class SelfView extends BaseView<SeaSelf> {
                 item.statement,
               ),
             ),
-            h("p", { class: "qz-cell-note" }, `自 ${formatDate(item.since_ms)} 起`),
+            h("p", { class: "gleanit-cell-note" }, `自 ${formatDate(item.since_ms)} 起`),
           );
         }),
       ),
@@ -215,17 +215,17 @@ export class SelfView extends BaseView<SeaSelf> {
           })
         : h(
             "ol",
-            { class: "qz-timeline", "data-role": "changes" },
+            { class: "gleanit-timeline", "data-role": "changes" },
             ...data.changes.map((change) => this.#changeItem(change, data)),
           );
     return h(
       "section",
-      { class: "qz-view-section", "data-qz-lit": true, "aria-labelledby": "sea-self-changes" },
+      { class: "gleanit-view-section", "data-gleanit-lit": true, "aria-labelledby": "sea-self-changes" },
       h(
         "div",
-        { class: "qz-view-section-head" },
-        h("h2", { class: "qz-view-section-title", id: "sea-self-changes" }, "最近的变化"),
-        h("p", { class: "qz-view-section-note" }, "他的变化不需要你批准，但每一次都告诉你。"),
+        { class: "gleanit-view-section-head" },
+        h("h2", { class: "gleanit-view-section-title", id: "sea-self-changes" }, "最近的变化"),
+        h("p", { class: "gleanit-view-section-note" }, "他的变化不需要你批准，但每一次都告诉你。"),
       ),
       content,
     );
@@ -241,7 +241,7 @@ export class SelfView extends BaseView<SeaSelf> {
       "li",
       {
         class: cls(
-          "qz-timeline-item",
+          "gleanit-timeline-item",
           !change.acknowledged && "is-amber",
           current && "is-current",
         ),
@@ -249,23 +249,23 @@ export class SelfView extends BaseView<SeaSelf> {
       },
       h(
         "time",
-        { class: "qz-timeline-time", datetime: isoTime(change.at_ms) },
+        { class: "gleanit-timeline-time", datetime: isoTime(change.at_ms) },
         formatDate(change.at_ms),
       ),
-      h("p", { class: "qz-timeline-text" }, change.summary),
+      h("p", { class: "gleanit-timeline-text" }, change.summary),
       h(
         "div",
-        { class: "qz-row-meta" },
-        target === null ? null : h("span", { class: "qz-meta" }, `落在「${excerpt(target, 18)}」`),
+        { class: "gleanit-row-meta" },
+        target === null ? null : h("span", { class: "gleanit-meta" }, `落在「${excerpt(target, 18)}」`),
         change.acknowledged ? null : stateWord("amber", "等你看"),
       ),
       change.evidence.length === 0
-        ? h("p", { class: "qz-meta" }, "这次变化没有附带证据")
+        ? h("p", { class: "gleanit-meta" }, "这次变化没有附带证据")
         : h(
             "button",
             {
               type: "button",
-              class: "qz-btn-text",
+              class: "gleanit-btn-text",
               "aria-expanded": open,
               "aria-controls": evidenceId,
               "data-action": "evidence",
@@ -282,14 +282,14 @@ export class SelfView extends BaseView<SeaSelf> {
       open
         ? h(
             "ul",
-            { class: "qz-signals", id: evidenceId, "data-role": "evidence" },
+            { class: "gleanit-signals", id: evidenceId, "data-role": "evidence" },
             ...change.evidence.map((evidence) =>
               h(
                 "li",
-                { class: "qz-signal" },
+                { class: "gleanit-signal" },
                 dot("neutral"),
                 h("span", null, `在 ${evidence.host} 里的一次相处`),
-                h("span", { class: "qz-meta" }, formatDateTime(evidence.at_ms)),
+                h("span", { class: "gleanit-meta" }, formatDateTime(evidence.at_ms)),
               ),
             ),
           )
@@ -304,14 +304,14 @@ export class SelfView extends BaseView<SeaSelf> {
     const now = this.ctx.now();
     const did = h(
       "ol",
-      { class: "qz-timeline", "data-role": "alone-did" },
+      { class: "gleanit-timeline", "data-role": "alone-did" },
       h(
         "li",
-        { class: "qz-timeline-item" },
-        h("span", { class: "qz-timeline-time" }, "回想"),
+        { class: "gleanit-timeline-item" },
+        h("span", { class: "gleanit-timeline-time" }, "回想"),
         h(
           "p",
-          { class: "qz-timeline-text" },
+          { class: "gleanit-timeline-text" },
           lately.last_reflected_ms === null
             ? "还没有回想过你们的相处。你离开宿主半小时后，他会自己回想一次。"
             : `${formatAgo(lately.last_reflected_ms, now)}回想过一段相处。`,
@@ -319,11 +319,11 @@ export class SelfView extends BaseView<SeaSelf> {
       ),
       h(
         "li",
-        { class: "qz-timeline-item" },
-        h("span", { class: "qz-timeline-time" }, "出去读"),
+        { class: "gleanit-timeline-item" },
+        h("span", { class: "gleanit-timeline-time" }, "出去读"),
         h(
           "p",
-          { class: "qz-timeline-text" },
+          { class: "gleanit-timeline-text" },
           lately.last_explored_ms === null
             ? "还没有出去读过。他只用搜索和读网页，不碰你的文件。"
             : `${formatAgo(lately.last_explored_ms, now)}出去读过，记下了 ${lately.read.length} 条。`,
@@ -332,18 +332,18 @@ export class SelfView extends BaseView<SeaSelf> {
           ? null
           : h(
               "ul",
-              { class: "qz-signals", "data-role": "alone-read" },
+              { class: "gleanit-signals", "data-role": "alone-read" },
               ...lately.read.map((item) => {
                 const current = this.#isCurrent("read", item.id);
                 return h(
                   "li",
-                  { class: cls("qz-signal", current && "is-current"), "data-entry": item.id },
+                  { class: cls("gleanit-signal", current && "is-current"), "data-entry": item.id },
                   dot("neutral"),
                   h(
                     "button",
                     {
                       type: "button",
-                      class: "qz-pick",
+                      class: "gleanit-pick",
                       "aria-current": current ? "true" : null,
                       "data-focus-key": `read:${item.id}`,
                       onclick: () => this.#select({ kind: "read", id: item.id }),
@@ -357,7 +357,7 @@ export class SelfView extends BaseView<SeaSelf> {
     );
     const next = h(
       "dl",
-      { class: "qz-deflist", "data-role": "alone-next" },
+      { class: "gleanit-deflist", "data-role": "alone-next" },
       h("dt", null, "他好奇的"),
       h(
         "dd",
@@ -391,30 +391,30 @@ export class SelfView extends BaseView<SeaSelf> {
 
     return h(
       "section",
-      { class: "qz-view-section", "data-qz-lit": true, "aria-labelledby": "sea-self-alone", "data-section": "alone" },
+      { class: "gleanit-view-section", "data-gleanit-lit": true, "aria-labelledby": "sea-self-alone", "data-section": "alone" },
       h(
         "div",
-        { class: "qz-view-section-head" },
-        h("h2", { class: "qz-view-section-title", id: "sea-self-alone" }, "他独处时"),
+        { class: "gleanit-view-section-head" },
+        h("h2", { class: "gleanit-view-section-title", id: "sea-self-alone" }, "他独处时"),
         h(
           "p",
-          { class: "qz-view-section-note" },
+          { class: "gleanit-view-section-note" },
           "你不在的时候，他借你的宿主回想、出去读。循环和模型都是宿主的，读到的只作参考。",
         ),
       ),
-      h("div", { class: "qz-rail is-grid is-2" }, h("div", { class: "qz-cell" }, did), h("div", { class: "qz-cell" }, next)),
+      h("div", { class: "gleanit-rail is-grid is-2" }, h("div", { class: "gleanit-cell" }, did), h("div", { class: "gleanit-cell" }, next)),
       h(
         "div",
-        { class: "qz-sentences", "data-role": "alone-rhythm" },
+        { class: "gleanit-sentences", "data-role": "alone-rhythm" },
         speak,
         quiet,
         currentQuiet === "custom" && lately.quiet_hours !== null
-          ? h("p", { class: "qz-meta" }, `现在是 ${lately.quiet_hours.join("–")} 点（用 qz reflect --quiet-hours 设的）`)
+          ? h("p", { class: "gleanit-meta" }, `现在是 ${lately.quiet_hours.join("–")} 点（用 glit reflect --quiet-hours 设的）`)
           : null,
       ),
       this.#rhythmFailure === null
         ? null
-        : h("p", { class: "qz-field-hint is-amber", "data-role": "rhythm-error" }, this.#rhythmFailure),
+        : h("p", { class: "gleanit-field-hint is-amber", "data-role": "rhythm-error" }, this.#rhythmFailure),
     );
   }
 
@@ -429,11 +429,11 @@ export class SelfView extends BaseView<SeaSelf> {
     const labelId = uniqueId(role);
     return h(
       "p",
-      { class: "qz-sentence", "data-role": role },
+      { class: "gleanit-sentence", "data-role": role },
       h("span", { id: labelId }, lead),
       h(
         "span",
-        { class: "qz-segmented", role: "radiogroup", "aria-labelledby": labelId },
+        { class: "gleanit-segmented", role: "radiogroup", "aria-labelledby": labelId },
         ...options.map((option) =>
           this.ctx.guard(
             h(
@@ -441,7 +441,7 @@ export class SelfView extends BaseView<SeaSelf> {
               {
                 type: "button",
                 role: "radio",
-                class: cls("qz-segment", option.key === current && "is-active"),
+                class: cls("gleanit-segment", option.key === current && "is-active"),
                 "aria-checked": option.key === current ? "true" : "false",
                 "data-choice": option.key,
                 "data-focus-key": `${role}:${option.key}`,

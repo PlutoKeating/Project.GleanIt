@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"quetzalcoatl-hub/internal/ops"
+	"gleanit-hub/internal/ops"
 )
 
 func newTestMeta(t *testing.T, cfg ops.MetaConfig) http.Handler {

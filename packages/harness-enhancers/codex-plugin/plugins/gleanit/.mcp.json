@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "gleanit": {
+      "command": "{{GLIT_BIN_RAW}}",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

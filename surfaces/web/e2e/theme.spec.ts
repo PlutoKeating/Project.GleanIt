@@ -101,7 +101,7 @@ test("网站与回环治理面的浏览器来源不共享显式选择", async ({
 test("深浅主题之间只改变颜色、阴影与日月 glyph", async ({ page }) => {
   await page.goto("/#/devices");
   await page.evaluate(() => document.fonts.ready);
-  const horizon = page.locator(".qz-optical-horizon");
+  const horizon = page.locator(".gleanit-optical-horizon");
   const darkHorizon = await horizon.evaluate((element) => getComputedStyle(element).backgroundImage);
   const inspect = () =>
     page.evaluate(() =>

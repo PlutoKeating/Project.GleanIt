@@ -65,7 +65,7 @@ export async function signedInventory(version: string, bytes: ArrayBuffer, signa
   const names = new Set<string>();
   const entries = lines.map((line) => {
     const m = /^([a-f0-9]{64})  ([A-Za-z0-9.-]+)$/.exec(line);
-    const stem = `quetzalcoatl-${version.slice(1)}-`;
+    const stem = `gleanit-${version.slice(1)}-`;
     check(
       m && m[1] && m[2] && m[2].startsWith(stem) && role.test(m[2].slice(stem.length)) && !names.has(m[2]),
     );
@@ -73,7 +73,7 @@ export async function signedInventory(version: string, bytes: ArrayBuffer, signa
     return { name: m[2], sha256: m[1] };
   });
   for (const arch of ["x64", "arm64"]) {
-    const windows = `quetzalcoatl-${version.slice(1)}-windows-${arch}`;
+    const windows = `gleanit-${version.slice(1)}-windows-${arch}`;
     check(names.has(`${windows}-Setup.exe`) === names.has(`${windows}-full.nupkg`));
   }
   return { commit: commit[1], entries };
@@ -158,7 +158,7 @@ export async function releaseResponse(req: Request, bucket?: R2Bucket) {
       const found =
         s &&
         (await manifest(bucket, s)).some(
-          (f) => f.name === `quetzalcoatl-${s.version.slice(1)}-${head[2]}.tar.gz`,
+          (f) => f.name === `gleanit-${s.version.slice(1)}-${head[2]}.tar.gz`,
         );
       return new Response(`v1 ${head[1]} ${head[2]} ${found ? s.version : "none"}\n`, {
         headers: { ...headers, "content-type": "text/plain; charset=utf-8" },

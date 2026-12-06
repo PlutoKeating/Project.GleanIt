@@ -1,4 +1,4 @@
-# Sourced by install_verify_sig.test.sh; real HTTP and verifier, safe locally built qz.
+# Sourced by install_verify_sig.test.sh; real HTTP and verifier, safe locally built glit.
 api="$SRV/api/distribution/v1"
 mkdir -p "$api/channels/"{stable,preview} "$api/releases" "$WORK/shims"
 stable=2.1.5; preview=2.1.6
@@ -36,11 +36,11 @@ chmod +x "$WORK/shims/"*
 official_install() { # home arch [flags]
   local home=$1 arch=$2; shift 2
   : >"$WORK/requests${FIXTURE_RUN:-}"
-  HOME="$home" PATH="${FIXTURE_PATH:-$WORK/shims:$PATH}" QZ_ARCH="$arch" QZ_OS=Linux QZ_SKIP_SERVICE=1 \
-    QZ_PREFIX="$home/.local" QUETZALCOATL_HOME="$home/qzhome" QZ_SKIP_CONNECT=0 QUETZALCOATL_VERSION='' QZ_RELEASE_BASE='' QZ_TEST_RELEASE_PUBKEY='' \
+  HOME="$home" PATH="${FIXTURE_PATH:-$WORK/shims:$PATH}" GLIT_ARCH="$arch" GLIT_OS=Linux GLIT_SKIP_SERVICE=1 \
+    GLIT_PREFIX="$home/.local" GLEANIT_HOME="$home/gleanit-home" GLIT_SKIP_CONNECT=0 GLEANIT_VERSION='' GLIT_RELEASE_BASE='' GLIT_TEST_RELEASE_PUBKEY='' \
     FIXTURE_NETNS="${FIXTURE_NETNS:-}" \
     no_proxy=127.0.0.1 NO_PROXY=127.0.0.1 http_proxy="$BASE" https_proxy="$BASE" ALL_PROXY="$BASE" \
-    QZ_SITE=https://invalid.example QZ_CN_MIRROR=https://invalid.example QUETZALCOATL_CN=1 \
+    GLIT_SITE=https://invalid.example GLIT_CN_MIRROR=https://invalid.example GLEANIT_CN=1 \
     bash "${FIXTURE_INSTALLER:-$WORK/signed-fixture-installer}" "$@" >"$WORK/stdout${FIXTURE_RUN:-}" 2>"$WORK/stderr${FIXTURE_RUN:-}"
 }
 exact_requests() {
@@ -48,7 +48,7 @@ exact_requests() {
 }
 release_requests() { # optional channel requests, then one immutable verified package
   local v=$1 arch=$2; shift 2
-  exact_requests "$@" "releases/v$v/SHA256SUMS" "releases/v$v/SHA256SUMS.sig" "releases/v$v/quetzalcoatl-$v-linux-$arch.tar.gz"
+  exact_requests "$@" "releases/v$v/SHA256SUMS" "releases/v$v/SHA256SUMS.sig" "releases/v$v/gleanit-$v-linux-$arch.tar.gz"
 }
 s="$WORK/official-stable"; p="$WORK/official-preview"; bad="$WORK/official-reject"
 export FIXTURE_NETNS="$WORK/host.netns"
@@ -70,8 +70,8 @@ concurrent_upgrade() (
   if wait "$older"; then echo 'delayed stable installer overwrote preview'; return 1; fi
   [ "$rc" = 0 ] && grep -Fxq held "$WORK/lock-at-health" &&
     grep -Fq "keeping installed v$preview" "$WORK/stderr-older" &&
-    grep -Fxq "$preview" "$home/.local/share/quetzalcoatl/installed-version" &&
-    [ "$("$home/.local/bin/qz" --version)" = "qz $preview" ]
+    grep -Fxq "$preview" "$home/.local/share/gleanit/installed-version" &&
+    [ "$("$home/.local/bin/glit" --version)" = "glit $preview" ]
 )
 check 'delayed default install refuses to overwrite concurrent preview binary and receipt' concurrent_upgrade
 check 'stable absent for arm64 selects the signed arm64 preview' official_install "$WORK/arm-preview" arm64 --no-cn
@@ -79,12 +79,12 @@ check 'fallback reason and actual tag go to stderr' expect_contains "$WORK/stder
 check 'fallback fetches exactly two same-arch heads and one preview release' release_requests "$preview" arm64 channels/stable/linux-arm64 channels/preview/linux-arm64
 check 'explicit preview (--mirror compatibility flag)' official_install "$p" x64 --channel preview --mirror
 check 'preview does not consult stable' release_requests "$preview" x64 channels/preview/linux-x64
-check 'legacy explicit mirror origin is ignored for pins' official_install "$s" x64 --mirror https://quetzal.plutokeating.beer --version "v$stable"
+check 'legacy explicit mirror origin is ignored for pins' official_install "$s" x64 --mirror https://gleanit.plutokeating.beer --version "v$stable"
 check 'legacy mirror never changes requested origin' release_requests "$stable" x64
 mkdir "$WORK/no-userns"
 printf '#!/bin/sh\nexit 1\n' >"$WORK/no-userns/unshare"; chmod +x "$WORK/no-userns/unshare"
 FIXTURE_PATH="$WORK/no-userns:$WORK/shims:$PATH" check 'disabled user namespaces defer host attachment, not installation' official_install "$WORK/deferred" x64 --version "$stable"
-check 'disabled isolation never invokes connect with the normal network' expect_absent "$WORK/deferred/.local/bin/qz.calls"
+check 'disabled isolation never invokes connect with the normal network' expect_absent "$WORK/deferred/.local/bin/glit.calls"
 check 'offline attachment failure explains manual attachment' expect_contains "$WORK/stdout" 'No host attached yet'
 FIXTURE_PATH="$WORK/no-userns:$WORK/shims:$PATH" check 'disabled user namespaces still permit checking an installed version' official_install "$WORK/deferred" x64
 check 'foreign mirror fails before any fetch' expect_nonzero official_install "$bad" x64 --mirror=https://registry.npmjs.org
@@ -95,8 +95,8 @@ check 'absent preview stops at its index' exact_requests channels/preview/linux-
 head_record preview x64 "v$preview"
 check 'default does not downgrade the installed newer preview' expect_nonzero official_install "$p" x64
 check 'automatic downgrade stops before manifest' exact_requests channels/stable/linux-x64
-check 'installed newer preview is untouched' grep -Fxq "$preview" "$p/.local/share/quetzalcoatl/installed-version"
-echo "$stable" >"$p/.local/share/quetzalcoatl/installed-version"
+check 'installed newer preview is untouched' grep -Fxq "$preview" "$p/.local/share/gleanit/installed-version"
+echo "$stable" >"$p/.local/share/gleanit/installed-version"
 check 'stale shared receipt cannot authorize a downgrade of this prefix' expect_nonzero official_install "$p" x64
 check 'stale receipt failure precedes any manifest' exact_requests channels/stable/linux-x64
 check 'explicit pin authorizes downgrade' official_install "$p" x64 --version="v$stable"
@@ -148,8 +148,8 @@ if command -v wget >/dev/null; then
   FIXTURE_PATH="$WORK/wget-only" check 'wget aborts when a 200 stable index is cut short' expect_nonzero official_install "$WORK/cut" arm64
   check 'wget made one full index GET without a Range retry' diff -u <(printf 'full\n') "$SRV/cut-index"
   check 'truncated stable index never triggers preview lookup' exact_requests channels/stable/linux-arm64
-  check 'truncated index installed no binary' expect_absent "$WORK/cut/.local/bin/qz"
-  check 'truncated index wrote no receipt' expect_absent "$WORK/cut/.local/share/quetzalcoatl/installed-version"
+  check 'truncated index installed no binary' expect_absent "$WORK/cut/.local/bin/glit"
+  check 'truncated index wrote no receipt' expect_absent "$WORK/cut/.local/share/gleanit/installed-version"
   rm "$SRV/cut-index"
   for driver in curl wget; do
     if [ "$driver" = wget ]; then driver_path="$WORK/wget-only"; else driver_path="$WORK/shims:$PATH"; fi
@@ -168,15 +168,15 @@ if command -v wget >/dev/null; then
 fi
 FIXTURE_INSTALLER=$INSTALLER check 'production key refuses the synthetic release' expect_nonzero official_install "$bad" x64
 check 'signature failure stops before asset or preview' exact_requests channels/stable/linux-x64 "releases/v$stable/SHA256SUMS" "releases/v$stable/SHA256SUMS.sig"
-printf 'corruption' >>"$api/releases/v$stable/quetzalcoatl-$stable-linux-x64.tar.gz"
+printf 'corruption' >>"$api/releases/v$stable/gleanit-$stable-linux-x64.tar.gz"
 check 'bad signed asset digest aborts' expect_nonzero official_install "$bad" x64
 check 'asset mismatch never switches channel or source' release_requests "$stable" x64 channels/stable/linux-x64
 cp -R "$api/releases/v$stable" "$api/releases/v1.0.1"
 # Correct requested asset name and valid signature, but signed commit line still names stable.
-sed -i "s/quetzalcoatl-$stable/quetzalcoatl-1.0.1/" "$api/releases/v1.0.1/SHA256SUMS"
+sed -i "s/gleanit-$stable/gleanit-1.0.1/" "$api/releases/v1.0.1/SHA256SUMS"
 openssl pkeyutl -sign -inkey "$WORK/keys/release.pem" -rawin -in "$api/releases/v1.0.1/SHA256SUMS" | openssl base64 -A >"$api/releases/v1.0.1/SHA256SUMS.sig"
 check 'valid signature from wrong tag cannot satisfy pin' expect_nonzero official_install "$bad" x64 --version 1.0.1
 check 'wrong tag stops before archive' exact_requests releases/v1.0.1/SHA256SUMS releases/v1.0.1/SHA256SUMS.sig
-check 'all failed installs left prefix absent' expect_absent "$bad/.local/bin/qz"
+check 'all failed installs left prefix absent' expect_absent "$bad/.local/bin/glit"
 check 'no foreign URL or registry client invoked in any case' expect_absent "$WORK/forbidden"
 check 'no proxy request to foreign destination reached loopback server' bash -c '! grep -E "(CONNECT |GET https?://)" "$WORK/server.log"'

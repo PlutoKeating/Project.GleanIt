@@ -27,8 +27,8 @@ describe("设备登记与 /api/me", () => {
       DEVICE_METADATA_ENABLED: "1",
       CAUSALLY_ISSUER: fake.issuer,
       CAUSALLY_CLIENT_IDS: CLIENT_IDS.join(","),
-      ALLOWED_HOSTS: "gleanit.plutokeating.beer,quetzal.plutokeating.beer",
-      CORS_ORIGINS: "https://gleanit.plutokeating.beer,https://quetzal.plutokeating.beer",
+      ALLOWED_HOSTS: "gleanit.plutokeating.beer",
+      CORS_ORIGINS: "https://gleanit.plutokeating.beer",
       APP_ENV: "production",
     }) as unknown as Env;
 

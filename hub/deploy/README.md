@@ -1,6 +1,6 @@
-# 部署 quetzalcoatl-hub
+# 部署 gleanit-hub
 
-`quetzalcoatl-hub` 是一个静态二进制：它保管密文、给设备之间的连接做中继、告诉设备各自的公网地址。
+`gleanit-hub` 是一个静态二进制：它保管密文、给设备之间的连接做中继、告诉设备各自的公网地址。
 它看不到任何内容，也不调用任何模型。本目录是把它跑起来所需的全部东西。
 
 | 文件 | 用途 |
@@ -8,7 +8,7 @@
 | `Dockerfile` | 多阶段构建，产出只含一个二进制的镜像，以非 root 用户（UID 65532）运行 |
 | `compose.yaml` | 单服务编排：具名卷存数据，HTTP 只绑本机，UDP 直接对外 |
 | `hub.env.example` | 全部环境变量的说明、默认值，以及改了会影响谁 |
-| `quetzalcoatl-hub.service` | 不用容器时的 systemd 单元 |
+| `gleanit-hub.service` | 不用容器时的 systemd 单元 |
 
 ## 它监听什么
 
@@ -39,16 +39,16 @@
 2. **设备按「中继地址的域名 + 7842」去找它。** 中继地址默认就是 Hub 地址。所以这个域名必须解析到
    服务器自己的公网 IP。走 Cloudflare 代理的域名解析到的是 Cloudflare，UDP 包到不了你的服务器。
 3. **它用 Hub 的证书，设备会校验。** 证书要由公开 CA 签给上面那个域名，并通过
-   `QUETZALCOATL_HUB_TLS_CERT_FILE` / `QUETZALCOATL_HUB_TLS_KEY_FILE` 交给 Hub。不给的话 Hub 用自动生成的
+   `GLEANIT_HUB_TLS_CERT_FILE` / `GLEANIT_HUB_TLS_KEY_FILE` 交给 Hub。不给的话 Hub 用自动生成的
    自签名证书，设备默认不信任。
 
 用容器时，Docker 默认的桥接网络会保留公网来包的源地址，回报给设备的地址是对的。但无根模式
 （rootless）的 Docker 与 Docker Desktop 会把源地址改写成网桥地址，设备会拿到错误的结果；另外
 `compose.yaml` 默认只在 IPv4 上发布这个端口。遇到这两种环境，或者需要 IPv6 的地址发现时，改用宿主机网络：
 在 `compose.yaml` 里给服务加上 `network_mode: host`，删掉整段 `ports`，并把 `environment` 里的
-`QUETZALCOATL_HUB_ADDR` 改成你要的绑定地址（有隧道或代理在前时用 `127.0.0.1:8443`）。
+`GLEANIT_HUB_ADDR` 改成你要的绑定地址（有隧道或代理在前时用 `127.0.0.1:8443`）。
 
-不打算提供地址发现时，在 `hub.env` 里写 `QUETZALCOATL_HUB_QAD_ADDR=off`，并删掉 `compose.yaml` 里那行
+不打算提供地址发现时，在 `hub.env` 里写 `GLEANIT_HUB_QAD_ADDR=off`，并删掉 `compose.yaml` 里那行
 UDP 端口，免得留一个没人答得上话的端口。
 
 ## 通用步骤
@@ -57,7 +57,7 @@ UDP 端口，免得留一个没人答得上话的端口。
 
 ```sh
 cp hub.env.example hub.env && chmod 600 hub.env
-# 编辑 hub.env：至少改 QUETZALCOATL_HUB_PUBLIC_URL 与 QUETZALCOATL_HUB_RP_ID
+# 编辑 hub.env：至少改 GLEANIT_HUB_PUBLIC_URL 与 GLEANIT_HUB_RP_ID
 HUB_VERSION=2.0.0 docker compose up -d --build
 docker compose ps          # STATUS 一栏出现 healthy 即可
 curl http://127.0.0.1:8443/healthz
@@ -68,8 +68,8 @@ curl http://127.0.0.1:8443/healthz
 
 `hub.env` 里每个公网部署都要改的两项：
 
-- `QUETZALCOATL_HUB_PUBLIC_URL`：设备访问 Hub 用的完整地址，例如 `https://hub.example.com`，不带结尾斜杠。
-- `QUETZALCOATL_HUB_RP_ID`：通行密钥绑定的域名，例如 `hub.example.com`。**一旦有人注册了通行密钥就不要再改**，
+- `GLEANIT_HUB_PUBLIC_URL`：设备访问 Hub 用的完整地址，例如 `https://hub.example.com`，不带结尾斜杠。
+- `GLEANIT_HUB_RP_ID`：通行密钥绑定的域名，例如 `hub.example.com`。**一旦有人注册了通行密钥就不要再改**，
   改了以后已注册的通行密钥全部失效。
 
 放在 Hub 前面的任何隧道或代理都要满足：
@@ -87,9 +87,9 @@ curl http://127.0.0.1:8443/healthz
 `hub.env`：
 
 ```
-QUETZALCOATL_HUB_PUBLIC_URL=https://hub.example.com
-QUETZALCOATL_HUB_RP_ID=hub.example.com
-QUETZALCOATL_HUB_QAD_ADDR=off
+GLEANIT_HUB_PUBLIC_URL=https://hub.example.com
+GLEANIT_HUB_RP_ID=hub.example.com
+GLEANIT_HUB_QAD_ADDR=off
 ```
 
 `cloudflared` 的入口规则（`/etc/cloudflared/config.yml`）：
@@ -111,12 +111,12 @@ WebSocket 在 Cloudflare 上默认开启，不需要额外设置。
 **想保留地址发现**：隧道域名解析到 Cloudflare，地址发现在这个域名上不可能工作。需要另外准备一个
 「仅 DNS」（不经 Cloudflare 代理）的域名，例如 `relay.example.com`，解析到服务器公网 IP，然后：
 
-1. 给 Hub 一张签给 `relay.example.com` 的证书（`QUETZALCOATL_HUB_TLS_CERT_FILE` / `_KEY_FILE`）。
+1. 给 Hub 一张签给 `relay.example.com` 的证书（`GLEANIT_HUB_TLS_CERT_FILE` / `_KEY_FILE`）。
    设置后 Hub 的 HTTP 端口改为 HTTPS，`cloudflared` 的 `service` 相应改成 `https://127.0.0.1:8443`，
    并在该规则下加 `originRequest: { originServerName: relay.example.com }`；
 2. 把 HTTP 端口与 UDP 7842 都对公网放行（`HUB_HTTP_PUBLISH=443`），因为设备会直接连
    `relay.example.com` 做中继与地址发现；
-3. 每台设备把中继地址指向它：`QUETZALCOATL_FABRIC_RELAY_URL=https://relay.example.com`。
+3. 每台设备把中继地址指向它：`GLEANIT_FABRIC_RELAY_URL=https://relay.example.com`。
 
 这样登录与同步走隧道，地址发现走直连。这个组合依据的是客户端查找地址发现端口的方式，我们没有实地
 部署验证过；既然已经要开入站端口，直接用方式三更简单。
@@ -128,8 +128,8 @@ WebSocket 在 Cloudflare 上默认开启，不需要额外设置。
 `hub.env`：
 
 ```
-QUETZALCOATL_HUB_PUBLIC_URL=https://hub.example.com
-QUETZALCOATL_HUB_RP_ID=hub.example.com
+GLEANIT_HUB_PUBLIC_URL=https://hub.example.com
+GLEANIT_HUB_RP_ID=hub.example.com
 ```
 
 nginx：
@@ -178,7 +178,7 @@ hub.example.com {
 
 1. 放行入站 UDP 7842（`compose.yaml` 默认已发布到 `0.0.0.0:7842`）；
 2. 把同一张证书也交给 Hub：挂载证书目录（做法见方式三的第 1、2 步），在 `hub.env` 里设置
-   `QUETZALCOATL_HUB_TLS_CERT_FILE` 与 `QUETZALCOATL_HUB_TLS_KEY_FILE`。设置后 Hub 的 HTTP 端口改为
+   `GLEANIT_HUB_TLS_CERT_FILE` 与 `GLEANIT_HUB_TLS_KEY_FILE`。设置后 Hub 的 HTTP 端口改为
    HTTPS，代理的上游要跟着改。nginx 把 `proxy_pass` 一行换成：
 
    ```nginx
@@ -206,9 +206,9 @@ hub.example.com {
 1. 准备证书，让容器里的运行用户（UID 65532）读得到：
 
    ```sh
-   install -d -m 0750 -o 65532 -g 65532 /etc/quetzalcoatl-hub/certs
-   install -m 0640 -o 65532 -g 65532 /etc/letsencrypt/live/hub.example.com/fullchain.pem /etc/quetzalcoatl-hub/certs/fullchain.pem
-   install -m 0600 -o 65532 -g 65532 /etc/letsencrypt/live/hub.example.com/privkey.pem  /etc/quetzalcoatl-hub/certs/privkey.pem
+   install -d -m 0750 -o 65532 -g 65532 /etc/gleanit-hub/certs
+   install -m 0640 -o 65532 -g 65532 /etc/letsencrypt/live/hub.example.com/fullchain.pem /etc/gleanit-hub/certs/fullchain.pem
+   install -m 0600 -o 65532 -g 65532 /etc/letsencrypt/live/hub.example.com/privkey.pem  /etc/gleanit-hub/certs/privkey.pem
    ```
 
 2. 在 `compose.yaml` 里取消证书目录那行挂载的注释。
@@ -216,10 +216,10 @@ hub.example.com {
 3. `hub.env`：
 
    ```
-   QUETZALCOATL_HUB_PUBLIC_URL=https://hub.example.com
-   QUETZALCOATL_HUB_RP_ID=hub.example.com
-   QUETZALCOATL_HUB_TLS_CERT_FILE=/certs/fullchain.pem
-   QUETZALCOATL_HUB_TLS_KEY_FILE=/certs/privkey.pem
+   GLEANIT_HUB_PUBLIC_URL=https://hub.example.com
+   GLEANIT_HUB_RP_ID=hub.example.com
+   GLEANIT_HUB_TLS_CERT_FILE=/certs/fullchain.pem
+   GLEANIT_HUB_TLS_KEY_FILE=/certs/privkey.pem
    ```
 
 4. 把 HTTP 端口发布到公网 443 并启动，然后放行 443/tcp 与 7842/udp：
@@ -235,7 +235,7 @@ Hub 只在启动时读证书。证书续期后要重新执行第 1 步并 `docke
 
 ## 首次启动会生成什么，要备份什么
 
-第一次启动时，Hub 在数据目录（容器里是具名卷 `quetzalcoatl-hub_hub-data`）里生成：
+第一次启动时，Hub 在数据目录（容器里是具名卷 `gleanit-hub_hub-data`）里生成：
 
 | 文件 | 内容 | 要备份吗 |
 | --- | --- | --- |
@@ -253,7 +253,7 @@ Hub 里存的都是密文和加密过的密钥信封，但备份里仍有账户�
 
 ```sh
 docker compose stop hub
-docker run --rm -v quetzalcoatl-hub_hub-data:/data:ro -v "$PWD":/backup alpine \
+docker run --rm -v gleanit-hub_hub-data:/data:ro -v "$PWD":/backup alpine \
   tar czf /backup/hub-data-$(date +%F).tar.gz -C /data .
 docker compose start hub
 ```
@@ -262,7 +262,7 @@ docker compose start hub
 
 ```sh
 docker compose stop hub
-docker run --rm -v quetzalcoatl-hub_hub-data:/data -v "$PWD":/backup alpine \
+docker run --rm -v gleanit-hub_hub-data:/data -v "$PWD":/backup alpine \
   sh -c 'rm -rf /data/* /data/.[!.]* && tar xzpf /backup/hub-data-2026-12-01.tar.gz -C /data'
 docker compose start hub
 ```
@@ -274,7 +274,7 @@ docker compose start hub
 ```sh
 # 升级前先按上一节做一次备份
 git fetch --tags && git checkout v2.0.1
-HUB_IMAGE=quetzalcoatl-hub:2.0.1 HUB_VERSION=2.0.1 docker compose up -d --build
+HUB_IMAGE=gleanit-hub:2.0.1 HUB_VERSION=2.0.1 docker compose up -d --build
 docker compose ps
 curl -s http://127.0.0.1:8443/v1/meta    # server_version 应为 2.0.1
 ```
@@ -286,7 +286,7 @@ curl -s http://127.0.0.1:8443/v1/meta    # server_version 应为 2.0.1
 回滚：
 
 ```sh
-HUB_IMAGE=quetzalcoatl-hub:2.0.0 docker compose up -d
+HUB_IMAGE=gleanit-hub:2.0.0 docker compose up -d
 ```
 
 数据库结构的迁移只增不减，换回旧镜像通常可以直接启动，但旧版本不保证认得新版本写进去的数据。
@@ -300,7 +300,7 @@ HUB_IMAGE=quetzalcoatl-hub:2.0.0 docker compose up -d
 
 **谁能访问**
 
-- 设置了 `QUETZALCOATL_HUB_METRICS_TOKEN`：任何来源都必须带 `Authorization: Bearer <令牌>`，否则 401。
+- 设置了 `GLEANIT_HUB_METRICS_TOKEN`：任何来源都必须带 `Authorization: Bearer <令牌>`，否则 401。
 - 没有设置：只接受本机回环地址的直连请求，其余一律 404，看起来和没有这个路径一样。
   带有 `X-Forwarded-For`、`Forwarded`、`Via`、`CF-Connecting-IP` 这类转发头的请求即使来自回环地址也会
   被拒绝，因为那说明它是同机的代理或隧道替别人转来的。
@@ -318,10 +318,10 @@ Prometheus 抓取配置：
 
 ```yaml
 scrape_configs:
-  - job_name: quetzalcoatl-hub
+  - job_name: gleanit-hub
     authorization:
       type: Bearer
-      credentials_file: /etc/prometheus/quetzalcoatl-hub.token
+      credentials_file: /etc/prometheus/gleanit-hub.token
     static_configs:
       - targets: ["127.0.0.1:8443"]
 ```
@@ -330,36 +330,36 @@ scrape_configs:
 
 | 指标 | 含义 |
 | --- | --- |
-| `quetzalcoatl_hub_build_info` | 恒为 1；标签 `version` 是 Hub 版本，`goversion` 是编译用的 Go 版本 |
-| `quetzalcoatl_hub_start_time_seconds` | 进程启动时刻（Unix 秒） |
-| `quetzalcoatl_hub_uptime_seconds` | 已运行秒数 |
-| `quetzalcoatl_hub_store_up` | 数据库是否答得上话（1/0）。为 0 时下面八项不输出 |
-| `quetzalcoatl_hub_accounts` | 账户数 |
-| `quetzalcoatl_hub_agents` | Agent 数 |
-| `quetzalcoatl_hub_agents_near_quota` | 已用空间达到自身配额 90% 的 Agent 数 |
-| `quetzalcoatl_hub_spine_packs` | 已存储的密文包数量 |
-| `quetzalcoatl_hub_spine_stored_bytes` | 已存储的密文包总字节数 |
-| `quetzalcoatl_hub_spine_quota_bytes` | 全部 Agent 的配额之和 |
-| `quetzalcoatl_hub_leases_active` | 当前持有未过期租约的 Agent 数，约等于此刻有设备在线写入的 Agent 数 |
-| `quetzalcoatl_hub_webhook_ingress_queue_depth` | 来信队列里等待设备取走的密文行总数 |
-| `quetzalcoatl_hub_agent_default_quota_bytes` | 新建 Agent 的默认配额 |
-| `quetzalcoatl_hub_relay_connections` | 当前中继连接数 |
-| `quetzalcoatl_hub_relay_connections_accepted_total` | 启动以来通过握手的中继连接数 |
-| `quetzalcoatl_hub_relay_forwarded_frames_total` | 启动以来转发的数据报帧数 |
-| `quetzalcoatl_hub_relay_forwarded_bytes_total` | 启动以来转发的数据报字节数 |
-| `quetzalcoatl_hub_relay_dropped_frames_total` | 启动以来因接收方队列已满而丢弃的帧数 |
-| `quetzalcoatl_hub_qad_enabled` | 地址发现是否开启（1/0）。为 0 时下面两项不输出 |
-| `quetzalcoatl_hub_qad_requests_total` | 启动以来收到的地址发现请求数 |
-| `quetzalcoatl_hub_qad_reports_total` | 启动以来成功回报了公网地址的请求数 |
+| `gleanit_hub_build_info` | 恒为 1；标签 `version` 是 Hub 版本，`goversion` 是编译用的 Go 版本 |
+| `gleanit_hub_start_time_seconds` | 进程启动时刻（Unix 秒） |
+| `gleanit_hub_uptime_seconds` | 已运行秒数 |
+| `gleanit_hub_store_up` | 数据库是否答得上话（1/0）。为 0 时下面八项不输出 |
+| `gleanit_hub_accounts` | 账户数 |
+| `gleanit_hub_agents` | Agent 数 |
+| `gleanit_hub_agents_near_quota` | 已用空间达到自身配额 90% 的 Agent 数 |
+| `gleanit_hub_spine_packs` | 已存储的密文包数量 |
+| `gleanit_hub_spine_stored_bytes` | 已存储的密文包总字节数 |
+| `gleanit_hub_spine_quota_bytes` | 全部 Agent 的配额之和 |
+| `gleanit_hub_leases_active` | 当前持有未过期租约的 Agent 数，约等于此刻有设备在线写入的 Agent 数 |
+| `gleanit_hub_webhook_ingress_queue_depth` | 来信队列里等待设备取走的密文行总数 |
+| `gleanit_hub_agent_default_quota_bytes` | 新建 Agent 的默认配额 |
+| `gleanit_hub_relay_connections` | 当前中继连接数 |
+| `gleanit_hub_relay_connections_accepted_total` | 启动以来通过握手的中继连接数 |
+| `gleanit_hub_relay_forwarded_frames_total` | 启动以来转发的数据报帧数 |
+| `gleanit_hub_relay_forwarded_bytes_total` | 启动以来转发的数据报字节数 |
+| `gleanit_hub_relay_dropped_frames_total` | 启动以来因接收方队列已满而丢弃的帧数 |
+| `gleanit_hub_qad_enabled` | 地址发现是否开启（1/0）。为 0 时下面两项不输出 |
+| `gleanit_hub_qad_requests_total` | 启动以来收到的地址发现请求数 |
+| `gleanit_hub_qad_reports_total` | 启动以来成功回报了公网地址的请求数 |
 
 数据库相关的几项最多每 5 秒重新统计一次；带 `_total` 的是计数器，重启后从 0 开始。
 
 值得设告警的几处：
 
-- `quetzalcoatl_hub_store_up == 0`：数据库不可用；
-- `quetzalcoatl_hub_agents_near_quota > 0`：有人快存满了，存满后他的设备会同步失败；
-- `quetzalcoatl_hub_relay_dropped_frames_total` 持续增长：中继带宽或对端网络跟不上；
-- `quetzalcoatl_hub_qad_requests_total` 在涨而 `quetzalcoatl_hub_qad_reports_total` 不涨：UDP 包进得来但
+- `gleanit_hub_store_up == 0`：数据库不可用；
+- `gleanit_hub_agents_near_quota > 0`：有人快存满了，存满后他的设备会同步失败；
+- `gleanit_hub_relay_dropped_frames_total` 持续增长：中继带宽或对端网络跟不上；
+- `gleanit_hub_qad_requests_total` 在涨而 `gleanit_hub_qad_reports_total` 不涨：UDP 包进得来但
   握手完不成，多半是证书不被设备信任，或回程 UDP 被拦；
 - 两项都长期为 0 而设备不少：UDP 7842 根本没通，回头检查[地址发现](#地址发现端口必须直连公网)。
 
@@ -376,8 +376,8 @@ scrape_configs:
 在 `hub.env` 里设置后重启即生效：
 
 ```
-QUETZALCOATL_HUB_MIN_CLIENT_VERSION=2.0.0
-QUETZALCOATL_HUB_ANNOUNCEMENT=本周六 02:00 至 03:00 维护，期间同步暂停
+GLEANIT_HUB_MIN_CLIENT_VERSION=2.0.0
+GLEANIT_HUB_ANNOUNCEMENT=本周六 02:00 至 03:00 维护，期间同步暂停
 ```
 
 - **最低客户端版本**：写成 `2.0.0` 或 `2.0.0-alpha.4` 的形式，不带 `v` 前缀。不设就是空串，表示不设门槛。
@@ -392,35 +392,35 @@ QUETZALCOATL_HUB_ANNOUNCEMENT=本周六 02:00 至 03:00 维护，期间同步暂
 ## 不用容器：systemd
 
 ```sh
-# 二进制：发布页的 quetzalcoatl-<版本>-hub-linux-x64（或 arm64），也可以自己编译：
-#   cd hub && CGO_ENABLED=0 go build -ldflags "-X main.version=2.0.0" ./cmd/quetzalcoatl-hub
-install -m 0755 quetzalcoatl-hub /usr/local/bin/quetzalcoatl-hub
-useradd --system --no-create-home --shell /usr/sbin/nologin quetzalcoatl-hub
-install -d -m 0755 /etc/quetzalcoatl-hub
-install -m 0600 hub.env.example /etc/quetzalcoatl-hub/hub.env    # 然后编辑它
-install -m 0644 quetzalcoatl-hub.service /etc/systemd/system/quetzalcoatl-hub.service
+# 二进制：发布页的 gleanit-<版本>-hub-linux-x64（或 arm64），也可以自己编译：
+#   cd hub && CGO_ENABLED=0 go build -ldflags "-X main.version=2.0.0" ./cmd/gleanit-hub
+install -m 0755 gleanit-hub /usr/local/bin/gleanit-hub
+useradd --system --no-create-home --shell /usr/sbin/nologin gleanit-hub
+install -d -m 0755 /etc/gleanit-hub
+install -m 0600 hub.env.example /etc/gleanit-hub/hub.env    # 然后编辑它
+install -m 0644 gleanit-hub.service /etc/systemd/system/gleanit-hub.service
 systemctl daemon-reload
-systemctl enable --now quetzalcoatl-hub
-systemctl status quetzalcoatl-hub
+systemctl enable --now gleanit-hub
+systemctl status gleanit-hub
 ```
 
-数据在 `/var/lib/quetzalcoatl-hub`，备份的内容与上文相同，直接打包这个目录即可（先 `systemctl stop`）。
+数据在 `/var/lib/gleanit-hub`，备份的内容与上文相同，直接打包这个目录即可（先 `systemctl stop`）。
 默认监听 `127.0.0.1:8443`，适合前面有隧道或反向代理；直出时在 `hub.env` 里把
-`QUETZALCOATL_HUB_ADDR` 改成 `0.0.0.0:443`，并按单元文件里的注释放开绑定低位端口的权限。
-证书文件要让 `quetzalcoatl-hub` 用户读得到。升级就是换二进制再 `systemctl restart quetzalcoatl-hub`，
+`GLEANIT_HUB_ADDR` 改成 `0.0.0.0:443`，并按单元文件里的注释放开绑定低位端口的权限。
+证书文件要让 `gleanit-hub` 用户读得到。升级就是换二进制再 `systemctl restart gleanit-hub`，
 回滚就是换回旧二进制。
 
-二进制还带两个子命令：`quetzalcoatl-hub healthcheck` 按当前环境变量请求本机的 `/healthz`，成功退出码为 0
-（容器的健康检查用的就是它）；`quetzalcoatl-hub version` 打印版本号。
+二进制还带两个子命令：`gleanit-hub healthcheck` 按当前环境变量请求本机的 `/healthz`，成功退出码为 0
+（容器的健康检查用的就是它）；`gleanit-hub version` 打印版本号。
 
 ## 排错
 
 | 现象 | 多半是 |
 | --- | --- |
-| 容器反复重启，日志最后一行是 `quetzalcoatl-hub invalid …` 或 `failed to …` | `hub.env` 里某项格式不对，或占位符没换掉。那一行会点名是哪一项 |
-| 设备上传密文包被拒（403，`INTEGRITY_VIOLATION`） | 代理改写了 `Host` 头，或 `QUETZALCOATL_HUB_PUBLIC_URL` 与设备实际访问的地址不一致 |
+| 容器反复重启，日志最后一行是 `gleanit-hub invalid …` 或 `failed to …` | `hub.env` 里某项格式不对，或占位符没换掉。那一行会点名是哪一项 |
+| 设备上传密文包被拒（403，`INTEGRITY_VIOLATION`） | 代理改写了 `Host` 头，或 `GLEANIT_HUB_PUBLIC_URL` 与设备实际访问的地址不一致 |
 | 设备上传大一点的包就失败（413） | 代理的请求体上限小于 16 MiB |
 | 中继连上几十秒就断 | 代理没有放行 WebSocket 升级，或空闲超时太短 |
-| 通行密钥注册或登录报来源不被允许 | `QUETZALCOATL_HUB_RP_ID` / `QUETZALCOATL_HUB_ALLOWED_ORIGINS` 与设备访问的地址对不上 |
+| 通行密钥注册或登录报来源不被允许 | `GLEANIT_HUB_RP_ID` / `GLEANIT_HUB_ALLOWED_ORIGINS` 与设备访问的地址对不上 |
 | `/metrics` 返回 404 | 没设令牌，而请求不是回环直连（经过了代理、隧道或容器端口映射） |
 | 设备之间总是走中继、从不直连 | 地址发现没通，逐条对照[地址发现](#地址发现端口必须直连公网)的三个条件 |

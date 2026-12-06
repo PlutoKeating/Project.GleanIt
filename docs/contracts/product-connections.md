@@ -1,6 +1,6 @@
 # Product 连接管理与设备封存
 
-`quetzalcoatl-fabric::product_connections` 服务于持有 Agent 与设备令牌库的本机 daemon。
+`gleanit-fabric::product_connections` 服务于持有 Agent 与设备令牌库的本机 daemon。
 它用调用方交入的新鲜 Bearer 与持久化 operation key 管理产品连接，返回经过核对的元数据与独立的
 `Zeroizing` Product token。典型用途是超时后保留同一操作，向目标取回同一 generation 的结果。
 
@@ -9,17 +9,17 @@ SayIt Product 数据 pull 已接 CLI、现有后台调度与 master IPC；JellIt
 原 PAT / 专用 reader 入口硬停，不回退或迁移旧连接文件。
 
 ```sh
-qz sayit connect --projects project-a,project-b # 或显式 --all-projects
-qz sayit status
-qz sayit pull                             # 可选 --home DIR，只输出安全计数摘要
-qz sayit reauthorize
-qz sayit disconnect
-qz sayit cancel                           # 取消尚未向目标发请求的新连接
-qz jellit connect --purpose behavior           # feedback 独立授权、独立连接
-qz jellit status --purpose behavior
-qz jellit reauthorize --purpose behavior
-qz jellit disconnect --purpose behavior
-qz jellit cancel --purpose behavior
+glit sayit connect --projects project-a,project-b # 或显式 --all-projects
+glit sayit status
+glit sayit pull                             # 可选 --home DIR，只输出安全计数摘要
+glit sayit reauthorize
+glit sayit disconnect
+glit sayit cancel                           # 取消尚未向目标发请求的新连接
+glit jellit connect --purpose behavior           # feedback 独立授权、独立连接
+glit jellit status --purpose behavior
+glit jellit reauthorize --purpose behavior
+glit jellit disconnect --purpose behavior
+glit jellit cancel --purpose behavior
 ```
 
 daemon 必须已经运行，当前 Agent/root 必须有唯一已确认 owner pin。命令不接收 Agent 切换参数、
@@ -137,11 +137,11 @@ JellIt 必须精确为 `{detail:"connection_gone"}`，不能带未知字段。
 ## 验证入口
 
 ```sh
-cargo test -p quetzalcoatl-fabric --lib product_connections
-cargo test --offline -j 1 -p quetzalcoatl-daemon --test product_connection_lifecycle
-cargo test --offline -j 1 -p quetzalcoatl-daemon --features product-test-support --test product_connection_lifecycle
-cargo test -p quetzalcoatl-fabric
-cargo clippy -p quetzalcoatl-fabric --all-targets -- -D warnings
+cargo test -p gleanit-fabric --lib product_connections
+cargo test --offline -j 1 -p gleanit-daemon --test product_connection_lifecycle
+cargo test --offline -j 1 -p gleanit-daemon --features product-test-support --test product_connection_lifecycle
+cargo test -p gleanit-fabric
+cargo clippy -p gleanit-fabric --all-targets -- -D warnings
 cargo fmt --all -- --check
 cargo deny check licenses bans sources
 bash scripts/tests/docs_links.test.sh
@@ -189,13 +189,13 @@ UP 的非 loopback veth。按 `-j 1` 串行构建并监控空间。默认构建�
 测试入口必须显式启用 feature（默认 workspace 不包含这些 required-feature 目标）：
 
 ```sh
-cargo test -p quetzalcoatl-daemon --features product-test-support --test sayit_pull --test sayit_structural_e2e --test product_connection_lifecycle
-cargo test -p quetzalcoatl-fabric --features product-test-support --test sayit_read_contract
+cargo test -p gleanit-daemon --features product-test-support --test sayit_pull --test sayit_structural_e2e --test product_connection_lifecycle
+cargo test -p gleanit-fabric --features product-test-support --test sayit_read_contract
 ```
 
 CI 分别核对 suite 最小计数，禁止隐藏成零测试成功。真实 Worker/D1/JWT issuer、生产账号与桌面授权未在合成 loopback 验收内。
 
-CLI `qz sayit pull [--home DIR]` 只向选定的已运行 daemon 发送 SayItPull，不接收 token、origin 或项目参数。
+CLI `glit sayit pull [--home DIR]` 只向选定的已运行 daemon 发送 SayItPull，不接收 token、origin 或项目参数。
 成功输出 connected/added/updated/erased/cursor/rebuilt/needs_confirmation 计数摘要；错误映射 IPC code，
-非零退出且不打印成功摘要。真实 qz 子进程测试覆盖显式 --home 优先于隔离环境、无 --home 使用环境、
+非零退出且不打印成功摘要。真实 glit 子进程测试覆盖显式 --home 优先于隔离环境、无 --home 使用环境、
 实际 graph/cursor/ack、四类接口的 401/403、needs_reauth 零追加请求、非法参数与 JellIt pull 零请求。

@@ -8,14 +8,14 @@ export class Announcer {
 
   constructor() {
     this.polite = h("div", {
-      class: "qz-sr-only",
+      class: "gleanit-sr-only",
       role: "status",
       "aria-live": "polite",
       "aria-atomic": "true",
       "data-live": "polite",
     });
     this.assertive = h("div", {
-      class: "qz-sr-only",
+      class: "gleanit-sr-only",
       role: "alert",
       "aria-live": "assertive",
       "aria-atomic": "true",

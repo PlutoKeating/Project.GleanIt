@@ -6,9 +6,9 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
+use gleanit_daemon::sea_governance::{OverviewHost, SeaOverview};
 use gtk::prelude::*;
 use gtk4 as gtk;
-use quetzalcoatl_daemon::sea_governance::{OverviewHost, SeaOverview};
 
 use crate::api::ApiError;
 use crate::aside::Provenance;
@@ -52,7 +52,7 @@ impl OverviewPage {
     fn cell(title: &str, state: gtk::Box, children: &[gtk::Widget]) -> gtk::Box {
         let holder = cell();
         let head = hbox(10);
-        let name = heading(title, &["qz-cell-title"]);
+        let name = heading(title, &["gleanit-cell-title"]);
         name.set_hexpand(true);
         head.append(&name);
         head.append(&state);
@@ -66,11 +66,11 @@ impl OverviewPage {
     fn hosts_cell(&self, hosts: &[OverviewHost], now: u64) -> gtk::Widget {
         if hosts.is_empty() {
             let note = hbox(6);
-            note.append(&text("他还没有住进任何宿主。在终端运行", &["qz-body"]));
+            note.append(&text("他还没有住进任何宿主。在终端运行", &["gleanit-body"]));
             let holder = vbox(10);
             holder.append(&note);
-            holder.append(&code_chip("qz connect"));
-            holder.append(&text("把他接进去。", &["qz-body"]));
+            holder.append(&code_chip("glit connect"));
+            holder.append(&text("把他接进去。", &["gleanit-body"]));
             return Self::cell(
                 "宿主",
                 state_word(Tone::Amber, "还没有"),
@@ -121,7 +121,7 @@ impl OverviewPage {
     fn pending_cell(&self, overview: &SeaOverview) -> gtk::Widget {
         let total = pending_count(overview);
         if total == 0 {
-            let note = text("没有事在等你。", &["qz-cell-title"]);
+            let note = text("没有事在等你。", &["gleanit-cell-title"]);
             note.set_widget_name("nothing-pending");
             return Self::cell(
                 "等你的事",
@@ -130,7 +130,7 @@ impl OverviewPage {
                     note.upcast(),
                     text(
                         "他变了、底线要签、有事要你拍板时，会出现在这里。",
-                        &["qz-body"],
+                        &["gleanit-body"],
                     )
                     .upcast(),
                 ],
@@ -155,7 +155,7 @@ impl OverviewPage {
             list.append(&signal_row(
                 Tone::Amber,
                 &format!("{} 件事等你拍板", overview.pending.approvals),
-                Some("qz approve"),
+                Some("glit approve"),
             ));
         }
         Self::cell(
@@ -180,7 +180,7 @@ impl OverviewPage {
             None,
         ));
         if sync.state == "local-only" {
-            list.append(&text("没有接同步，他只在这台设备上。", &["qz-body"]));
+            list.append(&text("没有接同步，他只在这台设备上。", &["gleanit-body"]));
         } else {
             let last = sync
                 .last_synced_ms
@@ -210,14 +210,14 @@ impl OverviewPage {
         presence.set_halign(gtk::Align::Center);
         presence.set_margin_top(24);
         presence.set_margin_bottom(44);
-        let name = heading(&overview.agent.name, &["qz-display"]);
+        let name = heading(&overview.agent.name, &["gleanit-display"]);
         name.set_widget_name("agent-name");
         name.set_justify(gtk::Justification::Center);
         name.set_xalign(0.5);
         presence.append(&name);
         let days = text(
             &format!("相处第 {} 天", days_together(overview.agent.since_ms, now)),
-            &["qz-lead"],
+            &["gleanit-lead"],
         );
         days.set_widget_name("days-together");
         days.set_xalign(0.5);
@@ -235,9 +235,9 @@ impl OverviewPage {
         .enumerate()
         {
             if index > 0 {
-                counts.append(&line("·", &["qz-meta"]));
+                counts.append(&line("·", &["gleanit-meta"]));
             }
-            counts.append(&line(word, &["qz-meta"]));
+            counts.append(&line(word, &["gleanit-meta"]));
         }
         presence.append(&counts);
         body.append(&presence);

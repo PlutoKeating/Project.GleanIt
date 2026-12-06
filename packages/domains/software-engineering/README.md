@@ -4,7 +4,7 @@
 
 ## 适合谁
 
-- 用 Quetzalcoatl 托管 OpenCode / Claude Code / Codex 等成熟 Coding Agent 的研发者；
+- 用 GleanIt 托管 OpenCode / Claude Code / Codex 等成熟 Coding Agent 的研发者；
 - 需要在"AI 能改代码"与"不许瞎改、不许强推、不许把密钥提交上去"之间划硬线的团队；
 - 关心**可复现客观验收**（不是"模型说它跑过了"）的维护者。
 
@@ -28,8 +28,8 @@
 ## 如何启用
 
 ```bash
-qz domain use software-engineering
-qz domain show software-engineering
+glit domain use software-engineering
+glit domain show software-engineering
 ```
 
 本包不需要紧急联系人（`emergency.enabled = false`），也不需要静默时段（`0->0` 表示关闭）。

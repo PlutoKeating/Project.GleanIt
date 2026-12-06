@@ -1,7 +1,7 @@
-# Quetzalcoatl 的 dsh 适配层。
+# GleanIt 的 dsh 适配层。
 # 主插件只依赖 systemPrompt 与 dsh 自带的工具注册服务；工具由本包直接注册，
 # 不使用有版本限制的 MCP 客户端或管理器。
 - insert:
-    - id: quetzalcoatl
+    - id: gleanit
       name: "./lib/index.js"
       inject: [systemPrompt, tools]

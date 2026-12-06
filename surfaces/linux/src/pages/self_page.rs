@@ -8,9 +8,9 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 
+use gleanit_daemon::sea_governance::{SeaSelf, SelfChange, SelfLately};
 use gtk::prelude::*;
 use gtk4 as gtk;
-use quetzalcoatl_daemon::sea_governance::{SeaSelf, SelfChange, SelfLately};
 
 use crate::api::ApiError;
 use crate::aside::{Event, Provenance};
@@ -43,7 +43,7 @@ enum Selection {
     Read(String),
 }
 
-/// 不打扰时段的几个选择；要别的钟点用 `qz reflect --quiet-hours`。
+/// 不打扰时段的几个选择；要别的钟点用 `glit reflect --quiet-hours`。
 /// 一个选择：键、标签、钟点（开始, 结束）。
 type QuietChoice = (&'static str, &'static str, Option<(u8, u8)>);
 
@@ -156,11 +156,11 @@ impl SelfPage {
                 .map(|(index, value)| {
                     let selection = Selection::Value(value.id.clone());
                     let inner = cell();
-                    inner.append(&line(&ordinal(index), &["qz-cell-num"]));
-                    inner.append(&heading(&value.statement, &["qz-cell-title"]));
+                    inner.append(&line(&ordinal(index), &["gleanit-cell-num"]));
+                    inner.append(&heading(&value.statement, &["gleanit-cell-title"]));
                     inner.append(&line(
                         &format!("自 {} 起", format_date(value.since_ms)),
-                        &["qz-meta"],
+                        &["gleanit-meta"],
                     ));
                     let weak = self.me.clone();
                     let target = selection.clone();
@@ -188,10 +188,10 @@ impl SelfPage {
             .map(|item| {
                 let selection = Selection::Temperament(item.id.clone());
                 let inner = cell();
-                inner.append(&text(&item.statement, &["qz-body"]));
+                inner.append(&text(&item.statement, &["gleanit-body"]));
                 inner.append(&line(
                     &format!("自 {} 起", format_date(item.since_ms)),
-                    &["qz-meta"],
+                    &["gleanit-meta"],
                 ));
                 let weak = self.me.clone();
                 let target = selection.clone();
@@ -223,7 +223,7 @@ impl SelfPage {
                 .collect::<Vec<_>>(),
         );
         let body = vbox(6);
-        let summary = text(&change.summary, &["qz-timeline-text"]);
+        let summary = text(&change.summary, &["gleanit-timeline-text"]);
         let weak = self.me.clone();
         let target_selection = selection.clone();
         let summary_pick = pick(&summary, current, false);
@@ -235,7 +235,7 @@ impl SelfPage {
         if let Some(target) = &target {
             meta.append(&line(
                 &format!("落在「{}」", excerpt(target, 18)),
-                &["qz-meta"],
+                &["gleanit-meta"],
             ));
         }
         if !change.acknowledged {
@@ -243,7 +243,7 @@ impl SelfPage {
         }
         body.append(&meta);
         if change.evidence.is_empty() {
-            body.append(&line("这次变化没有附带证据", &["qz-meta"]));
+            body.append(&line("这次变化没有附带证据", &["gleanit-meta"]));
         } else {
             let toggle = button_text(&format!(
                 "证据：{} 次相处，跨 {span} 天",
@@ -272,10 +272,13 @@ impl SelfPage {
                 for evidence in &change.evidence {
                     let row = hbox(10);
                     row.append(&crate::ui::dot(Tone::Quiet));
-                    let label = text(&format!("在 {} 里的一次相处", evidence.host), &["qz-body"]);
+                    let label = text(
+                        &format!("在 {} 里的一次相处", evidence.host),
+                        &["gleanit-body"],
+                    );
                     label.set_hexpand(true);
                     row.append(&label);
-                    row.append(&line(&format_date_time(evidence.at_ms), &["qz-meta"]));
+                    row.append(&line(&format_date_time(evidence.at_ms), &["gleanit-meta"]));
                     list.append(&row);
                 }
                 body.append(&list);
@@ -319,9 +322,9 @@ impl SelfPage {
     /// 一句话里嵌一组单选：「他见面时 [可以先提一件事 | 等我先说]」。
     fn sentence(&self, lead: &str, name: &str, choices: gtk::Box) -> gtk::Box {
         let row = hbox(16);
-        row.add_css_class("qz-sentence");
+        row.add_css_class("gleanit-sentence");
         row.set_widget_name(name);
-        row.append(&text(lead, &["qz-body"]));
+        row.append(&text(lead, &["gleanit-body"]));
         row.append(&self.ctx.guard(choices));
         row
     }
@@ -372,7 +375,7 @@ impl SelfPage {
                 || String::from("还没有回想过你们的相处。你离开宿主半小时后，他会自己回想一次。"),
                 |ms| format!("{}回想过一段相处。", format_ago(ms, now)),
             ),
-            &["qz-timeline-text"],
+            &["gleanit-timeline-text"],
         );
         did.append(&timeline_item(
             Some("回想"),
@@ -392,7 +395,7 @@ impl SelfPage {
                     )
                 },
             ),
-            &["qz-timeline-text"],
+            &["gleanit-timeline-text"],
         ));
         if !lately.read.is_empty() {
             let list = vbox(6);
@@ -401,7 +404,10 @@ impl SelfPage {
                 let selection = Selection::Read(item.id.clone());
                 let row = hbox(10);
                 row.append(&crate::ui::dot(Tone::Quiet));
-                row.append(&text(&excerpt(&read_gist(&item.text), 48), &["qz-body"]));
+                row.append(&text(
+                    &excerpt(&read_gist(&item.text), 48),
+                    &["gleanit-body"],
+                ));
                 let button = pick(&row, self.is_current(&selection), false);
                 let weak = self.me.clone();
                 button.connect_clicked(move |_| {
@@ -467,7 +473,7 @@ impl SelfPage {
             }
         });
         let rhythm = vbox(12);
-        rhythm.add_css_class("qz-sentences");
+        rhythm.add_css_class("gleanit-sentences");
         rhythm.set_widget_name("alone-rhythm");
         rhythm.append(&self.sentence("他见面时", "alone-speak", speak));
         rhythm.append(&self.sentence("他不打扰你的时候", "alone-quiet", quiet));
@@ -475,8 +481,8 @@ impl SelfPage {
             && let Some((a, b)) = quiet_hours
         {
             rhythm.append(&line(
-                &format!("现在是 {a}–{b} 点（用 qz reflect --quiet-hours 设的）"),
-                &["qz-meta"],
+                &format!("现在是 {a}–{b} 点（用 glit reflect --quiet-hours 设的）"),
+                &["gleanit-meta"],
             ));
         }
         if let Some(message) = self.rhythm_failure.borrow().as_ref() {
@@ -522,7 +528,7 @@ impl SelfPage {
                     steps: &[
                         Step {
                             title: "把他接进宿主",
-                            text: "在终端运行 qz connect，他会住进你已经在用的工具。",
+                            text: "在终端运行 glit connect，他会住进你已经在用的工具。",
                         },
                         Step {
                             title: "照常相处",

@@ -50,22 +50,22 @@ export class OverviewView extends BaseView<SeaOverview> {
     this.body.replaceChildren(
       h(
         "section",
-        { class: "qz-presence", "aria-labelledby": "sea-overview-name" },
+        { class: "gleanit-presence", "aria-labelledby": "sea-overview-name" },
         h(
           "h1",
-          { class: "qz-display", id: "sea-overview-name", tabindex: "-1", "data-role": "agent-name" },
+          { class: "gleanit-display", id: "sea-overview-name", tabindex: "-1", "data-role": "agent-name" },
           overview.agent.name,
         ),
         h(
           "p",
-          { class: "qz-lead", "data-role": "days-together" },
+          { class: "gleanit-lead", "data-role": "days-together" },
           `相处第 ${daysTogether(overview.agent.since_ms, now)} 天`,
         ),
-        h("p", { class: "qz-meta-line" }, ...counts),
+        h("p", { class: "gleanit-meta-line" }, ...counts),
       ),
       h(
         "div",
-        { class: "qz-rail is-grid is-3", "data-role": "overview-rail" },
+        { class: "gleanit-rail is-grid is-3", "data-role": "overview-rail" },
         this.#hostsCell(overview.hosts, now),
         this.#pendingCell(overview),
         this.#syncCell(overview, now),
@@ -90,11 +90,11 @@ export class OverviewView extends BaseView<SeaOverview> {
   #cell(key: string, title: string, state: Node, ...children: Child[]): HTMLElement {
     return h(
       "section",
-      { class: "qz-cell", "data-cell": key, "aria-labelledby": `sea-overview-${key}` },
+      { class: "gleanit-cell", "data-cell": key, "aria-labelledby": `sea-overview-${key}` },
       h(
         "div",
-        { class: "qz-cell-head" },
-        h("h2", { class: "qz-cell-title", id: `sea-overview-${key}` }, title),
+        { class: "gleanit-cell-head" },
+        h("h2", { class: "gleanit-cell-title", id: `sea-overview-${key}` }, title),
         state,
       ),
       ...children,
@@ -108,8 +108,8 @@ export class OverviewView extends BaseView<SeaOverview> {
         "hosts",
         "宿主",
         stateWord("amber", "还没有"),
-        h("p", null, "他还没有住进任何宿主。在终端运行 ", command("qz connect"), " 把他接进去。"),
-        h("a", { class: "qz-link-arrow", href: hrefFor("hosts") }, "看怎么接", arrowIcon()),
+        h("p", null, "他还没有住进任何宿主。在终端运行 ", command("glit connect"), " 把他接进去。"),
+        h("a", { class: "gleanit-link-arrow", href: hrefFor("hosts") }, "看怎么接", arrowIcon()),
       );
     }
     return this.#cell(
@@ -120,16 +120,16 @@ export class OverviewView extends BaseView<SeaOverview> {
         : stateWord("amber", "都没接上"),
       h(
         "ul",
-        { class: "qz-signals" },
+        { class: "gleanit-signals" },
         ...hosts.map((host) =>
           h(
             "li",
-            { class: "qz-signal", "data-host": host.host },
+            { class: "gleanit-signal", "data-host": host.host },
             dot(host.connected ? "ice" : "amber"),
             h("span", null, host.name),
             h(
               "span",
-              { class: "qz-meta" },
+              { class: "gleanit-meta" },
               host.connected
                 ? "通"
                 : host.last_seen_ms === null
@@ -139,7 +139,7 @@ export class OverviewView extends BaseView<SeaOverview> {
           ),
         ),
       ),
-      h("a", { class: "qz-link-arrow", href: hrefFor("hosts") }, "看每一步通不通", arrowIcon()),
+      h("a", { class: "gleanit-link-arrow", href: hrefFor("hosts") }, "看每一步通不通", arrowIcon()),
     );
   }
 
@@ -151,7 +151,7 @@ export class OverviewView extends BaseView<SeaOverview> {
         "等你的事",
         stateWord("neutral", "0 件"),
         h("p", { "data-role": "nothing-pending" }, "没有事在等你。"),
-        h("p", { class: "qz-cell-note" }, "他变了、底线要签、有事要你拍板时，会出现在这里。"),
+        h("p", { class: "gleanit-cell-note" }, "他变了、底线要签、有事要你拍板时，会出现在这里。"),
       );
     }
     const items: Child[] = [];
@@ -159,7 +159,7 @@ export class OverviewView extends BaseView<SeaOverview> {
       items.push(
         h(
           "li",
-          { class: "qz-signal" },
+          { class: "gleanit-signal" },
           dot("amber"),
           h("a", { href: hrefFor("self") }, `${overview.pending.disclosures} 处变化等你看`),
         ),
@@ -169,7 +169,7 @@ export class OverviewView extends BaseView<SeaOverview> {
       items.push(
         h(
           "li",
-          { class: "qz-signal" },
+          { class: "gleanit-signal" },
           dot("amber"),
           h("a", { href: hrefFor("baseline") }, "底线待签署"),
         ),
@@ -179,10 +179,10 @@ export class OverviewView extends BaseView<SeaOverview> {
       items.push(
         h(
           "li",
-          { class: "qz-signal" },
+          { class: "gleanit-signal" },
           dot("amber"),
           h("span", null, `${overview.pending.approvals} 件事等你拍板`),
-          h("span", { class: "qz-meta" }, "qz approve"),
+          h("span", { class: "gleanit-meta" }, "glit approve"),
         ),
       );
     }
@@ -190,7 +190,7 @@ export class OverviewView extends BaseView<SeaOverview> {
       "pending",
       "等你的事",
       stateWord("amber", `${total} 件`),
-      h("ul", { class: "qz-signals" }, ...items),
+      h("ul", { class: "gleanit-signals" }, ...items),
     );
   }
 
@@ -203,21 +203,21 @@ export class OverviewView extends BaseView<SeaOverview> {
           ? stateWord("amber", "落后")
           : stateWord("neutral", "仅本机");
     const lines: Child[] = [
-      h("li", { class: "qz-signal" }, h("span", null, `${sync.devices} 台设备上有他`)),
+      h("li", { class: "gleanit-signal" }, h("span", null, `${sync.devices} 台设备上有他`)),
     ];
     if (sync.state === "local-only") {
       lines.push(
-        h("li", { class: "qz-signal" }, h("span", null, "没有接同步，他只在这台设备上。")),
+        h("li", { class: "gleanit-signal" }, h("span", null, "没有接同步，他只在这台设备上。")),
       );
     } else {
       lines.push(
         h(
           "li",
-          { class: "qz-signal" },
+          { class: "gleanit-signal" },
           h("span", null, "上次同步"),
           h(
             "span",
-            { class: "qz-meta" },
+            { class: "gleanit-meta" },
             sync.last_synced_ms === null ? "还没有过" : formatAgo(sync.last_synced_ms, now),
           ),
         ),
@@ -226,9 +226,9 @@ export class OverviewView extends BaseView<SeaOverview> {
         lines.push(
           h(
             "li",
-            { class: "qz-signal" },
+            { class: "gleanit-signal" },
             h("span", null, "经由"),
-            h("span", { class: "qz-meta", dir: "ltr" }, hubHost(sync.hub_url)),
+            h("span", { class: "gleanit-meta", dir: "ltr" }, hubHost(sync.hub_url)),
           ),
         );
       }
@@ -237,8 +237,8 @@ export class OverviewView extends BaseView<SeaOverview> {
       "sync",
       "同步",
       state,
-      h("ul", { class: "qz-signals" }, ...lines),
-      h("a", { class: "qz-link-arrow", href: hrefFor("devices") }, "看设备", arrowIcon()),
+      h("ul", { class: "gleanit-signals" }, ...lines),
+      h("a", { class: "gleanit-link-arrow", href: hrefFor("devices") }, "看设备", arrowIcon()),
     );
   }
 }
