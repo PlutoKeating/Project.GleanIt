@@ -78,6 +78,8 @@ npm run build:pages
 
 ### 旧 Worker 构建
 
+2026-12-06 已断开旧 `quetzal` 的 Git Builds，删除 `windler.plutokeating.beer` 映射，并关闭 `quetzal` / `quetzalcoatl` 的 workers.dev 与 preview URL。`quetzal.plutokeating.beer → quetzalcoatl` 仍保留：2.1.5、2.1.6 的安装脚本和宿主插件实际引用它。不要重新连接旧 Git 自动部署或开启备用公开 URL；正式入口仍是 `gleanit-site` / `gleanit-api`。
+
 `npm run build` 仍生成 `build/client/`。以下说明仅适用于旧 Worker 的历史路由；新官网和 `gleanit-api` 不调用该镜像。`wrangler.jsonc` 保留旧 Worker 的入口与绑定。
 
 **下载返回 `502 release metadata unavailable` 时**：先看发布 Worker 的 `release tag lookup` 日志。日志只记录 HTTP 状态、网络错误或无效 JSON；本机能读 GitHub tag、官网列表返回 200，都不能说明 Worker 能读该 tag。`X-Upstream: stale` 是供页面展示的七天副本，不能验证安装包。

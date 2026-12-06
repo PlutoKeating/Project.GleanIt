@@ -5,6 +5,9 @@
 // GITHUB_TOKEN 是可选的 Worker Secret（wrangler secret put GITHUB_TOKEN），不入库。
 {
   "name": "quetzalcoatl",
+  // 仅保留现存发行仍引用的 quetzal 自定义域；不重开闲置 workers.dev / preview URL。
+  "workers_dev": false,
+  "preview_urls": false,
   "compatibility_date": "2026-11-01",
   "main": "worker/index.ts",
   "assets": {
