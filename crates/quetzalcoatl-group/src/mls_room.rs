@@ -19,8 +19,9 @@ use openmls_traits::{
 use quetzalcoatl_crypto::hex_encode;
 use quetzalcoatl_spine::MaterializedStore;
 use quetzalcoatl_types::{AgentId, QuetzalcoatlError, Result};
-use rand_core::OsRng;
+use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 /// 入站 MLS 消息的类别（仅解析，不做任何状态变更）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,9 +76,11 @@ impl MlsIdentity {
                 "群成员身份字符串不能为空",
             ));
         }
+        let mut seed = Zeroizing::new([0u8; 32]);
+        OsRng.fill_bytes(seed.as_mut());
         Ok(Self {
             identity: identity.to_owned(),
-            signing_key: SigningKey::generate(&mut OsRng),
+            signing_key: SigningKey::from_bytes(&seed),
         })
     }
 
@@ -466,13 +469,14 @@ impl GroupRoomEngine {
                 32,
             )
             .map_err(|err| mls_error("导出群纪元密钥失败", err))?;
+        let raw = raw.as_slice();
         let mut out = [0u8; 32];
         if raw.len() != out.len() {
             return Err(QuetzalcoatlError::IntegrityViolation {
                 detail: format!("导出的群纪元密钥长度异常: {}", raw.len()),
             });
         }
-        out.copy_from_slice(&raw);
+        out.copy_from_slice(raw);
         Ok(out)
     }
 
