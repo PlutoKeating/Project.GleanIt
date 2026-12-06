@@ -7,7 +7,7 @@
 
 | 端 | 静态契约 | 无头/真实守护进程 | 实机屏幕阅读器 | 结论 |
 | --- | --- | --- | --- | --- |
-| Web | 已执行（`surfaces/web/tests`） | 已执行（Playwright + 真实 `quetzalcoatld`） | 延后（NVDA/JAWS/Safari VoiceOver） | 部分完成 |
+| Web | 已执行（`surfaces/web/tests`） | 已执行（Playwright + 真实 `gleanitd`） | 延后（NVDA/JAWS/Safari VoiceOver） | 部分完成 |
 | Linux | 已执行（`surfaces/linux/tests`） | 已执行（`--self-test`） | 延后（Orca / AT-SPI） | 部分完成 |
 | macOS / Windows | 最小治理外壳源码 | CI 编译 | 延后 | 非 GA 安装平台 |
 | iOS / Android | 不在 GA 范围 | — | — | 未交付 |
@@ -26,13 +26,13 @@
 - [x] 原生控件设置 `GtkAccessible` 标签；颜色之外总有文字。
 - [x] 抹除与吊销二次确认。
 - [x] 守护进程联系不上时顶部显示状态词与下一步，写动作停用。
-- [x] 无头自检可运行：`xvfb-run -a quetzalcoatl-desktop --self-test --home <tmp>`。
+- [x] 无头自检可运行：`xvfb-run -a gleanit-desktop --self-test --home <tmp>`。
 - [ ] **Deferred**：Orca + AT-SPI 实机朗读、键盘焦点顺序、200% 缩放视觉效果走查。
 - [ ] **Deferred**：页面内容变化（写动作完成、断线）的屏幕阅读器播报。
 
 ## 3. macOS / Windows
 
-按 000 号铁律只剩打开 `qz open` 的最小治理外壳，不是 GA 安装平台。VoiceOver/Narrator 实机走查延后。
+按 000 号铁律只剩打开 `glit open` 的最小治理外壳，不是 GA 安装平台。VoiceOver/Narrator 实机走查延后。
 
 ## 4. 通用回归清单（每次发版前）
 

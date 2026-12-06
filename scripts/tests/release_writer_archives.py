@@ -1,4 +1,4 @@
-"""Final local-only acceptance: import the two ORIGINAL production-signed archives, then read all 30 objects."""
+"""Local-only acceptance: import two original signed Linux releases, then read all eight objects."""
 import argparse
 import hashlib
 import http.client
@@ -30,21 +30,24 @@ def main():
 
     if json.load(get('/api/releases')) != []:
         parser.error('requires empty initialized local channels')
-    for slot, version in [('stable', 'v2.1.5'), ('preview', 'v2.1.6')]:
+    versions = []
+    for slot in ('stable', 'preview'):
         path = getattr(args, slot + '_plan')
         dist = getattr(args, slot + '_dist')
         plan = json.loads(path.read_text())
-        if plan['version'] != version:
-            parser.error(f'{slot}: expected {version}')
+        version = plan['version']
+        if version in versions:
+            parser.error('expected two distinct releases')
+        versions.append(version)
         subprocess.run([sys.executable, Path(__file__).resolve().parents[1]/'release_writer.py',
                         'publish', path, dist], check=True)
     slots = json.load(get('/api/releases'))
-    if [(s['channel'], s['tag_name'], s['sequence']) for s in slots] != [('stable','v2.1.5',1),('preview','v2.1.6',2)]:
-        raise SystemExit('unexpected first migration channel sequence')
+    if [(s['channel'], s['tag_name'], s['sequence']) for s in slots] != [('stable',versions[0],1),('preview',versions[1],2)]:
+        raise SystemExit('unexpected channel sequence')
     for slot in slots:
         chan, version = slot['channel'], slot['tag_name']
         plan = json.loads(getattr(args, chan + '_plan').read_text())
-        if len(slot['assets']) != 15 or {a['name'] for a in slot['assets']} != {f['name'] for f in plan['files']}:
+        if len(slot['assets']) != 4 or {a['name'] for a in slot['assets']} != {f['name'] for f in plan['files']}:
             raise SystemExit(f'{version}: public inventory mismatch')
         for f in plan['files']:
             h, size = hashlib.sha256(), 0
@@ -55,7 +58,7 @@ def main():
             if size != f['size'] or h.hexdigest() != f['sha256']:
                 raise SystemExit(f"{version}/{f['name']}: public object mismatch")
         print(json.dumps(dict(version=version, channel=chan, commit=plan['sourceCommit'],
-                              generation=slot['generation'], sequence=slot['sequence'], verifiedObjects=15,
+                              generation=slot['generation'], sequence=slot['sequence'], verifiedObjects=4,
                               manifestSha256=plan['manifestSha256'])))
 
 

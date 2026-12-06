@@ -5,7 +5,7 @@
 #   scripts/gen-sums.sh <artifacts-dir> --tag vX.Y.Z --check [--key FILE]
 #
 # 产物格式与安装器解析的完全一致：
-#   <sha256>  <文件名>        每个 quetzalcoatl-* 资产一行（两空格分隔）
+#   <sha256>  <文件名>        每个 gleanit-* 资产一行（两空格分隔）
 #   commit <40 位提交> <tag>  钉住版本对应的源码提交
 #   SHA256SUMS.sig            SHA256SUMS 的 Ed25519 签名（base64 文本）
 #
@@ -76,7 +76,7 @@ sha256_of() {
   else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/qz-gen-sums.XXXXXX") || die "could not create a temp dir"
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/glit-gen-sums.XXXXXX") || die "could not create a temp dir"
 
 # 私钥：文件优先；否则把 RELEASE_SIGNING_KEY 的 PEM 文本写进 0600 临时文件。
 if [ -z "$KEY_FILE" ] && [ -n "${RELEASE_SIGNING_KEY:-}" ]; then
@@ -99,8 +99,8 @@ collect_artifacts() {
     [ -f "$f" ] || continue
     case "$(basename "$f")" in
       SHA256SUMS|SHA256SUMS.sig) continue ;;
-      quetzalcoatl-*) printf '%s\n' "$f" ;;
-      *) die "unexpected file in the release directory: $(basename "$f") (only quetzalcoatl-* assets are signed)" ;;
+      gleanit-*) printf '%s\n' "$f" ;;
+      *) die "unexpected file in the release directory: $(basename "$f") (only gleanit-* assets are signed)" ;;
     esac
   done
 }
@@ -176,7 +176,7 @@ esac
 
 : >"$TMP/SHA256SUMS"
 collect_artifacts >"$TMP/files"
-[ -s "$TMP/files" ] || die "no quetzalcoatl-* artifacts in $DIR"
+[ -s "$TMP/files" ] || die "no gleanit-* artifacts in $DIR"
 while IFS= read -r f; do
   printf '%s  %s\n' "$(sha256_of "$f")" "$(basename "$f")" >>"$TMP/SHA256SUMS"
 done <"$TMP/files"
