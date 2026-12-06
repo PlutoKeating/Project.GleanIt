@@ -22,11 +22,11 @@ function BreakableCommand({ text }: { text: string }) {
 /** 命令条：一行等宽命令 + 右侧的白色主按钮。一页只放一个。 */
 export function CommandBar({ command }: { command: string }) {
   return (
-    <div className="qz-command-bar" dir="ltr">
+    <div className="gleanit-command-bar" dir="ltr">
       <code>
         <BreakableCommand text={command} />
       </code>
-      <CopyButton text={command} variant="qz-btn-white" />
+      <CopyButton text={command} variant="gleanit-btn-white" />
     </div>
   );
 }

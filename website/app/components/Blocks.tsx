@@ -38,21 +38,21 @@ export function Inline({ text, lang }: { text: string; lang: Lang }): ReactNode 
 /** 命令块：等宽、永远 LTR、右上角一个小复制按钮。 */
 export function Command({ text, label, head, lang }: { text: string; label?: string; head?: string; lang: Lang }) {
   return (
-    <div className="qz-cmd">
+    <div className="gleanit-cmd">
       {label ? (
-        <p className="qz-cmd-label">
+        <p className="gleanit-cmd-label">
           <Inline text={label} lang={lang} />
         </p>
       ) : null}
-      <div className="qz-cmd-frame">
+      <div className="gleanit-cmd-frame">
         {head ? (
-          <div className="qz-cmd-head">
+          <div className="gleanit-cmd-head">
             <span>{head}</span>
           </div>
         ) : null}
-        <div className="qz-cmd-body" dir="ltr">
-          <code className="qz-cmd-text is-mono">{text}</code>
-          <CopyButton text={text} variant="qz-btn-copy" />
+        <div className="gleanit-cmd-body" dir="ltr">
+          <code className="gleanit-cmd-text is-mono">{text}</code>
+          <CopyButton text={text} variant="gleanit-btn-copy" />
         </div>
       </div>
     </div>
@@ -62,19 +62,19 @@ export function Command({ text, label, head, lang }: { text: string; label?: str
 /** 一句对他说的话：琥珀色的 > 表示「这是人说的」，文字不用等宽。 */
 export function Saying({ text, label, lang }: { text: string; label?: string; lang: Lang }) {
   return (
-    <div className="qz-cmd">
+    <div className="gleanit-cmd">
       {label ? (
-        <p className="qz-cmd-label">
+        <p className="gleanit-cmd-label">
           <Inline text={label} lang={lang} />
         </p>
       ) : null}
-      <div className="qz-cmd-frame">
-        <div className="qz-cmd-body">
-          <span className="qz-caret" dir="ltr" aria-hidden="true">
+      <div className="gleanit-cmd-frame">
+        <div className="gleanit-cmd-body">
+          <span className="gleanit-caret" dir="ltr" aria-hidden="true">
             &gt;
           </span>
-          <span className="qz-cmd-text">{text}</span>
-          <CopyButton text={text} variant="qz-btn-copy" />
+          <span className="gleanit-cmd-text">{text}</span>
+          <CopyButton text={text} variant="gleanit-btn-copy" />
         </div>
       </div>
     </div>
@@ -82,7 +82,7 @@ export function Saying({ text, label, lang }: { text: string; label?: string; la
 }
 
 function numClass(tone: RailCell["tone"]): string {
-  return tone ? `qz-cell-num is-${tone}` : "qz-cell-num";
+  return tone ? `gleanit-cell-num is-${tone}` : "gleanit-cell-num";
 }
 
 /** 发丝线栅格：卡片的替代品。 */
@@ -91,17 +91,17 @@ export function Rail({ cols, head, cells, grid, lang }: { cols: 2 | 3 | 4; head?
   return (
     <>
       {head ? (
-        <div className="qz-rail-head">
-          <span className="qz-caret" dir="ltr" aria-hidden="true">
+        <div className="gleanit-rail-head">
+          <span className="gleanit-caret" dir="ltr" aria-hidden="true">
             &gt;
           </span>
           <span>{head.name}</span>
-          {head.meta ? <span className="qz-meta">{head.meta}</span> : null}
+          {head.meta ? <span className="gleanit-meta">{head.meta}</span> : null}
         </div>
       ) : null}
-      <div className={`qz-rail${grid ? " is-grid" : ""}${size}`}>
+      <div className={`gleanit-rail${grid ? " is-grid" : ""}${size}`}>
         {cells.map((cell) => (
-          <div key={cell.title} className={cell.accent ? "qz-cell is-accent" : "qz-cell"}>
+          <div key={cell.title} className={cell.accent ? "gleanit-cell is-accent" : "gleanit-cell"}>
             {cell.num ? (
               <span className={numClass(cell.tone)} dir="ltr">
                 {cell.num}
@@ -111,7 +111,7 @@ export function Rail({ cols, head, cells, grid, lang }: { cols: 2 | 3 | 4; head?
               {cell.href ? (
                 <Link to={localized(lang, cell.href)}>
                   {cell.title}
-                  <ArrowRight className="qz-dir-arrow site-inline-arrow" />
+                  <ArrowRight className="gleanit-dir-arrow site-inline-arrow" />
                 </Link>
               ) : (
                 cell.title
@@ -122,14 +122,14 @@ export function Rail({ cols, head, cells, grid, lang }: { cols: 2 | 3 | 4; head?
             </p>
             {cell.line ? (
               cell.line.kind === "say" ? (
-                <span className="qz-meta site-cell-line">
-                  <span className="qz-caret" dir="ltr" aria-hidden="true">
+                <span className="gleanit-meta site-cell-line">
+                  <span className="gleanit-caret" dir="ltr" aria-hidden="true">
                     &gt;{" "}
                   </span>
                   {cell.line.text}
                 </span>
               ) : (
-                <span className="qz-meta site-cell-line" dir={cell.line.kind === "cmd" ? "ltr" : undefined}>
+                <span className="gleanit-meta site-cell-line" dir={cell.line.kind === "cmd" ? "ltr" : undefined}>
                   {cell.line.text}
                 </span>
               )
@@ -152,7 +152,7 @@ function ProseBlock({ block, lang }: { block: Block; lang: Lang }) {
     case "h2":
       return (
         <h2 id={block.id}>
-          {block.step ? <span className="qz-step-no">{block.step}</span> : null}
+          {block.step ? <span className="gleanit-step-no">{block.step}</span> : null}
           {block.text}
         </h2>
       );
@@ -222,8 +222,8 @@ function ProseBlock({ block, lang }: { block: Block; lang: Lang }) {
 }
 
 /**
- * 把内容块渲染成正文。连续的长文块包进同一个 .qz-prose；
- * 栅格和图不属于长文（.qz-prose 会改写它们的段落间距），单独成块。
+ * 把内容块渲染成正文。连续的长文块包进同一个 .gleanit-prose；
+ * 栅格和图不属于长文（.gleanit-prose 会改写它们的段落间距），单独成块。
  */
 export function Blocks({ blocks, lang }: { blocks: Block[]; lang: Lang }) {
   const groups: { prose: boolean; items: Block[] }[] = [];
@@ -238,7 +238,7 @@ export function Blocks({ blocks, lang }: { blocks: Block[]; lang: Lang }) {
       {groups.map((group, i) => {
         if (group.prose) {
           return (
-            <div key={i} className="qz-prose">
+            <div key={i} className="gleanit-prose">
               {group.items.map((block, j) => (
                 <ProseBlock key={j} block={block} lang={lang} />
               ))}

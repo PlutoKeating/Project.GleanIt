@@ -1,6 +1,8 @@
 # website/
 
-GleanIt 的静态官网与发布镜像。Pages 官网独立构建；现有发布 Worker 继续提供安装脚本、版本列表和资产镜像。
+GleanIt 的静态官网与发布镜像代码。Pages 提供官网和安装脚本；发行接口由独立服务提供。用户命令统一为 `glit`，发行资产为 `gleanit-*`。
+
+首页先说明接入现有 AI 工具的收益，以标明的示例展示偏好与项目背景如何在下次对话中使用；下载与安装页按“选频道 → 安装 → 确认工具接入”组织。安装命令默认 stable，preview 需明确切换；平台验证范围单列，不把 CI 产物当作实机或所有工具接入验收。
 
 ## 结构
 
@@ -24,16 +26,16 @@ GleanIt 的静态官网与发布镜像。Pages 官网独立构建；现有发布
 
 唯一的视觉语言是 `../packages/design-system`（「五彩斑斓的黑」）。官网不另存副本：
 
-所有页面共用页首的亮点、下载、语言直链和日/月按钮。官网默认深色，按钮原地切换 `dark | morning`；中英文页面共享官网来源下的选择，与回环治理面和 GTK 配置互不影响。旧 `light` 首次读取后迁移为 `morning`，系统外观不覆盖显式选择。`vite.config.ts` 仅取共享晨光样式的调色变量，保留深色版式及光效结构，不影响其他应用。页脚的 About Us、Terms & Conditions、Privacy Policy 分别指向本语言的 `/about`、`/terms`、`/privacy` 页面。
+所有页面共用页首的亮点、下载、语言直链和日/月按钮。官网默认深色，按钮原地切换 `dark | morning`；中英文页面共享 `gleanit.website.theme` 下的选择，与回环治理面和 GTK 配置互不影响，系统外观不覆盖显式选择。`vite.config.ts` 仅取共享晨光样式的调色变量，保留深色版式及光效结构，不影响其他应用。页脚的 About Us、Terms & Conditions、Privacy Policy 分别指向本语言的 `/about`、`/terms`、`/privacy` 页面。
 
-- 样式：`app/root.tsx` 直接引入设计系统的 `styles.css`（tokens 与全部 `.qz-*` 组件）。
+- 样式：`app/root.tsx` 直接引入设计系统的 `styles.css`（tokens 与全部 `.gleanit-*` 组件）。
 - 字体与光学脚本：构建时由 Vite 从设计系统目录取进产物，`postbuild` 逐字节比对。
-- `app/site.css` 只放设计系统尚未提供的「怎么摆」：只用 `--qz-*` token、只定义 `.site-*` 类、
-  不出现颜色字面量、不改写任何 `.qz-*` 组件。
+- `app/site.css` 只放设计系统尚未提供的「怎么摆」：只用 `--gleanit-*` token、只定义 `.site-*` 类、
+  不出现颜色字面量、不改写任何 `.gleanit-*` 组件。
 - 图里的颜色一律引用 token；`diagrams.md` 规定而尚无 token 的两个值集中在 `app/diagrams/kit.tsx`。
 
-页面骨架：`.qz-optical-horizon` 与 `.qz-grain` 是 `<body>` 最前面的两个子元素，内容包在 `.qz-page` 里；
-文档页是阅读模式（地平线加 `is-reading`，三栏：`.qz-sidenav` / `.qz-prose` / `.qz-toc`）。
+页面骨架：`.gleanit-optical-horizon` 与 `.gleanit-grain` 是 `<body>` 最前面的两个子元素，内容包在 `.gleanit-page` 里；
+文档页是阅读模式（地平线加 `is-reading`，三栏：`.gleanit-sidenav` / `.gleanit-prose` / `.gleanit-toc`）。光效消费 `data-gleanit-*` 与 `window.GleanItOptics`，源码仍来自共享设计系统。
 
 ### 缺口（应回写进设计系统的东西）
 
@@ -42,9 +44,9 @@ GleanIt 的静态官网与发布镜像。Pages 官网独立构建；现有发布
 - 文档三栏的外壳：栅格、侧栏与目录的吸顶、窄屏时侧栏收成菜单、上一页与下一页。
 - 阅读模式的导航栏（阅读刻度的 token 已有，没有使用它们的组件类）。
 - 图的宽窄两版切换，以及图与栅格连成一体时的无留白变体。
-- 长文之外的行内代码样式（现在行内代码只在 `.qz-prose` 里有样式）。
+- 长文之外的行内代码样式（现在行内代码只在 `.gleanit-prose` 里有样式）。
 - 图的两个颜色 token：画布边界线 `rgba(255,255,255,0.08)` 与偏离路径 `#737373`。
-- Quetzalcoatl 自己的产品标记（现在的 favicon 是一个临时的字母形）。
+- GleanIt 自己的产品标记（现在的 favicon 是一个临时的字母形）。
 
 ## 本地
 
@@ -57,7 +59,7 @@ npm run preview    # wrangler dev（本地 Worker + 静态资源）
 npm run check      # typecheck + test + build
 ```
 
-深浅色回归：在安装了 Playwright Chromium 的 QA 环境运行 `node scripts/theme-browser.cjs <站点来源> <证据目录>`（Playwright 不在生产构建依赖中）。它逐页比较两种宽度的元素边框盒、布局、字形样式与前后伪元素，保存整页截图和正文/代码样本，并验证偏好迁移及导航、焦点、草稿与滚动位置。
+深浅色回归：在安装了 Playwright Chromium 的 QA 环境运行 `env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS node scripts/theme-browser.cjs <站点来源> <证据目录>`（Playwright 不在生产构建依赖中）。使用无头浏览器与独立上下文，不操作真实桌面；逐页比较两种宽度的元素边框盒、布局、字形样式与前后伪元素，保存整页截图和正文/代码样本，并验证偏好持久化及导航、焦点、草稿与滚动位置。
 
 ## 部署
 
@@ -70,17 +72,15 @@ npm ci
 npm run build:pages
 ```
 
-从干净 checkout 的 `website/` 执行。构建检查输出目录的文件类型与路径；发现 `_worker.js`、`.env` 或 `.map` 等非站点文件会报错。产物测试读取安装脚本、响应头、跳转规则与中英文下载页；缺少产物就失败。构建不申请绑定、不上传，也不改变旧站的 `build/client/`。
+从干净 checkout 的 `website/` 执行。构建检查输出目录的文件类型与路径；发现 `_worker.js`、`.env` 或 `.map` 等非站点文件会报错。产物测试读取安装脚本、响应头、跳转规则与中英文下载页；缺少产物就失败。构建不申请绑定、不上传，也不改变镜像构建的 `build/client/`。
 
-本地检查 Pages 响应头与跨域下载时，从仓库外的空目录运行 `npx wrangler@4.170.0 pages dev /绝对路径/website/pages-build/client`。`npm run preview` 预览的是旧 Worker，不用于这项验收。
+本地检查 Pages 响应头与跨域下载时，从仓库外的空目录运行 `npx wrangler@4.170.0 pages dev /绝对路径/website/pages-build/client`。`npm run preview` 预览的是镜像 Worker，不用于这项验收。
 
-本候选的下载页、安装命令与 canonical 均使用 `gleanit.plutokeating.beer`。页面只读该域的 `/api/releases`，默认 stable，可选 preview；目标架构明确缺包时先显示补位原因和实际版本。失败显示重试，不访问其他发行源。正式域的 `/install` 由 Pages 提供：`postbuild.mjs` 从 `../scripts/install.sh` 直接复制到 `pages-build/client/install`，无需提交生成文件。旧 Worker 的烘焙副本不参与正式域请求。上线前须完成[发行联合验收](../docs/RELEASE.md#发行联合验收)；本地构建不表示已切换线上服务。
+下载页、安装命令与 canonical 均使用 `gleanit.plutokeating.beer`。页面只读该域的 `/api/releases`，默认 stable，可选 preview；目标架构明确缺包时先显示补位原因和实际版本。失败显示重试，不访问其他发行源。正式域的 `/install` 由 Pages 提供：`postbuild.mjs` 从 `../scripts/install.sh` 直接复制到 `pages-build/client/install`，无需提交生成文件。上线前须完成[发行联合验收](../docs/RELEASE.md#发行联合验收)，确保 `glit` 安装包、安装器和发行 reader 同时可用；本地构建不表示已切换线上服务。
 
-### 旧 Worker 构建
+### 本地镜像 Worker 构建
 
-2026-12-06 已断开旧 `quetzal` 的 Git Builds，删除 `windler.plutokeating.beer` 映射，并关闭 `quetzal` / `quetzalcoatl` 的 workers.dev 与 preview URL。`quetzal.plutokeating.beer → quetzalcoatl` 仍保留：2.1.5、2.1.6 的安装脚本和宿主插件实际引用它。不要重新连接旧 Git 自动部署或开启备用公开 URL；正式入口仍是 `gleanit-site` / `gleanit-api`。
-
-`npm run build` 仍生成 `build/client/`。以下说明仅适用于旧 Worker 的历史路由；新官网和 `gleanit-api` 不调用该镜像。`wrangler.jsonc` 保留旧 Worker 的入口与绑定。
+`npm run build` 生成 `build/client/`，`wrangler.jsonc` 的名称为 `gleanit-site-mirror`，仅用于本地代码验证；生产官网为 `gleanit-site`，发行服务为 `gleanit-api`，不部署本目录的镜像 Worker。以下为镜像代码的校验约束。
 
 **下载返回 `502 release metadata unavailable` 时**：先看发布 Worker 的 `release tag lookup` 日志。日志只记录 HTTP 状态、网络错误或无效 JSON；本机能读 GitHub tag、官网列表返回 200，都不能说明 Worker 能读该 tag。`X-Upstream: stale` 是供页面展示的七天副本，不能验证安装包。
 

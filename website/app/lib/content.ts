@@ -47,7 +47,7 @@ export type PageMessages = {
 
 export type Messages = Record<Lang, PageMessages>;
 
-/** 进 .qz-prose 的块；其余的（栅格、图）有自己的节奏，放在长文容器之外。 */
+/** 进 .gleanit-prose 的块；其余的（栅格、图）有自己的节奏，放在长文容器之外。 */
 export function isProse(block: Block): boolean {
   return block.kind !== "rail" && block.kind !== "figure";
 }

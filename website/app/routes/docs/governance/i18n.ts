@@ -9,7 +9,7 @@ export const messages: Messages = {
       blocks: [
         { kind: "figure", id: "governance" },
         { kind: "h2", id: "open", text: "打开" },
-        { kind: "cmd", head: "Terminal", text: "qz open" },
+        { kind: "cmd", head: "Terminal", text: "glit open" },
         { kind: "p", text: "它在本机打开。这是低频而郑重的地方：看他是谁，签下不许变的事。日常的动作都在宿主里，一句话就够，见[在宿主里怎么用](/docs/guide/in-host)。" },
         { kind: "h2", id: "pages", text: "六页" },
         {
@@ -38,7 +38,7 @@ export const messages: Messages = {
       blocks: [
         { kind: "figure", id: "governance" },
         { kind: "h2", id: "open", text: "Open it" },
-        { kind: "cmd", head: "Terminal", text: "qz open" },
+        { kind: "cmd", head: "Terminal", text: "glit open" },
         { kind: "p", text: "It opens on this machine. This is a place for rare, deliberate things: seeing who your agent is, and signing what must not change. Everyday actions stay in the host, one sentence each; see [Inside the host](/docs/guide/in-host)." },
         { kind: "h2", id: "pages", text: "Six pages" },
         {

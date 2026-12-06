@@ -175,10 +175,10 @@ describe("page shell", () => {
       ]);
     }
   });
-  it("puts the optical horizon and the grain first, and wraps the content in .qz-page", () => {
+  it("puts the optical horizon and the grain first, and wraps the content in .gleanit-page", () => {
     for (const page of pages) {
-      expect(page.html, page.path).toMatch(/^<div class="qz-optical-horizon[^"]*" aria-hidden="true"><\/div><div class="qz-grain" aria-hidden="true"><\/div><div class="qz-page/);
-      expect(count(page.html, 'class="qz-optical-horizon'), page.path).toBe(1);
+      expect(page.html, page.path).toMatch(/^<div class="gleanit-optical-horizon[^"]*" aria-hidden="true"><\/div><div class="gleanit-grain" aria-hidden="true"><\/div><div class="gleanit-page/);
+      expect(count(page.html, 'class="gleanit-optical-horizon'), page.path).toBe(1);
       expect(page.html.endsWith("</footer></div>"), page.path).toBe(true);
     }
   });
@@ -195,7 +195,7 @@ describe("page shell", () => {
 
   it("uses reading mode on documentation pages and only there", () => {
     for (const page of pages) {
-      const reading = page.html.startsWith('<div class="qz-optical-horizon is-reading qz-dusk"');
+      const reading = page.html.startsWith('<div class="gleanit-optical-horizon is-reading gleanit-dusk"');
       expect(reading, page.path).toBe(page.kind === "doc");
       expect(page.html.includes("site-reading"), page.path).toBe(page.kind === "doc");
     }
@@ -203,10 +203,10 @@ describe("page shell", () => {
 
   it("gives documentation the three panes: side navigation, prose, table of contents", () => {
     for (const page of pages.filter((p) => p.kind === "doc")) {
-      expect(count(page.html, 'class="qz-sidenav '), page.path).toBe(1);
-      expect(count(page.html, 'class="qz-toc '), page.path).toBe(1);
-      expect(page.html, page.path).toContain('class="qz-prose"');
-      const side = page.html.slice(page.html.indexOf("qz-sidenav "), page.html.indexOf("</aside>"));
+      expect(count(page.html, 'class="gleanit-sidenav '), page.path).toBe(1);
+      expect(count(page.html, 'class="gleanit-toc '), page.path).toBe(1);
+      expect(page.html, page.path).toContain('class="gleanit-prose"');
+      const side = page.html.slice(page.html.indexOf("gleanit-sidenav "), page.html.indexOf("</aside>"));
       expect(count(side, 'aria-current="page"'), page.path).toBe(1);
       expect(count(side, "<a "), page.path).toBe(DOC_NAV.length);
     }
@@ -218,8 +218,8 @@ describe("page shell", () => {
 
   it("marks the brand with the spectrum wordmark in the nav bar, at most twice per page", () => {
     for (const page of pages) {
-      expect(page.html, page.path).toMatch(/class="qz-brand"[^>]*><svg class="site-brand-icon"[^>]*width="24" height="24".*?<\/svg><span class="qz-wordmark">GleanIt<\/span>/);
-      expect(count(page.html, "qz-wordmark"), page.path).toBeLessThanOrEqual(2);
+      expect(page.html, page.path).toMatch(/class="gleanit-brand"[^>]*><svg class="site-brand-icon"[^>]*width="24" height="24".*?<\/svg><span class="gleanit-wordmark">GleanIt<\/span>/);
+      expect(count(page.html, "gleanit-wordmark"), page.path).toBeLessThanOrEqual(2);
     }
   });
 
@@ -251,13 +251,12 @@ describe("page shell", () => {
     expect(readFileSync(here("./root.tsx"), "utf8")).toContain('<meta property="og:site_name" content="GleanIt" />');
   });
 
-  it("keeps the names that installed clients and the release pipeline depend on", () => {
-    // 品牌换成 GleanIt，但光学脚本全局名、安装入口、发布 API 与 npm 包名都是兼容契约。
+  it("uses GleanIt names across the installation and build interfaces", () => {
     expect(INSTALL_COMMAND).toBe("curl -fsSL https://gleanit.plutokeating.beer/install | bash");
     expect(SITE_ORIGIN).toBe("https://gleanit.plutokeating.beer");
     expect(GITHUB_RELEASES_API).toBe("https://api.github.com/repos/PlutoKeating/Project.GleanIt/releases");
-    expect(NPM_PACKAGE).toBe("@plutokeating/quetzalcoatl");
-    expect(readFileSync(here("./root.tsx"), "utf8")).toContain("QuetzalcoatlOptics");
+    expect(NPM_PACKAGE).toBe("@plutokeating/gleanit");
+    expect(readFileSync(here("./root.tsx"), "utf8")).toContain("GleanItOptics");
   });
 });
 
@@ -265,7 +264,7 @@ describe("design system hard rules", () => {
   it("has one white primary button where a page has a primary action, and never two", () => {
     for (const page of pages) {
       // 落地页与 404 各有一个主操作；文档是阅读面，复制用框内的小按钮，没有白色主按钮。
-      expect(count(page.html, "qz-btn-white"), page.path).toBe(page.kind === "doc" || page.kind === "info" ? 0 : 1);
+      expect(count(page.html, "gleanit-btn-white"), page.path).toBe(page.kind === "doc" || page.kind === "info" ? 0 : 1);
     }
   });
 
@@ -293,13 +292,16 @@ describe("design system hard rules", () => {
   it("draws every diagram as an inline SVG with a text alternative, and uses no screenshots", () => {
     for (const page of pages) {
       expect(page.html, page.path).not.toContain("<img");
-      for (const match of page.html.matchAll(/<svg[^>]*class="qz-diagram"[^>]*>/g)) {
+      for (const match of page.html.matchAll(/<svg[^>]*class="gleanit-diagram"[^>]*>/g)) {
         expect(match[0], page.path).toContain('role="img"');
         expect(match[0], page.path).toMatch(/aria-label="[^"]{20,}"/);
       }
     }
-    const home = pages.find((p) => p.path === "/");
-    expect(count(home?.html ?? "", 'class="qz-diagram"')).toBeGreaterThanOrEqual(4);
+    // 首页用用户场景取代技术图；共享技术图仍留在文档中。
+    for (const page of pages.filter((p) => p.bare === "/")) {
+      expect(count(page.html, 'class="gleanit-diagram"')).toBe(0);
+      expect(count(page.html, /class="gleanit-rail[ "]/g)).toBeGreaterThanOrEqual(3);
+    }
   });
 
   it("staggers the notes on the dense timeline so they cannot overprint", () => {
@@ -314,7 +316,7 @@ describe("design system hard rules", () => {
 
   it("shows a figure or a hairline rail on every page instead of stacking text", () => {
     for (const page of pages.filter((p) => p.kind !== "missing")) {
-      const structure = count(page.html, 'class="qz-diagram"') + count(page.html, /class="qz-rail[ "]/g) + count(page.html, "<table");
+      const structure = count(page.html, 'class="gleanit-diagram"') + count(page.html, /class="gleanit-rail[ "]/g) + count(page.html, "<table");
       expect(structure, page.path).toBeGreaterThanOrEqual(1);
     }
   });
@@ -329,7 +331,7 @@ describe("design system hard rules", () => {
 
 describe("copy matches the product", () => {
   const banned: [string, RegExp][] = [
-    ["qz chat", /qz chat/i],
+    ["a chat command", /glit chat/i],
     ["a web console", /控制台|\bconsole\b/i],
     ["an API key prompt", /API\s?Key/i],
     ["the three densities", /三档|陪伴|工作台|检视|\bCompanion\b|\bWorkbench\b|\bInspector\b|densit/i],
@@ -337,12 +339,13 @@ describe("copy matches the product", () => {
     ["a built-in model proxy", /模型代理|model proxy|内置模型/i],
     ["the old product name", /Quetzal(?!coatl)\b(?!\.)/],
     ["the internal runtime name in public prose", /Quetzalcoatl/],
+    ["an obsolete command or asset prefix", /\bqz\b|quetzalcoatl/i],
     ["the old tagline", /主权 Agent 操作系统|sovereign agent OS/i],
   ];
 
   it("never mentions features that no longer exist", () => {
     for (const page of pages) {
-      const prose = page.text.replace(/Project\.Quetzal/g, "");
+      const prose = page.text;
       for (const [what, pattern] of banned) expect(pattern.test(prose), `${page.path} mentions ${what}`).toBe(false);
     }
   });
@@ -356,15 +359,20 @@ describe("copy matches the product", () => {
 
   it("states the positioning on the home page", () => {
     const zh = pages.find((p) => p.path === "/")?.text ?? "";
-    for (const phrase of ["人格、价值、关系与记忆", "带权威等级并签名", "跟着你的设备走", "经独立审查才写回", "手边只有四层"]) expect(zh).toContain(phrase);
+    for (const phrase of ["少重复交代背景", "Claude Code", "Codex", "OpenCode", "示例", "下次", "纠正", "导出"]) expect(zh).toContain(phrase);
     const en = pages.find((p) => p.path === "/en")?.text ?? "";
-    for (const phrase of ["ranked by authority", "signed", "independent review", "Four places within reach"]) expect(en).toContain(phrase);
+    for (const phrase of ["Less explaining", "Claude Code", "Codex", "OpenCode", "Examples", "Next time", "correct", "export"]) expect(en).toContain(phrase);
+    for (const text of [zh, en]) expect(text).not.toMatch(/权威等级|签名|每一次调用|四层|ranked by authority|signed|model call|Four places/i);
+    for (const lang of LANGS) {
+      const html = pages.find((p) => p.path === localized(lang, "/"))?.html ?? "";
+      expect(html).toContain(`class="gleanit-btn-white" href="${localized(lang, "/download")}"`);
+    }
   });
 
   it("labels the download by the selected asset type, not the platform", () => {
-    const setup = { name: "quetzalcoatl-1.2.3-windows-x64-Setup.exe", browser_download_url: "https://example.test/setup" };
-    const zip = { name: "quetzalcoatl-1.2.3-windows-x64.zip", browser_download_url: "https://example.test/zip" };
-    const tar = { name: "quetzalcoatl-1.2.3-linux-x64.tar.gz", browser_download_url: "https://example.test/tar" };
+    const setup = { name: "gleanit-1.2.3-windows-x64-Setup.exe", browser_download_url: "https://example.test/setup" };
+    const zip = { name: "gleanit-1.2.3-windows-x64.zip", browser_download_url: "https://example.test/zip" };
+    const tar = { name: "gleanit-1.2.3-linux-x64.tar.gz", browser_download_url: "https://example.test/tar" };
     for (const lang of LANGS) {
       const m = downloadMessages[lang];
       expect(assetActionLabel(setup, m), lang).toBe(m.windows.installer);
@@ -386,15 +394,35 @@ describe("copy matches the product", () => {
     expect(releaseStatus({ status: "ready", releases: [] }, undefined, undefined, m)).toBe(m.release.none);
     const release = { tag_name: "v1.2.3", assets: [] };
     expect(releaseStatus({ status: "ready", releases: [release] }, release, undefined, m)).toBe(m.release.missing);
-    const asset = { name: "quetzalcoatl-1.2.3-linux-x64.tar.gz", size: 1024 };
+    const asset = { name: "gleanit-1.2.3-linux-x64.tar.gz", size: 1024 };
     expect(releaseStatus({ status: "ready", releases: [release] }, release, asset, m)).toContain("1.0 KiB");
   });
 
-  it("puts the install command in one command bar on the home and download pages", () => {
-    for (const path of ["/", "/en", "/download", "/en/download"]) {
+  it("keeps installation commands on the download page, after the home CTA", () => {
+    for (const path of ["/", "/en"]) {
+      expect(pages.find((p) => p.path === path)?.html ?? "", path).not.toContain('class="gleanit-command-bar"');
+    }
+    for (const path of ["/download", "/en/download"]) {
       const html = pages.find((p) => p.path === path)?.html ?? "";
-      expect(count(html, 'class="qz-command-bar"'), path).toBe(1);
+      expect(count(html, 'class="gleanit-command-bar"'), path).toBe(1);
       expect(html.replace(/<wbr\s*\/?>/g, ""), path).toContain("curl -fsSL https://gleanit.plutokeating.beer/install | bash");
+    }
+  });
+
+  it("explains channel selection and asks users to check their tool connection", () => {
+    for (const lang of LANGS) {
+      const download = downloadMessages[lang];
+      expect(download.release.channelNote).toMatch(/stable/);
+      expect(download.release.channelNote).toMatch(/preview/);
+      expect(download.steps.cells).toHaveLength(3);
+      expect(download.close.note).toMatch(/记住|remember/i);
+      const install = JSON.stringify(installMessages[lang]);
+      expect(install).toContain(`${INSTALL_COMMAND} -s -- --channel preview`);
+      expect(install).toContain("glit up");
+      expect(install).toContain("glit connect");
+      expect(install).not.toMatch(/\bqz\b/);
+      expect(install).toMatch(/arm64/);
+      expect(install).toMatch(/CI/);
     }
   });
 
@@ -407,8 +435,8 @@ describe("copy matches the product", () => {
     expect(html).toMatch(/https:\/\/<wbr\s*\/?>gleanit\.plutokeating\.beer<wbr\s*\/?>\/install \| bash/);
     expect(html).not.toContain("plutokeating.b<wbr");
     const mobile = designCss.slice(designCss.indexOf("@media (max-width: 720px)"));
-    expect(mobile).toMatch(/\.qz-command-bar code \{[^}]*white-space: pre-wrap/);
-    expect(mobile).toMatch(/\.qz-command-bar code \{[^}]*overflow-wrap: normal/);
+    expect(mobile).toMatch(/\.gleanit-command-bar code \{[^}]*white-space: pre-wrap/);
+    expect(mobile).toMatch(/\.gleanit-command-bar code \{[^}]*overflow-wrap: normal/);
   });
 
   it("announces the loading release region and clears the ARIA state after it resolves", () => {
@@ -424,10 +452,10 @@ describe("copy matches the product", () => {
 
   it("keeps engineering diagnostics and migration details off the public site", () => {
     const all = pages.map((p) => p.text).join("\n");
-    for (const cmd of ["qz connect", "qz export", "qz import", "qz bring", "qz login", "qz pair", "qz recovery-code", "qz recover"]) {
+    for (const cmd of ["glit connect", "glit export", "glit import", "glit bring", "glit login", "glit pair", "glit recovery-code", "glit recover"]) {
       expect(all, cmd).toContain(cmd);
     }
-    for (const forbidden of ["qz doctor", "SHA256SUMS", "check-sum", "import-v1", "发布签名与校验", "Release signing"]) {
+    for (const forbidden of ["glit doctor", "SHA256SUMS", "check-sum", "import-v1", "发布签名与校验", "Release signing"]) {
       expect(all, forbidden).not.toContain(forbidden);
     }
   });

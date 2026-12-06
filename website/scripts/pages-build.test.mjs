@@ -16,7 +16,7 @@ test('the shipped styles contain only the explicit light palette and glyph overr
     for (const declaration of declarations.split(';').filter(Boolean)) {
       // Lightning CSS emits these two inert sentinels for color-scheme:light.
       if (!selector.includes('glyph') && /^--lightningcss-(?:light:initial|dark: )$/.test(declaration)) continue;
-      assert.match(declaration, selector.includes('glyph') ? /^d:/ : /^(?:color-scheme|--qz-(?:ink|void|line|glass|stage-glass|fill|surface|well|inline-code|hairline|border|ice|amber|focus|selection|scroll-thumb)[\w-]*):/);
+      assert.match(declaration, selector.includes('glyph') ? /^d:/ : /^(?:color-scheme|--gleanit-(?:ink|void|line|glass|stage-glass|fill|surface|well|inline-code|hairline|border|ice|amber|focus|selection|scroll-thumb)[\w-]*):/);
     }
   }
 });

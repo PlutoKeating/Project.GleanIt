@@ -64,7 +64,7 @@ export function HostTerminal({ lang }: { lang: Lang }) {
       <Rule y={206.5} x1={0} x2={400} />
       <Corners x={6} y={214} w={388} h={30} />
       <circle cx={22} cy={229} r="3" fill={ink.ice} />
-      <text x={34} y={234} fontFamily="var(--qz-font-mono)" fontSize="14.5">
+      <text x={34} y={234} fontFamily="var(--gleanit-font-mono)" fontSize="14.5">
         <tspan fill={ink.white} fontWeight={500}>{t.name}</tspan>
         <tspan dx="12" fill={ink.support}>{t.connected}</tspan>
       </text>

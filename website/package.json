@@ -1,10 +1,10 @@
 {
-  "name": "quetzalcoatl-website",
+  "name": "gleanit-website",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "description": "Quetzalcoatl product site: React Router (prerendered static pages) + a Cloudflare Worker for signed release mirroring",
+  "description": "GleanIt product site: React Router (prerendered static pages) + a Cloudflare Worker for signed release mirroring",
   "engines": {
     "node": ">=22.13.0"
   },

@@ -54,7 +54,7 @@ describe("the site uses the design system and nothing else", () => {
     expect(sheets).toEqual(["app/site.css"]);
     const css = read(join(site, "app", "site.css")).replace(/\/\*[\s\S]*?\*\//g, "");
     expect(css.match(COLOR) ?? []).toEqual([]);
-    expect(css).not.toMatch(/\.qz-/);
+    expect(css).not.toMatch(/\.gleanit-/);
     expect(css).not.toMatch(/box-shadow|text-shadow|backdrop-filter|transform|transition|animation|@keyframes|font-weight|border-radius/);
     for (const selector of css.matchAll(/(^|[\s,}])\.([a-z][\w-]*)/g)) expect(selector[2]?.startsWith("site-"), selector[2]).toBe(true);
   });
@@ -86,7 +86,13 @@ describe("the site uses the design system and nothing else", () => {
 
   it("names only design-system classes and tokens that exist", () => {
     for (const path of authored.filter((p) => /\.tsx?$/.test(p))) {
-      for (const match of read(path).matchAll(/(?<![\w-])qz-[a-z][a-z0-9-]*/g)) {
+      // 产品资产也用 gleanit-；这里只检查 className、样式变量与光效属性。
+      const source = read(path);
+      const styleRefs = [
+        ...[...source.matchAll(/className=(?:"[^"]*"|\{[^}]*\})/g)].map((match) => match[0]),
+        ...[...source.matchAll(/(?:--|data-)gleanit-[a-z][a-z0-9-]*/g)].map((match) => match[0]),
+      ].join("\n");
+      for (const match of styleRefs.matchAll(/gleanit-[a-z][a-z0-9-]*/g)) {
         const name = match[0];
         const known = systemAll.includes(`.${name}`) || systemAll.includes(`--${name}`) || systemAll.includes(`data-${name}`);
         expect(known, `${rel(path)}: ${name}`).toBe(true);

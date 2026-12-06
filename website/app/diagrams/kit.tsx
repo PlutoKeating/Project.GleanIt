@@ -5,32 +5,32 @@ import type { ReactNode } from "react";
 
 /** 墨色与两个信号色：一律引用设计系统的 token。 */
 export const ink = {
-  white: "var(--qz-ink)",
-  bright: "var(--qz-ink-bright)",
-  support: "var(--qz-ink-support)",
-  subtle: "var(--qz-ink-subtle)",
-  secondary: "var(--qz-ink-secondary)",
-  void: "var(--qz-void)",
-  ice: "var(--qz-ice)",
-  amber: "var(--qz-amber)",
+  white: "var(--gleanit-ink)",
+  bright: "var(--gleanit-ink-bright)",
+  support: "var(--gleanit-ink-support)",
+  subtle: "var(--gleanit-ink-subtle)",
+  secondary: "var(--gleanit-ink-secondary)",
+  void: "var(--gleanit-void)",
+  ice: "var(--gleanit-ice)",
+  amber: "var(--gleanit-amber)",
 } as const;
 
 /** 结构线，全部取设计系统的 token。 */
 export const line = {
-  edge: "var(--qz-line-edge)",
-  ghost: "var(--qz-line-ghost)",
-  mark: "var(--qz-line-mark)",
-  link: "var(--qz-border-strong)",
-  node: "var(--qz-line-control)",
-  drift: "var(--qz-ink-drift)",
+  edge: "var(--gleanit-line-edge)",
+  ghost: "var(--gleanit-line-ghost)",
+  mark: "var(--gleanit-line-mark)",
+  link: "var(--gleanit-border-strong)",
+  node: "var(--gleanit-line-control)",
+  drift: "var(--gleanit-ink-drift)",
 } as const;
 
-const font = { sans: "var(--qz-font-sans)", mono: "var(--qz-font-mono)" } as const;
+const font = { sans: "var(--gleanit-font-sans)", mono: "var(--gleanit-font-mono)" } as const;
 
 /** 画布：内联 SVG，上下边界各一条发丝线（画在半像素上）。id 用来给辉光滤镜起不重复的名字。 */
 export function Canvas({ id, w, h, label, children }: { id: string; w: number; h: number; label: string; children: ReactNode }) {
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} fill="none" xmlns="http://www.w3.org/2000/svg" className="qz-diagram" role="img" aria-label={label}>
+    <svg viewBox={`0 0 ${w} ${h}`} fill="none" xmlns="http://www.w3.org/2000/svg" className="gleanit-diagram" role="img" aria-label={label}>
       <defs>
         <filter id={`${id}-glow`} filterUnits="userSpaceOnUse" x="0" y="0" width={w} height={h}>
           <feGaussianBlur stdDeviation="3.5" result="blur" />

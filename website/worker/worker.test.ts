@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { handle, type CacheLike, type Env } from "./index";
 
 const REPO = "PlutoKeating/Project.GleanIt";
-const ORIGIN = "https://quetzal.example";
+const ORIGIN = "https://gleanit.example";
 
 it("官网入口复用共享发布模块", () => {
   expect(readFileSync(new URL("./index.ts", import.meta.url), "utf8")).toContain('from "./release"');
@@ -44,7 +44,7 @@ const releaseFixture = (
   prerelease = false,
 ) => ({
   tag_name: tag,
-  name: `Quetzalcoatl ${tag}`,
+  name: `GleanIt ${tag}`,
   html_url: `https://github.com/${REPO}/releases/tag/${tag}`,
   published_at: "2026-11-01T00:00:00Z",
   draft: false,
@@ -92,7 +92,7 @@ const run = async (path: string, env: Env, method = "GET"): Promise<Response> =>
 const json = async (res: Response): Promise<unknown> => JSON.parse(await res.text());
 
 const installableFixture = (tag: string, assets: Parameters<typeof releaseFixture>[1]) => {
-  const required = ["SHA256SUMS", "SHA256SUMS.sig", `quetzalcoatl-${tag.slice(1)}-linux-x64.tar.gz`];
+  const required = ["SHA256SUMS", "SHA256SUMS.sig", `gleanit-${tag.slice(1)}-linux-x64.tar.gz`];
   return releaseFixture(tag, [...assets, ...required.filter(name => !assets.some(a => a.name === name)).map(name => ({ name }))]);
 };
 
@@ -135,7 +135,7 @@ describe("worker: signed asset mirror", () => {
     for (let i = 0; i < size; i++) signed[i] = i % 251;
     const tampered = signed.slice();
     tampered[Math.floor(size / 2)] = (tampered[Math.floor(size / 2)] ?? 0) ^ 0xff; // 单字节翻转
-    const rel = installableFixture("v1.0.0", [{ name: "quetzalcoatl-1.0.0-linux-x64.tar.gz", bytes: signed }]);
+    const rel = installableFixture("v1.0.0", [{ name: "gleanit-1.0.0-linux-x64.tar.gz", bytes: signed }]);
     const env = makeEnv((url) => {
       if (url.includes("/releases/tags/v1.0.0")) return textResponse(JSON.stringify(rel));
       if (url.includes(".tar.gz")) {
@@ -151,7 +151,7 @@ describe("worker: signed asset mirror", () => {
       }
       return undefined;
     });
-    const res = await run("/dl/v1.0.0/quetzalcoatl-1.0.0-linux-x64.tar.gz", env);
+    const res = await run("/dl/v1.0.0/gleanit-1.0.0-linux-x64.tar.gz", env);
     expect(res.status).toBe(200);
     await expect(res.arrayBuffer()).rejects.toThrow(/sha256|digest/i);
     // 核对失败：缓存里绝不允许出现这份字节
@@ -160,7 +160,7 @@ describe("worker: signed asset mirror", () => {
 
   it("does not submit a large stream to Cache.put before its digest has been verified", async () => {
     const bytes = new Uint8Array((1 << 20) + 1);
-    const name = "quetzalcoatl-1.0.0-linux-x64.tar.gz";
+    const name = "gleanit-1.0.0-linux-x64.tar.gz";
     const rel = installableFixture("v1.0.0", [{ name, bytes }]);
     const env = makeEnv(url => url.includes("/tags/") ? textResponse(JSON.stringify(rel)) : new Response(bytes));
     const put = vi.spyOn(env.cache, "put");
@@ -189,9 +189,9 @@ describe("worker: signed asset mirror", () => {
     for (const path of [
       "/dl/v1.0.0/evil.sh",
       "/dl/v1.0.0/../etc/passwd",
-      "/dl/v1.0.0/quetzalcoatl-1.0.0-linux-x64.tar.gz.sha256",
-      "/dl/not-a-tag/quetzalcoatl-1.0.0-linux-x64.tar.gz",
-      "/dl/v1.0.0/quetzalcoatl-1.0.0-freebsd-x64.tar.gz",
+      "/dl/v1.0.0/gleanit-1.0.0-linux-x64.tar.gz.sha256",
+      "/dl/not-a-tag/gleanit-1.0.0-linux-x64.tar.gz",
+      "/dl/v1.0.0/gleanit-1.0.0-freebsd-x64.tar.gz",
     ]) {
       const res = await run(path, env);
       expect(res.status, path).toBe(404);
@@ -201,14 +201,14 @@ describe("worker: signed asset mirror", () => {
   it("rejects an asset that exists on GitHub but is not in this release", async () => {
     const rel = installableFixture("v1.0.0", [{ name: "SHA256SUMS", bytes: new TextEncoder().encode("x") }]);
     const env = makeEnv((url) => (url.includes("/releases/tags/v1.0.0") ? textResponse(JSON.stringify(rel)) : new Response("x")));
-    const res = await run("/dl/v1.0.0/quetzalcoatl-1.0.0-macos-arm64.tar.gz", env);
+    const res = await run("/dl/v1.0.0/gleanit-1.0.0-macos-arm64.tar.gz", env);
     expect(res.status).toBe(404);
   });
 });
 
 describe("worker: release API", () => {
   const signedAssets = (version: string) => [
-    { name: `quetzalcoatl-${version}-linux-x64.tar.gz`, bytes: new TextEncoder().encode("bin") },
+    { name: `gleanit-${version}-linux-x64.tar.gz`, bytes: new TextEncoder().encode("bin") },
     { name: "SHA256SUMS", bytes: new TextEncoder().encode("sums") },
     { name: "SHA256SUMS.sig", bytes: new TextEncoder().encode("sig") },
   ];
@@ -285,7 +285,7 @@ describe("worker: release API", () => {
     const releases = [releaseFixture("v1.1.0", signedAssets("1.1.0")),
       { ...releaseFixture(tag, signedAssets("1.2.0")), draft: true },
       releaseFixture(tag, signedAssets("1.1.0")),
-      releaseFixture(tag, [{ name: "quetzalcoatl-notes.txt" }, { name: "SHA256SUMS" }, { name: "SHA256SUMS.sig" }]),
+      releaseFixture(tag, [{ name: "gleanit-notes.txt" }, { name: "SHA256SUMS" }, { name: "SHA256SUMS.sig" }]),
       releaseFixture(tag, signedAssets("1.2.0").filter(a => a.name !== "SHA256SUMS.sig"))];
     for (const release of releases) {
       const env = makeEnv(url => url.includes("/tags/") ? new Response(null, { status: 503 }) : url.includes("/releases?") ? textResponse(JSON.stringify([release])) : new Response("sums"));
@@ -381,7 +381,7 @@ describe("worker: release API", () => {
   });
 
   it("never picks an unsigned release as latest", async () => {
-    const unsigned = releaseFixture("v1.3.0", [{ name: "quetzalcoatl-1.3.0-linux-x64.tar.gz", bytes: new TextEncoder().encode("bin") }]);
+    const unsigned = releaseFixture("v1.3.0", [{ name: "gleanit-1.3.0-linux-x64.tar.gz", bytes: new TextEncoder().encode("bin") }]);
     const env = makeEnv((url) => {
       if (url.includes("/releases?")) return textResponse(JSON.stringify([unsigned, ...list]));
       if (url.includes("registry.npmjs.org")) return textResponse(JSON.stringify({ version: "1.3.0" }));
@@ -392,9 +392,9 @@ describe("worker: release API", () => {
     expect(body.tag_name).toBe("v1.2.0"); // 1.3.0 没有 SHA256SUMS + .sig
   });
 
-  it("excludes legacy V1 releases that have no quetzalcoatl-* assets", async () => {
+  it("excludes releases that have no gleanit-* assets", async () => {
     const legacy = releaseFixture("v1.11.0", [
-      { name: "quetzal-1.11.0-linux-x64.tar.gz", bytes: new TextEncoder().encode("v1") },
+      { name: "other-1.11.0-linux-x64.tar.gz", bytes: new TextEncoder().encode("other") },
       { name: "SHA256SUMS", bytes: new TextEncoder().encode("sums") },
       { name: "SHA256SUMS.sig", bytes: new TextEncoder().encode("sig") },
     ]);
@@ -411,7 +411,7 @@ describe("worker: release API", () => {
   it("serves a qualifying prerelease as latest with prerelease: true", async () => {
     const alpha = releaseFixture("v2.0.0-alpha.1", signedAssets("2.0.0-alpha.1"), true);
     const legacy = releaseFixture("v1.11.0", [
-      { name: "quetzal-1.11.0-linux-x64.tar.gz", bytes: new TextEncoder().encode("v1") },
+      { name: "other-1.11.0-linux-x64.tar.gz", bytes: new TextEncoder().encode("other") },
       { name: "SHA256SUMS", bytes: new TextEncoder().encode("sums") },
       { name: "SHA256SUMS.sig", bytes: new TextEncoder().encode("sig") },
     ]);
@@ -475,7 +475,7 @@ describe("worker: install scripts and headers", () => {
     expect(body).toContain("RELEASE_PUBKEY=");
   });
 
-  it("presents GleanIt as the product and keeps the internal release names", async () => {
+  it("presents GleanIt and installs the glit runtime with signed assets", async () => {
     const env = makeEnv(() => undefined);
     const res = await run("/install", env);
     const body = await res.text();
@@ -485,7 +485,7 @@ describe("worker: install scripts and headers", () => {
       'say "GleanIt $VERSION installed."',
       'say "Removing GleanIt"',
       "Name=GleanIt",
-      "Description=GleanIt spine daemon (quetzalcoatld)",
+      "Description=GleanIt spine daemon (gleanitd)",
       "Description=GleanIt native system tray",
     ]) {
       expect(body, line).toContain(line);
@@ -499,11 +499,12 @@ describe("worker: install scripts and headers", () => {
     ]) {
       expect(body, stale).not.toContain(stale);
     }
-    expect(body).toContain('BRAND="quetzalcoatl"');
-    expect(body).toContain("quetzalcoatld.service");
+    expect(body).toContain('BRAND="gleanit"');
+    expect(body).toContain("gleanitd.service");
+    expect(body).toContain("glit");
     expect(body).toContain('SITE="https://gleanit.plutokeating.beer"');
     expect(body).toContain('RELEASE_API="$SITE/api/distribution/v1"');
-    expect(body).toContain('base=${QZ_RELEASE_BASE:-$RELEASE_API/releases/$TAG}');
+    expect(body).toContain('base=${GLIT_RELEASE_BASE:-$RELEASE_API/releases/$TAG}');
     expect(body).not.toContain("github.com/");
     expect(body).toContain('verify_signature "$TMP/SHA256SUMS" "$TMP/SHA256SUMS.sig" || die');
     expect(body).toContain('expected=$(sums_hash "$TMP/SHA256SUMS" "$ASSET" "$TAG") || die');
