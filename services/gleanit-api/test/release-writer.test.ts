@@ -38,12 +38,12 @@ it("drives the producer, writer transport and public reader through real workerd
     }
     const path = (op:string,v:string) => `/api/distribution/v1/writer/${op}/${v}`;
     const post = (op:string,v:string,t:string) => http(path(op,v), {method:"POST",headers:{Authorization:`Bearer ${t}`}});
-    function fixture(v:string) {
+    function fixture(v:string, legacy = false) {
       const dist = join(dir,v), plan = dist+".json";
       mkdirSync(dist);
       // Generate the actual producer inventory rather than baking a second plan fixture.
-      execFileSync("python3", ["-B","-c", `import sys,pathlib;sys.path.insert(0,sys.argv[1]);from release_producer import ROLES
-for r in ROLES: (pathlib.Path(sys.argv[2])/('quetzalcoatl-'+sys.argv[3][1:]+'-'+r)).write_bytes(r.encode())`,dir,dist,v]);
+      execFileSync("python3", ["-B","-c", `import sys,pathlib;sys.path.insert(0,sys.argv[1]);from release_producer import ${legacy ? 'LEGACY_ROLES' : 'ROLES'} as roles
+for r in roles: (pathlib.Path(sys.argv[2])/('quetzalcoatl-'+sys.argv[3][1:]+'-'+r)).write_bytes(r.encode())`,dir,dist,v]);
       execFileSync("bash",[join(scripts,"gen-sums.sh"),dist,"--tag",v,"--commit","a".repeat(40)],
         {env:{...process.env,RELEASE_SIGNING_KEY:keys.privateKey.export({format:"pem",type:"pkcs8"}).toString()}});
       writeFileSync(plan,execFileSync("python3",["-B",join(dir,"release_producer.py"),"r2-plan",dist,"--tag",v,
@@ -56,9 +56,18 @@ for r in ROLES: (pathlib.Path(sys.argv[2])/('quetzalcoatl-'+sys.argv[3][1:]+'-'+
           {env:{...process.env,GLEANIT_WRITER_ORIGIN:origin,GLEANIT_PUBLISH_TOKEN:pub}})};
     }
     const a="v2.1.5", b="v2.1.6", c="v1.0.0-rc.1";
-    const A=fixture(a), B=fixture(b), C=fixture(c);
+    const A=fixture(a, true), B=fixture(b, true), C=fixture(c);
+    expect(JSON.parse(C.raw).files.map((f: {name:string}) => f.name).sort()).toEqual([
+      "SHA256SUMS", "SHA256SUMS.sig", `quetzalcoatl-${c.slice(1)}-linux-arm64.tar.gz`,
+      `quetzalcoatl-${c.slice(1)}-linux-x64.tar.gz`]);
     expect((await A.begin()).status).toBe(503); // never implicitly reset missing history
     await bucket.put("channels.json", JSON.stringify(genesis));
+    const incomplete = JSON.parse(C.raw);
+    incomplete.files.pop();
+    expect((await C.begin(JSON.stringify(incomplete))).status).toBe(422);
+    const duplicate = JSON.parse(C.raw);
+    duplicate.files[3] = duplicate.files[2];
+    expect((await C.begin(JSON.stringify(duplicate))).status).toBe(422);
     expect((await post("withdraw",a,pub)).status).toBe(401);
     expect((await post("begin",a,withdraw)).status).toBe(401);
     expect((await post("gc",a,pub)).status).toBe(401);
@@ -91,6 +100,9 @@ for r in ROLES: (pathlib.Path(sys.argv[2])/('quetzalcoatl-'+sys.argv[3][1:]+'-'+
     await bucket.put(canary,"not-owned");
     await C.run();
     expect(await idx()).toMatchObject({generation:4,lastSequence:3,stable:{version:b},preview:{version:c}});
+    expect(await (await http(`/api/distribution/v1/channels/preview/linux-x64`)).text()).toBe(`v1 preview linux-x64 ${c}\n`);
+    expect(await (await http(`/dl/${c}/quetzalcoatl-${c.slice(1)}-linux-x64.tar.gz`)).text()).toBe("linux-x64.tar.gz");
+    expect((await http(`/dl/${c}/quetzalcoatl-${c.slice(1)}-windows-x64.zip`)).status).toBe(404);
     expect((await bucket.list({prefix:`files/${a}/`})).objects.map(o=>o.key)).toEqual([canary]);
     expect((await A.begin()).status).toBe(409);
     expect((await post("withdraw",c,withdraw)).status).toBe(200);
@@ -101,7 +113,7 @@ for r in ROLES: (pathlib.Path(sys.argv[2])/('quetzalcoatl-'+sys.argv[3][1:]+'-'+
     const bytes = await original!.arrayBuffer(), sha256 = original!.checksums.toJSON().sha256!;
     await bucket.put(cFile,bytes,{sha256}); // matches SHA/size but not writer ownership
     expect((await post("gc",c,gc)).status).toBe(409);
-    expect((await bucket.list({prefix:`files/${c}/`})).objects).toHaveLength(15);
+    expect((await bucket.list({prefix:`files/${c}/`})).objects).toHaveLength(4);
     await bucket.put(cFile,bytes,{sha256,customMetadata:{owner:"gleanit-release-writer-v1"}});
     expect((await post("gc",c,gc)).status).toBe(200);
     expect((await bucket.list({prefix:`files/${c}/`})).objects).toHaveLength(0);

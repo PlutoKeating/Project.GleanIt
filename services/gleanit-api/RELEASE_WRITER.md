@@ -1,6 +1,8 @@
-# 官方发行写入合同 v1（本地候选，未部署）
+# 官方发行写入合同 v1
 
 仅在现有 `gleanit-api` 的 `/api/distribution/v1/writer/*` 接收写入。writer 只拿 `RELEASES` 和发行能力令牌，沿用 reader 的索引验证、同一内置 Ed25519 公钥、同 tag 清单解析和原生 R2 SHA-256 回读。CI 不需要 Cloudflare 账号令牌、S3 key、D1、业务桶、部署权、签名私钥或撤回权。禁止桶公开访问、生命周期清理、旁路写入及缓存 writer 响应。不要新建 Worker。
+
+`2.1.8` 起本轮仅发行 Linux x64 / arm64 两件运行时包及两件签名元数据。新构建 inventory 只允许这两件包；writer 和签名验证器同时保留历史十三件包加两件元数据的完整集合，以便读取旧回执、幂等重试与安全退场。两种集合都必须完整、无重复、无额外文件；reader 的签名与 R2 摘要验证不变。清单适配需先部署到既有 Worker，再批准新 Linux 批次。
 
 ## 生产者接线
 
@@ -20,9 +22,9 @@ python3 scripts/release_writer.py publish "$RUNNER_TEMP/gleanit-release.json" di
 
 | 方法 / 路径 | 能力 | 作用 |
 |---|---|---|
-| POST `begin/<tag>` | publish | body 是生产者原 plan；`X-Release-Sums` = 原始清单的 base64，`X-Release-Signature` = 原始单行 base64 签名文本。逐项校验同 tag、commit、13 件原名、摘要与两件元数据；建立不可变批次回执，写入两件签名元数据。 |
-| PUT `file/<tag>/<name>` | publish | 仅收回执内 13 件之一；流式正文，`Content-Length` 等于 plan size；create-only PUT 传 R2 原生 SHA-256。复用字节须原生 SHA 与大小均相符。 |
-| POST `commit/<tag>` | publish | 回读两件签名元数据，重验签名、15 件原生摘要及大小、待保留槽。仅用当前 ETag 整体切索引。返回新索引，或同一批次仍在槽内的确认。 |
+| POST `begin/<tag>` | publish | body 是生产者原 plan；`X-Release-Sums` = 原始清单的 base64，`X-Release-Signature` = 原始单行 base64 签名文本。逐项校验同 tag、commit、完整包集合、摘要与两件元数据；建立不可变批次回执，写入两件签名元数据。 |
+| PUT `file/<tag>/<name>` | publish | 仅收回执内的包；流式正文，`Content-Length` 等于 plan size；create-only PUT 传 R2 原生 SHA-256。复用字节须原生 SHA 与大小均相符。 |
+| POST `commit/<tag>` | publish | 回读两件签名元数据，重验签名、整批原生摘要及大小、待保留槽。仅用当前 ETag 整体切索引。返回新索引，或同一批次仍在槽内的确认。 |
 | POST `clean/<tag>` | publish | 只清该在槽批次回执记载的退场 tag，读取最新索引和退场批次的不可变回执。提交成功、清理成功分别确认。 |
 | POST `withdraw/<tag>` | withdraw | 先记永久禁发标记，再条件推进代数且清空匹配槽；也可封禁未完成批次。不改其他槽或 GitHub。409 时重试同一 tag；收到 200 后回读公开索引。 |
 | POST `gc/<tag>` | gc | 无需另发新版。只处理回执准入代数已经过期且当前两槽均未引用的 tag；删前核对全部已存在的列名对象、writer 归属标记、原生 SHA 和大小。不遍历/删除未知键、回执、墓碑或业务数据。 |

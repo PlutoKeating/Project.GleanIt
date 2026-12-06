@@ -47,7 +47,7 @@ def select_handoff(tag, commit, runs, artifacts):
 
 
 def expected_names(tag):
-    return {f"quetzalcoatl-{tag[1:]}-{role}" for role in producer.ROLES} | {"SHA256SUMS", "SHA256SUMS.sig"}
+    return {f"quetzalcoatl-{tag[1:]}-{role}" for role in producer.LEGACY_ROLES} | {"SHA256SUMS", "SHA256SUMS.sig"}
 
 
 def release_assets(release, tag):

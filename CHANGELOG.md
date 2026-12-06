@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.8
+
+- 本次仅发行 Linux x64 / arm64 完整运行时：含 `qz`、`quetzalcoatld`、沙箱包装器、托盘与内嵌 `bin/web` 治理资源。Windows、macOS、独立 GTK4 / Web / Hub / dsh 包不参与本轮发行，也不阻塞 Linux 签名与发布。
+- 新 tag 单次构建两件 Linux 包，生产 Ed25519 签名一次，同一个不可变 `release-bundle` 的四件原件分别交付 GitHub 和官方 R2。writer 精确校验 Linux 双架构清单，并保留旧版完整签名清单/回执的读取、重试与退场能力；不改变签名、权限或索引轮转规则。
+- `2.1.7` 因 Windows x64 打包失败而未签名、未发布，保留原失败 tag、run 与未签名 artifact，不将其充作正式发行。本次停止 Windows 修复，不声称 Windows 已可发布。
+- 包含 `2.1.7` 所列当前 Linux 运行时变更。群状态不迁移 OpenMLS 0.8 旧快照，不让旧程序读取新版快照；恢复必须保留全部新写入。DirectIp / 大 Pack / gossip / 严格 NAT 完整联合验收仍未完成。
+- 按现有 writer，新版进入 preview、旧 preview 进入 stable；用 `--version 2.1.8` 获取本版，以正式回读为准。显式 promotion 与 SBOM 不在本轮交付，依赖公告沿用维护者豁免，不升级依赖。
+
 ## 2.1.7
 
 - 发布当前原生运行时：包含 SayIt Product 授权连接、结构拉取与手动 `qz sayit pull`，来源批次原子提交、范围排除及永久删除的重放约束。

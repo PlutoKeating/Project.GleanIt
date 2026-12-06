@@ -23,11 +23,8 @@ class ProducerTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dist = Path(tmp.name) / 'dist'
         self.dist.mkdir()
-        # The actual packaging steps make these 13 payloads. Only their bytes are synthetic.
-        for role in ('linux-x64.tar.gz linux-arm64.tar.gz hub-linux-x64 hub-linux-arm64 '
-                     'linux-desktop-x64.tar.gz web.tar.gz windows-x64-Setup.exe windows-x64.zip '
-                     'windows-x64-full.nupkg windows-arm64-Setup.exe windows-arm64.zip '
-                     'windows-arm64-full.nupkg dsh-bundle.tgz').split():
+        # Current Linux release has both runtime architectures; Web resources live inside each.
+        for role in ('linux-x64.tar.gz', 'linux-arm64.tar.gz'):
             (self.dist / ('quetzalcoatl-2.1.0-' + role)).write_bytes(role.encode())
         key = Path(tmp.name) / 'test.pem'
         subprocess.run(['openssl', 'genpkey', '-algorithm', 'ed25519', '-out', key], check=True)
@@ -42,7 +39,7 @@ class ProducerTest(unittest.TestCase):
         intent = self.batch()
         self.assertEqual((intent['product'], intent['artifactId'], intent['runId']), ('gleanit', '456', '123'))
         self.assertEqual(intent['manifestSha256'], hashlib.sha256((self.dist/'SHA256SUMS').read_bytes()).hexdigest())
-        self.assertEqual(len(intent['files']), 15)
+        self.assertEqual(len(intent['files']), 4)
         for f in intent['files']:
             data = (self.dist/f['name']).read_bytes()
             self.assertEqual((f['key'], f['size'], f['sha256']),
@@ -67,7 +64,7 @@ class ProducerTest(unittest.TestCase):
         (self.dist/'SHA256SUMS.sig').unlink()
         args = ['python3', '-B', ROOT/'scripts/release_producer.py', 'inventory', self.dist, '--tag', TAG]
         subprocess.run(args, check=True)
-        next(self.dist.glob('*.zip')).unlink()
+        next(self.dist.glob('*.tar.gz')).unlink()
         self.assertNotEqual(subprocess.run(args, capture_output=True).returncode, 0)
 
     def test_wrong_commit_extra_file_tampered_asset_and_signature(self):
@@ -76,7 +73,7 @@ class ProducerTest(unittest.TestCase):
         extra.touch()
         with self.assertRaises(ValueError): self.batch()
         extra.unlink()
-        asset = next(self.dist.glob('*.zip'))
+        asset = next(self.dist.glob('*.tar.gz'))
         old = asset.read_bytes()
         asset.write_bytes(b'changed')
         with self.assertRaises(ValueError): self.batch()
@@ -117,7 +114,7 @@ class ProducerTest(unittest.TestCase):
         self.assertEqual(len(mutations), 3)
         assets[0]['state'] = 'uploaded'
         producer.archive(gh, self.dist, intent)
-        self.assertEqual(len(assets), 15)
+        self.assertEqual(len(assets), 4)
         self.assertFalse(draft)
         mutations.clear()
         producer.archive(gh, self.dist, intent)

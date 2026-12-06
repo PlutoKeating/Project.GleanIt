@@ -13,6 +13,16 @@ import public_release_archives as public
 
 
 class PublicArchiveContractTest(unittest.TestCase):
+    def test_current_release_waits_only_for_linux_runtime_bundles(self):
+        text = (ROOT / '.github/workflows/release.yml').read_text()
+        sign = text.split('\n  sign:\n', 1)[1].split('\n  publish-github:', 1)[0]
+        self.assertIn('needs: [prepare, linux-x64, linux-arm64]', sign)
+        for name in ['hub', 'desktop-linux', 'windows-x64', 'windows-arm64', 'dsh-bundle']:
+            self.assertRegex(text, rf'(?m)^  {name}:\n    if: false\n')
+        web = text.split('\n  web:\n', 1)[1].split('\n  windows-x64:', 1)[0]
+        self.assertNotIn('name: release-web', web)
+        self.assertIn('name: webdist', web)
+
     def test_publishers_are_independent_consumers_of_the_same_signed_bundle(self):
         contract = producer.workflow_contract(ROOT / ".github/workflows/release.yml")
         self.assertEqual(contract["publishers"], ["publish-github", "publish-r2"])
