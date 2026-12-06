@@ -33,7 +33,6 @@ path = "src/bin/qz.rs"
 aes.workspace = true
 base64.workspace = true
 blake3.workspace = true
-chrono.workspace = true
 hkdf.workspace = true
 quetzalcoatl-channels.workspace = true
 quetzalcoatl-crypto.workspace = true
@@ -54,8 +53,15 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+time.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+jiff.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+time = { workspace = true, features = ["local-offset"] }
 
 [dev-dependencies]
 hmac.workspace = true

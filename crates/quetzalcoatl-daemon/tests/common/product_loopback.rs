@@ -158,8 +158,10 @@ impl Server {
                             };
                             let generation = value["generation"].as_u64().unwrap() + 1;
                             value["generation"] = json!(generation);
-                            value["expires_at"] =
-                                json!(chrono::Utc::now().timestamp() * 1000 + 2_592_000_000_i64);
+                            value["expires_at"] = json!(
+                                time::OffsetDateTime::now_utc().unix_timestamp() * 1000
+                                    + 2_592_000_000_i64
+                            );
                             value["product_token"] = json!(format!(
                                 "{SECRET}_{}_g{generation}",
                                 value["connection_id"].as_str().unwrap()

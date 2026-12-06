@@ -289,7 +289,8 @@ mod lifecycle {
                                     };
                                     value["generation"] = json!(remote.generation);
                                     value["expires_at"] = json!(
-                                        chrono::Utc::now().timestamp() * 1000 + 2_592_000_000_i64
+                                        time::OffsetDateTime::now_utc().unix_timestamp() * 1000
+                                            + 2_592_000_000_i64
                                     );
                                     remote.last_response = value.clone();
                                     value

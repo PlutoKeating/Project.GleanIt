@@ -400,16 +400,33 @@ impl DaemonMutableState {
     }
 }
 
-/// 本地小时（读不到时区就按 UTC）。
-///
-/// 经 `chrono::Local` 取本机时区：Windows 没有 `date +%z`，且系统 API 比外部命令更可靠。
-fn local_hour() -> u8 {
-    use chrono::{DateTime, Local, Timelike};
-    let now_ms = i64::try_from(now_unix_ms()).unwrap_or(i64::MAX);
-    DateTime::from_timestamp_millis(now_ms)
-        .map(|utc| utc.with_timezone(&Local).hour())
-        .and_then(|hour| u8::try_from(hour).ok())
-        .unwrap_or(0)
+/// 用本轮已有 instant 判断本地小时；时区不可读时停止本轮，不能伪造 UTC/零点。
+#[cfg(not(windows))]
+fn local_hour_at(now_ms: u64) -> Result<u8> {
+    let invalid = || QuetzalcoatlError::StorageError {
+        detail: String::from("无法读取本机时区或本轮时间超出范围"),
+    };
+    let millis = i64::try_from(now_ms).map_err(|_| invalid())?;
+    let instant = jiff::Timestamp::from_millisecond(millis).map_err(|_| invalid())?;
+    let tz_env = std::env::var_os("TZ");
+    // 显式传入 TZ 绕过系统选择的 300s 缓存；命名 tzdb 规则仍有独立 300s 缓存。
+    let zone = jiff::tz::TimeZone::try_system_with_tz_env(
+        tz_env.as_deref().map(std::ffi::OsStr::as_encoded_bytes),
+    )
+    .map_err(|_| invalid())?;
+    u8::try_from(instant.to_zoned_datetime(zone).hour()).map_err(|_| invalid())
+}
+
+#[cfg(windows)]
+fn local_hour_at(now_ms: u64) -> Result<u8> {
+    let invalid = || QuetzalcoatlError::StorageError {
+        detail: String::from("无法读取本机时区或本轮时间超出范围"),
+    };
+    let instant = time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(now_ms) * 1_000_000)
+        .map_err(|_| invalid())?;
+    // Windows 原生查询保留用户自定义与禁用 DST 的设置，不做 Windows→IANA 映射。
+    let offset = time::UtcOffset::local_offset_at(instant).map_err(|_| invalid())?;
+    Ok(instant.to_offset(offset).hour())
 }
 
 fn in_quiet_hours(window: Option<(u8, u8)>, hour: u8) -> bool {
@@ -459,7 +476,7 @@ impl SharedDaemonCore {
             })
         };
         if !force {
-            if in_quiet_hours(ledger.quiet_hours, local_hour()) {
+            if in_quiet_hours(ledger.quiet_hours, local_hour_at(now_ms)?) {
                 return not_yet("在不打扰的时段里");
             }
             if now_ms.saturating_sub(ledger.last_explore_ms) < EXPLORE_INTERVAL_MS {
@@ -573,7 +590,7 @@ impl SharedDaemonCore {
             })
         };
         if !force {
-            if in_quiet_hours(ledger.quiet_hours, local_hour()) {
+            if in_quiet_hours(ledger.quiet_hours, local_hour_at(now_ms)?) {
                 return not_yet("在不打扰的时段里");
             }
             let idle_ms = env_ms("QUETZALCOATL_REFLECT_IDLE_MS", DEFAULT_IDLE_MS);
@@ -715,6 +732,123 @@ impl SharedDaemonCore {
 #[cfg(test)]
 mod tests {
     use super::{ReflectionItem, parse_output};
+
+    #[test]
+    fn quiet_hours_keep_midnight_and_half_open_boundaries() {
+        for hour in 0..24 {
+            assert_eq!(
+                super::in_quiet_hours(Some((23, 8)), hour),
+                !(8..23).contains(&hour)
+            );
+            assert_eq!(
+                super::in_quiet_hours(Some((9, 17)), hour),
+                (9..17).contains(&hour)
+            );
+            assert!(!super::in_quiet_hours(Some((8, 8)), hour));
+            assert!(!super::in_quiet_hours(None, hour));
+        }
+    }
+
+    // TZ belongs to each fresh child. Never mutate the multithreaded parent's environment.
+    #[cfg(not(windows))]
+    #[test]
+    fn local_time_on_live_workers() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        use std::io::{BufRead, Write};
+        use std::sync::{Arc, Barrier};
+        let Ok(mode) = std::env::var("QZ_TIME_TEST_CHILD") else {
+            for zone in [
+                "UTC",
+                "Asia/Shanghai",
+                "America/New_York",
+                ":/qz-missing-zone",
+            ] {
+                let status = std::process::Command::new(std::env::current_exe()?)
+                    .args([
+                        "--exact",
+                        "reflection::tests::local_time_on_live_workers",
+                        "--nocapture",
+                    ])
+                    .env("TZ", zone)
+                    .env("QZ_TIME_TEST_CHILD", zone)
+                    .status()?;
+                assert!(status.success(), "timezone child failed: {zone}");
+            }
+            return Ok(());
+        };
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .build()?;
+        // Both actual worker threads meet here, then one remains blocked/alive throughout
+        // every query on the other. The first timezone lookup happens on that worker.
+        let ready = Arc::new(Barrier::new(2));
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let other = Arc::clone(&ready);
+        let blocker = rt.spawn(async move {
+            other.wait();
+            let _ = held.recv();
+        });
+        let query = rt.spawn(async move {
+            ready.wait();
+            let result =
+                (|| -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
+                    if mode == "switch" {
+                        println!("QZ_TIME_READY");
+                        std::io::stdout().flush()?;
+                        for line in std::io::stdin().lock().lines() {
+                            let expected: u8 = line?.parse()?;
+                            assert_eq!(super::local_hour_at(1_773_555_600_000)?, expected);
+                            println!("QZ_TIME_HOUR={expected}");
+                            std::io::stdout().flush()?;
+                        }
+                    } else if mode.starts_with(':') {
+                        assert!(super::local_hour_at(1_773_555_600_000).is_err());
+                    } else {
+                        let expected = match mode.as_str() {
+                            "UTC" => [6, 7, 5, 6],
+                            "Asia/Shanghai" => [14, 15, 13, 14],
+                            "America/New_York" => [1, 3, 1, 1],
+                            _ => return Err("unknown timezone fixture".into()),
+                        };
+                        for (text, hour) in [
+                            "2026-03-08T06:59:59Z",
+                            "2026-03-08T07:00:00Z",
+                            "2026-11-01T05:30:00Z",
+                            "2026-11-01T06:30:00Z",
+                        ]
+                        .into_iter()
+                        .zip(expected)
+                        {
+                            let instant = text.parse::<jiff::Timestamp>()?;
+                            assert_eq!(
+                                super::local_hour_at(u64::try_from(instant.as_millisecond())?)?,
+                                hour
+                            );
+                            if mode == "America/New_York" {
+                                let tz = jiff::tz::TimeZone::try_system_with_tz_env(Some(
+                                    mode.as_bytes(),
+                                ))?;
+                                let offset = tz.to_offset(instant).seconds();
+                                let expected_offset = if text == "2026-03-08T06:59:59Z"
+                                    || text == "2026-11-01T06:30:00Z"
+                                {
+                                    -18000
+                                } else {
+                                    -14400
+                                };
+                                assert_eq!(offset, expected_offset);
+                            }
+                        }
+                        assert!(super::local_hour_at(u64::MAX).is_err());
+                    }
+                    Ok(())
+                })();
+            result.map_err(|err| err.to_string())
+        });
+        let result = rt.block_on(query);
+        release.send(())?;
+        rt.block_on(blocker)?;
+        result?.map_err(Into::into)
+    }
 
     #[test]
     fn the_json_object_is_found_in_the_hosts_answer() {
