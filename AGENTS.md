@@ -1,6 +1,6 @@
-# AGENTS.md — Project.GleanIt
-
 > 全局规范见 `.agents/AGENTS.md`。开工前先读它，再读本文件。
+
+# AGENTS.md — Project.GleanIt
 
 ## 这个仓库是什么
 
@@ -24,6 +24,7 @@ GleanIt（CLI `glit`）：把 Agent 的人格、价值、关系与记忆存成�
 | `surfaces/` | 四端原生界面：`linux`（GTK4）、`macos`（SwiftUI）、`web`（TS）、`windows`（WinUI 3） | 长期 |
 | `spec/` | 跨语言规范向量 | 长期 |
 | `scripts/` | 安装、发布签名与脚本测试 | 长期 |
+| `services/` | 云端元数据与发行 Worker：账号与设备元数据、发现与名册、发行读写接口 | 长期 |
 | `website/` | 官网与安装脚本分发 | 长期 |
 | `docs/` | 架构、协议、安全、场景与评测基线 | 长期 |
 | `.github/` | CI 与发布工作流 | 长期 |
@@ -55,6 +56,12 @@ GleanIt（CLI `glit`）：把 Agent 的人格、价值、关系与记忆存成�
 
 - 生产发布：维护者本人。打签名 tag、`git push origin v*`、创建 Release 都是人工确认动作，自动化不得代劳（`docs/RELEASE.md`）。
 - 改仓库可见性：待补。
+
+## 分支与评审
+
+- 默认分支：`main`。
+- 本地规范提交不构成远程推送授权；未经维护者当下明确确认，不推送 `main`。
+- 合并前按变更范围完成验证与 diff 复核；生产发布仍需维护者确认。
 
 ---
 
