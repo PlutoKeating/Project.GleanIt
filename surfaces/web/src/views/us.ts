@@ -54,38 +54,38 @@ export class UsView extends BaseView<SeaUs> {
         : withCommitments.map((relation) =>
             h(
               "div",
-              { class: "qz-rail-group", "data-relation": relation.id },
+              { class: "gleanit-rail-group", "data-relation": relation.id },
               h(
                 "div",
-                { class: "qz-rail-head" },
-                h("h3", { class: "qz-rail-title" }, `和${relation.peer}`),
+                { class: "gleanit-rail-head" },
+                h("h3", { class: "gleanit-rail-title" }, `和${relation.peer}`),
                 h(
                   "span",
-                  { class: "qz-meta" },
+                  { class: "gleanit-meta" },
                   `${relation.commitments.length} 条承诺 · 信任 ${percent(relation.trust)}`,
                 ),
               ),
               h(
                 "div",
-                { class: "qz-rail is-grid is-2", "data-role": "commitments" },
+                { class: "gleanit-rail is-grid is-2", "data-role": "commitments" },
               ...relation.commitments.map((commitment, index) => {
                 const current =
                   this.#picked?.relationId === relation.id && this.#picked.index === index;
                 return h(
                   "div",
                   {
-                    class: cls("qz-cell is-pickable", current && "is-current"),
+                    class: cls("gleanit-cell is-pickable", current && "is-current"),
                     "data-entry": `${relation.id}:${index}`,
                   },
-                  h("span", { class: "qz-cell-num" }, ordinal(index)),
+                  h("span", { class: "gleanit-cell-num" }, ordinal(index)),
                   h(
                     "p",
-                    { class: "qz-cell-title" },
+                    { class: "gleanit-cell-title" },
                     h(
                       "button",
                       {
                         type: "button",
-                        class: "qz-pick",
+                        class: "gleanit-pick",
                         "aria-current": current ? "true" : null,
                         "data-focus-key": `commitment:${relation.id}:${index}`,
                         onclick: () => {
@@ -106,9 +106,9 @@ export class UsView extends BaseView<SeaUs> {
       { "aria-labelledby": "sea-us-commitments", "data-section": "commitments" },
       h(
         "div",
-        { class: "qz-view-section-head" },
-        h("h2", { class: "qz-view-section-title", id: "sea-us-commitments" }, "共同的承诺"),
-        h("p", { class: "qz-view-section-note" }, "一起定下、双方都认的事。"),
+        { class: "gleanit-view-section-head" },
+        h("h2", { class: "gleanit-view-section-title", id: "sea-us-commitments" }, "共同的承诺"),
+        h("p", { class: "gleanit-view-section-note" }, "一起定下、双方都认的事。"),
       ),
       ...content,
     );
@@ -117,7 +117,7 @@ export class UsView extends BaseView<SeaUs> {
   #scaleSection(focus: Focus): HTMLElement {
     const limit = percent(1 - focus.floor_self);
     const value = Math.min(percent(focus.us_weight), limit);
-    const readout = h("p", { class: "qz-meta-line", "data-role": "focus-readout" });
+    const readout = h("p", { class: "gleanit-meta-line", "data-role": "focus-readout" });
     const describe = (position: number): string =>
       `他自己 ${100 - position}，我们 ${position}`;
     const paint = (position: number): void => {
@@ -132,7 +132,7 @@ export class UsView extends BaseView<SeaUs> {
     const input = this.ctx.guard(
       h("input", {
         type: "range",
-        class: "qz-scale-input",
+        class: "gleanit-scale-input",
         min: 0,
         max: limit,
         step: 1,
@@ -154,27 +154,27 @@ export class UsView extends BaseView<SeaUs> {
 
     const scale = h(
       "div",
-      { class: "qz-scale", "data-role": "scale" },
+      { class: "gleanit-scale", "data-role": "scale" },
       h(
         "div",
-        { class: "qz-scale-ends", "aria-hidden": "true" },
+        { class: "gleanit-scale-ends", "aria-hidden": "true" },
         h("span", null, "他自己"),
         h("span", null, "我们"),
       ),
       h(
         "div",
-        { class: "qz-scale-track" },
-        h("div", { class: "qz-scale-ticks", "aria-hidden": "true" }),
-        h("div", { class: "qz-scale-limit", "aria-hidden": "true", "data-role": "scale-limit" }),
+        { class: "gleanit-scale-track" },
+        h("div", { class: "gleanit-scale-ticks", "aria-hidden": "true" }),
+        h("div", { class: "gleanit-scale-limit", "aria-hidden": "true", "data-role": "scale-limit" }),
         input,
       ),
       h(
         "div",
-        { class: "qz-scale-legend" },
+        { class: "gleanit-scale-legend" },
         readout,
         h(
           "p",
-          { class: "qz-meta", id: "sea-us-floor", "data-role": "focus-floor" },
+          { class: "gleanit-meta", id: "sea-us-floor", "data-role": "focus-floor" },
           focus.floor_locked
             ? `下限：他至少留 ${percent(focus.floor_self)} 给自己 · 已锁定`
             : `下限：他至少留 ${percent(focus.floor_self)} 给自己`,
@@ -182,25 +182,25 @@ export class UsView extends BaseView<SeaUs> {
       ),
     );
     // 下限的位置是数据，不是样式：经 CSSOM 写进自定义属性，不产生内联样式属性。
-    scale.style.setProperty("--qz-scale-limit", String(limit));
+    scale.style.setProperty("--gleanit-scale-limit", String(limit));
 
     return h(
       "section",
-      { class: "qz-view-section", "data-qz-lit": true, "aria-labelledby": "sea-us-focus", "data-section": "focus" },
+      { class: "gleanit-view-section", "data-gleanit-lit": true, "aria-labelledby": "sea-us-focus", "data-section": "focus" },
       h(
         "div",
-        { class: "qz-view-section-head" },
-        h("h2", { class: "qz-view-section-title", id: "sea-us-focus" }, "他迎合谁"),
+        { class: "gleanit-view-section-head" },
+        h("h2", { class: "gleanit-view-section-title", id: "sea-us-focus" }, "他迎合谁"),
         h(
           "p",
-          { class: "qz-view-section-note" },
+          { class: "gleanit-view-section-note" },
           "往左，他更坚持自己的判断；往右，他更顺着你们的共识。竖线右边是他不会去的地方。",
         ),
       ),
       scale,
       this.#failure === null
         ? null
-        : h("p", { class: "qz-field-hint is-amber", "data-role": "focus-error" }, this.#failure),
+        : h("p", { class: "gleanit-field-hint is-amber", "data-role": "focus-error" }, this.#failure),
     );
   }
 

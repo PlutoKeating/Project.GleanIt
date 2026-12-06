@@ -4,7 +4,7 @@ GleanIt 唯一的自有界面在浏览器里的落地。它只做两件事：**�
 
 规范在 [`docs/GOVERNANCE_SURFACE.md`](../../docs/GOVERNANCE_SURFACE.md)：用户来这里要什么、三栏版面、每一页的结构、与守护进程的接口。视觉语言只有一份，在 [`packages/design-system`](../../packages/design-system)；这里不带任何样式，也不重述数值。
 
-TypeScript（`strict`、`noUncheckedIndexedAccess`、无裸 `any`），原生 DOM，无框架，无远程依赖。页面由本机 `quetzalcoatld` 同源托管，`qz open` 打开。
+TypeScript（`strict`、`noUncheckedIndexedAccess`、无裸 `any`），原生 DOM，无框架，无远程依赖。页面由本机 `gleanitd` 同源托管，`glit open` 打开。
 
 导航旁的日月图标按钮在原页切换 `dark | morning`，默认深色；选择只保存在回环治理面的浏览器来源下，和官网互不影响。首屏脚本 `assets/theme.js` 在样式前恢复选择，并把旧命名空间里的 `light` 首次读取后迁移为 `morning`。晨光只替换调色变量，版式与控件几何保持不变；系统外观不会覆盖显式选择。字体、许可与光效随包离线提供。
 
@@ -14,13 +14,13 @@ TypeScript（`strict`、`noUncheckedIndexedAccess`、无裸 `any`），原生 DO
 npm --prefix surfaces/web ci
 npm --prefix surfaces/web run typecheck
 npm --prefix surfaces/web run test:unit   # vitest + jsdom
-npm --prefix surfaces/web run test:e2e    # Playwright：假守护进程 + 真 quetzalcoatld 冒烟
+npm --prefix surfaces/web run test:e2e    # Playwright：假守护进程 + 真 gleanitd 冒烟
 npm --prefix surfaces/web run build       # → dist/
 npm --prefix surfaces/web run preview     # 构建并起假守护进程：http://127.0.0.1:43117
 ```
 
 - `build`：esbuild 打出 `dist/assets/app.js`；设计系统的 `styles.css` 连同字体打成 `dist/assets/styles.css` 与 `dist/assets/fonts/*`，构建时从 `morning` token 提取晨光调色变量；内部 CSS 选择器保留 `light` 渲染别名，持久化合同仍只有 `dark | morning`。`scripts/optics.js` 原样复制为 `dist/assets/optics.js`。产物是纯静态文件，无内联脚本、无内联样式。
-- `test:e2e` 的 `e2e/global-setup.ts` 会构建 `dist`，并以临时 `QUETZALCOATL_HOME` 启动**真实**的 `quetzalcoatld`（`target/debug/quetzalcoatld`，或 `QUETZALCOATL_DAEMON_BIN` 指定的二进制；都没有时现场 `cargo build`）。启动不了时测试直接失败，不跳过。
+- `test:e2e` 的 `e2e/global-setup.ts` 会构建 `dist`，并以临时 `GLEANIT_HOME` 启动**真实**的 `gleanitd`（`target/debug/gleanitd`，或 `GLEANIT_DAEMON_BIN` 指定的二进制；都没有时现场 `cargo build`）。启动不了时测试直接失败，不跳过。
 - `preview` 可加 `-- --scenario fresh` 看刚装好、什么都没有的样子。
 
 ## 版面
@@ -68,7 +68,7 @@ npm --prefix surfaces/web run preview     # 构建并起假守护进程：http:/
 
 | 情形 | 判定 | 界面 |
 | --- | --- | --- |
-| 联系不上 | 握手或请求没有回来 | 导航上方一行琥珀色状态词与 `qz up`；读过的页面保留上一次的内容，所有写动作停用；每 4 秒自动再试，连上后自己恢复。从没读过的页面显示「联系不上」的版面 |
+| 联系不上 | 握手或请求没有回来 | 导航上方一行琥珀色状态词与 `glit up`；读过的页面保留上一次的内容，所有写动作停用；每 4 秒自动再试，连上后自己恢复。从没读过的页面显示「联系不上」的版面 |
 | 接口未就绪 | 握手成功，但方法不被认识（`403 PERMISSION_DENIED`、未知变体、`404`/`501`） | 「接口未就绪」的版面：现状、三步、方法名与答复、重试 |
 | 读取失败 | 其它 `kind: "error"`，或答复读不懂 | 「读取失败」的版面：原因、方法、代码、重试 |
 | 空 | 这一页或它的一部分还没有内容 | 每页各自的版面：它为什么是空的、内容从哪里来、下一步 |
@@ -103,7 +103,7 @@ npm --prefix surfaces/web run preview     # 构建并起假守护进程：http:/
 
 ```
 surfaces/web/
-├── index.html              # 骨架：光学地平线、胶片颗粒、.qz-page
+├── index.html              # 骨架：光学地平线、胶片颗粒、.gleanit-page
 ├── build.mjs
 ├── src/
 │   ├── main.ts

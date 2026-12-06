@@ -1,4 +1,4 @@
-# Quetzalcoatl V2 — cargo-deny 许可证、依赖与源门禁配置
+# GleanIt V2 — cargo-deny 许可证、依赖与源门禁配置
 # Apache-2.0 核心工作区严禁引入任何 GPL-2.0 / GPL-3.0 / AGPL-3.0 等强传染性许可证依赖。
 
 [graph]

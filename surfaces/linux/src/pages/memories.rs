@@ -8,9 +8,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
+use gleanit_daemon::sea_governance::{MemoriesPage as MemoriesPayload, MemoryItem};
 use gtk::prelude::*;
 use gtk4 as gtk;
-use quetzalcoatl_daemon::sea_governance::{MemoriesPage as MemoriesPayload, MemoryItem};
 
 use crate::api::ApiError;
 use crate::aside::Provenance;
@@ -67,7 +67,7 @@ impl MemoriesPage {
         crate::a11y::set_label(&search, "搜索往事");
         search.set_hexpand(true);
         let tabs = vbox(0);
-        let count = line("", &["qz-meta"]);
+        let count = line("", &["gleanit-meta"]);
         count.set_widget_name("memory-count");
         let content = vbox(0);
 
@@ -335,15 +335,15 @@ impl MemoriesPage {
     fn row(&self, item: &MemoryItem, now: u64) -> gtk::Box {
         let current = self.selected.borrow().as_deref() == Some(item.id.as_str());
         let holder = vbox(0);
-        holder.add_css_class("qz-row");
+        holder.add_css_class("gleanit-row");
         holder.set_widget_name(&format!("memory-row-{}", item.id));
         let content = vbox(6);
-        content.add_css_class("qz-row-pad");
-        content.append(&text(&excerpt(&item.text, 64), &["qz-row-text"]));
+        content.add_css_class("gleanit-row-pad");
+        content.append(&text(&excerpt(&item.text, 64), &["gleanit-row-text"]));
         let meta = hbox(12);
         meta.append(&line(
             &format!("{} · {}", format_date(item.since_ms), item.source.label),
-            &["qz-meta"],
+            &["gleanit-meta"],
         ));
         if item.by_owner {
             meta.append(&owner_mark());
@@ -426,7 +426,7 @@ impl MemoriesPage {
                 steps: &[
                     Step {
                         title: "把他接进宿主",
-                        text: "在终端运行 qz connect。",
+                        text: "在终端运行 glit connect。",
                     },
                     Step {
                         title: "照常相处",
@@ -464,7 +464,7 @@ impl MemoriesPage {
         }
         let now = self.ctx.now();
         let list = vbox(0);
-        list.add_css_class("qz-list");
+        list.add_css_class("gleanit-list");
         for item in &items {
             list.append(&self.row(item, now));
         }
@@ -479,7 +479,7 @@ impl MemoriesPage {
         foot.set_margin_top(12);
         let shown = line(
             &format!("已显示 {} / {}", items.len(), self.total.get()),
-            &["qz-meta"],
+            &["gleanit-meta"],
         );
         shown.set_widget_name("memory-shown");
         shown.set_hexpand(true);
@@ -513,7 +513,7 @@ impl MemoriesPage {
     fn detail_column(&self) -> gtk::Box {
         let column = vbox(16);
         column.set_widget_name("memory-detail");
-        column.add_css_class("qz-split-detail");
+        column.add_css_class("gleanit-split-detail");
         column.set_hexpand(true);
         let selected = self.selected.borrow().clone();
         if self.ctx.narrow() && selected.is_some() {
@@ -547,14 +547,14 @@ impl MemoriesPage {
                     "它可能已经被抹除了。",
                 ));
             } else {
-                column.append(&line("正在读取这一件往事", &["qz-meta"]));
+                column.append(&line("正在读取这一件往事", &["gleanit-meta"]));
             }
             return column;
         };
         let now = self.ctx.now();
         let meta = hbox(12);
         if let Some(topic) = &item.topic {
-            meta.append(&line(topic, &["qz-meta"]));
+            meta.append(&line(topic, &["gleanit-meta"]));
         }
         if item.by_owner {
             meta.append(&owner_mark());
@@ -566,7 +566,7 @@ impl MemoriesPage {
             meta.append(&state_word(Tone::Quiet, "已过期"));
         }
         column.append(&meta);
-        let body = text(&item.text, &["qz-detail-text"]);
+        let body = text(&item.text, &["gleanit-detail-text"]);
         body.set_widget_name("memory-text");
         body.set_max_width_chars(48);
         column.append(&body);

@@ -6,9 +6,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gleanit_daemon::sea_governance::{MemoryDetail, MemoryItem};
 use gtk::prelude::*;
 use gtk4 as gtk;
-use quetzalcoatl_daemon::sea_governance::{MemoryDetail, MemoryItem};
 
 use crate::api::ApiError;
 use crate::aside::{Event, Provenance};
@@ -478,7 +478,7 @@ impl Actions {
         scroller.set_min_content_height(96);
         scroller.set_child(Some(&view));
         let shell = hbox(0);
-        shell.add_css_class("qz-input");
+        shell.add_css_class("gleanit-input");
         shell.append(&scroller);
         scroller.set_hexpand(true);
         root.append(&field("改成", &shell, None));

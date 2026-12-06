@@ -1,7 +1,7 @@
-// Quetzalcoatl 接进 DeepSeek Harness（dsh，Cordis 插件）。
+// GleanIt 接进 DeepSeek Harness（dsh，Cordis 插件）。
 //
-// 插件里不写业务逻辑：每个挂点都把 dsh 的事件改写成 `qz hook --host dsh` 认得的样子交给 qz，
-// MCP 工具由补丁里的 `dsh-mcp-client` 配置行登记为 `qz mcp --host dsh`。
+// 插件里不写业务逻辑：每个挂点都把 dsh 的事件改写成 `glit hook --host dsh` 认得的样子交给 glit，
+// MCP 工具由补丁里的 `dsh-mcp-client` 配置行登记为 `glit mcp --host dsh`。
 //
 // 三条纪律：
 //   1. 任何失败都放行——守护进程不在、超时、答复畸形，宿主照常工作；
@@ -25,38 +25,38 @@ import {
   typedText,
 } from "./guard.js";
 import { HOOK_TIMEOUT_MS, runHook, type HookReply } from "./hook.js";
-import { locateQz, recordQzPath, type LocatedQz } from "./qz-locate.js";
+import { locateGlit, recordGlitPath, type LocatedGlit } from "./glit-locate.js";
 import { registerTools } from "./mcp.js";
 import { bootstrap } from "./bootstrap.js";
 import { createRequire } from "node:module";
 
 /** Cordis 插件名；也用于诊断。 */
-export const name = "quetzalcoatl";
+export const name = "gleanit";
 const VERSION: string = (createRequire(import.meta.url)("../package.json") as { version: string }).version;
 let bootstrapStarted = false;
 
 /** 依赖的宿主服务：提示词与 MCP 管理。 */
 export const inject = ["systemPrompt", "tools"];
 
-/** 宿主标识，交给 `qz hook --host`。 */
+/** 宿主标识，交给 `glit hook --host`。 */
 const HOST = "dsh";
 
 /** 提示词贡献的排序位；放在常规内容之后。 */
 const CONTEXT_ORDER = 9_000;
 
 /** 受管运行（守护进程拉起的宿主）不挂用户层插件。 */
-const MANAGED_RUN_ENV = "QUETZALCOATL_MANAGED_RUN";
+const MANAGED_RUN_ENV = "GLEANIT_MANAGED_RUN";
 
 /** 调用方可注入的选项（测试与诊断）。 */
 export interface ApplyOptions {
   /** 每次钩子的时限。 */
   readonly hookTimeoutMs?: number;
-  /** 定位 `qz`；默认 {@link locateQz}。 */
-  readonly locate?: () => LocatedQz | null;
+  /** 定位 `glit`；默认 {@link locateGlit}。 */
+  readonly locate?: () => LocatedGlit | null;
   /** 会话头没有 cwd 时的兜底目录。 */
   readonly fallbackCwd?: string;
   /**
-   * 找不到运行时时是否在后台拉取完整发布。默认开；环境变量 `QUETZALCOATL_DSH_NO_BOOTSTRAP=1`
+   * 找不到运行时时是否在后台拉取完整发布。默认开；环境变量 `GLEANIT_DSH_NO_BOOTSTRAP=1`
    * 可以关掉（测试与离线的 CI 用）。
    */
   readonly autoBootstrap?: boolean;
@@ -110,7 +110,7 @@ function managedRun(): boolean {
 }
 
 /**
- * 挂上 Quetzalcoatl：登记 MCP、按会话注入核心与往事、守住 shell 冒充。
+ * 挂上 GleanIt：登记 MCP、按会话注入核心与往事、守住 shell 冒充。
  * @param ctx 插件上下文。
  * @param options 可注入的时限与定位方式。
  */
@@ -119,31 +119,31 @@ export function apply(ctx: DshContext, options: ApplyOptions = {}): void {
 
   const hookTimeoutMs = options.hookTimeoutMs ?? HOOK_TIMEOUT_MS;
   const fallbackCwd = options.fallbackCwd ?? process.cwd();
-  const located = (options.locate ?? (() => locateQz()))();
-  const qzPath = located?.path ?? null;
+  const located = (options.locate ?? (() => locateGlit()))();
+  const glitPath = located?.path ?? null;
 
-  if (qzPath === null) {
-    const auto = options.autoBootstrap ?? (process.env["QUETZALCOATL_DSH_NO_BOOTSTRAP"] !== "1");
+  if (glitPath === null) {
+    const auto = options.autoBootstrap ?? (process.env["GLEANIT_DSH_NO_BOOTSTRAP"] !== "1");
     warn(
       ctx,
       auto
-        ? "quetzalcoatl: 没找到 qz；钩子与 MCP 保持关闭，shell 守卫仍然生效。后台开始拉取完整运行时。"
-        : "quetzalcoatl: 没找到 qz；钩子与 MCP 保持关闭，shell 守卫仍然生效。自动拉取已关闭。",
+        ? "gleanit: 没找到 glit；钩子与 MCP 保持关闭，shell 守卫仍然生效。后台开始拉取完整运行时。"
+        : "gleanit: 没找到 glit；钩子与 MCP 保持关闭，shell 守卫仍然生效。自动拉取已关闭。",
     );
     if (auto && !bootstrapStarted) {
       bootstrapStarted = true;
       void bootstrap({ version: VERSION });
     }
   } else {
-    // 只补齐已有回执，让安装器与宿主对 qz 路径有同一份事实。
-    recordQzPath(qzPath);
-    registerTools(ctx, qzPath);
+    // 只补齐已有回执，让安装器与宿主对 glit 路径有同一份事实。
+    recordGlitPath(glitPath);
+    registerTools(ctx, glitPath);
   }
 
   const hook = async (event: Json): Promise<HookReply | null> => {
-    if (qzPath === null) return null;
+    if (glitPath === null) return null;
     return runHook(event, {
-      command: qzPath,
+      command: glitPath,
       args: ["hook", "--host", HOST],
       timeoutMs: hookTimeoutMs,
     });
@@ -163,13 +163,13 @@ export function apply(ctx: DshContext, options: ApplyOptions = {}): void {
       // 用 context() 而不是 section：context 在每次请求组装时按当时的文字送出，
       // 而 section 在 agent/created 之外、pre-step 之前就已经求值，首轮会拿到空串。
       agent.ctx.systemPrompt.context({
-        name: "quetzalcoatl-core",
+        name: "gleanit-core",
         order: CONTEXT_ORDER,
         interpolate: false,
         text: () => state.core,
       });
       agent.ctx.systemPrompt.context({
-        name: "quetzalcoatl-recall",
+        name: "gleanit-recall",
         order: CONTEXT_ORDER + 1,
         interpolate: false,
         text: () => state.recall,
@@ -183,7 +183,7 @@ export function apply(ctx: DshContext, options: ApplyOptions = {}): void {
       });
       state.core = additionalContext(reply);
     } catch (error: unknown) {
-      warn(ctx, "quetzalcoatl: 会话开始失败（已放行）：" + String(error));
+      warn(ctx, "gleanit: 会话开始失败（已放行）：" + String(error));
     }
   });
 
@@ -202,19 +202,19 @@ export function apply(ctx: DshContext, options: ApplyOptions = {}): void {
         state.recall = additionalContext(reply);
       }
     } catch (error: unknown) {
-      warn(ctx, "quetzalcoatl: 提交钩子失败（已放行）：" + String(error));
+      warn(ctx, "gleanit: 提交钩子失败（已放行）：" + String(error));
     }
     return next();
   });
 
   ctx.on("tools/pre-execute", async (exec, next): Promise<PreToolDecision> => {
     try {
-      // 本机守卫先跑：守护进程不在也不能让 `qz hook` 从命令行打进来。
+      // 本机守卫先跑：守护进程不在也不能让 `glit hook` 从命令行打进来。
       const denial = denyReasonFor(exec.name, exec.arguments);
       if (denial !== null) return { kind: "deny", reason: denial };
       const own = ownToolName(exec.name);
       const isShell = shellTargetsOf(exec.name, exec.arguments).length > 0;
-      if ((own !== null || isShell) && qzPath !== null) {
+      if ((own !== null || isShell) && glitPath !== null) {
         const session = hookSessionOf(exec, fallbackCwd);
         if (session !== null) {
           const reply = await hook({
@@ -229,7 +229,7 @@ export function apply(ctx: DshContext, options: ApplyOptions = {}): void {
         }
       }
     } catch (error: unknown) {
-      warn(ctx, "quetzalcoatl: 工具守卫失败（已放行）：" + String(error));
+      warn(ctx, "gleanit: 工具守卫失败（已放行）：" + String(error));
     }
     return next();
   });
@@ -245,7 +245,7 @@ export function apply(ctx: DshContext, options: ApplyOptions = {}): void {
       // 往事只属于刚才那一轮；回合结束就清掉，下一轮的首步不带旧往事。
       state.recall = "";
     } catch (error: unknown) {
-      warn(ctx, "quetzalcoatl: 回合结束钩子失败（已放行）：" + String(error));
+      warn(ctx, "gleanit: 回合结束钩子失败（已放行）：" + String(error));
     }
   });
 }

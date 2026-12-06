@@ -1,7 +1,7 @@
 {
   "mcpServers": {
-    "quetzalcoatl": {
-      "command": "{{QZ_BIN_RAW}}",
+    "gleanit": {
+      "command": "{{GLIT_BIN_RAW}}",
       "args": ["mcp"]
     }
   }

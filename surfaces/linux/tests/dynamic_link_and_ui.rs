@@ -33,29 +33,29 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gtk::glib;
-use libadwaita as adw;
-use quetzalcoatl_daemon::sea_governance::{
+use gleanit_daemon::sea_governance::{
     Baseline, BaselineSigned, Device, DeviceSummary, DevicesView, HostCheck, HostView, HostsView,
     HubSummary, SeaUser,
 };
-use quetzalcoatl_daemon::{DaemonConfig, IpcClient, IpcRequest, IpcResponse, QuetzalcoatlDaemon};
-use quetzalcoatl_desktop::app::{self, DesktopOptions};
-use quetzalcoatl_desktop::config::{DesktopConfig, Theme};
-use quetzalcoatl_desktop::routes::{PAGES, PageKey};
+use gleanit_daemon::{DaemonConfig, GleanItDaemon, IpcClient, IpcRequest, IpcResponse};
+use gleanit_desktop::app::{self, DesktopOptions};
+use gleanit_desktop::config::{DesktopConfig, Theme};
+use gleanit_desktop::routes::{PAGES, PageKey};
+use gtk::glib;
+use libadwaita as adw;
 use uuid::Uuid;
 
 use gtk::prelude::*;
 use gtk4 as gtk;
 
-const CHILD_TRAY_OUT: &str = "QZ_DESKTOP_TRAY_PROBE_OUT";
-const CHILD_LIFECYCLE_OUT: &str = "QZ_DESKTOP_LIFECYCLE_PROBE_OUT";
-const CHILD_TRAY_PROGRESS: &str = "QZ_DESKTOP_TRAY_PROBE_PROGRESS";
-const CHILD_GOV_OUT: &str = "QZ_DESKTOP_GOV_PROBE_OUT";
-const CHILD_GOV_MODE: &str = "QZ_DESKTOP_GOV_PROBE_MODE";
-const CHILD_GOV_WIDTH: &str = "QZ_DESKTOP_GOV_PROBE_WIDTH";
-const CHILD_GOV_SYNC: &str = "QZ_DESKTOP_GOV_PROBE_SYNC";
-const SHOT_DIR_ENV: &str = "QZ_DESKTOP_SHOTS";
+const CHILD_TRAY_OUT: &str = "GLIT_DESKTOP_TRAY_PROBE_OUT";
+const CHILD_LIFECYCLE_OUT: &str = "GLIT_DESKTOP_LIFECYCLE_PROBE_OUT";
+const CHILD_TRAY_PROGRESS: &str = "GLIT_DESKTOP_TRAY_PROBE_PROGRESS";
+const CHILD_GOV_OUT: &str = "GLIT_DESKTOP_GOV_PROBE_OUT";
+const CHILD_GOV_MODE: &str = "GLIT_DESKTOP_GOV_PROBE_MODE";
+const CHILD_GOV_WIDTH: &str = "GLIT_DESKTOP_GOV_PROBE_WIDTH";
+const CHILD_GOV_SYNC: &str = "GLIT_DESKTOP_GOV_PROBE_SYNC";
+const SHOT_DIR_ENV: &str = "GLIT_DESKTOP_SHOTS";
 
 struct TempDir {
     path: PathBuf,
@@ -69,7 +69,7 @@ impl TempDir {
         } else {
             std::env::temp_dir()
         };
-        let path = parent.join(format!("qz_desktop_{tag}_{}", Uuid::new_v4().simple()));
+        let path = parent.join(format!("glit_desktop_{tag}_{}", Uuid::new_v4().simple()));
         fs::create_dir_all(&path).expect("create temp dir");
         Self { path }
     }
@@ -86,7 +86,7 @@ impl Drop for TempDir {
 }
 
 fn binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_quetzalcoatl-desktop"))
+    PathBuf::from(env!("CARGO_BIN_EXE_gleanit-desktop"))
 }
 
 fn manifest_dir() -> PathBuf {
@@ -95,7 +95,7 @@ fn manifest_dir() -> PathBuf {
 
 fn adw_application() -> adw::Application {
     adw::Application::builder()
-        .application_id("org.quetzalcoatl.DesktopProbe")
+        .application_id("org.gleanit.DesktopProbe")
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
         .build()
 }
@@ -294,14 +294,14 @@ fn wait_for_daemon_runtime(home: &Path) {
         }
         thread::sleep(Duration::from_millis(20));
     }
-    panic!("quetzalcoatld 运行时文件未在 15s 内出现");
+    panic!("gleanitd 运行时文件未在 15s 内出现");
 }
 
-fn start_real_daemon(home: &Path) -> quetzalcoatl_daemon::DaemonHandle {
+fn start_real_daemon(home: &Path) -> gleanit_daemon::DaemonHandle {
     let mut config = DaemonConfig::new(home.to_path_buf());
     config.fabric = None;
     config.discovery_search_paths = Some(Vec::new());
-    let daemon = QuetzalcoatlDaemon::start(config).expect("真实守护进程启动");
+    let daemon = GleanItDaemon::start(config).expect("真实守护进程启动");
     wait_for_daemon_runtime(home);
     daemon
 }
@@ -479,16 +479,16 @@ fn adwaita_and_gtk_are_dynamically_linked_and_never_statically_embedded() {
 #[test]
 fn desktop_entry_icon_and_readme_install_rules_are_present() {
     let resources = manifest_dir().join("resources");
-    let entry = fs::read_to_string(resources.join("org.quetzalcoatl.Desktop.desktop"))
+    let entry = fs::read_to_string(resources.join("org.gleanit.Desktop.desktop"))
         .expect("缺少 .desktop 规范文件");
     for required in [
         "[Desktop Entry]",
         "Type=Application",
         "Name=GleanIt",
-        "Exec=quetzalcoatl-desktop",
-        "Icon=org.quetzalcoatl.Desktop",
+        "Exec=gleanit-desktop",
+        "Icon=org.gleanit.Desktop",
         "Categories=Utility;Office;",
-        "StartupWMClass=org.quetzalcoatl.Desktop",
+        "StartupWMClass=org.gleanit.Desktop",
         "DBusActivatable=false",
     ] {
         assert!(
@@ -501,15 +501,15 @@ fn desktop_entry_icon_and_readme_install_rules_are_present() {
         ".desktop 不得声明任何 WebView 相关项"
     );
 
-    let icon = resources.join("org.quetzalcoatl.Desktop.svg");
+    let icon = resources.join("org.gleanit.Desktop.svg");
     let svg = fs::read_to_string(&icon).expect("缺少图标占位");
     assert!(svg.contains("<svg"));
     assert!(svg.contains("aria-label=\"GleanIt"));
-    assert!(!svg.contains("Quetzalcoatl"));
+    assert!(!svg.contains("GleanIt"));
 
     let readme = fs::read_to_string(manifest_dir().join("README.md")).expect("缺少 README");
     for required in [
-        "quetzalcoatl-desktop",
+        "gleanit-desktop",
         "install",
         ".desktop",
         "libadwaita",
@@ -524,7 +524,7 @@ fn desktop_entry_icon_and_readme_install_rules_are_present() {
     }
 
     let manifest = fs::read_to_string(manifest_dir().join("Cargo.toml")).expect("Cargo.toml");
-    assert!(manifest.contains("name = \"quetzalcoatl-desktop\""));
+    assert!(manifest.contains("name = \"gleanit-desktop\""));
     assert!(!manifest.contains("webkit2gtk"));
     assert!(!manifest.contains("tauri"));
     assert!(!manifest.contains("electron"));
@@ -537,8 +537,8 @@ fn desktop_help_uses_gleanit_home_and_keeps_the_env_var() {
     let (ok, help) = run_capture(binary.to_str().expect("desktop 路径"), &["--help"]);
     assert!(ok, "desktop --help 失败:\n{help}");
     assert!(help.contains("GleanIt home directory"), "{help}");
-    assert!(help.contains("QUETZALCOATL_HOME"), "{help}");
-    assert!(!help.contains("Quetzalcoatl home directory"), "{help}");
+    assert!(help.contains("GLEANIT_HOME"), "{help}");
+    assert!(!help.contains("GleanIt home directory"), "{help}");
 }
 
 /// 公开界面统一显示 GleanIt；构建目标、环境变量与命名空间等内部标识保持原样。
@@ -572,24 +572,24 @@ fn public_brand_is_gleanit_and_internal_identifiers_stay() {
         "治理面帮助文字仍在使用旧公开名"
     );
 
-    let desktop = read("resources/org.quetzalcoatl.Desktop.desktop");
+    let desktop = read("resources/org.gleanit.Desktop.desktop");
     assert!(desktop.lines().any(|line| line.trim() == "Name=GleanIt"));
     assert!(desktop.contains("GleanIt 个人主权助手"));
-    assert!(desktop.contains("Exec=quetzalcoatl-desktop"));
-    assert!(desktop.contains("Icon=org.quetzalcoatl.Desktop"));
+    assert!(desktop.contains("Exec=gleanit-desktop"));
+    assert!(desktop.contains("Icon=org.gleanit.Desktop"));
 
-    let mac = read("../macos/Sources/QuetzalcoatlMac/QuetzalcoatlMacApp.swift");
-    assert!(mac.contains("struct QuetzalcoatlMacApp: App"));
+    let mac = read("../macos/Sources/GleanItMac/GleanItMacApp.swift");
+    assert!(mac.contains("struct GleanItMacApp: App"));
     assert!(mac.contains("WindowGroup(\"GleanIt\")"));
     assert!(mac.contains("Text(\"GleanIt\")"));
     let package = read("../macos/Package.swift");
-    assert!(package.contains(".executableTarget(\n            name: \"QuetzalcoatlMac\""));
+    assert!(package.contains(".executableTarget(\n            name: \"GleanItMac\""));
 
-    let windows_xaml = read("../windows/src/Quetzalcoatl.App/MainWindow.xaml");
-    assert!(windows_xaml.contains("x:Class=\"Quetzalcoatl.App.MainWindow\""));
+    let windows_xaml = read("../windows/src/GleanIt.App/MainWindow.xaml");
+    assert!(windows_xaml.contains("x:Class=\"GleanIt.App.MainWindow\""));
     assert!(windows_xaml.contains("Text=\"GleanIt\""));
-    let windows_code = read("../windows/src/Quetzalcoatl.App/MainWindow.xaml.cs");
-    assert!(windows_code.contains("namespace Quetzalcoatl.App;"));
+    let windows_code = read("../windows/src/GleanIt.App/MainWindow.xaml.cs");
+    assert!(windows_code.contains("namespace GleanIt.App;"));
     assert!(windows_code.contains("Title = \"GleanIt\";"));
 }
 
@@ -638,7 +638,7 @@ fn tray_child_probe() {
         let _ = fs::write(&out_path, report.to_string());
         return;
     };
-    let home = quetzalcoatl_daemon::resolve_quetzalcoatl_home(None);
+    let home = gleanit_daemon::resolve_gleanit_home(None);
     let config_path = out_path.with_extension("desktop.json");
     let checks = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(String, bool)>::new()));
     let tray_status = std::rc::Rc::new(std::cell::RefCell::new(String::from("unknown")));
@@ -678,10 +678,9 @@ fn tray_child_probe() {
                     match current {
                         0 => {
                             let state = desktop.borrow();
-                            *tray_status.borrow_mut() = quetzalcoatl_desktop::tray::status_label(
-                                &state.widgets.tray_status,
-                            )
-                            .to_string();
+                            *tray_status.borrow_mut() =
+                                gleanit_desktop::tray::status_label(&state.widgets.tray_status)
+                                    .to_string();
                             record("tray_registered", state.widgets.tray_status.is_active());
                             record("visible_before_close", state.window.is_visible());
                             let window = state.window.clone();
@@ -766,7 +765,7 @@ fn tray_hides_on_close_reactivates_and_quits() {
     let child = spawn_probe("tray_child_probe", true)
         .env(CHILD_TRAY_OUT, &out)
         .env(CHILD_TRAY_PROGRESS, &progress)
-        .env("QUETZALCOATL_HOME", home.path().join("home"))
+        .env("GLEANIT_HOME", home.path().join("home"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -842,7 +841,7 @@ fn lifecycle_child_probe() {
     let Some(out_path) = std::env::var_os(CHILD_LIFECYCLE_OUT).map(PathBuf::from) else {
         return;
     };
-    let home = quetzalcoatl_daemon::resolve_quetzalcoatl_home(None);
+    let home = gleanit_daemon::resolve_gleanit_home(None);
     let config_path = out_path.with_extension("desktop.json");
     let fallback = std::rc::Rc::new(std::cell::Cell::new(false));
     let tray_status = std::rc::Rc::new(std::cell::RefCell::new(String::from("unknown")));
@@ -859,7 +858,7 @@ fn lifecycle_child_probe() {
             let closed = closed.clone();
             move |app, desktop| {
                 let status =
-                    quetzalcoatl_desktop::tray::status_label(&desktop.borrow().widgets.tray_status)
+                    gleanit_desktop::tray::status_label(&desktop.borrow().widgets.tray_status)
                         .to_string();
                 *tray_status.borrow_mut() = status;
                 let safety_app = app.clone();
@@ -895,7 +894,7 @@ fn close_exits_without_tray_host() {
     let out = home.path().join("lifecycle.json");
     let output = spawn_probe("lifecycle_child_probe", false)
         .env(CHILD_LIFECYCLE_OUT, &out)
-        .env("QUETZALCOATL_HOME", home.path().join("home"))
+        .env("GLEANIT_HOME", home.path().join("home"))
         .env_remove("DBUS_SESSION_BUS_ADDRESS")
         .output()
         .expect("spawn lifecycle probe");
@@ -921,7 +920,7 @@ fn close_exits_without_tray_host() {
 // ---------------------------------------------------------------------------
 
 fn governance_css() -> &'static str {
-    quetzalcoatl_desktop::style::GOVERNANCE_CSS
+    gleanit_desktop::style::GOVERNANCE_CSS
 }
 
 fn design_tokens() -> String {
@@ -959,27 +958,27 @@ fn gtk_colors_stay_in_sync_with_the_design_system_tokens() {
     let tokens = design_tokens();
     let css = governance_css();
     for (gtk_name, token) in [
-        ("qz_void", "--qz-void"),
-        ("qz_surface", "--qz-surface"),
-        ("qz_well", "--qz-well"),
-        ("qz_ink", "--qz-ink"),
-        ("qz_ink_soft", "--qz-ink-soft"),
-        ("qz_ink_support", "--qz-ink-support"),
-        ("qz_ink_secondary", "--qz-ink-secondary"),
-        ("qz_ink_quiet", "--qz-ink-quiet"),
-        ("qz_ink_muted", "--qz-ink-muted"),
-        ("qz_line_hairline", "--qz-hairline"),
-        ("qz_line_border", "--qz-border"),
-        ("qz_line_rail", "--qz-line-rail"),
-        ("qz_line_control", "--qz-line-control"),
-        ("qz_line_strong", "--qz-border-strong"),
-        ("qz_line_mark", "--qz-line-mark"),
-        ("qz_line_hover", "--qz-line-hover"),
-        ("qz_fill_hover", "--qz-fill-hover"),
-        ("qz_fill_selected", "--qz-fill-selected"),
-        ("qz_fill_active", "--qz-fill-active"),
-        ("qz_ice", "--qz-ice"),
-        ("qz_amber", "--qz-amber"),
+        ("glit_void", "--gleanit-void"),
+        ("glit_surface", "--gleanit-surface"),
+        ("glit_well", "--gleanit-well"),
+        ("glit_ink", "--gleanit-ink"),
+        ("glit_ink_soft", "--gleanit-ink-soft"),
+        ("glit_ink_support", "--gleanit-ink-support"),
+        ("glit_ink_secondary", "--gleanit-ink-secondary"),
+        ("glit_ink_quiet", "--gleanit-ink-quiet"),
+        ("glit_ink_muted", "--gleanit-ink-muted"),
+        ("glit_line_hairline", "--gleanit-hairline"),
+        ("glit_line_border", "--gleanit-border"),
+        ("glit_line_rail", "--gleanit-line-rail"),
+        ("glit_line_control", "--gleanit-line-control"),
+        ("glit_line_strong", "--gleanit-border-strong"),
+        ("glit_line_mark", "--gleanit-line-mark"),
+        ("glit_line_hover", "--gleanit-line-hover"),
+        ("glit_fill_hover", "--gleanit-fill-hover"),
+        ("glit_fill_selected", "--gleanit-fill-selected"),
+        ("glit_fill_active", "--gleanit-fill-active"),
+        ("glit_ice", "--gleanit-ice"),
+        ("glit_amber", "--gleanit-amber"),
     ] {
         assert_eq!(
             gtk_color(css, gtk_name).replace(' ', ""),
@@ -988,9 +987,9 @@ fn gtk_colors_stay_in_sync_with_the_design_system_tokens() {
         );
     }
     // 纯黑底、两种语义色：这三个值是整套视觉的地基。
-    assert_eq!(gtk_color(css, "qz_void"), "#000000");
-    assert_eq!(gtk_color(css, "qz_ice"), "#bae6fd");
-    assert_eq!(gtk_color(css, "qz_amber"), "#e5a03d");
+    assert_eq!(gtk_color(css, "glit_void"), "#000000");
+    assert_eq!(gtk_color(css, "glit_ice"), "#bae6fd");
+    assert_eq!(gtk_color(css, "glit_amber"), "#e5a03d");
 }
 
 #[test]
@@ -1193,14 +1192,14 @@ fn gov_options(out: &Path) -> DesktopOptions {
         .and_then(|value| value.parse().ok())
         .unwrap_or(1440);
     let config_path = out.with_extension("desktop.json");
-    let config = quetzalcoatl_desktop::config::DesktopConfig {
+    let config = gleanit_desktop::config::DesktopConfig {
         width,
         height: 900,
-        ..quetzalcoatl_desktop::config::DesktopConfig::default()
+        ..gleanit_desktop::config::DesktopConfig::default()
     };
     config.save_to(Some(&config_path)).expect("写入窗口配置");
     DesktopOptions {
-        home: quetzalcoatl_daemon::resolve_quetzalcoatl_home(None),
+        home: gleanit_daemon::resolve_gleanit_home(None),
         config_path: Some(config_path),
         self_test: false,
     }
@@ -1311,7 +1310,7 @@ fn probe_read(out: &Path) -> serde_json::Value {
         .and_then(|ok| {
             let mut node = ok.parent();
             while let Some(current) = node {
-                if current.has_css_class("qz-dialog") {
+                if current.has_css_class("gleanit-dialog") {
                     return Some(current);
                 }
                 node = current.parent();
@@ -1330,9 +1329,9 @@ fn probe_read(out: &Path) -> serde_json::Value {
     // 带口令的确认框：口令空着不能确认，并且说明原因。
     let secret_seen = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
     let seen = secret_seen.clone();
-    let dialog = quetzalcoatl_desktop::dialog::confirm(
+    let dialog = gleanit_desktop::dialog::confirm(
         shell.ctx.anchor(),
-        quetzalcoatl_desktop::dialog::ConfirmSpec {
+        gleanit_desktop::dialog::ConfirmSpec {
             title: String::from("吊销「合成设备」？"),
             word: String::from("不可撤回"),
             quote: None,
@@ -1730,7 +1729,7 @@ fn contract_hosts() -> HostsView {
                 HostCheck {
                     key: String::from("signal"),
                     ok: false,
-                    detail: String::from("重新运行 qz connect"),
+                    detail: String::from("重新运行 glit connect"),
                 },
                 HostCheck {
                     key: String::from("compaction"),
@@ -1815,11 +1814,11 @@ fn named_button_has_accessible_identity(
 }
 
 fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
-    quetzalcoatl_desktop::style::install(morning);
+    gleanit_desktop::style::install(morning);
     let theme = if morning { Theme::Morning } else { Theme::Dark };
     let settings = gtk::Settings::default().expect("GTK settings available for design evidence");
     settings.set_gtk_enable_animations(false);
-    let home = quetzalcoatl_daemon::resolve_quetzalcoatl_home(None);
+    let home = gleanit_daemon::resolve_gleanit_home(None);
     let baseline_signed = Arc::new(AtomicBool::new(false));
     let revoked = Arc::new(AtomicBool::new(false));
     let revoke_attempts = Arc::new(AtomicUsize::new(0));
@@ -1981,7 +1980,7 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     let unavailable_marker = wait_for_any(&us, &["situation-unreachable"], 4_000);
     app::pump_events(100);
     let mounted_daemon_unavailable = unavailable_marker
-        && visible_text(&us).contains("qz up")
+        && visible_text(&us).contains("glit up")
         && named_button_has_accessible_identity(&us, "situation-retry", "重试");
     let mounted_disabled_write = device_loaded
         && write_control_before
@@ -2125,11 +2124,11 @@ fn governance_child_probe() {
 }
 
 /// 起真实守护进程并导入 V1 夹具，得到一片有内容的海。
-fn seeded_daemon(tag: &str) -> (TempDir, quetzalcoatl_daemon::DaemonHandle, IpcClient) {
+fn seeded_daemon(tag: &str) -> (TempDir, gleanit_daemon::DaemonHandle, IpcClient) {
     let home = TempDir::new(tag);
     let daemon = start_real_daemon(&home.path().join("h"));
     let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
-    let soul = manifest_dir().join("../../crates/quetzalcoatl-spine/tests/fixtures/v1_soul_v14");
+    let soul = manifest_dir().join("../../crates/gleanit-spine/tests/fixtures/v1_soul_v14");
     if let IpcResponse::Error { code, detail } = client
         .call(&IpcRequest::ImportV1 {
             soul_dir: soul,
@@ -2155,8 +2154,8 @@ fn run_gov_child(
         .env(CHILD_GOV_OUT, &out)
         .env(CHILD_GOV_MODE, mode)
         .env(CHILD_GOV_WIDTH, width.to_string())
-        .env("QUETZALCOATL_HOME", home)
-        .env("QUETZALCOATL_DESKTOP_CONFIG_DIR", out_dir.path())
+        .env("GLEANIT_HOME", home)
+        .env("GLEANIT_DESKTOP_CONFIG_DIR", out_dir.path())
         .env("GSK_RENDERER", "cairo")
         .env("XDG_CACHE_HOME", out_dir.path().join("cache"))
         .env_remove("DBUS_SESSION_BUS_ADDRESS");
@@ -2555,7 +2554,7 @@ fn without_a_daemon_every_page_degrades_to_one_amber_line_and_a_next_step() {
     );
     let status = report["status_text"].as_str().unwrap_or_default();
     assert!(
-        status.contains("联系不上") && status.contains("qz up"),
+        status.contains("联系不上") && status.contains("glit up"),
         "{status}"
     );
     for info in &PAGES {
@@ -2568,7 +2567,10 @@ fn without_a_daemon_every_page_degrades_to_one_amber_line_and_a_next_step() {
             brief(entry)
         );
         assert!(
-            entry["text"].as_str().unwrap_or_default().contains("qz up"),
+            entry["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("glit up"),
             "{} 页要给出下一步: {}",
             info.slug,
             brief(entry)
@@ -2733,7 +2735,7 @@ fn headless_smoke_launches_binary_against_real_daemon_and_exits_cleanly() {
         .arg("--self-test")
         .arg("--home")
         .arg(home.path())
-        .env("QUETZALCOATL_DESKTOP_CONFIG_DIR", config_dir.path())
+        .env("GLEANIT_DESKTOP_CONFIG_DIR", config_dir.path())
         .env("XDG_CACHE_HOME", config_dir.path().join("cache"))
         .env(
             "DBUS_SESSION_BUS_ADDRESS",
@@ -2794,7 +2796,7 @@ fn headless_smoke_degrades_without_daemon_and_without_dbus() {
         .arg("--self-test")
         .arg("--home")
         .arg(home.path())
-        .env("QUETZALCOATL_DESKTOP_CONFIG_DIR", config_dir.path())
+        .env("GLEANIT_DESKTOP_CONFIG_DIR", config_dir.path())
         .env("XDG_CACHE_HOME", config_dir.path().join("cache"))
         .env_remove("DBUS_SESSION_BUS_ADDRESS")
         .output()

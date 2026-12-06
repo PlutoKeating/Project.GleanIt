@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"lukechampine.com/blake3"
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/store"
 )
 
 const (

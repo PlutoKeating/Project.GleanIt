@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=GleanIt
+GenericName=Personal Sovereign Agent
+Comment=GleanIt 个人主权助手：只看和签的九页原生治理面
+Exec=gleanit-desktop
+Icon=org.gleanit.Desktop
+Terminal=false
+Categories=Utility;Office;
+StartupNotify=true
+StartupWMClass=org.gleanit.Desktop
+DBusActivatable=false
+Keywords=agent;assistant;offline;privacy;sovereign;

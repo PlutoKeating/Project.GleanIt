@@ -1,27 +1,27 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/quetzalcoatl-types",
-    "crates/quetzalcoatl-channels",
-    "crates/quetzalcoatl-crypto",
-    "crates/quetzalcoatl-spine",
-    "crates/quetzalcoatl-domains",
-    "crates/quetzalcoatl-ewave",
-    "crates/quetzalcoatl-sandbox",
-    "crates/quetzalcoatl-kernel",
-    "crates/quetzalcoatl-fabric",
-    "crates/quetzalcoatl-group",
-    "crates/quetzalcoatl-harness",
-    "crates/quetzalcoatl-semantic",
-    "crates/quetzalcoatl-daemon",
-    "crates/quetzalcoatl-install",
-    "crates/quetzalcoatl-tray",
-    "crates/quetzalcoatl-sandbox-mxc",
+    "crates/gleanit-types",
+    "crates/gleanit-channels",
+    "crates/gleanit-crypto",
+    "crates/gleanit-spine",
+    "crates/gleanit-domains",
+    "crates/gleanit-ewave",
+    "crates/gleanit-sandbox",
+    "crates/gleanit-kernel",
+    "crates/gleanit-fabric",
+    "crates/gleanit-group",
+    "crates/gleanit-harness",
+    "crates/gleanit-semantic",
+    "crates/gleanit-daemon",
+    "crates/gleanit-install",
+    "crates/gleanit-tray",
+    "crates/gleanit-sandbox-mxc",
     "surfaces/linux",
 ]
 
 [workspace.package]
-version = "2.1.8"
+version = "2.1.9"
 edition = "2024"
 rust-version = "1.99"
 license = "Apache-2.0"
@@ -55,20 +55,20 @@ openmls = { version = "=0.10.0-rc.1", default-features = false }
 openmls_memory_storage = { version = "=0.7.0-rc.1", default-features = false }
 openmls_rust_crypto = { version = "=0.7.0-rc.1", default-features = false }
 openmls_traits = { version = "=0.7.0-rc.1", default-features = false }
-quetzalcoatl-channels = { version = "2.0.0", path = "crates/quetzalcoatl-channels" }
-quetzalcoatl-crypto = { version = "2.0.0", path = "crates/quetzalcoatl-crypto" }
-quetzalcoatl-daemon = { version = "2.0.0", path = "crates/quetzalcoatl-daemon" }
-quetzalcoatl-domains = { version = "2.0.0", path = "crates/quetzalcoatl-domains" }
-quetzalcoatl-ewave = { version = "2.0.0", path = "crates/quetzalcoatl-ewave" }
-quetzalcoatl-fabric = { version = "2.0.0", path = "crates/quetzalcoatl-fabric" }
-quetzalcoatl-group = { version = "2.0.0", path = "crates/quetzalcoatl-group" }
-quetzalcoatl-harness = { version = "2.0.0", path = "crates/quetzalcoatl-harness" }
-quetzalcoatl-install = { version = "2.0.0", path = "crates/quetzalcoatl-install" }
-quetzalcoatl-kernel = { version = "2.0.0", path = "crates/quetzalcoatl-kernel" }
-quetzalcoatl-sandbox = { version = "2.0.0", path = "crates/quetzalcoatl-sandbox" }
-quetzalcoatl-spine = { version = "2.0.0", path = "crates/quetzalcoatl-spine" }
-quetzalcoatl-types = { version = "2.0.0", path = "crates/quetzalcoatl-types" }
-quetzalcoatl-semantic = { version = "2.0.0", path = "crates/quetzalcoatl-semantic" }
+gleanit-channels = { version = "2.0.0", path = "crates/gleanit-channels" }
+gleanit-crypto = { version = "2.0.0", path = "crates/gleanit-crypto" }
+gleanit-daemon = { version = "2.0.0", path = "crates/gleanit-daemon" }
+gleanit-domains = { version = "2.0.0", path = "crates/gleanit-domains" }
+gleanit-ewave = { version = "2.0.0", path = "crates/gleanit-ewave" }
+gleanit-fabric = { version = "2.0.0", path = "crates/gleanit-fabric" }
+gleanit-group = { version = "2.0.0", path = "crates/gleanit-group" }
+gleanit-harness = { version = "2.0.0", path = "crates/gleanit-harness" }
+gleanit-install = { version = "2.0.0", path = "crates/gleanit-install" }
+gleanit-kernel = { version = "2.0.0", path = "crates/gleanit-kernel" }
+gleanit-sandbox = { version = "2.0.0", path = "crates/gleanit-sandbox" }
+gleanit-spine = { version = "2.0.0", path = "crates/gleanit-spine" }
+gleanit-types = { version = "2.0.0", path = "crates/gleanit-types" }
+gleanit-semantic = { version = "2.0.0", path = "crates/gleanit-semantic" }
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 rcgen = "0.14.10"
 reqwest = { version = "0.13.2", default-features = false, features = ["rustls-no-provider", "json"] }

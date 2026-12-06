@@ -1,37 +1,37 @@
-/* Quetzalcoatl — spacing, layout, shape, depth, motion */
+/* GleanIt — spacing, layout, shape, depth, motion */
 
 :root {
   /* ── Spacing (rem, on the 17.5px root) ────────────────────────────── */
-  --qz-space-1: 0.2rem;
-  --qz-space-2: 0.4rem;
-  --qz-space-3: 0.7rem;
-  --qz-space-4: 1rem;
-  --qz-space-5: 1.25rem;
-  --qz-space-6: 1.5rem;
-  --qz-space-7: 2.25rem;
-  --qz-space-8: 3.25rem;
-  --qz-space-9: 4.5rem;
-  --qz-space-10: 7.5rem;
-  --qz-space-11: 8.5rem;
+  --gleanit-space-1: 0.2rem;
+  --gleanit-space-2: 0.4rem;
+  --gleanit-space-3: 0.7rem;
+  --gleanit-space-4: 1rem;
+  --gleanit-space-5: 1.25rem;
+  --gleanit-space-6: 1.5rem;
+  --gleanit-space-7: 2.25rem;
+  --gleanit-space-8: 3.25rem;
+  --gleanit-space-9: 4.5rem;
+  --gleanit-space-10: 7.5rem;
+  --gleanit-space-11: 8.5rem;
 
   /* ── Layout ───────────────────────────────────────────────────────── */
-  --qz-container: 1240px;
-  --qz-container-nav: 1320px;
-  --qz-gutter: clamp(2.25rem, 4vw, 3.5rem);
-  --qz-gutter-compact: 1.25rem;
-  --qz-nav-height: 80px;
-  --qz-section-pad: clamp(6rem, 10vw, 9rem); /* vertical rhythm between sections */
-  --qz-section-pad-compact: 5rem;
-  --qz-close-pad: 9rem 0 8rem;
-  --qz-section-head-gap: clamp(2.5rem, 5vw, 4rem);
-  --qz-cell-pad: 1.875rem 1.5rem;   /* hairline grid cell                 */
-  --qz-control-height: 2.75rem;     /* at least 44px on the compact root  */
+  --gleanit-container: 1240px;
+  --gleanit-container-nav: 1320px;
+  --gleanit-gutter: clamp(2.25rem, 4vw, 3.5rem);
+  --gleanit-gutter-compact: 1.25rem;
+  --gleanit-nav-height: 80px;
+  --gleanit-section-pad: clamp(6rem, 10vw, 9rem); /* vertical rhythm between sections */
+  --gleanit-section-pad-compact: 5rem;
+  --gleanit-close-pad: 9rem 0 8rem;
+  --gleanit-section-head-gap: clamp(2.5rem, 5vw, 4rem);
+  --gleanit-cell-pad: 1.875rem 1.5rem;   /* hairline grid cell                 */
+  --gleanit-control-height: 2.75rem;     /* at least 44px on the compact root  */
 
   /* Reading layout (three-pane documentation) */
-  --qz-read-nav-height: 4.5rem;
-  --qz-read-sidebar: 19rem;
-  --qz-read-content: 54rem;
-  --qz-read-paragraph-gap: 2rem;
+  --gleanit-read-nav-height: 4.5rem;
+  --gleanit-read-sidebar: 19rem;
+  --gleanit-read-content: 54rem;
+  --gleanit-read-paragraph-gap: 2rem;
 
   /* Breakpoints (reference values; custom properties cannot drive @media)
      540  one column          640  compact stage panes
@@ -39,38 +39,38 @@
      900  split stage stacks */
 
   /* ── Radius: small, quiet, never pill-shaped containers ───────────── */
-  --qz-radius-xs: 3px;    /* scrollbar thumb                               */
-  --qz-radius-sm: 4px;    /* chips, tab segments, menu items               */
-  --qz-radius-md: 8px;    /* primary button, nav items                     */
-  --qz-radius-lg: 6px;    /* outline buttons, frames, popovers, code       */
-  --qz-radius-xl: 8px;    /* command / install bar                         */
-  --qz-radius-stage: 10px;/* top corners of a showcase stage only          */
-  --qz-radius-device: 14px;/* phone screenshot frame                       */
-  --qz-radius-dot: 999px; /* LEDs, pins, rings — never buttons             */
+  --gleanit-radius-xs: 3px;    /* scrollbar thumb                               */
+  --gleanit-radius-sm: 4px;    /* chips, tab segments, menu items               */
+  --gleanit-radius-md: 8px;    /* primary button, nav items                     */
+  --gleanit-radius-lg: 6px;    /* outline buttons, frames, popovers, code       */
+  --gleanit-radius-xl: 8px;    /* command / install bar                         */
+  --gleanit-radius-stage: 10px;/* top corners of a showcase stage only          */
+  --gleanit-radius-device: 14px;/* phone screenshot frame                       */
+  --gleanit-radius-dot: 999px; /* LEDs, pins, rings — never buttons             */
 
   /* ── Stroke ───────────────────────────────────────────────────────── */
-  --qz-stroke-hair: 1px;
-  --qz-stroke-accent: 1.5px;  /* accent top edge, callout box, current nav */
-  --qz-stroke-trace: 1.8px;   /* primary line in a diagram                 */
+  --gleanit-stroke-hair: 1px;
+  --gleanit-stroke-accent: 1.5px;  /* accent top edge, callout box, current nav */
+  --gleanit-stroke-trace: 1.8px;   /* primary line in a diagram                 */
 
   /* ── Depth: there is exactly one shadow ───────────────────────────── */
-  --qz-shadow-popover: 0 12px 28px rgba(0, 0, 0, 0.72);
-  --qz-blur-nav: 10px;
-  --qz-blur-nav-reading: 14px;
-  --qz-blur-stage: 6px;
+  --gleanit-shadow-popover: 0 12px 28px rgba(0, 0, 0, 0.72);
+  --gleanit-blur-nav: 10px;
+  --gleanit-blur-nav-reading: 14px;
+  --gleanit-blur-stage: 6px;
 
   /* ── Motion: colour and opacity only, nothing travels ─────────────── */
-  --qz-duration-instant: 120ms;  /* menu items, optical edge (linear)      */
-  --qz-duration-fast: 150ms;     /* colour, border, background             */
-  --qz-duration-settle: 180ms;   /* section light response (ease-out)      */
-  --qz-duration-feedback: 1800ms;/* how long a "Copied" state stays        */
-  --qz-ease: ease;
-  --qz-ease-out: ease-out;
+  --gleanit-duration-instant: 120ms;  /* menu items, optical edge (linear)      */
+  --gleanit-duration-fast: 150ms;     /* colour, border, background             */
+  --gleanit-duration-settle: 180ms;   /* section light response (ease-out)      */
+  --gleanit-duration-feedback: 1800ms;/* how long a "Copied" state stays        */
+  --gleanit-ease: ease;
+  --gleanit-ease-out: ease-out;
 
   /* ── Stacking ─────────────────────────────────────────────────────── */
-  --qz-z-optics: 0;     /* fixed optical field, behind everything          */
-  --qz-z-page: 1;
-  --qz-z-nav: 40;
-  --qz-z-popover: 50;
-  --qz-z-grain: 60;     /* film grain sits over the whole page             */
+  --gleanit-z-optics: 0;     /* fixed optical field, behind everything          */
+  --gleanit-z-page: 1;
+  --gleanit-z-nav: 40;
+  --gleanit-z-popover: 50;
+  --gleanit-z-grain: 60;     /* film grain sits over the whole page             */
 }

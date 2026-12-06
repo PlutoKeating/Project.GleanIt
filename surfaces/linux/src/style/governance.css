@@ -1,30 +1,30 @@
-/* Quetzalcoatl 治理面 · GTK 样式层
+/* GleanIt 治理面 · GTK 样式层
    全部取值来自 packages/design-system/tokens（colors / typography / scale）；
    各视图只挂类名，不在代码里写任何颜色、字号或间距。
    只有两种语义色：冰蓝（已生效、通）与琥珀（需要你、你说的、不通），且颜色永远配文字。 */
 
 /* ── 颜色 token ───────────────────────────────────────────────────── */
-@define-color qz_void #000000;
-@define-color qz_surface #070707;
-@define-color qz_well #0a0a0a;
-@define-color qz_ink #ffffff;
-@define-color qz_ink_soft #d4d4d4;
-@define-color qz_ink_support #b5b5b5;
-@define-color qz_ink_secondary #8a8a8a;
-@define-color qz_ink_quiet #666666;
-@define-color qz_ink_muted #525252;
-@define-color qz_line_hairline rgba(255, 255, 255, 0.075);
-@define-color qz_line_border rgba(255, 255, 255, 0.085);
-@define-color qz_line_rail rgba(255, 255, 255, 0.1);
-@define-color qz_line_control rgba(255, 255, 255, 0.14);
-@define-color qz_line_strong rgba(255, 255, 255, 0.18);
-@define-color qz_line_mark rgba(255, 255, 255, 0.28);
-@define-color qz_line_hover rgba(255, 255, 255, 0.42);
-@define-color qz_fill_hover rgba(255, 255, 255, 0.035);
-@define-color qz_fill_selected rgba(255, 255, 255, 0.06);
-@define-color qz_fill_active rgba(255, 255, 255, 0.1);
-@define-color qz_ice #bae6fd;
-@define-color qz_amber #e5a03d;
+@define-color glit_void #000000;
+@define-color glit_surface #070707;
+@define-color glit_well #0a0a0a;
+@define-color glit_ink #ffffff;
+@define-color glit_ink_soft #d4d4d4;
+@define-color glit_ink_support #b5b5b5;
+@define-color glit_ink_secondary #8a8a8a;
+@define-color glit_ink_quiet #666666;
+@define-color glit_ink_muted #525252;
+@define-color glit_line_hairline rgba(255, 255, 255, 0.075);
+@define-color glit_line_border rgba(255, 255, 255, 0.085);
+@define-color glit_line_rail rgba(255, 255, 255, 0.1);
+@define-color glit_line_control rgba(255, 255, 255, 0.14);
+@define-color glit_line_strong rgba(255, 255, 255, 0.18);
+@define-color glit_line_mark rgba(255, 255, 255, 0.28);
+@define-color glit_line_hover rgba(255, 255, 255, 0.42);
+@define-color glit_fill_hover rgba(255, 255, 255, 0.035);
+@define-color glit_fill_selected rgba(255, 255, 255, 0.06);
+@define-color glit_fill_active rgba(255, 255, 255, 0.1);
+@define-color glit_ice #bae6fd;
+@define-color glit_amber #e5a03d;
 
 /* libadwaita 的命名颜色全部落回纯黑与白：这里没有任何别的底色。 */
 @define-color window_bg_color #000000;
@@ -44,83 +44,83 @@
 @define-color accent_fg_color #000000;
 @define-color accent_color #bae6fd;
 
-@define-color qz_inline_code #141414;
-@define-color qz_glass_control rgba(8, 8, 8, 0.72);
-@define-color qz_glass_bar rgba(8, 8, 8, 0.9);
+@define-color glit_inline_code #141414;
+@define-color glit_glass_control rgba(8, 8, 8, 0.72);
+@define-color glit_glass_bar rgba(8, 8, 8, 0.9);
 
 /* ── 基底 ─────────────────────────────────────────────────────────── */
-window.qz-window,
-window.qz-window .qz-root,
-dialog.qz-dialog,
-window.qz-dialog {
-  background-color: @qz_void;
-  color: @qz_ink;
+window.gleanit-window,
+window.gleanit-window .gleanit-root,
+dialog.gleanit-dialog,
+window.gleanit-dialog {
+  background-color: @glit_void;
+  color: @glit_ink;
   font-family: "Sora", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", sans-serif;
   font-size: 14px;
   font-weight: 400;
 }
 
-dialog.qz-dialog,
-window.qz-dialog {
-  background-color: @qz_surface;
+dialog.gleanit-dialog,
+window.gleanit-dialog {
+  background-color: @glit_surface;
 }
 
-.qz-mono,
-.qz-meta,
-.qz-state,
-.qz-code-chip {
+.gleanit-mono,
+.gleanit-meta,
+.gleanit-state,
+.gleanit-code-chip {
   font-family: "JetBrains Mono", "Noto Sans Mono CJK SC", monospace;
 }
 
-headerbar.qz-header {
+headerbar.gleanit-header {
   min-height: 34px;
-  background: @qz_void;
+  background: @glit_void;
   box-shadow: none;
-  border-bottom: 1px solid @qz_line_hairline;
-  color: @qz_ink_secondary;
+  border-bottom: 1px solid @glit_line_hairline;
+  color: @glit_ink_secondary;
 }
 
-headerbar.qz-header windowcontrols button {
-  color: @qz_ink_secondary;
+headerbar.gleanit-header windowcontrols button {
+  color: @glit_ink_secondary;
 }
 
-.qz-header-title {
+.gleanit-header-title {
   font-family: "JetBrains Mono", monospace;
   font-size: 11px;
   letter-spacing: 1.6px;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
 }
 
 /* ── 一行状态：守护进程联系不上 ───────────────────────────────────── */
-.qz-app-status {
+.gleanit-app-status {
   padding: 10px 24px;
-  border-bottom: 1px solid @qz_line_hairline;
-  background: @qz_void;
+  border-bottom: 1px solid @glit_line_hairline;
+  background: @glit_void;
 }
 
-.qz-status-text {
+.gleanit-status-text {
   font-size: 13px;
-  color: @qz_ink_support;
+  color: @glit_ink_support;
 }
 
 /* ── 骨架：导航 · 正文 · 出处 ─────────────────────────────────────── */
-.qz-app-nav {
-  background: @qz_void;
-  border-right: 1px solid @qz_line_border;
+.gleanit-app-nav {
+  background: @glit_void;
+  border-right: 1px solid @glit_line_border;
 }
 
-.qz-app-brand {
+.gleanit-app-brand {
   font-size: 18px;
   font-weight: 600;
   letter-spacing: -0.4px;
   padding: 22px 24px 18px 24px;
 }
 
-.qz-app-nav-list {
+.gleanit-app-nav-list {
   padding: 0 12px 24px 12px;
 }
 
-button.qz-nav-item {
+button.gleanit-nav-item {
   min-height: 0;
   min-width: 0;
   padding: 7px 12px;
@@ -130,232 +130,232 @@ button.qz-nav-item {
   box-shadow: none;
   border: none;
   border-left: 1.5px solid transparent;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
   font-size: 14px;
   font-weight: 400;
   transition: color 150ms, background-color 150ms;
 }
 
-button.qz-nav-item:hover {
-  color: @qz_ink;
-  background: @qz_fill_hover;
+button.gleanit-nav-item:hover {
+  color: @glit_ink;
+  background: @glit_fill_hover;
 }
 
-button.qz-nav-item.is-current {
-  color: @qz_ink;
+button.gleanit-nav-item.is-current {
+  color: @glit_ink;
   font-weight: 500;
-  background: @qz_fill_selected;
-  border-left-color: @qz_ink;
+  background: @glit_fill_selected;
+  border-left-color: @glit_ink;
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
 }
 
-.qz-nav-signal {
+.gleanit-nav-signal {
   font-family: "JetBrains Mono", monospace;
   font-size: 11px;
-  color: @qz_amber;
+  color: @glit_amber;
 }
 
-.qz-nav-group-label {
+.gleanit-nav-group-label {
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.5px;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
   padding: 18px 12px 6px 12px;
 }
 
-.qz-app-aside {
-  background: @qz_void;
-  border-left: 1px solid @qz_line_border;
+.gleanit-app-aside {
+  background: @glit_void;
+  border-left: 1px solid @glit_line_border;
 }
 
-.qz-app-aside-inner.is-following {
-  border-top: 1px solid @qz_line_hairline;
+.gleanit-app-aside-inner.is-following {
+  border-top: 1px solid @glit_line_hairline;
   margin-top: 32px;
   padding-top: 8px;
 }
 
-.qz-app-main {
-  background: @qz_void;
+.gleanit-app-main {
+  background: @glit_void;
 }
 
 /* 窄屏：导航收成一行横向滚动的入口 */
-.qz-topnav {
-  background: @qz_void;
-  border-bottom: 1px solid @qz_line_border;
+.gleanit-topnav {
+  background: @glit_void;
+  border-bottom: 1px solid @glit_line_border;
   padding: 2px 8px;
 }
 
-.qz-topnav button.qz-nav-item {
+.gleanit-topnav button.gleanit-nav-item {
   border-left: none;
   border-bottom: 1.5px solid transparent;
   border-radius: 0;
   padding: 9px 12px;
 }
 
-.qz-topnav button.qz-nav-item.is-current {
-  border-bottom-color: @qz_ink;
+.gleanit-topnav button.gleanit-nav-item.is-current {
+  border-bottom-color: @glit_ink;
   background: transparent;
 }
 
 /* ── 排印 ─────────────────────────────────────────────────────────── */
-.qz-display {
+.gleanit-display {
   font-size: 60px;
   font-weight: 500;
   letter-spacing: -2.4px;
   line-height: 1.1;
 }
 
-.qz-title {
+.gleanit-title {
   font-size: 30px;
   font-weight: 500;
   letter-spacing: -1px;
 }
 
-.qz-lead {
+.gleanit-lead {
   font-size: 17px;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
 }
 
-.qz-view-lead {
+.gleanit-view-lead {
   font-size: 14px;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
 }
 
-.qz-section-title {
+.gleanit-section-title {
   font-size: 20px;
   font-weight: 500;
   letter-spacing: -0.5px;
 }
 
-.qz-section-title.is-minor {
+.gleanit-section-title.is-minor {
   font-size: 16px;
 }
 
-.qz-section-note {
+.gleanit-section-note {
   font-size: 13px;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
 }
 
-.qz-cell-title {
+.gleanit-cell-title {
   font-size: 16px;
   font-weight: 500;
 }
 
-.qz-body {
+.gleanit-body {
   font-size: 14px;
-  color: @qz_ink_support;
+  color: @glit_ink_support;
 }
 
-.qz-meta {
+.gleanit-meta {
   font-size: 12px;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
 }
 
-.qz-cell-num {
+.gleanit-cell-num {
   font-family: "JetBrains Mono", monospace;
   font-size: 12px;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
 }
 
-.qz-code-chip {
+.gleanit-code-chip {
   font-size: 12px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: @qz_inline_code;
-  color: @qz_ink_soft;
+  background: @glit_inline_code;
+  color: @glit_ink_soft;
 }
 
-.qz-label-small {
+.gleanit-label-small {
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.5px;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
 }
 
 /* ── 信号：状态词与圆点 ──────────────────────────────────────────── */
-.qz-state {
+.gleanit-state {
   font-size: 12px;
   font-weight: 500;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
 }
 
-.qz-state.is-ice { color: @qz_ice; }
-.qz-state.is-amber { color: @qz_amber; }
-.qz-state.is-quiet { color: @qz_ink_secondary; }
+.gleanit-state.is-ice { color: @glit_ice; }
+.gleanit-state.is-amber { color: @glit_amber; }
+.gleanit-state.is-quiet { color: @glit_ink_secondary; }
 
-.qz-dot {
+.gleanit-dot {
   min-width: 6px;
   min-height: 6px;
   border-radius: 50%;
-  background: @qz_ink_secondary;
+  background: @glit_ink_secondary;
 }
 
-.qz-dot.is-ice { background: @qz_ice; }
-.qz-dot.is-amber { background: @qz_amber; }
-.qz-dot.is-quiet { background: @qz_ink_quiet; }
+.gleanit-dot.is-ice { background: @glit_ice; }
+.gleanit-dot.is-amber { background: @glit_amber; }
+.gleanit-dot.is-quiet { background: @glit_ink_quiet; }
 
-.qz-ring {
+.gleanit-ring {
   min-width: 4px;
   min-height: 4px;
   border-radius: 50%;
-  border: 1px solid @qz_ink_muted;
+  border: 1px solid @glit_ink_muted;
 }
 
-.qz-tick {
+.gleanit-tick {
   min-width: 5px;
   min-height: 5px;
-  background: @qz_ink_muted;
+  background: @glit_ink_muted;
 }
-.qz-tick.is-amber { background: @qz_amber; }
-.qz-tick.is-current { background: @qz_ink; }
+.gleanit-tick.is-amber { background: @glit_amber; }
+.gleanit-tick.is-current { background: @glit_ink; }
 
 /* ── 细线与发丝线栅格（卡片的替代品） ────────────────────────────── */
-.qz-hairline-h {
+.gleanit-hairline-h {
   min-height: 1px;
-  background: @qz_line_hairline;
+  background: @glit_line_hairline;
 }
 
-.qz-hairline-v {
+.gleanit-hairline-v {
   min-width: 1px;
-  background: @qz_line_border;
+  background: @glit_line_border;
 }
 
-.qz-view-section {
-  border-top: 1px solid @qz_line_hairline;
+.gleanit-view-section {
+  border-top: 1px solid @glit_line_hairline;
   padding-top: 24px;
 }
 
-.qz-rail {
-  border-top: 1px solid @qz_line_rail;
-  border-bottom: 1px solid @qz_line_rail;
+.gleanit-rail {
+  border-top: 1px solid @glit_line_rail;
+  border-bottom: 1px solid @glit_line_rail;
   background: transparent;
 }
 
-.qz-cell {
+.gleanit-cell {
   padding: 22px 24px 24px 24px;
-  box-shadow: -1px 0 0 0 @qz_line_border, 0 -1px 0 0 @qz_line_border;
+  box-shadow: -1px 0 0 0 @glit_line_border, 0 -1px 0 0 @glit_line_border;
 }
 
-.qz-cell.is-accent {
-  box-shadow: inset 0 1.5px 0 0 @qz_ice, -1px 0 0 0 @qz_line_border;
+.gleanit-cell.is-accent {
+  box-shadow: inset 0 1.5px 0 0 @glit_ice, -1px 0 0 0 @glit_line_border;
 }
 
-.qz-rail-title {
+.gleanit-rail-title {
   font-size: 16px;
   font-weight: 500;
 }
 
-.qz-rail-group-note {
+.gleanit-rail-group-note {
   font-size: 13px;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
   padding: 14px 0;
-  border-top: 1px solid @qz_line_rail;
-  border-bottom: 1px solid @qz_line_rail;
+  border-top: 1px solid @glit_line_rail;
+  border-bottom: 1px solid @glit_line_rail;
 }
 
 /* ── 选取：整条都能点，选中是一层浅填充（行与条款另有一条白线） ──── */
-button.qz-pick {
+button.gleanit-pick {
   min-height: 0;
   min-width: 0;
   padding: 0;
@@ -370,89 +370,89 @@ button.qz-pick {
   transition: background-color 150ms;
 }
 
-button.qz-pick:hover {
-  background: @qz_fill_hover;
+button.gleanit-pick:hover {
+  background: @glit_fill_hover;
 }
 
-button.qz-pick:focus-visible {
-  outline: 1px solid @qz_ice;
+button.gleanit-pick:focus-visible {
+  outline: 1px solid @glit_ice;
   outline-offset: -1px;
 }
 
-button.qz-pick.is-current {
-  background: @qz_fill_selected;
+button.gleanit-pick.is-current {
+  background: @glit_fill_selected;
 }
 
-button.qz-pick.is-line.is-current {
-  box-shadow: inset 1.5px 0 0 0 @qz_ink;
+button.gleanit-pick.is-line.is-current {
+  box-shadow: inset 1.5px 0 0 0 @glit_ink;
 }
 
-.qz-row {
-  border-bottom: 1px solid @qz_line_hairline;
+.gleanit-row {
+  border-bottom: 1px solid @glit_line_hairline;
 }
 
-.qz-list {
-  border-top: 1px solid @qz_line_rail;
+.gleanit-list {
+  border-top: 1px solid @glit_line_rail;
 }
 
-.qz-row-pad {
+.gleanit-row-pad {
   padding: 14px 16px;
 }
 
-.qz-row-text {
+.gleanit-row-text {
   font-size: 14px;
-  color: @qz_ink;
+  color: @glit_ink;
 }
 
-.qz-row-action {
+.gleanit-row-action {
   margin: 0 12px 0 4px;
 }
 
 /* ── 按钮：一屏至多一个白色主按钮 ─────────────────────────────────── */
-button.qz-btn-white {
+button.gleanit-btn-white {
   min-height: 0;
   padding: 9px 22px;
   border: none;
   border-radius: 5px;
-  background: @qz_ink;
+  background: @glit_ink;
   background-image: none;
   box-shadow: none;
-  color: @qz_void;
+  color: @glit_void;
   font-weight: 500;
   transition: opacity 150ms;
 }
 
-button.qz-btn-white:hover { opacity: 0.88; }
+button.gleanit-btn-white:hover { opacity: 0.88; }
 
-button.qz-btn-outline {
+button.gleanit-btn-outline {
   min-height: 0;
   padding: 8px 16px;
-  border: 1px solid @qz_line_strong;
+  border: 1px solid @glit_line_strong;
   border-radius: 6px;
   background: transparent;
   background-image: none;
   box-shadow: none;
-  color: @qz_ink;
+  color: @glit_ink;
   font-weight: 500;
   transition: border-color 150ms, background-color 150ms;
 }
 
-button.qz-btn-outline:hover {
-  border-color: @qz_line_hover;
-  background: @qz_fill_hover;
+button.gleanit-btn-outline:hover {
+  border-color: @glit_line_hover;
+  background: @glit_fill_hover;
 }
 
-button.qz-btn-outline.is-compact {
+button.gleanit-btn-outline.is-compact {
   padding: 4px 11px;
   font-size: 13px;
 }
 
-button.qz-btn-outline.is-pressed {
-  background: @qz_fill_active;
-  border-color: @qz_line_hover;
+button.gleanit-btn-outline.is-pressed {
+  background: @glit_fill_active;
+  border-color: @glit_line_hover;
 }
 
-button.qz-btn-text {
+button.gleanit-btn-text {
   min-height: 0;
   min-width: 0;
   padding: 2px 4px;
@@ -460,19 +460,19 @@ button.qz-btn-text {
   background: transparent;
   background-image: none;
   box-shadow: none;
-  color: @qz_ink_support;
+  color: @glit_ink_support;
   font-size: 13px;
   text-decoration: underline;
   transition: color 150ms;
 }
 
-button.qz-btn-text:hover { color: @qz_ink; }
+button.gleanit-btn-text:hover { color: @glit_ink; }
 
-button.qz-btn-white:focus-visible,
-button.qz-btn-outline:focus-visible,
-button.qz-btn-text:focus-visible,
-button.qz-nav-item:focus-visible {
-  outline: 1px solid @qz_ice;
+button.gleanit-btn-white:focus-visible,
+button.gleanit-btn-outline:focus-visible,
+button.gleanit-btn-text:focus-visible,
+button.gleanit-nav-item:focus-visible {
+  outline: 1px solid @glit_ice;
   outline-offset: 3px;
 }
 
@@ -480,7 +480,7 @@ button:disabled {
   opacity: 0.38;
 }
 
-button.qz-link-arrow {
+button.gleanit-link-arrow {
   min-height: 0;
   min-width: 0;
   padding: 0;
@@ -488,90 +488,90 @@ button.qz-link-arrow {
   background: transparent;
   background-image: none;
   box-shadow: none;
-  color: @qz_ink_support;
+  color: @glit_ink_support;
   font-size: 13px;
   transition: color 150ms;
 }
 
-button.qz-link-arrow:hover { color: @qz_ink; }
+button.gleanit-link-arrow:hover { color: @glit_ink; }
 
 /* ── 输入：只有搜索、改一条、写一条底线、口令；没有对他说话的地方 ── */
-.qz-input {
-  border: 1px solid @qz_line_control;
+.gleanit-input {
+  border: 1px solid @glit_line_control;
   border-radius: 6px;
-  background: @qz_glass_bar;
+  background: @glit_glass_bar;
   padding: 2px 10px;
   min-height: 0;
   transition: border-color 150ms;
 }
 
-.qz-input:hover { border-color: @qz_line_mark; }
+.gleanit-input:hover { border-color: @glit_line_mark; }
 
-.qz-input:focus-within {
-  border-color: @qz_line_hover;
-  outline: 1px solid @qz_ice;
+.gleanit-input:focus-within {
+  border-color: @glit_line_hover;
+  outline: 1px solid @glit_ice;
   outline-offset: 3px;
 }
 
-.qz-input text,
-.qz-input entry,
-.qz-input searchentry,
-.qz-input passwordentry {
+.gleanit-input text,
+.gleanit-input entry,
+.gleanit-input searchentry,
+.gleanit-input passwordentry {
   background: transparent;
   background-image: none;
   box-shadow: none;
   border: none;
   outline: none;
-  color: @qz_ink;
-  caret-color: @qz_amber;
+  color: @glit_ink;
+  caret-color: @glit_amber;
   font-size: 14px;
   min-height: 0;
 }
 
-.qz-input.is-secret text,
-.qz-input.is-secret passwordentry {
+.gleanit-input.is-secret text,
+.gleanit-input.is-secret passwordentry {
   font-family: "JetBrains Mono", monospace;
   letter-spacing: 2px;
 }
 
-.qz-input textview,
-.qz-input textview text {
+.gleanit-input textview,
+.gleanit-input textview text {
   background: transparent;
-  color: @qz_ink;
-  caret-color: @qz_amber;
+  color: @glit_ink;
+  caret-color: @glit_amber;
   font-size: 14px;
 }
 
-.qz-input placeholder {
-  color: @qz_ink_secondary;
+.gleanit-input placeholder {
+  color: @glit_ink_secondary;
 }
 
-.qz-field-label {
+.gleanit-field-label {
   font-size: 12px;
   font-weight: 500;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
 }
 
-.qz-field-hint {
+.gleanit-field-hint {
   font-size: 12px;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
 }
 
-.qz-field-hint.is-amber { color: @qz_amber; }
+.gleanit-field-hint.is-amber { color: @glit_amber; }
 
 /* ── 写成一句话的设置：选择嵌在它补全的那句话里 ─────────────────── */
-.qz-sentences { margin-top: 20px; }
-.qz-sentence { color: @qz_ink_secondary; }
+.gleanit-sentences { margin-top: 20px; }
+.gleanit-sentence { color: @glit_ink_secondary; }
 
 /* ── 分段控件 ─────────────────────────────────────────────────────── */
-.qz-segmented {
-  border: 1px solid @qz_line_border;
+.gleanit-segmented {
+  border: 1px solid @glit_line_border;
   border-radius: 6px;
-  background: @qz_glass_control;
+  background: @glit_glass_control;
   padding: 3px;
 }
 
-.qz-segmented button.qz-segment {
+.gleanit-segmented button.gleanit-segment {
   min-height: 0;
   min-width: 0;
   padding: 3px 11px;
@@ -580,132 +580,132 @@ button.qz-link-arrow:hover { color: @qz_ink; }
   background: transparent;
   background-image: none;
   box-shadow: none;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
   font-size: 12px;
   font-weight: 500;
   transition: color 150ms, background-color 150ms;
 }
 
-.qz-segmented button.qz-segment:hover { color: @qz_ink; }
-.qz-segmented button.qz-segment.is-active {
-  background: @qz_fill_active;
-  color: @qz_ink;
+.gleanit-segmented button.gleanit-segment:hover { color: @glit_ink; }
+.gleanit-segmented button.gleanit-segment.is-active {
+  background: @glit_fill_active;
+  color: @glit_ink;
 }
 
 /* ── 定义列表与时间线 ─────────────────────────────────────────────── */
-.qz-deflist-row {
-  border-bottom: 1px solid @qz_line_hairline;
+.gleanit-deflist-row {
+  border-bottom: 1px solid @glit_line_hairline;
   padding: 8px 0;
 }
 
-.qz-deflist-term {
+.gleanit-deflist-term {
   font-family: "JetBrains Mono", monospace;
   font-size: 12px;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
 }
 
-.qz-deflist-value {
+.gleanit-deflist-value {
   font-size: 13px;
-  color: @qz_ink_soft;
+  color: @glit_ink_soft;
 }
 
-.qz-deflist-value.is-mono {
+.gleanit-deflist-value.is-mono {
   font-family: "JetBrains Mono", monospace;
   font-size: 12px;
 }
 
-.qz-timeline-item {
-  border-left: 1px solid @qz_line_strong;
+.gleanit-timeline-item {
+  border-left: 1px solid @glit_line_strong;
   margin-left: 2px;
   padding: 0 0 20px 22px;
 }
 
-.qz-timeline-item.is-compact { padding-bottom: 14px; }
+.gleanit-timeline-item.is-compact { padding-bottom: 14px; }
 
-.qz-timeline-time,
-.qz-timeline-day {
+.gleanit-timeline-time,
+.gleanit-timeline-day {
   font-family: "JetBrains Mono", monospace;
   font-size: 12px;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
 }
 
-.qz-timeline-day {
+.gleanit-timeline-day {
   padding: 18px 0 12px 0;
   letter-spacing: 0.3px;
 }
 
-.qz-timeline-text {
+.gleanit-timeline-text {
   font-size: 14px;
-  color: @qz_ink;
+  color: @glit_ink;
 }
 
-.qz-timeline-item.is-compact .qz-timeline-text { font-size: 13px; color: @qz_ink_soft; }
+.gleanit-timeline-item.is-compact .gleanit-timeline-text { font-size: 13px; color: @glit_ink_soft; }
 
-.qz-ledger-kind {
+.gleanit-ledger-kind {
   font-family: "JetBrains Mono", monospace;
   font-size: 12px;
-  color: @qz_ink_support;
+  color: @glit_ink_support;
 }
 
 /* ── 主从：左是结果，右是选中条目 ─────────────────────────────────── */
-.qz-split-detail {
+.gleanit-split-detail {
   padding: 4px 0 24px 28px;
 }
 
-.qz-detail-text {
+.gleanit-detail-text {
   font-size: 20px;
   font-weight: 400;
   letter-spacing: -0.2px;
-  color: @qz_ink;
+  color: @glit_ink;
 }
 
-.qz-detail-quote {
-  border-left: 1.5px solid @qz_line_mark;
+.gleanit-detail-quote {
+  border-left: 1.5px solid @glit_line_mark;
   padding: 2px 0 2px 14px;
-  color: @qz_ink;
+  color: @glit_ink;
 }
 
 /* ── 条款：一份简短的编号文书 ─────────────────────────────────────── */
-.qz-clauses {
-  border-top: 1px solid @qz_line_rail;
+.gleanit-clauses {
+  border-top: 1px solid @glit_line_rail;
 }
 
-.qz-clause {
-  border-bottom: 1px solid @qz_line_hairline;
+.gleanit-clause {
+  border-bottom: 1px solid @glit_line_hairline;
   padding: 18px 0;
 }
 
-.qz-clause-no {
+.gleanit-clause-no {
   font-family: "JetBrains Mono", monospace;
   font-size: 12px;
-  color: @qz_ink_secondary;
+  color: @glit_ink_secondary;
   min-width: 28px;
 }
 
-.qz-clause-title {
+.gleanit-clause-title {
   font-size: 15px;
   font-weight: 500;
 }
 
-.qz-clause-text {
+.gleanit-clause-text {
   font-size: 14px;
-  color: @qz_ink_support;
+  color: @glit_ink_support;
 }
 
 /* ── 签署条：上下各一条线，右侧是整屏唯一的白色按钮 ──────────────── */
-.qz-sign-bar {
-  border-top: 1px solid @qz_line_rail;
-  border-bottom: 1px solid @qz_line_rail;
+.gleanit-sign-bar {
+  border-top: 1px solid @glit_line_rail;
+  border-bottom: 1px solid @glit_line_rail;
   padding: 22px 0;
 }
 
 /* ── 刻度：全站唯一的滑杆 ─────────────────────────────────────────── */
-scale.qz-scale-input {
+scale.gleanit-scale-input {
   min-height: 28px;
   padding: 0;
 }
 
-scale.qz-scale-input trough {
+scale.gleanit-scale-input trough {
   min-height: 1px;
   background: transparent;
   background-image: none;
@@ -714,79 +714,79 @@ scale.qz-scale-input trough {
   outline: none;
 }
 
-scale.qz-scale-input trough highlight,
-scale.qz-scale-input trough fill {
+scale.gleanit-scale-input trough highlight,
+scale.gleanit-scale-input trough fill {
   background: transparent;
   background-image: none;
   border: none;
 }
 
-scale.qz-scale-input slider {
+scale.gleanit-scale-input slider {
   min-width: 14px;
   min-height: 14px;
   margin: -7px;
   border-radius: 50%;
-  background: @qz_ink;
+  background: @glit_ink;
   background-image: none;
   border: none;
   box-shadow: none;
   outline: none;
 }
 
-scale.qz-scale-input:focus-visible slider {
-  outline: 1px solid @qz_ice;
+scale.gleanit-scale-input:focus-visible slider {
+  outline: 1px solid @glit_ice;
   outline-offset: 3px;
 }
 
-.qz-scale-ends {
+.gleanit-scale-ends {
   font-size: 13px;
   font-weight: 500;
 }
 
 /* ── 状态版面：说清现状与下一步，而不是一行灰字 ──────────────────── */
-.qz-situation-title {
+.gleanit-situation-title {
   font-size: 22px;
   font-weight: 500;
   letter-spacing: -0.6px;
 }
 
-.qz-situation.is-compact .qz-situation-title {
+.gleanit-situation.is-compact .gleanit-situation-title {
   font-size: 16px;
   letter-spacing: -0.3px;
 }
 
-.qz-situation-body {
+.gleanit-situation-body {
   font-size: 14px;
-  color: @qz_ink_support;
+  color: @glit_ink_support;
 }
 
-.qz-cmd {
-  background: @qz_well;
-  border: 1px solid @qz_line_border;
+.gleanit-cmd {
+  background: @glit_well;
+  border: 1px solid @glit_line_border;
   border-radius: 6px;
   padding: 10px 16px;
 }
 
-.qz-cmd-text {
+.gleanit-cmd-text {
   font-family: "JetBrains Mono", monospace;
   font-size: 13px;
-  color: @qz_ink_soft;
+  color: @glit_ink_soft;
 }
 
 /* ── 出处栏 ──────────────────────────────────────────────────────── */
-.qz-aside-title {
+.gleanit-aside-title {
   font-size: 16px;
   font-weight: 500;
 }
 
-.qz-aside-lead {
+.gleanit-aside-lead {
   font-size: 13px;
-  color: @qz_ink_support;
+  color: @glit_ink_support;
 }
 
 /* ── 对话框：再确认一次，不可撤回 ────────────────────────────────── */
-.qz-dialog-title { font-size: 20px; font-weight: 500; letter-spacing: -0.4px; }
-.qz-dialog-body { font-size: 14px; color: @qz_ink_support; }
+.gleanit-dialog-title { font-size: 20px; font-weight: 500; letter-spacing: -0.4px; }
+.gleanit-dialog-body { font-size: 14px; color: @glit_ink_support; }
 
 /* ── 托盘菜单 ────────────────────────────────────────────────────── */
-window.tray-menu { background: @qz_surface; color: @qz_ink; }
+window.tray-menu { background: @glit_surface; color: @glit_ink; }

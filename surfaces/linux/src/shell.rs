@@ -14,7 +14,7 @@ use gtk4 as gtk;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
-use quetzalcoatl_daemon::sea_governance::SeaOverview;
+use gleanit_daemon::sea_governance::SeaOverview;
 
 use crate::api::Api;
 use crate::ctx::{Ctx, CtxEvent, Page};
@@ -59,7 +59,7 @@ pub struct Shell {
 fn nav_item(key: PageKey) -> NavItem {
     let info = key.info();
     let button = gtk::Button::new();
-    button.add_css_class("qz-nav-item");
+    button.add_css_class("gleanit-nav-item");
     button.set_widget_name(&format!("nav-{}", info.slug));
     let row = hbox(8);
     let label = gtk::Label::new(Some(info.label));
@@ -67,7 +67,7 @@ fn nav_item(key: PageKey) -> NavItem {
     label.set_hexpand(true);
     row.append(&label);
     let signal = gtk::Label::new(None);
-    signal.add_css_class("qz-nav-signal");
+    signal.add_css_class("gleanit-nav-signal");
     signal.set_visible(false);
     row.append(&signal);
     button.set_child(Some(&row));
@@ -84,7 +84,7 @@ impl Shell {
     #[must_use]
     pub fn new(api: Api) -> Rc<Self> {
         let root = vbox(0);
-        root.add_css_class("qz-root");
+        root.add_css_class("gleanit-root");
         let ctx = Ctx::new(api, root.clone());
 
         let pages = crate::pages::build_all(&ctx);
@@ -98,15 +98,15 @@ impl Shell {
 
         // 左栏：字标 + 九个入口。
         let side_column = vbox(0);
-        side_column.add_css_class("qz-app-nav");
+        side_column.add_css_class("gleanit-app-nav");
         side_column.set_width_request(NAV_WIDTH);
         side_column.set_hexpand(false);
         let brand = crate::ui::spectrum_wordmark("GleanIt", 18.0);
-        brand.add_css_class("qz-app-brand");
+        brand.add_css_class("gleanit-app-brand");
         brand.set_widget_name("brand");
         side_column.append(&brand);
         let list = vbox(2);
-        list.add_css_class("qz-app-nav-list");
+        list.add_css_class("gleanit-app-nav-list");
         let side_nav: Vec<NavItem> = PAGES.iter().map(|info| nav_item(info.key)).collect();
         for item in &side_nav {
             list.append(&item.button);
@@ -120,7 +120,7 @@ impl Shell {
             top_row.append(&item.button);
         }
         let top_scroller = gtk::ScrolledWindow::new();
-        top_scroller.add_css_class("qz-topnav");
+        top_scroller.add_css_class("gleanit-topnav");
         top_scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
         top_scroller.set_child(Some(&top_row));
         top_scroller.set_visible(false);
@@ -140,7 +140,7 @@ impl Shell {
         clamp.set_margin_end(44);
         clamp.set_child(Some(&content));
         let scroller = gtk::ScrolledWindow::new();
-        scroller.add_css_class("qz-app-main");
+        scroller.add_css_class("gleanit-app-main");
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroller.set_hexpand(true);
         scroller.set_vexpand(true);
@@ -152,7 +152,7 @@ impl Shell {
 
         // 右栏：出处。
         let aside_slot = gtk::ScrolledWindow::new();
-        aside_slot.add_css_class("qz-app-aside");
+        aside_slot.add_css_class("gleanit-app-aside");
         aside_slot.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         aside_slot.set_width_request(ASIDE_WIDTH);
         aside_slot.set_hexpand(false);
@@ -198,9 +198,9 @@ impl Shell {
     fn status_row() -> gtk::Box {
         let row = hbox(14);
         row.set_widget_name("daemon-status");
-        row.add_css_class("qz-app-status");
+        row.add_css_class("gleanit-app-status");
         row.append(&state_word(Tone::Amber, degrade::STATUS_WORD));
-        let message = text(degrade::STATUS_TEXT, &["qz-status-text"]);
+        let message = text(degrade::STATUS_TEXT, &["gleanit-status-text"]);
         message.set_max_width_chars(80);
         row.append(&message);
         row.append(&code_chip(degrade::NEXT_STEP_COMMAND));

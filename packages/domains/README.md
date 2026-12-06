@@ -4,7 +4,7 @@
 
 ```bash
 # 前缀工具链 PATH 以避免 rustup 代理异常
-cargo run -p quetzalcoatl-domains --example sign_domain_packs
+cargo run -p gleanit-domains --example sign_domain_packs
 ```
 
 它做四件事，全部基于 crate 内的唯一实现（与运行期校验共用同一段代码，杜绝“签名脚本与校验器各写一套”）：
@@ -20,7 +20,7 @@ cargo run -p quetzalcoatl-domains --example sign_domain_packs
 
 ## 演示信任锚的钉扎表
 
-演示密钥**不是**通用信任凭证：`crates/quetzalcoatl-domains/src/demo_keys.rs` 的
+演示密钥**不是**通用信任凭证：`crates/gleanit-domains/src/demo_keys.rs` 的
 `BUILTIN_TRUSTED_BODY_DIGESTS` 把每个演示公钥钉扎在**唯一一份**内置正文的规范化摘要上。
 
 - 任何自行拼装、哪怕用演示密钥正确签名的正文（例如偷偷追加 `ROOT` 条目或扩容工具白名单）

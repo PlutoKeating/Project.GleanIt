@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"quetzalcoatl-hub/internal/auth"
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/auth"
+	"gleanit-hub/internal/store"
 )
 
 const (

@@ -1,0 +1,9 @@
+{
+  "name": "gleanit-opencode",
+  "version": "{{GLIT_VERSION}}",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  }
+}

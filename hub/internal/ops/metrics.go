@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"quetzalcoatl-hub/internal/relay"
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/relay"
+	"gleanit-hub/internal/store"
 )
 
 const (
@@ -159,7 +159,7 @@ func (m *Metrics) handle(w http.ResponseWriter, r *http.Request) {
 		// 比较定长摘要：耗时与令牌内容、长度都无关。
 		digest := sha256.Sum256([]byte(presented))
 		if !ok || subtle.ConstantTimeCompare(digest[:], m.tokenDigest[:]) != 1 {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="quetzalcoatl-hub metrics"`)
+			w.Header().Set("WWW-Authenticate", `Bearer realm="gleanit-hub metrics"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -247,41 +247,41 @@ func (m *Metrics) render(ctx context.Context) []byte {
 	now := m.cfg.Clock()
 	var w metricsWriter
 
-	w.header("quetzalcoatl_hub_build_info", "gauge", "Build information; the value is always 1.")
-	w.sample("quetzalcoatl_hub_build_info",
+	w.header("gleanit_hub_build_info", "gauge", "Build information; the value is always 1.")
+	w.sample("gleanit_hub_build_info",
 		`{version="`+labelValueEscaper.Replace(m.cfg.Version)+`",goversion="`+labelValueEscaper.Replace(runtime.Version())+`"}`,
 		"1")
-	w.gaugeFloat("quetzalcoatl_hub_start_time_seconds", "Unix time at which this process started.",
+	w.gaugeFloat("gleanit_hub_start_time_seconds", "Unix time at which this process started.",
 		float64(m.cfg.StartedAt.UnixMilli())/1000)
-	w.gaugeFloat("quetzalcoatl_hub_uptime_seconds", "Seconds since this process started.",
+	w.gaugeFloat("gleanit_hub_uptime_seconds", "Seconds since this process started.",
 		now.Sub(m.cfg.StartedAt).Seconds())
 
 	totals, storeOK := m.totals(ctx, now)
-	w.gaugeInt("quetzalcoatl_hub_store_up", "1 if the last database aggregate query succeeded, 0 otherwise. Store gauges below are omitted while it is 0.", boolGauge(storeOK))
+	w.gaugeInt("gleanit_hub_store_up", "1 if the last database aggregate query succeeded, 0 otherwise. Store gauges below are omitted while it is 0.", boolGauge(storeOK))
 	if storeOK {
-		w.gaugeInt("quetzalcoatl_hub_accounts", "Registered accounts.", totals.Accounts)
-		w.gaugeInt("quetzalcoatl_hub_agents", "Registered agents.", totals.Agents)
-		w.gaugeInt("quetzalcoatl_hub_agents_near_quota", "Agents using at least 90% of their own storage quota.", totals.AgentsNearQuota)
-		w.gaugeInt("quetzalcoatl_hub_spine_packs", "Encrypted spine packs stored.", totals.SpinePacks)
-		w.gaugeFloat("quetzalcoatl_hub_spine_stored_bytes", "Bytes of encrypted spine packs stored, summed over all agents.", totals.StoredBytes)
-		w.gaugeFloat("quetzalcoatl_hub_spine_quota_bytes", "Storage quota granted, summed over all agents.", totals.QuotaBytes)
-		w.gaugeInt("quetzalcoatl_hub_leases_active", "Agents that currently hold an unexpired lease.", totals.ActiveLeases)
-		w.gaugeInt("quetzalcoatl_hub_webhook_ingress_queue_depth", "Sealed webhook rows waiting to be fetched, summed over all agents.", totals.WebhookIngressRows)
+		w.gaugeInt("gleanit_hub_accounts", "Registered accounts.", totals.Accounts)
+		w.gaugeInt("gleanit_hub_agents", "Registered agents.", totals.Agents)
+		w.gaugeInt("gleanit_hub_agents_near_quota", "Agents using at least 90% of their own storage quota.", totals.AgentsNearQuota)
+		w.gaugeInt("gleanit_hub_spine_packs", "Encrypted spine packs stored.", totals.SpinePacks)
+		w.gaugeFloat("gleanit_hub_spine_stored_bytes", "Bytes of encrypted spine packs stored, summed over all agents.", totals.StoredBytes)
+		w.gaugeFloat("gleanit_hub_spine_quota_bytes", "Storage quota granted, summed over all agents.", totals.QuotaBytes)
+		w.gaugeInt("gleanit_hub_leases_active", "Agents that currently hold an unexpired lease.", totals.ActiveLeases)
+		w.gaugeInt("gleanit_hub_webhook_ingress_queue_depth", "Sealed webhook rows waiting to be fetched, summed over all agents.", totals.WebhookIngressRows)
 	}
-	w.gaugeInt("quetzalcoatl_hub_agent_default_quota_bytes", "Storage quota given to each newly created agent.", m.cfg.DefaultAgentQuotaBytes)
+	w.gaugeInt("gleanit_hub_agent_default_quota_bytes", "Storage quota given to each newly created agent.", m.cfg.DefaultAgentQuotaBytes)
 
 	rs := m.cfg.Relay()
-	w.gaugeInt("quetzalcoatl_hub_relay_connections", "Relay connections currently authenticated and open.", rs.Connections)
-	w.counter("quetzalcoatl_hub_relay_connections_accepted_total", "Relay connections that completed authentication since start.", rs.ConnectionsAccepted)
-	w.counter("quetzalcoatl_hub_relay_forwarded_frames_total", "Datagram frames queued for delivery to a destination connection since start.", rs.ForwardedFrames)
-	w.counter("quetzalcoatl_hub_relay_forwarded_bytes_total", "Datagram payload bytes queued for delivery to a destination connection since start.", rs.ForwardedBytes)
-	w.counter("quetzalcoatl_hub_relay_dropped_frames_total", "Datagram frames dropped because the destination send queue was full since start.", rs.DroppedFrames)
+	w.gaugeInt("gleanit_hub_relay_connections", "Relay connections currently authenticated and open.", rs.Connections)
+	w.counter("gleanit_hub_relay_connections_accepted_total", "Relay connections that completed authentication since start.", rs.ConnectionsAccepted)
+	w.counter("gleanit_hub_relay_forwarded_frames_total", "Datagram frames queued for delivery to a destination connection since start.", rs.ForwardedFrames)
+	w.counter("gleanit_hub_relay_forwarded_bytes_total", "Datagram payload bytes queued for delivery to a destination connection since start.", rs.ForwardedBytes)
+	w.counter("gleanit_hub_relay_dropped_frames_total", "Datagram frames dropped because the destination send queue was full since start.", rs.DroppedFrames)
 
-	w.gaugeInt("quetzalcoatl_hub_qad_enabled", "1 if the UDP address discovery listener is running, 0 if disabled.", boolGauge(m.cfg.QAD != nil))
+	w.gaugeInt("gleanit_hub_qad_enabled", "1 if the UDP address discovery listener is running, 0 if disabled.", boolGauge(m.cfg.QAD != nil))
 	if m.cfg.QAD != nil {
 		qs := m.cfg.QAD()
-		w.counter("quetzalcoatl_hub_qad_requests_total", "Address discovery sessions opened since start.", qs.Requests)
-		w.counter("quetzalcoatl_hub_qad_reports_total", "Address discovery sessions answered with the observed address since start.", qs.Reports)
+		w.counter("gleanit_hub_qad_requests_total", "Address discovery sessions opened since start.", qs.Requests)
+		w.counter("gleanit_hub_qad_reports_total", "Address discovery sessions answered with the observed address since start.", qs.Reports)
 	}
 
 	return []byte(w.b.String())

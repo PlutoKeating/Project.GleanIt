@@ -1,65 +1,65 @@
-/* Quetzalcoatl — typography tokens
+/* GleanIt — typography tokens
    Two families. Weights 400 / 500 / 600 only; display type is 500, never bold.
    Size is built from tight negative tracking, not from weight. */
 
 :root {
-  --qz-font-display: "Sora", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", "Geeza Pro", "SF Arabic", "Noto Sans Arabic", "Segoe UI", sans-serif;
-  --qz-font-sans: var(--qz-font-display);
-  --qz-font-mono: "JetBrains Mono", "Geeza Pro", "SF Arabic", "Noto Sans Arabic", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", "Noto Sans CJK TC", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --gleanit-font-display: "Sora", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", "Geeza Pro", "SF Arabic", "Noto Sans Arabic", "Segoe UI", sans-serif;
+  --gleanit-font-sans: var(--gleanit-font-display);
+  --gleanit-font-mono: "JetBrains Mono", "Geeza Pro", "SF Arabic", "Noto Sans Arabic", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", "Noto Sans CJK TC", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --qz-weight-regular: 400;
-  --qz-weight-medium: 500;   /* every heading, every button               */
-  --qz-weight-semibold: 600; /* wordmark and numbered pins only           */
+  --gleanit-weight-regular: 400;
+  --gleanit-weight-medium: 500;   /* every heading, every button               */
+  --gleanit-weight-semibold: 600; /* wordmark and numbered pins only           */
 
   /* Root size: 17.5px on desktop, 16px at ≤720px (set in base.css) */
-  --qz-root-size: 17.5px;
-  --qz-root-size-compact: 16px;
+  --gleanit-root-size: 17.5px;
+  --gleanit-root-size-compact: 16px;
 
   /* ── Immersive scale (landing, marketing, product chrome) ─────────── */
-  --qz-text-display: clamp(3rem, 6vw, 5.5rem);       /* hero h1          */
-  --qz-text-monument: clamp(2.15rem, 4vw, 3.4rem);   /* closing headline */
-  --qz-text-title: clamp(2rem, 3.5vw, 2.85rem);      /* section h2       */
-  --qz-text-lead: clamp(1.125rem, 1.7vw, 1.35rem);   /* hero subtitle    */
-  --qz-text-wordmark: 1.4rem;
-  --qz-text-cell-title: 1.2rem;
-  --qz-text-body: 1.0625rem;
-  --qz-text-sm: 1rem;
-  --qz-text-ui: 0.975rem;
-  --qz-text-control: 1rem;
-  --qz-text-caption: 0.925rem;
-  --qz-text-meta: 0.875rem;      /* mono meta, tabs, chips                */
-  --qz-text-micro: 0.8125rem;
+  --gleanit-text-display: clamp(3rem, 6vw, 5.5rem);       /* hero h1          */
+  --gleanit-text-monument: clamp(2.15rem, 4vw, 3.4rem);   /* closing headline */
+  --gleanit-text-title: clamp(2rem, 3.5vw, 2.85rem);      /* section h2       */
+  --gleanit-text-lead: clamp(1.125rem, 1.7vw, 1.35rem);   /* hero subtitle    */
+  --gleanit-text-wordmark: 1.4rem;
+  --gleanit-text-cell-title: 1.2rem;
+  --gleanit-text-body: 1.0625rem;
+  --gleanit-text-sm: 1rem;
+  --gleanit-text-ui: 0.975rem;
+  --gleanit-text-control: 1rem;
+  --gleanit-text-caption: 0.925rem;
+  --gleanit-text-meta: 0.875rem;      /* mono meta, tabs, chips                */
+  --gleanit-text-micro: 0.8125rem;
 
-  --qz-leading-display: 1.12;
-  --qz-leading-title: 1.24;
-  --qz-leading-cell-title: 1.35;
-  --qz-leading-lead: 1.72;
-  --qz-leading-body: 1.78;
-  --qz-leading-ui: 1.65;
+  --gleanit-leading-display: 1.12;
+  --gleanit-leading-title: 1.24;
+  --gleanit-leading-cell-title: 1.35;
+  --gleanit-leading-lead: 1.72;
+  --gleanit-leading-body: 1.78;
+  --gleanit-leading-ui: 1.65;
 
-  --qz-tracking-display: -0.04em;
-  --qz-tracking-title: -0.035em;
-  --qz-tracking-wordmark: -0.025em;
-  --qz-tracking-label: 0.04em;   /* small group labels only              */
+  --gleanit-tracking-display: -0.04em;
+  --gleanit-tracking-title: -0.035em;
+  --gleanit-tracking-wordmark: -0.025em;
+  --gleanit-tracking-label: 0.04em;   /* small group labels only              */
 
-  --qz-measure-lead: 58ch;
-  --qz-measure-section: 65ch;
+  --gleanit-measure-lead: 58ch;
+  --gleanit-measure-section: 65ch;
 
   /* ── Reading scale (documentation, long-form) ─────────────────────── */
-  --qz-read-h1: clamp(2.4rem, 3.72vw, 3rem);
-  --qz-read-h2: 1.82rem;
-  --qz-read-h3: 1.456rem;
-  --qz-read-body: 1.147rem;
-  --qz-read-nav: 0.936rem;
-  --qz-read-label: 0.79rem;
-  --qz-read-toc: 0.84rem;
+  --gleanit-read-h1: clamp(2.4rem, 3.72vw, 3rem);
+  --gleanit-read-h2: 1.82rem;
+  --gleanit-read-h3: 1.456rem;
+  --gleanit-read-body: 1.147rem;
+  --gleanit-read-nav: 0.936rem;
+  --gleanit-read-label: 0.79rem;
+  --gleanit-read-toc: 0.84rem;
 
-  --qz-read-leading-h1: 1.16;
-  --qz-read-leading-h2: 1.24;
-  --qz-read-leading-h3: 1.28;
-  --qz-read-leading-body: 1.7;
+  --gleanit-read-leading-h1: 1.16;
+  --gleanit-read-leading-h2: 1.24;
+  --gleanit-read-leading-h3: 1.28;
+  --gleanit-read-leading-body: 1.7;
 
-  --qz-read-tracking-h1: -0.035em;
-  --qz-read-tracking-h2: -0.025em;
-  --qz-read-tracking-h3: -0.02em;
+  --gleanit-read-tracking-h1: -0.035em;
+  --gleanit-read-tracking-h2: -0.025em;
+  --gleanit-read-tracking-h3: -0.02em;
 }

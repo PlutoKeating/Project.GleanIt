@@ -1,4 +1,4 @@
-/* Quetzalcoatl — base element styles */
+/* GleanIt — base element styles */
 
 *,
 *::before,
@@ -7,7 +7,7 @@
 }
 
 html {
-  font-size: var(--qz-root-size);
+  font-size: var(--gleanit-root-size);
   color-scheme: dark;
 }
 
@@ -15,9 +15,9 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background: var(--qz-void);
-  color: var(--qz-ink);
-  font-family: var(--qz-font-sans);
+  background: var(--gleanit-void);
+  color: var(--gleanit-ink);
+  font-family: var(--gleanit-font-sans);
   -webkit-font-smoothing: antialiased;
   font-variant-numeric: tabular-nums;
 }
@@ -28,22 +28,22 @@ a {
 }
 
 ::selection {
-  background: var(--qz-selection);
-  color: var(--qz-ink);
+  background: var(--gleanit-selection);
+  color: var(--gleanit-ink);
 }
 
 :focus-visible {
-  outline: 1px solid var(--qz-focus);
+  outline: 1px solid var(--gleanit-focus);
   outline-offset: 3px;
 }
 
 /* Reading surfaces use a neutral selection and a heavier white ring */
-.qz-prose ::selection {
-  background: var(--qz-selection-reading);
+.gleanit-prose ::selection {
+  background: var(--gleanit-selection-reading);
 }
 
-.qz-prose :focus-visible {
-  outline: 1.5px solid var(--qz-ink);
+.gleanit-prose :focus-visible {
+  outline: 1.5px solid var(--gleanit-ink);
 }
 
 ::-webkit-scrollbar {
@@ -52,16 +52,16 @@ a {
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--qz-void);
+  background: var(--gleanit-void);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--qz-scroll-thumb);
-  border-radius: var(--qz-radius-xs);
+  background: var(--gleanit-scroll-thumb);
+  border-radius: var(--gleanit-radius-xs);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--qz-scroll-thumb-hover);
+  background: var(--gleanit-scroll-thumb-hover);
 }
 
 /* Arabic and other connected scripts: never apply negative tracking */
@@ -73,6 +73,6 @@ html[lang="ar"] h3 {
 
 @media (max-width: 720px) {
   html {
-    font-size: var(--qz-root-size-compact);
+    font-size: var(--gleanit-root-size-compact);
   }
 }

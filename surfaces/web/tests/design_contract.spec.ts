@@ -35,14 +35,14 @@ function surfaceSources(): Array<{ path: string; text: string }> {
 describe("页面骨架按设计系统的规范", () => {
   const page = new DOMParser().parseFromString(read(join(WEB, "index.html")), "text/html");
 
-  it("光学地平线与胶片颗粒是 body 最前面的两个元素，内容在 .qz-page 里", () => {
+  it("光学地平线与胶片颗粒是 body 最前面的两个元素，内容在 .gleanit-page 里", () => {
     const [first, second, third] = Array.from(page.body.children);
-    expect(first?.className).toBe("qz-optical-horizon qz-dusk");
+    expect(first?.className).toBe("gleanit-optical-horizon gleanit-dusk");
     expect(first?.getAttribute("aria-hidden")).toBe("true");
-    expect(second?.className).toBe("qz-grain");
+    expect(second?.className).toBe("gleanit-grain");
     expect(second?.getAttribute("aria-hidden")).toBe("true");
-    expect(third?.className).toBe("qz-page");
-    expect(third?.querySelector("#app")?.classList.contains("qz-app")).toBe(true);
+    expect(third?.className).toBe("gleanit-page");
+    expect(third?.querySelector("#app")?.classList.contains("gleanit-app")).toBe(true);
     expect(page.body.children).toHaveLength(3);
   });
 
@@ -146,19 +146,19 @@ describe("治理面自己不带样式，也不重述数值", () => {
         writes.push(match[1] ?? "");
       }
     }
-    expect(writes).toEqual(["--qz-scale-limit"]);
+    expect(writes).toEqual(["--gleanit-scale-limit"]);
   });
 
-  it("用到的每一个 qz- 类都在设计系统里有定义；元素 id 用 sea- 前缀，不占用它", () => {
+  it("用到的每一个 gleanit- 类都在设计系统里有定义；元素 id 用 sea- 前缀，不占用它", () => {
     const defined = new Set<string>();
     for (const file of walk(join(DESIGN, "tokens")).concat(join(DESIGN, "components/components.css"))) {
-      for (const match of read(file).matchAll(/\.(qz-[a-z0-9-]+)/gu)) defined.add(match[1] ?? "");
+      for (const match of read(file).matchAll(/\.(gleanit-[a-z0-9-]+)/gu)) defined.add(match[1] ?? "");
     }
     const used = new Set<string>();
     const sources = [...surfaceSources(), { path: "index.html", text: read(join(WEB, "index.html")) }];
     for (const { text } of sources) {
-      // 前面是连字符的不算：那是 data-qz-lit 这样的属性和 --qz-* 自定义属性。
-      for (const match of text.matchAll(/(?<![\w-])(qz-[a-z]+(?:-[a-z0-9]+)*)(?![\w-])/gu)) {
+      // 前面是连字符的不算：那是 data-gleanit-lit 这样的属性和 --gleanit-* 自定义属性。
+      for (const match of text.matchAll(/(?<![\w-])(gleanit-[a-z]+(?:-[a-z0-9]+)*)(?![\w-])/gu)) {
         used.add(match[1] ?? "");
       }
     }
@@ -197,14 +197,14 @@ describe("追加进设计系统的应用组件不破它的硬规则", () => {
   const added = css.slice(css.indexOf(marker));
 
   it("追加的部分存在，并且在原有规则之后", () => {
-    expect(css.indexOf(marker)).toBeGreaterThan(css.indexOf(".qz-footer-links"));
+    expect(css.indexOf(marker)).toBeGreaterThan(css.indexOf(".gleanit-footer-links"));
     expect(added.length).toBeGreaterThan(2000);
   });
 
   it("只用 token：没有颜色字面量，没有第三种颜色", () => {
     expect(added).not.toMatch(/#[0-9a-fA-F]{3,8}\b/u);
     expect(added).not.toMatch(/\b(?:rgba?|hsla?)\(/u);
-    expect(added).not.toMatch(/--qz-spectrum/u);
+    expect(added).not.toMatch(/--gleanit-spectrum/u);
     expect(added).not.toMatch(/\b(?:red|green|blue|purple|orange|yellow)\b/u);
   });
 
@@ -216,9 +216,9 @@ describe("追加进设计系统的应用组件不破它的硬规则", () => {
 
   it("只有浮层有阴影，没有新的模糊", () => {
     const shadows = Array.from(added.matchAll(/box-shadow:\s*([^;]+);/gu), (match) => match[1]?.trim());
-    expect(shadows).toEqual(["var(--qz-shadow-popover)"]);
-    expect(added.slice(added.indexOf(".qz-dialog {"), added.indexOf(".qz-dialog::backdrop"))).toContain(
-      "box-shadow: var(--qz-shadow-popover)",
+    expect(shadows).toEqual(["var(--gleanit-shadow-popover)"]);
+    expect(added.slice(added.indexOf(".gleanit-dialog {"), added.indexOf(".gleanit-dialog::backdrop"))).toContain(
+      "box-shadow: var(--gleanit-shadow-popover)",
     );
     expect(added).not.toMatch(/backdrop-filter|filter:\s*blur/u);
     expect(added).not.toMatch(/text-shadow|drop-shadow/u);
@@ -237,17 +237,17 @@ describe("追加进设计系统的应用组件不破它的硬规则", () => {
   });
 
   it("按钮不用胶囊圆角，不用琥珀色", () => {
-    const blocks = Array.from(added.matchAll(/(\.qz-btn[^{]*)\{([^}]*)\}/gu));
+    const blocks = Array.from(added.matchAll(/(\.gleanit-btn[^{]*)\{([^}]*)\}/gu));
     expect(blocks.length).toBeGreaterThan(0);
     for (const [, selector, body] of blocks) {
-      expect(body, selector).not.toMatch(/--qz-radius-dot|999px|--qz-amber/u);
+      expect(body, selector).not.toMatch(/--gleanit-radius-dot|999px|--gleanit-amber/u);
     }
   });
 
   it("只追加新的规则：原有的部分一个字没动", () => {
     // 原有规则以这一条 print 规则收尾；它之后才是追加的部分。
     const original = css.slice(0, css.indexOf(marker));
-    expect(original).toContain(".qz-prose h2::after,\n  .qz-seam {\n    display: none;\n  }\n}");
-    expect(original.match(/^\.qz-[a-z-]+ \{$/gmu)?.length).toBeGreaterThan(60);
+    expect(original).toContain(".gleanit-prose h2::after,\n  .gleanit-seam {\n    display: none;\n  }\n}");
+    expect(original.match(/^\.gleanit-[a-z-]+ \{$/gmu)?.length).toBeGreaterThan(60);
   });
 });

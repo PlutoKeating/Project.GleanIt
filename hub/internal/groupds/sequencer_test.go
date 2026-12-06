@@ -22,9 +22,9 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"quetzalcoatl-hub/internal/auth"
-	"quetzalcoatl-hub/internal/groupds"
-	"quetzalcoatl-hub/internal/store"
+	"gleanit-hub/internal/auth"
+	"gleanit-hub/internal/groupds"
+	"gleanit-hub/internal/store"
 )
 
 type fixedClock struct{ now time.Time }
@@ -132,8 +132,8 @@ func newHarness(t *testing.T) *harness {
 		t.Fatalf("NewLocalBlobStore: %v", err)
 	}
 	authSvc, err := auth.NewService(st, blobs, auth.Config{
-		RPID:                   "hub.quetzalcoatl.example",
-		AllowedOrigins:         []string{"https://hub.quetzalcoatl.example"},
+		RPID:                   "hub.gleanit.example",
+		AllowedOrigins:         []string{"https://hub.gleanit.example"},
 		ServerIdentity:         "server:quetzalcoatl-hub:v2",
 		PairingHMACSecret:      secret,
 		DefaultAgentQuotaBytes: 1 << 20,

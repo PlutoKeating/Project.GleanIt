@@ -6,20 +6,20 @@ import { join } from "node:path";
 import { callMcpTool } from "../lib/mcp.js";
 
 test("一次性 stdio JSON-RPC 把工具结果读出来", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "qz-mcp-client-"));
-  const qz = join(dir, "qz");
-  writeFileSync(qz, `#!/bin/sh
+  const dir = mkdtempSync(join(tmpdir(), "glit-mcp-client-"));
+  const glit = join(dir, "glit");
+  writeFileSync(glit, `#!/bin/sh
 while IFS= read -r line; do
   case "$line" in
     *'"id":2'*) printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"找到了 2 条"}]}}' ;;
   esac
 done
 `);
-  chmodSync(qz, 0o755);
-  assert.equal(await callMcpTool(qz, "recall", { query: "部署" }, 2000), "找到了 2 条");
+  chmodSync(glit, 0o755);
+  assert.equal(await callMcpTool(glit, "recall", { query: "部署" }, 2000), "找到了 2 条");
 });
 
-test("不存在的 qz 返回可读错误", async () => {
-  const text = await callMcpTool(join(tmpdir(), "definitely-no-qz"), "recall", {}, 500);
+test("不存在的 glit 返回可读错误", async () => {
+  const text = await callMcpTool(join(tmpdir(), "definitely-no-glit"), "recall", {}, 500);
   assert.match(text, /无法启动/);
 });
