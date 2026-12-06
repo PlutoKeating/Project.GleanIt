@@ -2,7 +2,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
 //! `quetzalcoatld` 群房间运行时：每加入一个群即构造独立 `GroupRoomEngine` + `AnpP9FloorGate` +
-//! `UnreadWatermarkBarrier`，经 Hub `/v1/groups/*` 原子定序密文提交，并把 MLS 状态确定性持久化进脊柱。
+//! `UnreadWatermarkBarrier`，经 Hub `/v1/groups/*` 原子定序密文提交，并把 MLS snapshot 写入spine私有表。
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -451,6 +451,18 @@ impl GroupRoomRuntime {
         else {
             return Ok(None);
         };
+        if reencrypt_only {
+            return publish_epoch_commit(
+                client,
+                room_id,
+                self.agent_id,
+                self.device_id,
+                mls_epoch,
+                parent_seq,
+                message_bytes,
+            )
+            .map(Some);
+        }
         let receipt = block_on(client.append_group_commit(
             room_id,
             self.agent_id,
@@ -471,13 +483,6 @@ impl GroupRoomRuntime {
             // 自己发布的行只计入“己方已发布”游标：绝不推进 MLS 扫描游标或语义水位线，
             // 否则会跳过同步尚未扫描到的对端约束（历史缺陷）。
             room.own_published_seq = room.own_published_seq.max(seq);
-        }
-    }
-
-    /// 发布失败时丢弃待定 Commit，保证重试不会卡在 `PendingCommitExists`。
-    fn discard_pending_on(&mut self, room_id: &str) {
-        if let Some(room) = self.rooms.get_mut(room_id) {
-            let _ = room.engine.discard_pending_commit();
         }
     }
 
@@ -651,22 +656,23 @@ impl GroupRoomRuntime {
                     .ok_or_else(|| QuetzalcoatlError::PermissionDenied {
                         detail: format!("群 {room_id} 尚未在本机创建/加入"),
                     })?;
-            let parent_seq = room.semantic_read_seq;
-            (room.engine.add_member(&key_package)?, parent_seq)
+            let handoff = room.engine.add_member(&key_package)?;
+            let parent_seq = room.engine.publication_parent_seq(
+                room.semantic_read_seq,
+                self.hub_client
+                    .as_ref()
+                    .is_some_and(|client| client.session_token().is_some()),
+            )?;
+            (handoff, parent_seq)
         };
         // 先把待定 Commit 落盘：发布后崩溃可在重启时合并待定状态收敛。
         if let Some(room) = self.rooms.get(room_id) {
             room.engine.persist_to(store)?;
         }
-        // 再把同一份 MLS Commit 发布到 Hub 群日志，成功后才在本地推进纪元；
-        // 发布失败则丢弃待定 Commit，让重试能重新生成而不是卡在 PendingCommitExists。
-        match self.publish_mls_message(room_id, handoff.epoch, parent_seq, &handoff.commit, true) {
-            Ok(seq) => self.note_published_seq(room_id, seq),
-            Err(err) => {
-                self.discard_pending_on(room_id);
-                return Err(err);
-            }
-        }
+        // 结果不明时保留同一份pending及原字节；重启后核对原提交或原样重发。
+        let seq =
+            self.publish_mls_message(room_id, handoff.epoch, parent_seq, &handoff.commit, true)?;
+        self.note_published_seq(room_id, seq);
         let room =
             self.rooms
                 .get_mut(room_id)
@@ -676,7 +682,13 @@ impl GroupRoomRuntime {
         room.engine.commit_pending()?;
         room.engine.persist_to(store)?;
         let mls_epoch = room.engine.mls_epoch();
-        if as_steward {
+        if as_steward
+            && !self.stewards.list_for_group(room_id).iter().any(|grant| {
+                grant.is_active()
+                    && grant.steward_agent_id == agent_id
+                    && grant.mls_identity == handoff.member_identity
+            })
+        {
             let steward = StewardGrant::new(
                 room_id,
                 agent_id,
@@ -902,7 +914,7 @@ impl GroupRoomRuntime {
                 if commit.kind == MLS_COMMIT_KIND {
                     let local_epoch = room.engine.mls_epoch();
                     let from_self = commit.sender_agent_id == self_agent_str;
-                    // 只有“同设备”的待定 Commit 才能本地合并；跨设备合并会静默分叉。
+                    // 作者相同仍不足以认定同一Commit，必须核原epoch及精确字节。
                     let same_device =
                         pending_commit_belongs_to_device(&commit.sender_device_id, self.device_id);
                     if commit.mls_epoch > local_epoch {
@@ -913,12 +925,24 @@ impl GroupRoomRuntime {
                                 head_seq: prepared.head_group_seq,
                             });
                         }
-                        if from_self && same_device && room.engine.has_pending_commit() {
-                            // 本机（同一设备）发布后崩溃：待定 Commit 就是这一行。
+                        let decoded = base64_decode(&commit.ciphertext_b64)?;
+                        if room.engine.has_pending_commit() {
+                            if !from_self
+                                || !same_device
+                                || !room.engine.publication_matches(
+                                    commit.mls_epoch,
+                                    commit.causal_parent_seq,
+                                    &decoded,
+                                )
+                            {
+                                return Err(QuetzalcoatlError::WatermarkConflict {
+                                    last_seen_seq: commit.server_seq.saturating_sub(1),
+                                    head_seq: prepared.head_group_seq,
+                                });
+                            }
                             room.engine.commit_pending()?;
                         } else {
-                            room.engine
-                                .process_incoming(&base64_decode(&commit.ciphertext_b64)?)?;
+                            room.engine.process_incoming(&decoded)?;
                         }
                         applied_any = true;
                     } else if commit.mls_epoch == local_epoch {
@@ -926,10 +950,7 @@ impl GroupRoomRuntime {
                             // 只有“本设备”发布的当前纪元行才是本地已生效的重复；
                             // 同一 Agent 的另一台设备的提案必须照常入队，否则群主按引用
                             // 提交时该设备无法解析引用，会永久卡死同步。
-                            if room.engine.has_pending_commit() {
-                                room.engine.commit_pending()?;
-                                applied_any = true;
-                            }
+                            // 当前epoch的旧行不能确认本地尚未发布的E+1候选。
                         } else {
                             // 对端当前纪元：先解析（损坏载荷立即 fail closed），
                             // 提案处理失败必须上抛；已合入的历史 Commit 允许幂等重放。
@@ -964,7 +985,7 @@ impl GroupRoomRuntime {
                 expected = commit.server_seq.saturating_add(1);
             }
             // 提案入队同样属于必须持久化的状态（否则重启后 server_seq 已标记已读却丢提案）。
-            if applied_any {
+            if applied_any || room.engine.has_publication() {
                 room.engine.persist_to(store)?;
             }
             room.mls_cursor_seq = prepared.head_group_seq;
@@ -1012,13 +1033,14 @@ impl GroupRoomRuntime {
         let Some(room) = self.rooms.get_mut(room_id) else {
             return Ok(None);
         };
-        if !room.is_owner || !room.engine.has_staged_proposals() || room.engine.has_pending_commit()
-        {
+        if !room.is_owner || !room.engine.has_staged_proposals() {
             return Ok(None);
         }
         let mls_epoch = room.engine.mls_epoch().saturating_add(1);
-        let parent_seq = room.semantic_read_seq;
         let commit = room.engine.commit_pending_proposals()?;
+        let parent_seq = room
+            .engine
+            .publication_parent_seq(room.semantic_read_seq, client.is_some())?;
         // 先落盘待定状态：发布后崩溃可在重启时通过合并待定 Commit 收敛。
         room.engine.persist_to(store)?;
         Ok(Some(OwnerCommitPlan {
@@ -1037,22 +1059,19 @@ impl GroupRoomRuntime {
         let Some(client) = &plan.client else {
             return Ok(None);
         };
-        let receipt = block_on(client.append_group_commit(
+        publish_epoch_commit(
+            client,
             &plan.room_id,
             plan.agent_id,
             plan.device_id,
             plan.mls_epoch,
             plan.parent_seq,
-            &serde_json::json!([]),
-            &base64_encode(&plan.commit),
-            MLS_COMMIT_KIND,
-            "agent",
-            true,
-        ))?;
-        Ok(Some(receipt.server_seq))
+            &plan.commit,
+        )
+        .map(Some)
     }
 
-    /// 短锁阶段：合并群主 Commit（发布失败则丢弃待定状态，提案仍在队列里可重试）。
+    /// 短锁阶段：只合并同一发布计划；结果不明时保留已落盘pending与原字节。
     pub fn finish_owner_commit<S: MaterializedStore + ?Sized>(
         &mut self,
         plan: OwnerCommitPlan,
@@ -1062,16 +1081,22 @@ impl GroupRoomRuntime {
         match published {
             Ok(seq) => {
                 if let Some(room) = self.rooms.get_mut(&plan.room_id) {
+                    if !room.engine.publication_matches(
+                        plan.mls_epoch,
+                        plan.parent_seq,
+                        &plan.commit,
+                    ) {
+                        return Err(QuetzalcoatlError::IntegrityViolation {
+                            detail: String::from("MLS 发布回执与本地恢复意图不匹配"),
+                        });
+                    }
                     room.engine.commit_pending()?;
                     room.engine.persist_to(store)?;
                 }
                 self.note_published_seq(&plan.room_id, seq);
                 Ok(())
             }
-            Err(err) => {
-                self.discard_pending_on(&plan.room_id);
-                Err(err)
-            }
+            Err(err) => Err(err),
         }
     }
 
@@ -1552,12 +1577,13 @@ impl GroupRoomRuntime {
                 .any(|member| member == &identity_name)
             {
                 let handoff = room.engine.remove_member(&identity_name)?;
-                (
-                    Some(handoff.commit),
-                    handoff.epoch,
-                    current,
+                let parent_seq = room.engine.publication_parent_seq(
                     room.semantic_read_seq,
-                )
+                    self.hub_client
+                        .as_ref()
+                        .is_some_and(|client| client.session_token().is_some()),
+                )?;
+                (Some(handoff.commit), handoff.epoch, current, parent_seq)
             } else {
                 (None, current, current, room.semantic_read_seq)
             }
@@ -1568,13 +1594,8 @@ impl GroupRoomRuntime {
                 room.engine.persist_to(store)?;
             }
             // 再把同一份 MLS Commit 发布到 Hub，成功后才在本地推进纪元。
-            match self.publish_mls_message(room_id, new_epoch, parent_seq, commit, true) {
-                Ok(seq) => self.note_published_seq(room_id, seq),
-                Err(err) => {
-                    self.discard_pending_on(room_id);
-                    return Err(err);
-                }
-            }
+            let seq = self.publish_mls_message(room_id, new_epoch, parent_seq, commit, true)?;
+            self.note_published_seq(room_id, seq);
             let room =
                 self.rooms
                     .get_mut(room_id)
@@ -1582,6 +1603,9 @@ impl GroupRoomRuntime {
                         detail: format!("群 {room_id} 未加入"),
                     })?;
             room.engine.commit_pending()?;
+        }
+        // Also retry the durable tail when memory already merged before a failed write.
+        if let Some(room) = self.rooms.get(room_id) {
             room.engine.persist_to(store)?;
         }
         let rotated_epoch = self
@@ -1625,6 +1649,61 @@ fn commit_to_event(commit: &GroupCommitRecord) -> Result<InterveningEvent> {
         emoji: None,
         sender_agent_id: commit.sender_agent_id.parse().ok(),
     })
+}
+
+// HTTP errors (including 500, timeout and a lost response) do not prove that an
+// append failed. Reconcile exact bytes first; if the epoch is still available,
+// resend the original Commit. The Hub's atomic E -> E+1 constraint arbitrates races.
+fn publish_epoch_commit(
+    client: &HubClient,
+    room_id: &str,
+    agent: AgentId,
+    device: DeviceId,
+    epoch: u64,
+    parent_seq: u64,
+    bytes: &[u8],
+) -> Result<u64> {
+    let (commits, head, hub_epoch) = fetch_commits_until_head(client, room_id, 0)?;
+    // Only the FIRST row at E+1 won the atomic epoch advance. A later ordinary
+    // row can replay even these exact bytes and must not impersonate that winner.
+    if let Some(commit) = commits
+        .iter()
+        .filter(|c| c.mls_epoch == epoch)
+        .min_by_key(|c| c.server_seq)
+    {
+        if commit.kind == MLS_COMMIT_KIND
+            && commit.group_id == room_id
+            && commit.sender_agent_id == agent.to_string()
+            && pending_commit_belongs_to_device(&commit.sender_device_id, device)
+            && commit.causal_parent_seq == parent_seq
+            && base64_decode(&commit.ciphertext_b64)? == bytes
+        {
+            return Ok(commit.server_seq);
+        }
+        return Err(QuetzalcoatlError::WatermarkConflict {
+            last_seen_seq: parent_seq,
+            head_seq: head,
+        });
+    }
+    if hub_epoch >= epoch {
+        return Err(QuetzalcoatlError::WatermarkConflict {
+            last_seen_seq: parent_seq,
+            head_seq: head,
+        });
+    }
+    let receipt = block_on(client.append_group_commit(
+        room_id,
+        agent,
+        device,
+        epoch,
+        parent_seq,
+        &serde_json::json!([]),
+        &base64_encode(bytes),
+        MLS_COMMIT_KIND,
+        "agent",
+        true,
+    ))?;
+    Ok(receipt.server_seq)
 }
 
 /// 分页拉取截止 `last_seen` 之后的全部提交；任何缺口/截断一律 fail closed。

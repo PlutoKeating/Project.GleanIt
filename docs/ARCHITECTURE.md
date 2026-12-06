@@ -276,11 +276,21 @@ debug 构建显式设置 `QUETZALCOATL_SYNC_DIAGNOSTIC=stages` 后，沿用本�
 `crypto-debug`。MLS 身份由既有 OS CSPRNG 填充 32 字节 Ed25519 seed，再交给 Dalek；
 临时 seed 由 `Zeroizing` 擦除。新版 `ExportedSecret` 仅借出字节，继续导出同一标签和上下文的 32 字节纪元密钥。
 
-快照继续将 MemoryStorage 的原始键值按字典序写入私有脊柱块；上游 RC 已更改若干 enum 的
+快照将 MemoryStorage 的原始键值按字典序写入spine的本机私有表，使用 `put_private_blob` 的SQLite UPSERT，
+不经签名事件append。待发布的add/remove/proposal Commit同时保存原操作、精确字节、原epoch、
+causal parent及是否需要Hub确认，与pending状态处于同一snapshot。HTTP500、超时或读响应失败都视为
+发布结果不明，不丢弃/重造Commit；重启后核对Hub建立目标epoch的首条记录（作者/设备/原字节须匹配），
+或在epoch仍可推进时原样重发，由Hub原子E→E+1约束仲裁。后续普通行重放相同字节不能冒充epoch赢家。
+另一Commit已获胜时返回明确冲突，保留本地待核状态，不自动合并本地不同pending或重建群。
+失去Hub认证不能把尚未确认的远端发布降级成本地成功；任何snapshot写入失败向调用方返回错误，
+合并后写入失败的尾步骤也必须重试落盘。当前实现没有自动解决真实竞争分支的入口。
+
+上游 RC 已更改若干 enum 的
 存储标签，外层快照版本号不表示其内层存储跨版本兼容。这里仅支持本次依赖版本产生的状态恢复，
 不提供 OpenMLS 0.8 旧状态迁移或旧客户端兼容，也未启用 `0-8-1-storage-format`。
 发布回滚不能让旧程序读取 RC 写出的群快照；恢复必须保留全部新写入，使用支持当前 RC 存储格式的
-兼容构建和同格式快照。不提供无损降级到 0.8 的路径；回退旧备份丢弃新写入、自动重建群都不算回滚成功。
+兼容构建和同格式快照，兼容构建还必须保留待确认发布意图。不提供无损降级到 0.8 的路径；
+回退旧备份丢弃新写入、自动重建群都不算回滚成功。
 候选依赖必须通过官方 MLS KAT 与独立协议/持久化审查后才可采用，普通建群往返测试不替代该门禁。
 
 ## 11. 通道、能力与桥接

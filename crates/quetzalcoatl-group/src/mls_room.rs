@@ -250,7 +250,7 @@ impl Signer for RoomSigner {
 }
 
 /// 邀请/加人交接载荷：提交、欢迎消息与（可选）棘轮树。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinHandoff {
     pub commit: Vec<u8>,
     pub welcome: Vec<u8>,
@@ -261,7 +261,7 @@ pub struct JoinHandoff {
 }
 
 /// 踢人交接载荷。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemovalHandoff {
     pub commit: Vec<u8>,
     pub epoch: u64,
@@ -307,6 +307,44 @@ pub struct GroupRoomEngine {
     provider: RoomProvider,
     group: MlsGroup,
     signer: RoomSigner,
+    publication: Option<CommitPublication>,
+}
+
+// The original wire bytes and operation are stored in the SAME private snapshot as
+// the MLS pending state. Retain the last completed operation for idempotent tails.
+// No Debug: this is local recovery material, not a diagnostic payload.
+#[derive(Clone, Serialize, Deserialize)]
+struct CommitPublication {
+    base_epoch: u64,
+    parent_seq: Option<u64>,
+    #[serde(default)]
+    hub_required: bool,
+    action: CommitAction,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+enum CommitAction {
+    Add {
+        key_package_hash: String,
+        handoff: JoinHandoff,
+    },
+    Remove {
+        identity: String,
+        handoff: RemovalHandoff,
+    },
+    Proposals {
+        commit: Vec<u8>,
+    },
+}
+
+impl CommitPublication {
+    fn bytes(&self) -> &[u8] {
+        match &self.action {
+            CommitAction::Add { handoff, .. } => &handoff.commit,
+            CommitAction::Remove { handoff, .. } => &handoff.commit,
+            CommitAction::Proposals { commit } => commit,
+        }
+    }
 }
 
 impl std::fmt::Debug for GroupRoomEngine {
@@ -363,6 +401,7 @@ impl GroupRoomEngine {
             provider,
             group,
             signer,
+            publication: None,
         })
     }
 
@@ -434,6 +473,7 @@ impl GroupRoomEngine {
             provider: pending.provider,
             group,
             signer,
+            publication: None,
         })
     }
 
@@ -498,6 +538,20 @@ impl GroupRoomEngine {
 
     /// 邀请新成员：生成待合并 Commit，并返回 Welcome 交接载荷。
     pub fn add_member(&mut self, key_package_bytes: &[u8]) -> Result<JoinHandoff> {
+        let key_package_hash = blake3::hash(key_package_bytes).to_hex().to_string();
+        if let Some(CommitPublication {
+            action:
+                CommitAction::Add {
+                    key_package_hash: saved,
+                    handoff,
+                },
+            ..
+        }) = &self.publication
+            && saved == &key_package_hash
+            && self.publication_is_current()
+        {
+            return Ok(handoff.clone());
+        }
         let key_package =
             openmls::prelude::KeyPackageIn::tls_deserialize_exact_bytes(key_package_bytes)
                 .map_err(|err| mls_error("解析 KeyPackage 失败", err))?
@@ -526,13 +580,23 @@ impl GroupRoomEngine {
             .export_ratchet_tree()
             .tls_serialize_detached()
             .map_err(|err| mls_error("序列化棘轮树失败", err))?;
-        Ok(JoinHandoff {
+        let handoff = JoinHandoff {
             commit: commit_bytes,
             welcome: welcome_bytes,
             ratchet_tree,
             member_identity,
             epoch: self.mls_epoch().saturating_add(1),
-        })
+        };
+        self.publication = Some(CommitPublication {
+            base_epoch: self.mls_epoch(),
+            parent_seq: None,
+            hub_required: false,
+            action: CommitAction::Add {
+                key_package_hash,
+                handoff: handoff.clone(),
+            },
+        });
+        Ok(handoff)
     }
 
     /// 提交本地待定 Commit（加人/踢人后必须调用，纪元才正式推进）。
@@ -543,11 +607,55 @@ impl GroupRoomEngine {
         Ok(self.mls_epoch())
     }
 
-    /// 丢弃本地待定 Commit（发布到 Hub 失败时回滚，保证重试不会卡在 PendingCommitExists）。
+    /// Bind a publication to its original causal parent before persisting/sending.
+    pub fn publication_parent_seq(&mut self, candidate: u64, has_hub: bool) -> Result<u64> {
+        let publication = self.publication.as_mut().ok_or_else(|| {
+            mls_error(
+                "MLS 发布缺少原始恢复意图",
+                "refusing to reconstruct different wire bytes",
+            )
+        })?;
+        if publication.hub_required && !has_hub {
+            return Err(QuetzalcoatlError::PermissionDenied {
+                detail: String::from("待确认MLS发布需要Hub认证确认，不能降级为本地提交"),
+            });
+        }
+        publication.hub_required |= has_hub;
+        Ok(*publication.parent_seq.get_or_insert(candidate))
+    }
+
+    /// Exact epoch, parent and wire equality; device identity alone cannot identify a Commit.
+    #[must_use]
+    pub fn publication_matches(&self, epoch: u64, parent_seq: u64, bytes: &[u8]) -> bool {
+        self.publication.as_ref().is_some_and(|p| {
+            p.base_epoch.checked_add(1) == Some(epoch)
+                && p.parent_seq == Some(parent_seq)
+                && p.bytes() == bytes
+        })
+    }
+
+    fn publication_is_current(&self) -> bool {
+        self.publication.as_ref().is_some_and(|p| {
+            if self.has_pending_commit() {
+                p.base_epoch == self.mls_epoch()
+            } else {
+                p.base_epoch.checked_add(1) == Some(self.mls_epoch())
+            }
+        })
+    }
+
+    #[must_use]
+    pub fn has_publication(&self) -> bool {
+        self.publication.is_some()
+    }
+
+    /// 丢弃明确不再发布的本地候选。网络错误不能证明未发布，调用方不得据此丢弃。
     pub fn discard_pending_commit(&mut self) -> Result<()> {
         self.group
             .clear_pending_commit(self.provider.storage())
-            .map_err(|err| mls_error("丢弃待定 Commit 失败", err))
+            .map_err(|err| mls_error("丢弃待定 Commit 失败", err))?;
+        self.publication = None;
+        Ok(())
     }
 
     /// 生成 MLS `Leave`（SelfRemove/Remove）提案；自我移除必须由其他成员提交，
@@ -562,6 +670,15 @@ impl GroupRoomEngine {
 
     /// 踢出成员：生成待合并 Commit 并返回新纪元编号。
     pub fn remove_member(&mut self, member_identity: &str) -> Result<RemovalHandoff> {
+        if let Some(CommitPublication {
+            action: CommitAction::Remove { identity, handoff },
+            ..
+        }) = &self.publication
+            && identity == member_identity
+            && self.publication_is_current()
+        {
+            return Ok(handoff.clone());
+        }
         let target = member_identity.as_bytes();
         let index = self
             .group
@@ -582,10 +699,20 @@ impl GroupRoomEngine {
             .group
             .remove_members(&self.provider, &self.signer, &[index])
             .map_err(|err| mls_error("移除群成员失败", err))?;
-        Ok(RemovalHandoff {
+        let handoff = RemovalHandoff {
             commit: serialize_message(&commit)?,
             epoch: self.mls_epoch().saturating_add(1),
-        })
+        };
+        self.publication = Some(CommitPublication {
+            base_epoch: self.mls_epoch(),
+            parent_seq: None,
+            hub_required: false,
+            action: CommitAction::Remove {
+                identity: member_identity.to_owned(),
+                handoff: handoff.clone(),
+            },
+        });
+        Ok(handoff)
     }
 
     /// 处理其他成员下发的 Commit / Proposal。
@@ -652,11 +779,28 @@ impl GroupRoomEngine {
 
     /// 把已暂存的提案组装成一次 Commit（群主提交离群提案用），返回序列化消息。
     pub fn commit_pending_proposals(&mut self) -> Result<Vec<u8>> {
+        if self.has_pending_commit()
+            && let Some(CommitPublication {
+                action: CommitAction::Proposals { commit },
+                ..
+            }) = &self.publication
+        {
+            return Ok(commit.clone());
+        }
         let (commit, _welcome, _group_info) = self
             .group
             .commit_to_pending_proposals(&self.provider, &self.signer)
             .map_err(|err| mls_error("提交暂存提案失败", err))?;
-        serialize_message(&commit)
+        let commit = serialize_message(&commit)?;
+        self.publication = Some(CommitPublication {
+            base_epoch: self.mls_epoch(),
+            parent_seq: None,
+            hub_required: false,
+            action: CommitAction::Proposals {
+                commit: commit.clone(),
+            },
+        });
+        Ok(commit)
     }
 
     /// 加密应用消息（仅密文，永不写 Hub 明文）。
@@ -694,7 +838,7 @@ impl GroupRoomEngine {
         format!("{STATE_DOC_PREFIX}/{room_id}")
     }
 
-    /// 将完整 MLS 状态（含发送棘轮、纪元密钥与棘轮树）确定性落盘至 `quetzalcoatl-spine`。
+    /// 将MLS状态和原始发布意图作为同一snapshot写入spine私有表（不是签名事件append）。
     pub fn persist_to<S: MaterializedStore + ?Sized>(&self, store: &mut S) -> Result<()> {
         let doc = PersistedGroupState {
             version: PERSIST_VERSION,
@@ -702,6 +846,7 @@ impl GroupRoomEngine {
             identity: self.identity.name().to_owned(),
             epoch: self.mls_epoch(),
             entries: self.provider.snapshot_entries()?,
+            publication: self.publication.clone(),
         };
         let body =
             serde_json::to_string(&doc).map_err(|err| QuetzalcoatlError::SerializationError {
@@ -763,6 +908,7 @@ impl GroupRoomEngine {
             provider,
             group,
             signer,
+            publication: doc.publication,
         })
     }
 }
@@ -774,6 +920,8 @@ struct PersistedGroupState {
     identity: String,
     epoch: u64,
     entries: Vec<(String, String)>,
+    #[serde(default)]
+    publication: Option<CommitPublication>,
 }
 
 fn serialize_message(message: &MlsMessageOut) -> Result<Vec<u8>> {
