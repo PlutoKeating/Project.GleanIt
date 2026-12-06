@@ -19,8 +19,9 @@ pub use ledger::{
     encode_events_jsonl, parse_events_jsonl,
 };
 pub use store::{
-    AtomicPrivateBlobStore, MaterializedMemory, MaterializedMessage, MaterializedRun,
-    MaterializedStore, MaterializedThread, RusqliteWalStore, SpineEventHead,
+    AtomicLocalAppendStore, AtomicPrivateBlobStore, LocalAppendCommit, LocalAppendError,
+    MaterializedMemory, MaterializedMessage, MaterializedRun, MaterializedStore,
+    MaterializedThread, PreparedLocalAppend, PrivateBlobCas, RusqliteWalStore, SpineEventHead,
 };
 
 use std::collections::BTreeMap;
@@ -44,6 +45,7 @@ pub struct SpineEngine<S: MaterializedStore> {
     hlc: HlcTimestamp,
     store: S,
     auto_pack_threshold: usize,
+    atomic_recovery_required: bool,
 }
 
 impl<S: MaterializedStore> SpineEngine<S> {
@@ -68,6 +70,7 @@ impl<S: MaterializedStore> SpineEngine<S> {
             hlc: initial_hlc,
             store,
             auto_pack_threshold: AUTO_PACK_EVENT_THRESHOLD,
+            atomic_recovery_required: false,
         })
     }
 
@@ -79,6 +82,12 @@ impl<S: MaterializedStore> SpineEngine<S> {
     #[must_use]
     pub const fn local_hlc(&self) -> HlcTimestamp {
         self.hlc
+    }
+
+    /// 上层幂等路径也必须检查此状态，不能从结果不明的连接读取后冒充 AlreadyApplied。
+    #[must_use]
+    pub const fn atomic_append_requires_recovery(&self) -> bool {
+        self.atomic_recovery_required
     }
 
     #[must_use]
@@ -106,6 +115,15 @@ impl<S: MaterializedStore> SpineEngine<S> {
 
     pub fn set_auto_pack_threshold(&mut self, threshold: usize) {
         self.auto_pack_threshold = threshold.max(1);
+    }
+
+    /// 只查询本机封包阈值，不执行维护；幂等来源重试据此保留待维护状态。
+    pub fn local_packing_pending(&self, compartment: PackCompartment) -> Result<bool> {
+        Ok(self
+            .store
+            .list_unpacked_events(self.local_device.device_id(), compartment)?
+            .len()
+            >= self.auto_pack_threshold)
     }
 
     fn seal_compartment_if_nonempty(
@@ -595,5 +613,80 @@ impl<S: MaterializedStore> SpineEngine<S> {
         local_wall_ms: u64,
     ) -> Result<V1ImportReport> {
         run_import_v1(self, soul_dir, db_paths, local_wall_ms)
+    }
+}
+
+/// 已确认提交的签名位置；维护待做不能改变提交状态。
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CommittedAppend {
+    pub seq: u64,
+    pub event_hash: ArtifactId,
+    pub hlc: HlcTimestamp,
+    pub maintenance_pending: bool,
+}
+
+impl<S: AtomicLocalAppendStore> SpineEngine<S> {
+    /// 在同一事务里追加一个签名事件和 private CAS；不自动封包。
+    pub fn append_event_atomic(
+        &mut self,
+        compartment: PackCompartment,
+        payload: &str,
+        private_changes: Vec<PrivateBlobCas>,
+        wall_ms: u64,
+    ) -> std::result::Result<CommittedAppend, LocalAppendError> {
+        if self.atomic_recovery_required {
+            return Err(LocalAppendError::RecoveryRequired);
+        }
+        let device = self.local_device.device_id();
+        if !self.epoch_ring.is_device_active(device) {
+            return Err(QuetzalcoatlError::PermissionDenied {
+                detail: String::from("local device is inactive"),
+            }
+            .into());
+        }
+        let expected_head = self.store.device_chain_head(device)?;
+        let seq = expected_head
+            .map_or(Some(1), |(seq, _)| seq.checked_add(1))
+            .ok_or_else(|| QuetzalcoatlError::IntegrityViolation {
+                detail: String::from("local sequence overflow"),
+            })?;
+        let previous_hlc = self
+            .store
+            .list_device_events(device)?
+            .last()
+            .map_or(self.hlc, |e| self.hlc.max(e.header.hlc));
+        let hlc = previous_hlc.tick(wall_ms, device.hlc_node_tag())?;
+        let event = SpineEvent::sign_new(
+            self.agent_id,
+            &self.local_device,
+            self.epoch_ring.current_epoch(),
+            seq,
+            expected_head.map_or(ArtifactId::ZERO, |(_, hash)| hash),
+            hlc,
+            payload,
+        )?;
+        let event_hash = event.event_blake3;
+        let append = PreparedLocalAppend {
+            expected_head,
+            event,
+            compartment,
+            private_changes,
+        };
+        let outcome = match self.store.commit_local_append(&append) {
+            Ok(committed) => committed,
+            Err(LocalAppendError::RecoveryRequired) => {
+                self.atomic_recovery_required = true;
+                return Err(LocalAppendError::RecoveryRequired);
+            }
+            Err(error) => return Err(error),
+        };
+        self.hlc = hlc;
+        let packing_pending = self.local_packing_pending(compartment).unwrap_or(true);
+        Ok(CommittedAppend {
+            seq,
+            event_hash,
+            hlc,
+            maintenance_pending: outcome.maintenance_pending || packing_pending,
+        })
     }
 }

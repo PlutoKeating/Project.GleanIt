@@ -8,6 +8,7 @@ use quetzalcoatl_types::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::ledger::{SpineCheckpoint, SpineEvent, SpineEventHeader};
 
@@ -175,6 +176,109 @@ pub trait AtomicPrivateBlobStore: MaterializedStore {
     ) -> Result<usize>;
 }
 
+/// 精确私有块 CAS；值可能含条目密钥，禁止 Debug/serde，离开作用域清零。
+pub struct PrivateBlobCas {
+    key: Zeroizing<String>,
+    expected: Option<Zeroizing<String>>,
+    replacement: Option<Zeroizing<String>>,
+}
+
+impl PrivateBlobCas {
+    pub fn new(key: String, expected: Option<String>, replacement: Option<String>) -> Self {
+        Self {
+            key: Zeroizing::new(key),
+            expected: expected.map(Zeroizing::new),
+            replacement: replacement.map(Zeroizing::new),
+        }
+    }
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+    pub fn expected(&self) -> Option<&str> {
+        self.expected.as_deref().map(String::as_str)
+    }
+    pub fn replacement(&self) -> Option<&str> {
+        self.replacement.as_deref().map(String::as_str)
+    }
+}
+
+/// 只能由引擎构造；实现存储能力只能读取签名事件与预期链头。
+///
+/// ```compile_fail
+/// use quetzalcoatl_spine::{PreparedLocalAppend, SpineEvent};
+/// use quetzalcoatl_crypto::PackCompartment;
+/// fn forge(event: SpineEvent) -> PreparedLocalAppend {
+///     PreparedLocalAppend { expected_head: None, event,
+///         compartment: PackCompartment::Core, private_changes: vec![] }
+/// }
+/// ```
+pub struct PreparedLocalAppend {
+    pub(crate) expected_head: Option<(u64, ArtifactId)>,
+    pub(crate) event: SpineEvent,
+    pub(crate) compartment: PackCompartment,
+    pub(crate) private_changes: Vec<PrivateBlobCas>,
+}
+
+impl PreparedLocalAppend {
+    pub fn expected_head(&self) -> Option<(u64, ArtifactId)> {
+        self.expected_head
+    }
+    pub fn event(&self) -> &SpineEvent {
+        &self.event
+    }
+    pub fn compartment(&self) -> PackCompartment {
+        self.compartment
+    }
+    pub fn private_changes(&self) -> &[PrivateBlobCas] {
+        &self.private_changes
+    }
+}
+
+#[derive(Debug)]
+pub enum LocalAppendError {
+    /// 已确认没有提交；可修正输入后重试。
+    NotCommitted(QuetzalcoatlError),
+    /// COMMIT/ROLLBACK 结果不明；本实例禁止再次 atomic 追加，须重开并按签名历史对账。
+    RecoveryRequired,
+}
+impl From<QuetzalcoatlError> for LocalAppendError {
+    fn from(error: QuetzalcoatlError) -> Self {
+        Self::NotCommitted(error)
+    }
+}
+impl std::fmt::Display for LocalAppendError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotCommitted(error) => write!(f, "local append not committed: {error}"),
+            Self::RecoveryRequired => {
+                f.write_str("local append requires reopen and reconciliation")
+            }
+        }
+    }
+}
+impl std::error::Error for LocalAppendError {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalAppendCommit {
+    pub maintenance_pending: bool,
+}
+
+/// 一个签名事件与明确 CAS 同事务；无非原子默认路径。
+///
+/// ```compile_fail
+/// use quetzalcoatl_spine::{MaterializedStore, SpineEngine};
+/// use quetzalcoatl_crypto::PackCompartment;
+/// fn unsupported<S: MaterializedStore>(engine: &mut SpineEngine<S>) {
+///     engine.append_event_atomic(PackCompartment::Core, "{}", vec![], 1);
+/// }
+/// ```
+pub trait AtomicLocalAppendStore: MaterializedStore {
+    fn commit_local_append(
+        &mut self,
+        append: &PreparedLocalAppend,
+    ) -> std::result::Result<LocalAppendCommit, LocalAppendError>;
+}
+
 fn sql_err(err: rusqlite::Error) -> QuetzalcoatlError {
     QuetzalcoatlError::StorageError {
         detail: format!("SQLite 物化存储错误: {err}"),
@@ -199,6 +303,7 @@ fn escape_fts_phrase(query: &str) -> String {
 /// 基于 `rusqlite` `journal_mode = WAL` + `FTS5 trigram` 的本地物化存储实现。
 pub struct RusqliteWalStore {
     conn: Connection,
+    local_append_recovery_required: bool,
 }
 
 impl RusqliteWalStore {
@@ -344,22 +449,236 @@ impl RusqliteWalStore {
         )
         .map_err(sql_err)?;
 
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            local_append_recovery_required: false,
+        })
     }
 
     /// 真删的最后一步：把预写日志并回主库并截断。
     ///
     /// 删除只是把主库里的页清零；被删内容的旧页还躺在预写日志里，直到下一次合并。
     fn purge_freed_pages(&self) -> Result<()> {
-        self.conn
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |_row| Ok(()))
-            .map_err(sql_err)
+        let busy: i64 = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |row| row.get(0))
+            .map_err(sql_err)?;
+        if busy != 0 {
+            return Err(QuetzalcoatlError::StorageError {
+                detail: String::from("WAL checkpoint busy; physical cleanup pending"),
+            });
+        }
+        Ok(())
     }
 
     pub fn journal_mode(&self) -> Result<String> {
         self.conn
             .query_row("PRAGMA journal_mode;", [], |row| row.get(0))
             .map_err(sql_err)
+    }
+}
+
+impl AtomicLocalAppendStore for RusqliteWalStore {
+    fn commit_local_append(
+        &mut self,
+        append: &PreparedLocalAppend,
+    ) -> std::result::Result<LocalAppendCommit, LocalAppendError> {
+        if self.local_append_recovery_required {
+            return Err(LocalAppendError::RecoveryRequired);
+        }
+        let mut keys = std::collections::BTreeSet::new();
+        for change in append.private_changes() {
+            if change.key().is_empty() || change.key().contains('\0') || !keys.insert(change.key())
+            {
+                return Err(QuetzalcoatlError::IntegrityViolation {
+                    detail: String::from("invalid or duplicate private CAS key"),
+                }
+                .into());
+            }
+        }
+        self.conn
+            .pragma_update(None, "secure_delete", "ON")
+            .map_err(sql_err)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(sql_err)?;
+        // Keep the guard alive through COMMIT/ROLLBACK: Transaction::commit consumes
+        // it and its Drop hides rollback failures in locked rusqlite 0.38.0.
+        let staged = (|| -> Result<()> {
+            let event = append.event();
+            let head: Option<(i64, String)> = tx.query_row(
+                "SELECT seq, event_blake3 FROM spine_events WHERE device_id=?1 ORDER BY seq DESC LIMIT 1",
+                [event.header.device_id.to_string()], |r| Ok((r.get(0)?, r.get(1)?))
+            ).optional().map_err(sql_err)?;
+            let head = head
+                .map(|(seq, hash)| ArtifactId::from_hex(&hash).map(|hash| (i64_to_u64(seq), hash)))
+                .transpose()?;
+            if head != append.expected_head() {
+                return Err(QuetzalcoatlError::IntegrityViolation {
+                    detail: String::from("local chain head conflict"),
+                });
+            }
+            for change in append.private_changes() {
+                let current: Option<String> = tx
+                    .query_row(
+                        "SELECT payload_json FROM private_blobs WHERE blob_key=?1",
+                        [change.key()],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(sql_err)?;
+                let current = current.map(Zeroizing::new);
+                if current.as_deref().map(String::as_str) != change.expected() {
+                    return Err(QuetzalcoatlError::IntegrityViolation {
+                        detail: String::from("private CAS conflict"),
+                    });
+                }
+            }
+            for change in append.private_changes() {
+                if let Some(value) = change.replacement() {
+                    tx.execute("INSERT INTO private_blobs(blob_key,payload_json,updated_hlc_hex) VALUES (?1,?2,?3)
+                        ON CONFLICT(blob_key) DO UPDATE SET payload_json=excluded.payload_json, updated_hlc_hex=excluded.updated_hlc_hex",
+                        params![change.key(), value, event.header.hlc.to_hex()]).map_err(sql_err)?;
+                } else {
+                    tx.execute(
+                        "DELETE FROM private_blobs WHERE blob_key=?1",
+                        [change.key()],
+                    )
+                    .map_err(sql_err)?;
+                }
+            }
+            tx.execute("INSERT INTO spine_events(device_id,seq,agent_id,epoch,hlc_be,hlc_hex,prev_blake3,payload_blake3,event_blake3,sig_hex,payload_utf8,compartment,pack_id)
+                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,NULL)",
+                params![event.header.device_id.to_string(), u64_to_i64(event.header.seq), event.header.agent_id.to_string(),
+                    u64_to_i64(event.header.epoch), event.header.hlc.to_be_bytes().as_slice(), event.header.hlc.to_hex(),
+                    event.header.prev_blake3.to_hex(), event.header.payload_blake3.to_hex(), event.event_blake3.to_hex(),
+                    &event.sig_hex, &event.payload_utf8, append.compartment().as_str()]).map_err(sql_err)?;
+            Ok(())
+        })();
+        if let Err(error) = staged {
+            if tx.is_autocommit() || tx.execute_batch("ROLLBACK").is_ok() {
+                return Err(LocalAppendError::NotCommitted(error));
+            }
+            self.local_append_recovery_required = true;
+            return Err(LocalAppendError::RecoveryRequired);
+        }
+        if let Err(error) = tx.execute_batch("COMMIT") {
+            return Err(classify_failed_commit(
+                &tx,
+                &mut self.local_append_recovery_required,
+                error,
+            ));
+        }
+        drop(tx);
+        let deletes = append
+            .private_changes()
+            .iter()
+            .any(|c| c.replacement().is_none());
+        Ok(LocalAppendCommit {
+            maintenance_pending: deletes && self.purge_freed_pages().is_err(),
+        })
+    }
+}
+
+fn classify_failed_commit(
+    tx: &rusqlite::Transaction<'_>,
+    recovery_required: &mut bool,
+    error: rusqlite::Error,
+) -> LocalAppendError {
+    if !tx.is_autocommit() && tx.execute_batch("ROLLBACK").is_ok() {
+        return LocalAppendError::NotCommitted(sql_err(error));
+    }
+    *recovery_required = true;
+    LocalAppendError::RecoveryRequired
+}
+
+#[cfg(test)]
+mod local_append_tests {
+    use super::*;
+    use crate::SpineEngine;
+    use quetzalcoatl_crypto::{AccountRootKey, DeviceIdentity, EpochKeyRing};
+
+    #[test]
+    fn stale_prepared_head_rejects_all_private_writes()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let mut store = RusqliteWalStore::open(Path::new(":memory:"))?;
+        let device = DeviceIdentity::from_seeds(DeviceId::new_v4(), [1; 32], [2; 32])?;
+        let agent = AgentId::new_v4();
+        let event = SpineEvent::sign_new(
+            agent,
+            &device,
+            quetzalcoatl_types::Epoch::new(1),
+            1,
+            ArtifactId::ZERO,
+            HlcTimestamp::from_parts(100, 0, 1),
+            "{}",
+        )?;
+        let append = PreparedLocalAppend {
+            expected_head: None,
+            event: event.clone(),
+            compartment: PackCompartment::Core,
+            private_changes: vec![PrivateBlobCas::new("new".into(), None, Some("key".into()))],
+        };
+        store.append_spine_event(&event, PackCompartment::Core)?;
+        assert!(matches!(
+            store.commit_local_append(&append),
+            Err(LocalAppendError::NotCommitted(_))
+        ));
+        assert!(store.get_private_blob("new")?.is_none());
+        assert_eq!(store.list_all_events()?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn lost_commit_ack_requires_reopen_not_a_new_operation()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let mut store = RusqliteWalStore::open(Path::new(":memory:"))?;
+        let tx = store
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO private_blobs VALUES('key','committed','0')",
+            [],
+        )?;
+        tx.execute_batch("COMMIT")?;
+        // Fault is the acknowledgement, not a fake transaction: SQLite really
+        // committed, then the classifier receives an error with autocommit=true.
+        assert!(matches!(
+            classify_failed_commit(
+                &tx,
+                &mut store.local_append_recovery_required,
+                rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR),
+                    None
+                )
+            ),
+            LocalAppendError::RecoveryRequired
+        ));
+        drop(tx);
+        let device = DeviceIdentity::from_seeds(DeviceId::new_v4(), [1; 32], [2; 32])?;
+        let agent = AgentId::new_v4();
+        let ring = EpochKeyRing::new_genesis(
+            agent,
+            &AccountRootKey::from_bytes([3; 32]),
+            device.public_record(),
+        )?;
+        let hlc = HlcTimestamp::from_parts(100, 0, 1);
+        let mut engine = SpineEngine::new(agent, device, ring, hlc, store)?;
+        for _ in 0..2 {
+            let result = engine.append_event_atomic(PackCompartment::Core, "{}", vec![], 200);
+            assert!(
+                matches!(result, Err(LocalAppendError::RecoveryRequired)),
+                "{result:?}"
+            );
+            assert_eq!(engine.local_hlc(), hlc);
+            assert!(engine.store().list_all_events()?.is_empty());
+            assert_eq!(
+                engine.store().get_private_blob("key")?.as_deref(),
+                Some("committed")
+            );
+        }
+        Ok(())
     }
 }
 

@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 
 use quetzalcoatl_crypto::{PackCompartment, SealedPackfile};
 use quetzalcoatl_spine::{
-    AtomicPrivateBlobStore, MaterializedMemory, MaterializedMessage, MaterializedRun,
-    MaterializedStore, MaterializedThread, RusqliteWalStore, SpineCheckpoint, SpineEvent,
-    SpineEventHead,
+    AtomicLocalAppendStore, AtomicPrivateBlobStore, MaterializedMemory, MaterializedMessage,
+    MaterializedRun, MaterializedStore, MaterializedThread, RusqliteWalStore, SpineCheckpoint,
+    SpineEvent, SpineEventHead,
 };
 use quetzalcoatl_types::{ArtifactId, DeviceId, HlcTimestamp, Result};
 
@@ -193,4 +193,6 @@ fn pre_atomic_materialized_store_implementation_remains_source_compatible() -> R
 fn rusqlite_store_exposes_atomic_private_blob_capability_additively() {
     fn require_atomic<T: AtomicPrivateBlobStore>() {}
     require_atomic::<RusqliteWalStore>();
+    fn require_local_atomic<T: AtomicLocalAppendStore>() {}
+    require_local_atomic::<RusqliteWalStore>();
 }
