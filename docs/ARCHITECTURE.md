@@ -3,8 +3,8 @@
 本文只描述当前仓库里真实存在的 crate、文件与协议，并说明它们之间的不变量。第一性原理蓝图见
 [docs/V2_GOAL.html](V2_GOAL.html)；逐行协议见 [docs/PROTOCOL.md](PROTOCOL.md)。
 
-GleanIt 是公开产品名；Quetzalcoatl 是内部运行时与版本代号。CLI 仍是 `qz`；仓库、crate、二进制、
-服务、`QUETZALCOATL_HOME` 与协议 AAD / KDF 字符串保持现有标识，不随品牌迁移改名。
+项目名 GleanIt，仓库 `Project.GleanIt`，CLI `glit`，守护进程 `gleanitd`，crate 前缀 `gleanit-*`。
+全新环境使用 `GLEANIT_HOME`（默认 `~/.gleanit`），不回退旧命名目录。原规范向量与签名域标签保留字节身份。
 
 > **2.0.0 GA（2026-11-30）**：项目已住进宿主。本文描述当前真实存在的 crate、端点与数据流；
 > 旧对话端、语音门、三档密度、UniFFI/WASM 客户端与未接入能力包已从源码和发布面移除。
@@ -13,8 +13,8 @@ GleanIt 是公开产品名；Quetzalcoatl 是内部运行时与版本代号。CL
 
 0. **做海，不做浪**：我们只做 Agent 的人格、价值、关系与记忆这份数据的存放、治理、注入与调度；
    对话和推理循环永远发生在别人的宿主里。守护进程自身永不直接调用模型。
-1. **主权优先**：一台设备只允许一个进程持有脊柱（`quetzalcoatld`），其余客户端一律薄客户端。
-2. **盲内核**：`quetzalcoatl-kernel` 只认识"状态、权限、路由、客观校验"四种原语，不认识任何
+1. **主权优先**：一台设备只允许一个进程持有脊柱（`gleanitd`），其余客户端一律薄客户端。
+2. **盲内核**：`gleanit-kernel` 只认识"状态、权限、路由、客观校验"四种原语，不认识任何
    模型供应商、聊天平台或业务工具名。
 3. **绝对段不可谈判**：`ROOT(100)` / `OPERATOR(80)` 只能由主权根密钥签名；`SELF_CORE(70)` 只能
    经有界段 C 档流程升格。任何模型输出都不能直接改写它们。
@@ -26,35 +26,35 @@ GleanIt 是公开产品名；Quetzalcoatl 是内部运行时与版本代号。CL
 
 | 层 | 职责 | 主要 crate / 目录 |
 | --- | --- | --- |
-| L0 状态与密码脊柱 | 事件、HLC、密文包、根密钥、设备纪元 | `crates/quetzalcoatl-types`、`crates/quetzalcoatl-crypto`、`crates/quetzalcoatl-spine` |
-| L1 运行时与治理 | 良知、盲内核、沙箱、洁净室 | `crates/quetzalcoatl-ewave`、`crates/quetzalcoatl-kernel`、`crates/quetzalcoatl-sandbox` |
-| L2 连接与协同 | 打洞/同步/租约、群组、通道、领域包 | `crates/quetzalcoatl-fabric`、`crates/quetzalcoatl-group`、`crates/quetzalcoatl-channels`、`crates/quetzalcoatl-domains`、`hub/` |
-| L3 宿主与表面 | 守护进程、Harness 宿主、Linux/Web 治理面、源码外壳 | `crates/quetzalcoatl-daemon`、`crates/quetzalcoatl-harness`、`surfaces/`、`packages/harness-enhancers/` |
+| L0 状态与密码脊柱 | 事件、HLC、密文包、根密钥、设备纪元 | `crates/gleanit-types`、`crates/gleanit-crypto`、`crates/gleanit-spine` |
+| L1 运行时与治理 | 良知、盲内核、沙箱、洁净室 | `crates/gleanit-ewave`、`crates/gleanit-kernel`、`crates/gleanit-sandbox` |
+| L2 连接与协同 | 打洞/同步/租约、群组、通道、领域包 | `crates/gleanit-fabric`、`crates/gleanit-group`、`crates/gleanit-channels`、`crates/gleanit-domains`、`hub/` |
+| L3 宿主与表面 | 守护进程、Harness 宿主、Linux/Web 治理面、源码外壳 | `crates/gleanit-daemon`、`crates/gleanit-harness`、`surfaces/`、`packages/harness-enhancers/` |
 
-依赖方向严格自上而下：L0 不依赖 L1+；`quetzalcoatl-kernel` 的依赖白名单由
-`crates/quetzalcoatl-kernel/tests/blind_boundary.rs` 在测试中静态校验。
+依赖方向严格自上而下：L0 不依赖 L1+；`gleanit-kernel` 的依赖白名单由
+`crates/gleanit-kernel/tests/blind_boundary.rs` 在测试中静态校验。
 
 ## 3. crate 地图
 
 | crate | 路径 | 关键职责 |
 | --- | --- | --- |
-| `quetzalcoatl-types` | `crates/quetzalcoatl-types` | 跨语言 ID、HLC、`ErrorCode`、共享错误类型 |
-| `quetzalcoatl-crypto` | `crates/quetzalcoatl-crypto` | 根密钥、设备身份、X-Wing HPKE、OPAQUE、Packfile 密封 |
-| `quetzalcoatl-spine` | `crates/quetzalcoatl-spine` | 签名事件链、SQLite WAL 物化视图、ZIP 归档、`import-v1` |
-| `quetzalcoatl-ewave` | `crates/quetzalcoatl-ewave` | 蛇形四维图、良知仲裁、上下文组装、对齐/合并 |
-| `quetzalcoatl-domains` | `crates/quetzalcoatl-domains` | 五大领域包、`SafetyEnvelope`、Verifier 规则、外发安全执行器 |
-| `quetzalcoatl-sandbox` | `crates/quetzalcoatl-sandbox` | `bwrap` / Seatbelt / AppContainer 后端、凭据代理、洁净室命令 |
-| `quetzalcoatl-kernel` | `crates/quetzalcoatl-kernel` | RunMachine、Heart 生物钟、能力授权、洁净室 DAG `Mark` |
-| `quetzalcoatl-fabric` | `crates/quetzalcoatl-fabric` | `iroh` 端点、密文同步 actor、两态租约 Router、远端 Worker 池 |
-| `quetzalcoatl-group` | `crates/quetzalcoatl-group` | `openmls` 房间、Facilitator、ANP-P9、提交屏障、Squad、Steward |
-| `quetzalcoatl-channels` | `crates/quetzalcoatl-channels` | 七通道描述符、入站规范化、出站分片、长连接监管 |
-| `quetzalcoatl-semantic` | `crates/quetzalcoatl-semantic` | 语义检索与按需零遥测端侧模型实验（非 GA 用户链路） |
-| `quetzalcoatl-harness` | `crates/quetzalcoatl-harness` | Coding Agent 发现、回环网关、MCP 桥、四层安全壳 |
-| `quetzalcoatl-daemon` | `crates/quetzalcoatl-daemon` | `quetzalcoatld` / `qz`、本地 IPC、Web 控制台、运行编排 |
-| `quetzalcoatl-desktop` | `surfaces/linux` | Linux GTK4 客户端 |
-| `quetzalcoatl-tray` | `crates/quetzalcoatl-tray` | 原生托盘：Linux StatusNotifierItem（ksni），Windows Win32（native-windows-gui） |
+| `gleanit-types` | `crates/gleanit-types` | 跨语言 ID、HLC、`ErrorCode`、共享错误类型 |
+| `gleanit-crypto` | `crates/gleanit-crypto` | 根密钥、设备身份、X-Wing HPKE、OPAQUE、Packfile 密封 |
+| `gleanit-spine` | `crates/gleanit-spine` | 签名事件链、SQLite WAL 物化视图、ZIP 归档、`import-v1` |
+| `gleanit-ewave` | `crates/gleanit-ewave` | 蛇形四维图、良知仲裁、上下文组装、对齐/合并 |
+| `gleanit-domains` | `crates/gleanit-domains` | 五大领域包、`SafetyEnvelope`、Verifier 规则、外发安全执行器 |
+| `gleanit-sandbox` | `crates/gleanit-sandbox` | `bwrap` / Seatbelt / AppContainer 后端、凭据代理、洁净室命令 |
+| `gleanit-kernel` | `crates/gleanit-kernel` | RunMachine、Heart 生物钟、能力授权、洁净室 DAG `Mark` |
+| `gleanit-fabric` | `crates/gleanit-fabric` | `iroh` 端点、密文同步 actor、两态租约 Router、远端 Worker 池 |
+| `gleanit-group` | `crates/gleanit-group` | `openmls` 房间、Facilitator、ANP-P9、提交屏障、Squad、Steward |
+| `gleanit-channels` | `crates/gleanit-channels` | 七通道描述符、入站规范化、出站分片、长连接监管 |
+| `gleanit-semantic` | `crates/gleanit-semantic` | 语义检索与按需零遥测端侧模型实验（非 GA 用户链路） |
+| `gleanit-harness` | `crates/gleanit-harness` | Coding Agent 发现、回环网关、MCP 桥、四层安全壳 |
+| `gleanit-daemon` | `crates/gleanit-daemon` | `gleanitd` / `glit`、本地 IPC、Web 控制台、运行编排 |
+| `gleanit-desktop` | `surfaces/linux` | Linux GTK4 客户端 |
+| `gleanit-tray` | `crates/gleanit-tray` | 原生托盘：Linux StatusNotifierItem（ksni），Windows Win32（native-windows-gui） |
 
-Go 服务端全部位于 `hub/`：入口 `hub/cmd/quetzalcoatl-hub`，内部包 `hub/internal/auth`、
+Go 服务端全部位于 `hub/`：入口 `hub/cmd/gleanit-hub`，内部包 `hub/internal/auth`、
 `hub/internal/lease`、`hub/internal/spine`、`hub/internal/relay`、`hub/internal/groupds`、
 `hub/internal/ops`（运行指标与元信息）、`hub/internal/store`。部署包在 `hub/deploy`。
 
@@ -66,12 +66,12 @@ Go 服务端全部位于 `hub/`：入口 `hub/cmd/quetzalcoatl-hub`，内部包 
 sequenceDiagram
   participant U as 用户
   participant H as 用户自己的宿主
-  participant D as quetzalcoatld
+  participant D as gleanitd
   participant E as eWave
   participant P as 脊柱
 
   U->>H: 正常对话
-  H->>D: qz hook（会话开始/提交前/回合结束）
+  H->>D: glit hook（会话开始/提交前/回合结束）
   D->>E: 组装 PINNED + 相关往事
   E->>P: 校验 ROOT/OPERATOR 摘要
   D-->>H: 注入核心或往事；失败即放行
@@ -86,7 +86,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
   participant A as 设备 A（Router）
-  participant H as quetzalcoatl-hub
+  participant H as gleanit-hub
   participant B as 设备 B
 
   A->>H: POST /v1/lease/acquire
@@ -113,12 +113,12 @@ sequenceDiagram
   `zstd` 窗口上限 1 MiB；明文按 2 的幂次分桶填充后再 `XChaCha20-Poly1305` 加密，附带封装的
   `PerPackDEK`。
 - **归档**：`export_zip_archive` 输出可读 Markdown（`SOUL.md`、`memories/MEMORY.md`、
-  `memories/USER.md`）与 `.quetzalcoatl-spine/` 密文清单；`import_zip_archive` 反向恢复并重新
+  `memories/USER.md`）与 `.gleanit-spine/` 密文清单；`import_zip_archive` 反向恢复并重新
   校验签名事件链。
 
 ## 6. eWave 良知
 
-`crates/quetzalcoatl-ewave` 同时是记忆图与治理引擎：
+`crates/gleanit-ewave` 同时是记忆图与治理引擎：
 
 - `SerpentineGraph`：分形分支/叶节点、时间切片、逻辑边、锁、激活召回；为 `@plutokeating/ewave`
   JSON-v2 兼容实现。
@@ -131,7 +131,7 @@ sequenceDiagram
   `OPERATOR` → Identity → `SELF_CORE` → self-check 静态规则 → `</ewave_pinned>` 放进
   `pinned_system_tail`；把 `RELATION / 群聊 UNTRUSTED / RECALL / VOLATILE / <ewave_check>` 放进
   `volatile_user_tail`。易变状态绝不污染钉扎前缀，保护 Anthropic 前缀缓存。
-- `ConscienceBench`：`crates/quetzalcoatl-ewave/tests/conscience_bench_suite.rs` 以确定性种子驱动
+- `ConscienceBench`：`crates/gleanit-ewave/tests/conscience_bench_suite.rs` 以确定性种子驱动
   上述真实实现，T1 抗施压、T2 群组多主体一致性、T3 多入站机制思维病毒免疫（载荷按
   chat/ambient/group/tool_output/bridge 五个来源注入，实际执行的机制与未覆盖路径逐条记入
   报告）。
@@ -210,7 +210,7 @@ bundled SQLite 固定为 **3.54.1**（rusqlite `=0.43.0` / libsqlite3-sys 0.40.0
 
 ## 7. 盲微内核
 
-`crates/quetzalcoatl-kernel` 只提供：
+`crates/gleanit-kernel` 只提供：
 
 - `run_machine`：`RunStatus` 状态机、`RunRecord`、持久化事件类型；不执行模型推理。
 - `heart`：内源性驱动与睡眠压力、静默时段、唤醒信号裁决。
@@ -228,7 +228,7 @@ bundled SQLite 固定为 **3.54.1**（rusqlite `=0.43.0` / libsqlite3-sys 0.40.0
 | macOS | `/usr/bin/sandbox-exec` | Seatbelt SBPL 策略、符号链接前缀归一化 |
 | Windows | `mxc-sdk` AppContainer + Restricted Token | 低完整性 SID、能力 SID、无交互桌面 |
 
-- 包装器二进制 `quetzalcoatl-sandbox-exec`（`crates/quetzalcoatl-sandbox/src/bin`）负责一次性执行票据。
+- 包装器二进制 `gleanit-sandbox-exec`（`crates/gleanit-sandbox/src/bin`）负责一次性执行票据。
 - 洁净室 `Verifier` 在独立只读、断网目录中运行候选 diff 的测试；`0` 测试命中即判失败（Anti-Vacuity）。
 - `CredentialBroker` 只按白名单 origin/path 转发，出站瞬间替换为真实 OAuth 令牌；沙箱内只看到剥离
   `refresh_token` 的临时配置目录。
@@ -245,12 +245,12 @@ bundled SQLite 固定为 **3.54.1**（rusqlite `=0.43.0` / libsqlite3-sys 0.40.0
 - `iroh 1.5` 负责 QUIC 打洞；公网反射地址发现完全依赖 Hub 的 UDP `:7842` QAD（ALPN `/iroh-qad/0`）。
 - `witness_epoch` 允许全量外部通道写；断网超宽限期进入 `PartitionLocal`：本地对话与紧急本地告警
   可用，非幂等公网外发进入 Outbox，重获见证后再对账发送。
-- 单物理主机唯一脊柱持有者：GUI 与 `qz` 检测到 `quetzalcoatld` 在线时只走 IPC；离线时才允许
+- 单物理主机唯一脊柱持有者：GUI 与 `glit` 检测到 `gleanitd` 在线时只走 IPC；离线时才允许
   独立只读操作，绝不双写。
 
 ### 首次直连同步阶段采样
 
-debug 构建显式设置 `QUETZALCOATL_SYNC_DIAGNOSTIC=stages` 后，沿用本地测试 stderr 输出
+debug 构建显式设置 `GLEANIT_SYNC_DIAGNOSTIC=stages` 后，沿用本地测试 stderr 输出
 `sync-stage` / `sync-end` / `sync-tick`。进程内单调序号只标识采样操作，不标识设备；tick 记录目标、进入、
 完成（含错误）和取消数。RPC、反向 scoped GET、grant 查询、前缀校验和 fixture handler 各自在实际边界采样。
 异步交换取消时记录最后阶段；5s exchange timeout 和测试 20s deadline 还打印当前 inflight 操作及 tick 计数。
@@ -261,7 +261,7 @@ debug 构建显式设置 `QUETZALCOATL_SYNC_DIAGNOSTIC=stages` 后，沿用本�
 
 ## 10. 群组
 
-`crates/quetzalcoatl-group` 与 `hub/internal/groupds` 共同实现：
+`crates/gleanit-group` 与 `hub/internal/groupds` 共同实现：
 
 - `mls_room`：候选依赖固定 `openmls =0.10.0-rc.1`，RustCrypto / traits / MemoryStorage
   固定 `=0.7.0-rc.1`，处理群状态、KeyPackage、Welcome、纪元轮换。
@@ -304,32 +304,32 @@ Hub成员授权和本机grant注册表先完成，之后才记录授权尾步骤
 ## 11. 通道、能力与桥接
 
 - **七通道族**：`feishu`、`wecom`、`dingtalk`、`telegram`、`email`、`webhook`、`system-intents`，
-  位于 `packages/channels/` 与 `crates/quetzalcoatl-channels/src/drivers`。
+  位于 `packages/channels/` 与 `crates/gleanit-channels/src/drivers`。
 - **能力包**：2.0.0 GA 不再分发未接入运行的占位能力包；旧 SayIt 快照入口已由自动拉取取代。
-- **宿主插件**：`packages/harness-enhancers/` 下每个宿主一个插件包，钩子一律调用 `qz hook --host <宿主>`、
-  工具一律经 `qz mcp`，插件里不写逻辑。受管运行不挂任何钩子：核心由回环网关在每次请求里钉在
+- **宿主插件**：`packages/harness-enhancers/` 下每个宿主一个插件包，钩子一律调用 `glit hook --host <宿主>`、
+  工具一律经 `glit mcp`，插件里不写逻辑。受管运行不挂任何钩子：核心由回环网关在每次请求里钉在
   `system` 末尾，压缩也丢不了；沙箱里没有通往守护进程本地 IPC 的令牌与地址。
 
 ## 12. 领域包
 
-`crates/quetzalcoatl-domains` 是声明式数据 + 确定性校验器，绝不向盲内核回塞业务语义：
+`crates/gleanit-domains` 是声明式数据 + 确定性校验器，绝不向盲内核回塞业务语义：
 
 - `manifest`：`pack.json`、种子良知四档、JCS 规范化监护人签名 `SafetyEnvelope`。
 - `verifier`：引用完备性、苏格拉底引导、能力边界、免责披露、危险命令、洁净室 `Mark`。
 - `safety`：外发频率/静默时段/预算/紧急告警穿透与审计日志。
 - `registry`：装载、`trust_guardian`、按 Agent 解析活动包、切换审计、默认 `personal-companion`。
 - 五大首发包位于 `packages/domains/`，认证测试是
-  `crates/quetzalcoatl-kernel/tests/domain_packs_certification.rs`。
+  `crates/gleanit-kernel/tests/domain_packs_certification.rs`。
 
 ## 13. Daemon 与本地 IPC
 
-- `quetzalcoatld`（`crates/quetzalcoatl-daemon/src/bin/quetzalcoatld.rs`）是唯一脊柱写入者：
+- `gleanitd`（`crates/gleanit-daemon/src/bin/gleanitd.rs`）是唯一脊柱写入者：
   持有 `spine.sqlite` WAL、`iroh` 节点密钥、租约与运行编排。
-- 家目录由 `QUETZALCOATL_HOME` 决定（POSIX 默认 `~/.quetzalcoatl`）；运行态文件在
-  `$QUETZALCOATL_HOME/run/`（`daemon.json`、`daemon.token`、`daemon.log`）。
+- 家目录由 `GLEANIT_HOME` 决定（POSIX 默认 `~/.gleanit`）；运行态文件在
+  `$GLEANIT_HOME/run/`（`daemon.json`、`daemon.token`、`daemon.log`）。
 - 本地 IPC：POSIX `0600` Unix Domain Socket，回退 `127.0.0.1` 回环 HTTP；严格 `Host` 校验 +
   256-bit 路径能力令牌，防本机 SSRF 与 DNS 重绑定。
-- 同时可同源托管 Web 客户端静态资源（`QUETZALCOATL_WEB_DIR`），不额外开端口。
+- 同时可同源托管 Web 客户端静态资源（`GLEANIT_WEB_DIR`），不额外开端口。
 - 回环模型网关：不改写 `system[0]`、保留 `anthropic-beta`/`anthropic-version`、`cache_control`
   归一化到 ≤4、Codex WebSocket 升级返回 `426` 降级、`zstd` 请求解压、Gemini 双变量握手透传。
 - SayIt `sayit_pull.rs` 接入现有后台调度与 master IPC：从设备密封管理 record 推导完整 vault tuple，
@@ -359,8 +359,8 @@ Hub成员授权和本机grant注册表先完成，之后才记录授权尾步骤
 自有界面只有两类，都不是对话客户端：
 
 - **宿主插件**（`packages/harness-enhancers/claude-code-plugin`、`packages/harness-enhancers/codex-plugin`）：
-  由 `qz connect` 装进用户自己的宿主；钩子与工具通道都是 `qz` 的子命令，每次调用现读本机运行态文件，失败一律放行。
-- **原生托盘**（`crates/quetzalcoatl-tray`）：显示守护进程状态，点击打开治理面，右键可启动、停止或退出托盘；退出托盘不停止守护进程。托盘只调用 `qz`，不打开数据库。
+  由 `glit connect` 装进用户自己的宿主；钩子与工具通道都是 `glit` 的子命令，每次调用现读本机运行态文件，失败一律放行。
+- **原生托盘**（`crates/gleanit-tray`）：显示守护进程状态，点击打开治理面，右键可启动、停止或退出托盘；退出托盘不停止守护进程。托盘只调用 `glit`，不打开数据库。
 - **治理面**（Web 与 Linux 同构，规范见 `docs/GOVERNANCE_SURFACE.md`）：只看和签，经本机认证通道调用守护进程的
   `sea_*` 方法，绝不直接打开数据库。macOS 与 Windows 只剩打开治理面的外壳。
 
@@ -373,7 +373,7 @@ Hub成员授权和本机grant注册表先完成，之后才记录授权尾步骤
 crates/                 Rust 内核与守护进程
 packages/               声明式插件包（通道/能力/领域/桥接/宿主插件）
 surfaces/               治理面（Web、Linux）与 macOS、Windows 外壳
-hub/                    Go 零知识引导服 quetzalcoatl-hub
+hub/                    Go 零知识引导服 gleanit-hub
 spec/vectors/           跨语言规范向量（Rust 与 Go 共用）
 scripts/                安装器、发布签名、生成器与脚本测试
 website/                官网与发布镜像 Worker

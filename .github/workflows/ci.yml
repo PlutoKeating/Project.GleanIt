@@ -90,18 +90,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo clippy -p quetzalcoatl-daemon -p quetzalcoatl-fabric --all-targets --features product-test-support -- -D warnings
+          cargo clippy -p gleanit-daemon -p gleanit-fabric --all-targets --features product-test-support -- -D warnings
           for suite in sayit_pull:29 sayit_structural_e2e:10 product_connection_lifecycle:20; do
             target=${suite%:*}
             minimum=${suite#*:}
-            cargo test -p quetzalcoatl-daemon --features product-test-support --test "$target" -- --test-threads=1 | tee "$RUNNER_TEMP/$target.log"
+            cargo test -p gleanit-daemon --features product-test-support --test "$target" -- --test-threads=1 | tee "$RUNNER_TEMP/$target.log"
             awk -v minimum="$minimum" '/test result: ok\./ && $4 >= minimum && $6 == 0 && $8 == 0 { found=1 } END { exit !found }' "$RUNNER_TEMP/$target.log"
           done
-          cargo test -p quetzalcoatl-fabric --features product-test-support --test sayit_read_contract | tee "$RUNNER_TEMP/sayit_read_contract.log"
+          cargo test -p gleanit-fabric --features product-test-support --test sayit_read_contract | tee "$RUNNER_TEMP/sayit_read_contract.log"
           awk '/test result: ok\./ && $4 >= 14 && $6 == 0 && $8 == 0 { found=1 } END { exit !found }' "$RUNNER_TEMP/sayit_read_contract.log"
 
   windows-rust:
-    name: windows-rust / qz + daemon + sandbox-exec compile, portable unit tests
+    name: windows-rust / glit + daemon + sandbox-exec compile, portable unit tests
     # Windows 上只验证「可编译 + 平台无关的单元测试」；OS 沙箱行为仍是 fail-closed，
     # 需要外部启动器，不在本任务伪装可用。surfaces/linux（GTK4）不在此矩阵内。
     runs-on: windows-2022
@@ -127,23 +127,23 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-windows-
 
-      - name: Build qz.exe, quetzalcoatld.exe and quetzalcoatl-sandbox-exec.exe
-        run: cargo build --release -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec -p quetzalcoatl-tray -p quetzalcoatl-sandbox-mxc
+      - name: Build glit.exe, gleanitd.exe and gleanit-sandbox-exec.exe
+        run: cargo build --release -p gleanit-daemon --bins -p gleanit-sandbox --bin gleanit-sandbox-exec -p gleanit-tray -p gleanit-sandbox-mxc
 
       - name: Build the in-process MXC helper for the real execution test
-        run: cargo build -p quetzalcoatl-sandbox-mxc
+        run: cargo build -p gleanit-sandbox-mxc
 
       - name: Portable crate unit tests
         env:
-          QUETZALCOATL_MXC_BIN: ${{ github.workspace }}\target\debug\quetzalcoatl-sandbox-mxc.exe
+          GLEANIT_MXC_BIN: ${{ github.workspace }}\target\debug\gleanit-sandbox-mxc.exe
         run: |
-          cargo test -p quetzalcoatl-types -p quetzalcoatl-crypto -p quetzalcoatl-spine -p quetzalcoatl-ewave -p quetzalcoatl-kernel -p quetzalcoatl-sandbox -p quetzalcoatl-harness -p quetzalcoatl-install -p quetzalcoatl-tray
+          cargo test -p gleanit-types -p gleanit-crypto -p gleanit-spine -p gleanit-ewave -p gleanit-kernel -p gleanit-sandbox -p gleanit-harness -p gleanit-install -p gleanit-tray
           # 守护进程的集成测试会拉起真实 Go Hub、git worktree 与 Unix 假宿主，属于 Linux 门禁；
           # Windows 只跑 lib 单元测试，证明平台代码可编译且行为一致。
-          cargo test -p quetzalcoatl-daemon --lib
+          cargo test -p gleanit-daemon --lib
 
       - name: Windows logon task really registers, queries and removes
-        run: cargo test -p quetzalcoatl-install --test windows_task -- --ignored windows_task
+        run: cargo test -p gleanit-install --test windows_task -- --ignored windows_task
 
   dsh-bundle:
     name: dsh-bundle / build + node tests + pack whitelist
@@ -187,7 +187,7 @@ jobs:
 
       - name: Build the single static hub binary (CGO_ENABLED=0)
         working-directory: hub
-        run: CGO_ENABLED=0 go build ./cmd/quetzalcoatl-hub
+        run: CGO_ENABLED=0 go build ./cmd/gleanit-hub
 
       - name: go vet
         working-directory: hub
@@ -295,10 +295,10 @@ jobs:
             ${{ runner.os }}-cargo-desktop-
 
       - name: Build the release desktop binary
-        run: cargo build -p quetzalcoatl-desktop --release
+        run: cargo build -p gleanit-desktop --release
 
       - name: ELF dynamic-link (LGPL-2.1) + XAML-free UI contract under xvfb
-        run: xvfb-run -a cargo test -p quetzalcoatl-desktop --test dynamic_link_and_ui
+        run: xvfb-run -a cargo test -p gleanit-desktop --test dynamic_link_and_ui
 
   macos:
     name: macos / Swift 6 governance shell
@@ -344,7 +344,7 @@ jobs:
 
       - name: Restore
         working-directory: surfaces/windows
-        run: dotnet restore Quetzalcoatl.Windows.sln -p:Platform=x64
+        run: dotnet restore GleanIt.Windows.sln -p:Platform=x64
 
       # WinUI 3 App 需要 VS 2022 的 Microsoft.Build.AppxPackage.dll。windows-2022 镜像通常自带
       # UniversalBuildTools；这里只容忍「该任务缺失」这一已知环境缺口，任何 C#/XAML/MSBuild
@@ -355,7 +355,7 @@ jobs:
         run: |
           set -uo pipefail
           set +e
-          dotnet build Quetzalcoatl.Windows.sln -p:Platform=x64 --no-restore 2>&1 | tee app-build.log
+          dotnet build GleanIt.Windows.sln -p:Platform=x64 --no-restore 2>&1 | tee app-build.log
           rc=${PIPESTATUS[0]}
           set -e
           if [ "$rc" -eq 0 ]; then

@@ -38,12 +38,12 @@ it("drives the producer, writer transport and public reader through real workerd
     }
     const path = (op:string,v:string) => `/api/distribution/v1/writer/${op}/${v}`;
     const post = (op:string,v:string,t:string) => http(path(op,v), {method:"POST",headers:{Authorization:`Bearer ${t}`}});
-    function fixture(v:string, legacy = false) {
+    function fixture(v:string) {
       const dist = join(dir,v), plan = dist+".json";
       mkdirSync(dist);
       // Generate the actual producer inventory rather than baking a second plan fixture.
-      execFileSync("python3", ["-B","-c", `import sys,pathlib;sys.path.insert(0,sys.argv[1]);from release_producer import ${legacy ? 'LEGACY_ROLES' : 'ROLES'} as roles
-for r in roles: (pathlib.Path(sys.argv[2])/('quetzalcoatl-'+sys.argv[3][1:]+'-'+r)).write_bytes(r.encode())`,dir,dist,v]);
+      execFileSync("python3", ["-B","-c", `import sys,pathlib;sys.path.insert(0,sys.argv[1]);from release_producer import ROLES as roles
+for r in roles: (pathlib.Path(sys.argv[2])/('gleanit-'+sys.argv[3][1:]+'-'+r)).write_bytes(r.encode())`,dir,dist,v]);
       execFileSync("bash",[join(scripts,"gen-sums.sh"),dist,"--tag",v,"--commit","a".repeat(40)],
         {env:{...process.env,RELEASE_SIGNING_KEY:keys.privateKey.export({format:"pem",type:"pkcs8"}).toString()}});
       writeFileSync(plan,execFileSync("python3",["-B",join(dir,"release_producer.py"),"r2-plan",dist,"--tag",v,
@@ -56,10 +56,10 @@ for r in roles: (pathlib.Path(sys.argv[2])/('quetzalcoatl-'+sys.argv[3][1:]+'-'+
           {env:{...process.env,GLEANIT_WRITER_ORIGIN:origin,GLEANIT_PUBLISH_TOKEN:pub}})};
     }
     const a="v2.1.5", b="v2.1.6", c="v1.0.0-rc.1";
-    const A=fixture(a, true), B=fixture(b, true), C=fixture(c);
+    const A=fixture(a), B=fixture(b), C=fixture(c);
     expect(JSON.parse(C.raw).files.map((f: {name:string}) => f.name).sort()).toEqual([
-      "SHA256SUMS", "SHA256SUMS.sig", `quetzalcoatl-${c.slice(1)}-linux-arm64.tar.gz`,
-      `quetzalcoatl-${c.slice(1)}-linux-x64.tar.gz`]);
+      "SHA256SUMS", "SHA256SUMS.sig", `gleanit-${c.slice(1)}-linux-arm64.tar.gz`,
+      `gleanit-${c.slice(1)}-linux-x64.tar.gz`]);
     expect((await A.begin()).status).toBe(503); // never implicitly reset missing history
     await bucket.put("channels.json", JSON.stringify(genesis));
     const incomplete = JSON.parse(C.raw);
@@ -80,7 +80,7 @@ for r in roles: (pathlib.Path(sys.argv[2])/('quetzalcoatl-'+sys.argv[3][1:]+'-'+
     expect((await A.begin(JSON.stringify(other))).status).toBe(409);
     expect((await post("commit",a,pub)).ok).toBe(false);
     expect((await http(`/dl/${a}/SHA256SUMS`)).status).toBe(404);
-    const name = `quetzalcoatl-${a.slice(1)}-web.tar.gz`, fileKey = `files/${a}/${name}`;
+    const name = `gleanit-${a.slice(1)}-linux-x64.tar.gz`, fileKey = `files/${a}/${name}`;
     const file = readFileSync(join(A.dist,name));
     const upload = (body: Uint8Array<ArrayBuffer>) => http(path("file",a)+"/"+name,
       {method:"PUT",headers:{Authorization:`Bearer ${pub}`},body});
@@ -101,8 +101,8 @@ for r in roles: (pathlib.Path(sys.argv[2])/('quetzalcoatl-'+sys.argv[3][1:]+'-'+
     await C.run();
     expect(await idx()).toMatchObject({generation:4,lastSequence:3,stable:{version:b},preview:{version:c}});
     expect(await (await http(`/api/distribution/v1/channels/preview/linux-x64`)).text()).toBe(`v1 preview linux-x64 ${c}\n`);
-    expect(await (await http(`/dl/${c}/quetzalcoatl-${c.slice(1)}-linux-x64.tar.gz`)).text()).toBe("linux-x64.tar.gz");
-    expect((await http(`/dl/${c}/quetzalcoatl-${c.slice(1)}-windows-x64.zip`)).status).toBe(404);
+    expect(await (await http(`/dl/${c}/gleanit-${c.slice(1)}-linux-x64.tar.gz`)).text()).toBe("linux-x64.tar.gz");
+    expect((await http(`/dl/${c}/gleanit-${c.slice(1)}-windows-x64.zip`)).status).toBe(404);
     expect((await bucket.list({prefix:`files/${a}/`})).objects.map(o=>o.key)).toEqual([canary]);
     expect((await A.begin()).status).toBe(409);
     expect((await post("withdraw",c,withdraw)).status).toBe(200);

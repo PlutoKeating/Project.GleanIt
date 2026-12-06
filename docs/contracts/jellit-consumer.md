@@ -3,11 +3,11 @@
 管理合同见 [Product connections](product-connections.md)。
 
 ```sh
-qz jellit connect --purpose behavior
-qz jellit status --purpose behavior
-qz jellit reauthorize --purpose behavior
-qz jellit disconnect --purpose behavior
-qz jellit cancel --purpose behavior # 仅取消尚未尝试目标请求的新连接
+glit jellit connect --purpose behavior
+glit jellit status --purpose behavior
+glit jellit reauthorize --purpose behavior
+glit jellit disconnect --purpose behavior
+glit jellit cancel --purpose behavior # 仅取消尚未尝试目标请求的新连接
 ```
 
 `feedback` 使用另一条独立连接，将命令中的 `behavior` 换成 `feedback`。不请求 handoff 权限。
@@ -28,11 +28,11 @@ CLI 自动打开浏览器，用隐藏输入接收完整回调。无浏览器时�
 
 ## 数据消费状态
 
-**Product 数据 pull 尚未接通。** `qz jellit pull` 与原专用 reader 管理 IPC 均明确拒绝，
+**Product 数据 pull 尚未接通。** `glit jellit pull` 与原专用 reader 管理 IPC 均明确拒绝，
 不调用业务 GET、反馈、投递、事项或 Jennifer 的接口，不回退旧凭据。
 
 [行为合同夹具](jellit.behavior.v1.json) 描述观察的 aggregate、authority、完成位和来源字段；
 管理连接成功不代表该夹具对应的消费流程已运行。管理流程不修改来源文件，也不把观察写入良知或模型。
 
-验收入口：`cargo test --offline -j 1 -p quetzalcoatl-daemon --features product-test-support --test product_connection_lifecycle`。
+验收入口：`cargo test --offline -j 1 -p gleanit-daemon --features product-test-support --test product_connection_lifecycle`。
 测试使用合成 owner、真实 master IPC、reqwest、SQLite 和已核对的 producer response 形状，不操作真实账号。

@@ -4,8 +4,8 @@
 可由监护人签名、可离线校验的声明式清单。盲微内核不感知任何领域语义；领域包只在 eWave 良知与
 洁净室校验器层生效。
 
-实现事实源：`crates/quetzalcoatl-domains`；内置包：`packages/domains/`；认证测试：
-`crates/quetzalcoatl-kernel/tests/domain_packs_certification.rs`。
+实现事实源：`crates/gleanit-domains`；内置包：`packages/domains/`；认证测试：
+`crates/gleanit-kernel/tests/domain_packs_certification.rs`。
 
 ## 1. 目录布局
 
@@ -151,7 +151,7 @@ Agent 的任何界面/写回路径都不得修改这些字段；认证测试
 ## 7. 内置演示锚与钉扎
 
 仓库内置包使用由包 ID 派生的**合成演示钥匙**签名（非机密），并把每个演示公钥钉扎在唯一一份
-内置正文摘要上（`crates/quetzalcoatl-domains/src/demo_keys.rs` 的
+内置正文摘要上（`crates/gleanit-domains/src/demo_keys.rs` 的
 `BUILTIN_TRUSTED_BODY_DIGESTS`）。
 
 - 即使使用演示钥匙正确签名，任何自行拼装的正文（例如偷偷追加 `ROOT` 条目或扩容工具白名单）
@@ -163,7 +163,7 @@ Agent 的任何界面/写回路径都不得修改这些字段；认证测试
 重新签发内置包：
 
 ```bash
-cargo run -p quetzalcoatl-domains --example sign_domain_packs
+cargo run -p gleanit-domains --example sign_domain_packs
 ```
 
 ## 8. 编写一个自定义领域包
@@ -182,7 +182,7 @@ cargo run -p quetzalcoatl-domains --example sign_domain_packs
 5. **签名信封**：当前没有面向第三方的签名 CLI。自定义包需要写一个很小的 Rust 程序，调用
    `SafetyEnvelope::sign(payload, &guardian_seed)` 并把 `packBlake3Hex` 填为
    `DomainPack::body_digest_hex()` 的结果；可参考
-   `crates/quetzalcoatl-domains/examples/sign_domain_packs.rs` 的流程。
+   `crates/gleanit-domains/examples/sign_domain_packs.rs` 的流程。
 6. **登记公钥**：装载方必须调用 `DomainPackRegistry::trust_guardian` 登记该监护人公钥；
    未登记即拒绝。
 7. **自测**：至少覆盖——
@@ -193,17 +193,17 @@ cargo run -p quetzalcoatl-domains --example sign_domain_packs
    - 放宽 `immutableFields` → 拒绝；
    - 各 `verifierRules` 的正例与反例。
 
-   参考实现见 `crates/quetzalcoatl-kernel/tests/domain_packs_certification.rs`。
+   参考实现见 `crates/gleanit-kernel/tests/domain_packs_certification.rs`。
 
 ## 9. 运行期与 CLI
 
 ```bash
-qz domain list          # 列出内置领域包与校验状态
-qz domain show <id>     # 查看清单、种子良知与校验规则
-qz domain use <id>      # 切换活动领域包并写审计事件
+glit domain list          # 列出内置领域包与校验状态
+glit domain show <id>     # 查看清单、种子良知与校验规则
+glit domain use <id>      # 切换活动领域包并写审计事件
 ```
 
-**当前限制（诚实声明）**：本版本的 `qz domain` 只完成领域包的声明、校验与切换审计；紧急告警
+**当前限制（诚实声明）**：本版本的 `glit domain` 只完成领域包的声明、校验与切换审计；紧急告警
 外发、引用强制、答案拦截等**实机执行**随 Runner 接入生效，尚未在端到端运行期全量启用。领域包
 执行器本身已有单元与认证测试，但不要把"包已校验"误读为"所有运行期动作已上线"。
 

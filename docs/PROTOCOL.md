@@ -1,11 +1,11 @@
 # GleanIt V2 协议
 
 本文描述跨进程、跨设备、跨语言边界上真实存在的线格式。实现事实源为 Rust
-`crates/quetzalcoatl-crypto` / `crates/quetzalcoatl-spine` / `crates/quetzalcoatl-group`
+`crates/gleanit-crypto` / `crates/gleanit-spine` / `crates/gleanit-group`
 与 Go `hub/internal/`；跨语言测试向量位于 `spec/vectors/`。
 
-GleanIt 是公开产品名；Quetzalcoatl 是内部运行时与版本代号。本文的协议版本、AAD / KDF 字符串、
-crate、端点与向量标识保持现有名称，不因品牌迁移改名。
+项目名 GleanIt，crate 使用 `gleanit-*`。本次工程命名不重新生成原规范向量或重签原领域包，
+这些不可变证据关联的 AAD / KDF 密码学域标签保持原字节，不作为旧目录或旧命令入口。
 
 ## 1. 通用约定
 
@@ -14,7 +14,7 @@ crate、端点与向量标识保持现有名称，不因品牌迁移改名。
 - **时间**：毫秒 Unix 时间戳字段以 `_ms` 结尾；HLC 为 128-bit 十六进制。
 - **错误信封**：Hub 统一返回 `{"code": "<ERROR_CODE>", "detail": "<人类可读说明>"}`，HTTP 状态
   另行表达传输语义（如 `403`、`409`、`429`）。`code` 取值与
-  `crates/quetzalcoatl-types` 的 `ErrorCode` 完全一致，见 §12。
+  `crates/gleanit-types` 的 `ErrorCode` 完全一致，见 §12。
 - **认证**：Hub 除 `/healthz`、`/ping`、`/generate_204`、`/relay` 握手与 webhook 入站外，均要求
   设备会话；身份必须与请求体中的 `agent_id` / `device_id` 完全一致，否则
   `PERMISSION_DENIED`。
@@ -47,7 +47,7 @@ crate、端点与向量标识保持现有名称，不因品牌迁移改名。
 Ed25519 对该摘要的签名；`payload` 是内联 JSON 值（不是字符串字段）。
 
 > **字段名属于冻结契约**：JSONL 顶层只有 `header`、`event_blake3`、`sig`、`payload` 四个键，
-> 头内只有上述 7 个键。事实源是 `crates/quetzalcoatl-spine/src/ledger.rs` 的
+> 头内只有上述 7 个键。事实源是 `crates/gleanit-spine/src/ledger.rs` 的
 > `SpineEvent::to_pack_jsonl_line`；Rust/Go 解析与 `spec/vectors/spine_pack_aad.json` 必须同步，
 > `scripts/tests/docs_links.test.sh` 会检查本文档中的键名仍存在于该实现。
 
@@ -103,8 +103,8 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
 
 ## 5. Hub REST 端点
 
-默认监听 `127.0.0.1:8443`（`QUETZALCOATL_HUB_ADDR`）。生产部署应成对设置
-`QUETZALCOATL_HUB_TLS_CERT_FILE` 与 `QUETZALCOATL_HUB_TLS_KEY_FILE`；未设置时以明文 HTTP
+默认监听 `127.0.0.1:8443`（`GLEANIT_HUB_ADDR`）。生产部署应成对设置
+`GLEANIT_HUB_TLS_CERT_FILE` 与 `GLEANIT_HUB_TLS_KEY_FILE`；未设置时以明文 HTTP
 启动，仅适合回环开发。
 
 | 方法 | 路径 | 说明 |
@@ -168,7 +168,7 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
   - `4..=13`：原始二进制数据/控制帧。
   反代导致 TLS Exporter 不匹配时优雅回退 `ServerChallenge`。
 - **延迟探针**：`GET /ping`、`GET /generate_204`（免认证、无正文）。
-- **QAD**：UDP `:7842`（`QUETZALCOATL_HUB_QAD_ADDR` 可覆写），ALPN `/iroh-qad/0`。
+- **QAD**：UDP `:7842`（`GLEANIT_HUB_QAD_ADDR` 可覆写），ALPN `/iroh-qad/0`。
   `iroh 1.x` 已移除 STUN，公网反射地址发现完全依赖该响应器。
 - **对象存储**：统一使用 S3 兼容 Presigned `PUT`（Cloudflare R2 / MinIO / AWS S3），签名覆盖
   `Content-Length` 与 `sha256`；不使用兼容性差的 `PresignedPostPolicy`。
@@ -178,13 +178,13 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
 Hub 看不到内容（这是设计），所以它的管理面只有运行状况，由 `hub/internal/ops` 提供：
 
 - **`GET /v1/meta`**：公开、无需鉴权，返回 `server_version`、`min_client_version`、`announcement`
-  与 `server_time_ms`。`min_client_version` 来自 `QUETZALCOATL_HUB_MIN_CLIENT_VERSION`（空表示
-  不设门槛），`announcement` 来自 `QUETZALCOATL_HUB_ANNOUNCEMENT`。客户端据此提示升级，并在低于
+  与 `server_time_ms`。`min_client_version` 来自 `GLEANIT_HUB_MIN_CLIENT_VERSION`（空表示
+  不设门槛），`announcement` 来自 `GLEANIT_HUB_ANNOUNCEMENT`。客户端据此提示升级，并在低于
   最低版本时停止同步。
-- **`GET /metrics`**：Prometheus 文本格式，指标前缀 `quetzalcoatl_hub_`：账户与 Agent 数量、
+- **`GET /metrics`**：Prometheus 文本格式，指标前缀 `gleanit_hub_`：账户与 Agent 数量、
   已存密文包数量与字节数、配额、当前中继连接数与累计转发量、地址发现请求数、入站队列深度、
   持有租约的 Agent 数。**不输出任何账户、Agent 或设备标识。** 配置了
-  `QUETZALCOATL_HUB_METRICS_TOKEN` 时要求 `Authorization: Bearer`；没有配置时只接受不带转发头的
+  `GLEANIT_HUB_METRICS_TOKEN` 时要求 `Authorization: Bearer`；没有配置时只接受不带转发头的
   回环请求，其余一律 `404`。
 
 Hub 不提供模型代理：模型调用永远发生在用户自己的宿主里。
@@ -276,7 +276,7 @@ Hub 端 `POST /v1/groups/{group_id}/commits` 请求体：
 
 所有设备都丢了时用。客户端生成应急码 `QZR-…`（Agent 编号与 128 位秘密的 base32，四个一组），
 把恢复包（设备身份、纪元钥匙、成员表、每个条目的钥匙、检索索引；**不含根私钥**）用应急码经 Argon2id
-派生的钥匙封存（用途 `quetzalcoatl-recovery-kit-v1`）后交给 Hub，变了才再交。根私钥由 OPAQUE 口令登录
+派生的钥匙封存（用途 `gleanit-recovery-kit-v1`）后交给 Hub，变了才再交。根私钥由 OPAQUE 口令登录
 （不绑定设备时 `device_id` 为空）从 Hub 取回，所以找回要应急码与登录口令两样，Hub 只见密文。
 
 | 端点 | 作用 | 谁能调用 |
@@ -336,15 +336,15 @@ me 只核对绑定，不更新权威管理元数据。所有请求使用 `Author
 `erased`（本人永久擦除）。范围恢复只允许匹配来源重新下载并验证仍有效的同修订快照，不清空墓碑集合；
 `source_deleted` 阻挡不高于删除修订的重放，`erased` 阻挡所有修订。永久擦除优先于源删除，源删除优先于范围排除；
 无图投影时到达的明确删除也持久登记，不能被随后缩放范围降级。范围排除恢复只还原结构投影，不自动重建已经销毁的派生记忆。
-CLI `qz sayit pull [--home DIR]` 调用同一 master IPC SayItPull，要求目标 daemon 已运行；
+CLI `glit sayit pull [--home DIR]` 调用同一 master IPC SayItPull，要求目标 daemon 已运行；
 只输出连接状态、导入/更新/删除数量、cursor、重建标记与待确认数量，不输出来源 ID、正文或凭据。
 只接受一个可选 --home，非法参数在任何请求前拒绝。401/403 与持久 needs_reauth 返回非零退出码，
 不输出成功摘要；JellIt pull 仍拒绝，不回退旧凭据入口。
 
 - 传输：POSIX `0600` Unix Domain Socket；Windows 回退 `127.0.0.1` 回环 TCP。
 - 校验：严格 `Host` 白名单（`127.0.0.1` / `localhost` / `[::1]`），拒绝任何外部 `Origin` 的写请求。
-- 能力令牌：`quetzalcoatld` 为每个受管会话生成 256-bit 路径能力令牌，常量时间比较。
-- 方法集合见 `crates/quetzalcoatl-daemon/src/local_ipc.rs` 的 `IpcRequest`（状态、桌面快照、
+- 能力令牌：`gleanitd` 为每个受管会话生成 256-bit 路径能力令牌，常量时间比较。
+- 方法集合见 `crates/gleanit-daemon/src/local_ipc.rs` 的 `IpcRequest`（状态、桌面快照、
   对话、导出、`import-v1`、配对、群组、通道、SayIt、Webhook、领域包、运行钩子等）。
 - 客户端只在守护进程不可达时降级；降级只允许只读能力，绝不打开主库写句柄。
 

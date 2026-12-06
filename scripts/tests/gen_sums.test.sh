@@ -8,7 +8,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 GEN="$ROOT/scripts/gen-sums.sh"
 INSTALLER="$ROOT/scripts/install.sh"
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/qz-gen-sums-test.XXXXXX") || exit 1
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/glit-gen-sums-test.XXXXXX") || exit 1
 N=0
 FAILED=0
 SERVER_PID=""
@@ -47,32 +47,32 @@ mkdir -p "$WORK/keys" "$WORK/srv/v1.0.0"
 openssl genpkey -algorithm ed25519 -out "$WORK/keys/release.pem" >/dev/null 2>&1 || skip_all "openssl cannot generate Ed25519 keys"
 PUB=$(openssl pkey -in "$WORK/keys/release.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | openssl base64 -A | tr '+/' '-_' | tr -d '=')
 
-# 假资产：bin/qz 健康（打印版本），与 install.sh 的资产命名一致。
+# 假资产：bin/glit 健康（打印版本），与 install.sh 的资产命名一致。
 REL="$WORK/srv/v1.0.0"
 STAGE="$WORK/stage"
 mkdir -p "$STAGE/bin"
-cat >"$STAGE/bin/qz" <<'STUB'
+cat >"$STAGE/bin/glit" <<'STUB'
 #!/bin/sh
-if [ "${1:-}" = "--version" ]; then printf 'qz 1.0.0\n'; exit 0; fi
+if [ "${1:-}" = "--version" ]; then printf 'glit 1.0.0\n'; exit 0; fi
 exit 0
 STUB
-printf '#!/bin/sh\nexit 0\n' >"$STAGE/bin/quetzalcoatld"
-printf '#!/bin/sh\nexit 0\n' >"$STAGE/bin/quetzalcoatl-sandbox-exec"
-chmod 0755 "$STAGE/bin/qz" "$STAGE/bin/quetzalcoatld" "$STAGE/bin/quetzalcoatl-sandbox-exec"
-tar -czf "$REL/quetzalcoatl-1.0.0-linux-x64.tar.gz" -C "$STAGE" bin
+printf '#!/bin/sh\nexit 0\n' >"$STAGE/bin/gleanitd"
+printf '#!/bin/sh\nexit 0\n' >"$STAGE/bin/gleanit-sandbox-exec"
+chmod 0755 "$STAGE/bin/glit" "$STAGE/bin/gleanitd" "$STAGE/bin/gleanit-sandbox-exec"
+tar -czf "$REL/gleanit-1.0.0-linux-x64.tar.gz" -C "$STAGE" bin
 
 # ---------------------------------------------------------------- signing
 check "gen-sums signs a release directory" bash "$GEN" "$REL" --tag v1.0.0 --commit 0123456789abcdef0123456789abcdef01234567 --key "$WORK/keys/release.pem"
-check "SHA256SUMS lists the artifact with a 64-hex hash" bash -c "grep -Eq '^[0-9a-f]{64}  quetzalcoatl-1.0.0-linux-x64\\.tar\\.gz$' '$REL/SHA256SUMS'"
+check "SHA256SUMS lists the artifact with a 64-hex hash" bash -c "grep -Eq '^[0-9a-f]{64}  gleanit-1.0.0-linux-x64\\.tar\\.gz$' '$REL/SHA256SUMS'"
 check "SHA256SUMS carries the commit line for the tag" expect_contains "$REL/SHA256SUMS" "commit 0123456789abcdef0123456789abcdef01234567 v1.0.0"
 check "SHA256SUMS.sig is base64 text" bash -c "openssl base64 -d -A -in '$REL/SHA256SUMS.sig' -out '$WORK/sig.bin' && [ \$(wc -c <'$WORK/sig.bin') -eq 64 ]"
 check "gen-sums --check accepts the freshly signed release" bash "$GEN" "$REL" --tag v1.0.0 --check --key "$WORK/keys/release.pem"
 
 # ---------------------------------------------------------------- tamper detection
-cp "$REL/quetzalcoatl-1.0.0-linux-x64.tar.gz" "$WORK/asset.bak"
-printf 'tampered' >>"$REL/quetzalcoatl-1.0.0-linux-x64.tar.gz"
+cp "$REL/gleanit-1.0.0-linux-x64.tar.gz" "$WORK/asset.bak"
+printf 'tampered' >>"$REL/gleanit-1.0.0-linux-x64.tar.gz"
 check "gen-sums --check rejects a tampered artifact" expect_nonzero bash "$GEN" "$REL" --tag v1.0.0 --check --key "$WORK/keys/release.pem"
-cp "$WORK/asset.bak" "$REL/quetzalcoatl-1.0.0-linux-x64.tar.gz"
+cp "$WORK/asset.bak" "$REL/gleanit-1.0.0-linux-x64.tar.gz"
 printf 'not-base64!' >"$REL/SHA256SUMS.sig"
 check "gen-sums --check rejects a broken signature" expect_nonzero bash "$GEN" "$REL" --tag v1.0.0 --check --key "$WORK/keys/release.pem"
 
@@ -108,8 +108,8 @@ start_server
 
 HOME_DIR="$WORK/home"
 check "install.sh installs from the generated manifest" bash -c \
-  "HOME='$HOME_DIR' QZ_PREFIX='$HOME_DIR/prefix' QUETZALCOATL_HOME='$HOME_DIR/qzhome' QZ_RELEASE_BASE='$BASE/v1.0.0' QZ_TEST_RELEASE_PUBKEY='$PUB' QZ_ALLOW_TEST_PUBKEY=1 QZ_SKIP_SERVICE=1 bash '$INSTALLER' --version 1.0.0 --no-desktop"
-check "installed qz comes from the signed fake release" bash -c "'$HOME_DIR/prefix/bin/qz' --version | grep -q '1.0.0'"
+  "HOME='$HOME_DIR' GLIT_PREFIX='$HOME_DIR/prefix' GLEANIT_HOME='$HOME_DIR/gleanit-home' GLIT_RELEASE_BASE='$BASE/v1.0.0' GLIT_TEST_RELEASE_PUBKEY='$PUB' GLIT_ALLOW_TEST_PUBKEY=1 GLIT_SKIP_SERVICE=1 bash '$INSTALLER' --version 1.0.0 --no-desktop"
+check "installed glit comes from the signed fake release" bash -c "'$HOME_DIR/prefix/bin/glit' --version | grep -q '1.0.0'"
 
 printf '\n%d checks, %d failed\n' "$N" "$FAILED"
 [ "$FAILED" -eq 0 ] || exit 1

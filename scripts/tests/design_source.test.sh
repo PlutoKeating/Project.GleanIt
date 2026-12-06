@@ -12,7 +12,8 @@ import { resolve } from "node:path";
 
 const APPROVED_COMMIT = "bee7e7bd17dbdf5f2da674034c3d5265c735d0a2";
 const APPROVED_TREE = "e08476f2e00d3a63790d2c29d8abe52e56b11964";
-const APPROVED_FILE_SET = "4f8b478bf2b5932ce537dddf7edf95182c5bbc062d6c5bd5662bcffaa06757c8";
+const APPROVED_FILE_SET = "b18bdf64d39942594c390be8098a7a9cf3d4552a48eabc9034e44306ca68cd5b";
+const HISTORICAL_FILE_SET = "4f8b478bf2b5932ce537dddf7edf95182c5bbc062d6c5bd5662bcffaa06757c8";
 const PRODUCT_HEAD = "6fbb62b5efce3439f35d27133b32bade348a7b92";
 
 function markedJson(file, marker) {
@@ -73,7 +74,7 @@ assert.throws(() => validateLedger([{ ...ledger.surfaces.find((row) => row.class
 assert.equal(ledger.product_head, PRODUCT_HEAD);
 assert.equal(ledger.source.commit, APPROVED_COMMIT);
 assert.equal(ledger.source.gitTree, APPROVED_TREE);
-assert.equal(ledger.source.fileSetSha256, APPROVED_FILE_SET);
+assert.equal(ledger.source.fileSetSha256, HISTORICAL_FILE_SET);
 assert.equal(ledger.verifier_command, "sha256sum -c packages/design-system/SHA256SUMS");
 
 console.log(`verified ${source.files.length} design files and ${ledger.surfaces.length} GleanIt surfaces`);
