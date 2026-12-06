@@ -198,9 +198,15 @@ eWave 的 `source_journal`、`sea_journal`，以及两个 crate 的文档测试�
 COMMIT 前后 kill、busy reader、原签名 receipt 重试、cache 清空、archive roundtrip 与 remote pack 导入。
 未知提交状态的分类测试使用真实已提交事务加模拟丢失回执，不代表已复现操作系统 I/O/ROLLBACK 故障。
 
-本轮实测 bundled SQLite **3.51.1**（rusqlite 0.38.0 / libsqlite3-sys 0.36.0），命中官方
-[WAL-reset 风险范围](https://sqlite.org/wal.html#the_wal_reset_bug)：多连接同时写入/checkpoint 的罕见竞态可能损坏库，
-3.51.3 起修复；本片未升级依赖。已有 `synchronous=NORMAL` 保持不变，进程 kill 原子验证不保证断电后已提交数据不丢失。
+bundled SQLite 固定为 **3.54.1**（rusqlite `=0.43.0` / libsqlite3-sys 0.40.0）；rusqlite
+继续关闭默认 features，仅启用 `bundled`，不引入 session / serialize / wasm 路径。
+该版本处于官方 [WAL-reset 修复范围](https://sqlite.org/wal.html#walresetbug)与
+[RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html) 的已修复范围；
+此前依赖版本受影响，不表示在本应用复现过库损坏或内存披露。
+`local_atomic_append::bundled_sqlite_runtime_matches_security_baseline` 在真实 WAL 夹具上读取
+`sqlite_version()` / `sqlite_source_id()`，核对版本与 bundled 源码标识，并输出运行库证据。
+原事务、封包、超时与删除语义不变；已有 `synchronous=NORMAL` 保持不变，
+进程 kill 原子验证不保证断电后已提交数据不丢失，也未覆盖真实操作系统 I/O/ROLLBACK 故障。
 
 ## 7. 盲微内核
 

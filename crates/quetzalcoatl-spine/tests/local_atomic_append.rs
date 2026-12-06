@@ -61,6 +61,20 @@ fn append(spine: &mut SpineEngine<RusqliteWalStore>) -> Result<(), Box<dyn Error
     Ok(())
 }
 
+#[test]
+fn bundled_sqlite_runtime_matches_security_baseline() -> TestResult {
+    let (_db, _spine, sql) = fixture()?;
+    let (version, source_id): (String, String) =
+        sql.query_row("SELECT sqlite_version(), sqlite_source_id()", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+    println!("SQLite runtime={version}; source_id={source_id}");
+    assert_eq!(version, "3.54.1");
+    assert_eq!(version, rusqlite::version());
+    assert_eq!(source_id, rusqlite::ffi::SQLITE_SOURCE_ID.to_str()?);
+    Ok(())
+}
+
 fn failure_at(point: &str) -> TestResult {
     let (db, mut spine, sql) = fixture()?;
     println!("SQLite runtime={}", rusqlite::version());
