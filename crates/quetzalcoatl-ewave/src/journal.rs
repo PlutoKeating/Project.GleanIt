@@ -449,6 +449,9 @@ pub fn commit_with_source<S: AtomicLocalAppendStore>(
     if context.epoch != spine.epoch_ring().current_epoch().0 {
         return Err(integrity("source commit epoch mismatch").into());
     }
+    if before.schema_version != after.schema_version {
+        return Err(integrity("source candidate changes unrelated conscience schema").into());
+    }
     if replay(spine)?.as_ref() != Some(before) {
         return Err(integrity("source commit before does not match signed conscience").into());
     }
@@ -514,6 +517,7 @@ pub fn commit_with_source<S: AtomicLocalAppendStore>(
         keys.destroy_key(entry.layer, &entry.id)?;
     }
     projected.associate(batch, &deltas)?;
+    projected.validate_effects(batch, &deltas)?;
     let mut changes: Vec<_> = keys.changes.into_values().collect();
     let (cache, cursor) = batch.cache_keys(spine.local_device().device_id());
     for (name, value) in [
@@ -573,6 +577,15 @@ fn upsert_by_id<T>(items: &mut Vec<T>, entry: T, id_of: impl Fn(&T) -> &str) {
     }
 }
 
+fn bound_entry_value(plaintext: &[u8], signed_id: &str) -> Result<serde_json::Value> {
+    let value: serde_json::Value =
+        serde_json::from_slice(plaintext).map_err(|_| integrity("invalid sealed entry body"))?;
+    if value.get("id").and_then(serde_json::Value::as_str) != Some(signed_id) {
+        return Err(integrity("sealed body ID differs from signed EntryPut ID"));
+    }
+    Ok(value)
+}
+
 impl Rebuilt {
     fn remove(&mut self, layer: SeaLayer, id: &str) {
         match layer {
@@ -584,32 +597,33 @@ impl Rebuilt {
         }
     }
 
-    fn put(&mut self, layer: SeaLayer, plaintext: &[u8]) -> Result<()> {
+    fn put(&mut self, layer: SeaLayer, id: &str, plaintext: &[u8]) -> Result<()> {
+        let value = bound_entry_value(plaintext, id)?;
         let bad = |e: serde_json::Error| serialization_error("解析变更事件里的条目失败", &e);
         match layer {
             SeaLayer::Identity => upsert_by_id(
                 &mut self.identity,
-                serde_json::from_slice(plaintext).map_err(bad)?,
+                serde_json::from_value(value).map_err(bad)?,
                 |e: &IdentityBlock| e.id.as_str(),
             ),
             SeaLayer::Value => upsert_by_id(
                 &mut self.values,
-                serde_json::from_slice(plaintext).map_err(bad)?,
+                serde_json::from_value(value).map_err(bad)?,
                 |e: &ValueEntry| e.id.as_str(),
             ),
             SeaLayer::Relationship => upsert_by_id(
                 &mut self.relationships,
-                serde_json::from_slice(plaintext).map_err(bad)?,
+                serde_json::from_value(value).map_err(bad)?,
                 |e: &Relationship| e.id.as_str(),
             ),
             SeaLayer::Memory => upsert_by_id(
                 &mut self.memories,
-                serde_json::from_slice(plaintext).map_err(bad)?,
+                serde_json::from_value(value).map_err(bad)?,
                 |e: &MemoryEntry| e.id.as_str(),
             ),
             SeaLayer::Episode => upsert_by_id(
                 &mut self.episodes,
-                serde_json::from_slice(plaintext).map_err(bad)?,
+                serde_json::from_value(value).map_err(bad)?,
                 |e: &Episode| e.id.as_str(),
             ),
         }
@@ -622,7 +636,7 @@ impl Rebuilt {
             SeaDelta::EntryPut { layer, id, sealed } => match keys.load_key(layer, &id)? {
                 Some(key) => {
                     let plaintext = open_entry(&key, &id, &sealed)?;
-                    self.put(layer, &plaintext)?;
+                    self.put(layer, &id, &plaintext)?;
                 }
                 // 钥匙不在了：这一条已被抹除，连它更早的版本也一并拿掉。
                 None => self.remove(layer, &id),
@@ -680,7 +694,8 @@ pub fn entry_history<S: MaterializedStore>(
     layer: SeaLayer,
     id: &str,
 ) -> Result<Vec<EntryVersion>> {
-    if replay_sources(spine)?.tombstones.contains(&EntryRef {
+    let sources = replay_sources(spine)?;
+    if sources.tombstones.contains(&EntryRef {
         layer,
         id: id.into(),
     }) {
@@ -695,7 +710,10 @@ pub fn entry_history<S: MaterializedStore>(
         let Some(change) = parse_change(&event.payload_utf8)? else {
             continue;
         };
-        for delta in &change.deltas {
+        for (index, delta) in change.deltas.iter().enumerate() {
+            if !sources.applies_delta(event.event_blake3, index) {
+                continue;
+            }
             if let SeaDelta::EntryPut {
                 layer: delta_layer,
                 id: delta_id,
@@ -705,11 +723,7 @@ pub fn entry_history<S: MaterializedStore>(
                 && delta_id == id
             {
                 let plaintext = open_entry(&key, id, sealed)?;
-                let value = serde_json::from_slice(&plaintext).map_err(|e| {
-                    QuetzalcoatlError::SerializationError {
-                        detail: format!("条目版本无法解析: {e}"),
-                    }
-                })?;
+                let value = bound_entry_value(&plaintext, id)?;
                 versions.push(EntryVersion {
                     at_ms: change.at_ms,
                     actor: change.actor.clone(),
@@ -740,10 +754,10 @@ pub fn erased_entries<S: MaterializedStore>(
 pub fn replay<S: MaterializedStore>(spine: &mut SpineEngine<S>) -> Result<Option<Conscience>> {
     let sources = replay_sources(spine)?;
     let events = spine.store().list_all_events()?;
-    let mut changes: Vec<SeaChangeEvent> = Vec::new();
+    let mut changes = Vec::new();
     for (event, _) in events {
         if let Some(change) = parse_change(&event.payload_utf8)? {
-            changes.push(change);
+            changes.push((event.event_blake3, change));
         }
     }
     if changes.is_empty() {
@@ -751,9 +765,15 @@ pub fn replay<S: MaterializedStore>(spine: &mut SpineEngine<S>) -> Result<Option
     }
     let mut rebuilt = Rebuilt::default();
     let keys = StoreEntryKeys(spine.store_mut());
-    for change in changes {
-        rebuilt.schema_version = change.schema_version;
-        for delta in change.deltas {
+    for (hash, change) in changes {
+        // Source records cannot replace the conscience schema via audit metadata.
+        if !sources.is_source_event(hash) {
+            rebuilt.schema_version = change.schema_version;
+        }
+        for (index, delta) in change.deltas.into_iter().enumerate() {
+            if !sources.applies_delta(hash, index) {
+                continue;
+            }
             if let SeaDelta::EntryPut { layer, id, .. } = &delta
                 && sources.tombstones.contains(&EntryRef {
                     layer: *layer,

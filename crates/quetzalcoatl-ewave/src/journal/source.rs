@@ -1,8 +1,9 @@
 //! 来源账本：只从签名 sea.change 重建；本地 cache/cursor 不参与去重或删除裁决。
 use std::collections::{BTreeMap, BTreeSet};
 
+use quetzalcoatl_crypto::{hex_decode, hex_decode_fixed};
 use quetzalcoatl_spine::{CommittedAppend, MaterializedStore, SpineEngine, SpineEvent};
-use quetzalcoatl_types::{DeviceId, QuetzalcoatlError, Result};
+use quetzalcoatl_types::{ArtifactId, DeviceId, QuetzalcoatlError, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{SEA_CHANGE_KIND, SeaChangeEvent, SeaDelta, SeaLayer};
@@ -15,6 +16,7 @@ pub enum IdDomain {
     Event,
     Aggregate,
     Object,
+    Entry,
 }
 impl IdDomain {
     fn label(self) -> &'static str {
@@ -25,6 +27,7 @@ impl IdDomain {
             Self::Event => "event",
             Self::Aggregate => "aggregate",
             Self::Object => "object",
+            Self::Entry => "entry",
         }
     }
 }
@@ -65,6 +68,50 @@ pub struct EntryRef {
     pub id: String,
 }
 
+/// 来源签名 metadata 的条目 ID 只能是域分隔的不透明标识。
+/// 普通 journal 的 EntryRef 保持原来的宿主 ID，不作迁移。
+///
+/// ```compile_fail
+/// use quetzalcoatl_ewave::journal::{SeaLayer, source::SourceEntryRef};
+/// let invalid = SourceEntryRef { layer: SeaLayer::Memory, id: "raw-subject".into() };
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct SourceEntryRef {
+    pub layer: SeaLayer,
+    id: String,
+}
+impl SourceEntryRef {
+    pub fn from_parts(layer: SeaLayer, parts: &[&str]) -> Self {
+        Self {
+            layer,
+            id: opaque_id(IdDomain::Entry, parts),
+        }
+    }
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    fn entry_ref(&self) -> EntryRef {
+        EntryRef {
+            layer: self.layer,
+            id: self.id.clone(),
+        }
+    }
+}
+impl<'de> Deserialize<'de> for SourceEntryRef {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let entry = EntryRef::deserialize(deserializer)?;
+        if !valid_id(&entry.id, IdDomain::Entry) {
+            return Err(serde::de::Error::custom("source entry ID must be opaque"));
+        }
+        Ok(Self {
+            layer: entry.layer,
+            id: entry.id,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Disposition {
@@ -81,7 +128,7 @@ pub struct SourceReceipt {
     pub revision: u64,
     pub digest: String,
     pub source_object: String,
-    pub entries: Vec<EntryRef>,
+    pub entries: Vec<SourceEntryRef>,
     pub disposition: Disposition,
 }
 
@@ -126,9 +173,7 @@ impl SourceBatch {
             let mut entries = BTreeSet::new();
             for entry in &receipt.entries {
                 if !matches!(entry.layer, SeaLayer::Memory | SeaLayer::Episode)
-                    || entry.id.is_empty()
-                    || entry.id.len() > 256
-                    || entry.id.chars().any(char::is_control)
+                    || !valid_id(&entry.id, IdDomain::Entry)
                     || !entries.insert(entry)
                 {
                     return Err(integrity("invalid source entry reference"));
@@ -158,9 +203,34 @@ pub struct SourceState {
     deleted_sources: BTreeSet<(String, String)>,
     pub(super) seen_entries: BTreeSet<EntryRef>,
     pub(super) tombstones: BTreeSet<EntryRef>,
+    effects: BTreeMap<(String, String), BTreeMap<EntryRef, SealedEffect>>,
+    applied_deltas: BTreeMap<ArtifactId, BTreeSet<usize>>,
 }
 
+/// Compare parsed operations and decoded sealed bytes, never a claimed digest
+/// or decryptability. JSON field order/escaping and hex case are immaterial.
+/// Fresh encryption (even of equal plaintext) is a different signed effect;
+/// retries must retain the original sealed operation. This remains decidable
+/// after permanent key deletion, without persisting plaintext commitments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SealedEffect {
+    Put {
+        nonce: [u8; 24],
+        ciphertext: Vec<u8>,
+    },
+    Remove,
+}
+type ReceiptEffects = (BTreeMap<EntryRef, SealedEffect>, BTreeSet<usize>);
+
 impl SourceState {
+    pub(super) fn is_source_event(&self, event: ArtifactId) -> bool {
+        self.applied_deltas.contains_key(&event)
+    }
+    pub(super) fn applies_delta(&self, event: ArtifactId, index: usize) -> bool {
+        self.applied_deltas
+            .get(&event)
+            .is_none_or(|indices| indices.contains(&index))
+    }
     pub fn cursor(&self, namespace: &str, lane: &str, device: DeviceId) -> u64 {
         self.cursors
             .get(&(namespace.into(), lane.into(), device))
@@ -251,7 +321,7 @@ impl SourceState {
             if receipt
                 .entries
                 .iter()
-                .any(|entry| self.tombstones.contains(entry))
+                .any(|entry| self.tombstones.contains(&entry.entry_ref()))
             {
                 return Err(integrity("source entry is permanently deleted"));
             }
@@ -280,7 +350,7 @@ impl SourceState {
                         .events
                         .contains_key(&(batch.namespace.clone(), r.event_key.clone()))
             })
-            .flat_map(|r| r.entries.iter().cloned())
+            .flat_map(|r| r.entries.iter().map(SourceEntryRef::entry_ref))
             .collect()
     }
 
@@ -295,7 +365,7 @@ impl SourceState {
         let duplicate = self.duplicate(batch)?;
         for receipt in &batch.receipts {
             for entry in &receipt.entries {
-                if !self.owners.contains_key(entry)
+                if !self.owners.contains_key(&entry.entry_ref())
                     && !deltas.iter().any(|delta| matches!(delta, SeaDelta::EntryPut { layer, id, .. } if *layer == entry.layer && *id == entry.id))
                 {
                     return Err(integrity("source association lacks its initial signed EntryPut"));
@@ -309,6 +379,7 @@ impl SourceState {
             return Err(integrity("signed source cursor discontinuity"));
         }
         self.associate(batch, deltas)?;
+        self.reduce_effects(batch, event.event_blake3, deltas, duplicate.is_some())?;
         if duplicate.is_some() {
             return Ok(());
         }
@@ -346,16 +417,108 @@ impl SourceState {
         Ok(())
     }
 
+    pub(super) fn validate_effects(&self, batch: &SourceBatch, deltas: &[SeaDelta]) -> Result<()> {
+        self.collect_effects(batch, deltas).map(|_| ())
+    }
+
+    fn collect_effects(
+        &self,
+        batch: &SourceBatch,
+        deltas: &[SeaDelta],
+    ) -> Result<Vec<ReceiptEffects>> {
+        let mut effects = vec![BTreeMap::new(); batch.receipts.len()];
+        let mut indices = vec![BTreeSet::new(); batch.receipts.len()];
+        let mut touched = BTreeSet::new();
+        for (index, delta) in deltas.iter().enumerate() {
+            let (entry, effect) = match delta {
+                SeaDelta::EntryPut { layer, id, sealed } => (
+                    EntryRef {
+                        layer: *layer,
+                        id: id.clone(),
+                    },
+                    SealedEffect::Put {
+                        nonce: hex_decode_fixed::<24>("source nonce", &sealed.nonce_hex)?,
+                        ciphertext: hex_decode("source ciphertext", &sealed.ciphertext_hex)?,
+                    },
+                ),
+                SeaDelta::EntryRemove { layer, id } => (
+                    EntryRef {
+                        layer: *layer,
+                        id: id.clone(),
+                    },
+                    SealedEffect::Remove,
+                ),
+                SeaDelta::SourceBatch { .. } => continue,
+                _ => return Err(integrity("invalid source effect")),
+            };
+            if !touched.insert(entry.clone()) {
+                return Err(integrity("multiple source effects for one entry"));
+            }
+            let owners: Vec<_> = batch
+                .receipts
+                .iter()
+                .enumerate()
+                .filter(|(_, receipt)| match &effect {
+                    SealedEffect::Put { .. } => {
+                        receipt.disposition == Disposition::Applied
+                            && receipt.entries.iter().any(|r| r.entry_ref() == entry)
+                    }
+                    SealedEffect::Remove => {
+                        receipt.disposition == Disposition::SourceDeleted
+                            && self.owners.get(&entry)
+                                == Some(&(batch.namespace.clone(), receipt.source_object.clone()))
+                    }
+                })
+                .map(|(i, _)| i)
+                .collect();
+            let [owner] = owners.as_slice() else {
+                return Err(integrity("source effect lacks a unique receipt"));
+            };
+            effects[*owner].insert(entry, effect);
+            indices[*owner].insert(index);
+        }
+        Ok(effects.into_iter().zip(indices).collect())
+    }
+
+    fn reduce_effects(
+        &mut self,
+        batch: &SourceBatch,
+        event: ArtifactId,
+        deltas: &[SeaDelta],
+        duplicate: bool,
+    ) -> Result<()> {
+        let effects = self.collect_effects(batch, deltas)?;
+        let mut applied = BTreeSet::new();
+        for (receipt, (effect, indices)) in batch.receipts.iter().zip(effects) {
+            let identity = (batch.namespace.clone(), receipt.event_key.clone());
+            if let Some(original) = self.effects.get(&identity) {
+                // A new mixed batch may refer to prior receipts without resending
+                // their effects; any resent effect must match the complete set.
+                if (duplicate || !effect.is_empty()) && original != &effect {
+                    return Err(integrity(
+                        "same source identity has different sealed effects",
+                    ));
+                }
+            } else {
+                self.effects.insert(identity, effect);
+                applied.extend(indices);
+            }
+        }
+        self.applied_deltas.insert(event, applied);
+        Ok(())
+    }
+
     pub(super) fn associate(&mut self, batch: &SourceBatch, deltas: &[SeaDelta]) -> Result<()> {
         let mut allowed = BTreeSet::new();
         for receipt in &batch.receipts {
             let owner = (batch.namespace.clone(), receipt.source_object.clone());
-            for entry in &receipt.entries {
-                if let Some(existing) = self.owners.get(entry) {
+            for source_entry in &receipt.entries {
+                let entry = source_entry.entry_ref();
+                if let Some(existing) = self.owners.get(&entry) {
                     if existing != &owner {
                         return Err(integrity("source cannot take another source's entry"));
                     }
-                } else if self.seen_entries.contains(entry)
+                } else if self.seen_entries.contains(&entry)
                     || receipt.disposition != Disposition::Applied
                 {
                     return Err(integrity("source cannot take an independent entry"));
@@ -458,7 +621,10 @@ pub fn replay_sources<S: MaterializedStore>(spine: &SpineEngine<S>) -> Result<So
             event.verify(&key)?;
             state.reduce(batch, &event, &change.deltas)?;
         }
-        for delta in change.deltas {
+        for (index, delta) in change.deltas.into_iter().enumerate() {
+            if !state.applies_delta(event.event_blake3, index) {
+                continue;
+            }
             match delta {
                 SeaDelta::EntryPut { layer, id, .. } => {
                     state.seen_entries.insert(EntryRef { layer, id });

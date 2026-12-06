@@ -2,7 +2,7 @@
 use quetzalcoatl_crypto::{AccountRootKey, DeviceIdentity, EpochKeyRing, PackCompartment};
 use quetzalcoatl_ewave::journal;
 use quetzalcoatl_ewave::journal::source::{
-    Disposition, EntryRef, IdDomain, SourceBatch, SourceReceipt, opaque_id,
+    Disposition, IdDomain, SourceBatch, SourceEntryRef, SourceReceipt, opaque_id,
 };
 use quetzalcoatl_ewave::journal::{CommitContext, SeaLayer, SourceCommit};
 use quetzalcoatl_ewave::{
@@ -16,6 +16,10 @@ use quetzalcoatl_types::{AgentId, DeviceId, HlcTimestamp};
 use std::{collections::BTreeMap, error::Error, fs, path::PathBuf};
 
 type TestResult = Result<(), Box<dyn Error>>;
+static SOURCE_MEMORY: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| opaque_id(IdDomain::Entry, &["source-memory"]));
+static SOURCE_EPISODE: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| opaque_id(IdDomain::Entry, &["source-episode"]));
 struct Db(PathBuf);
 impl Drop for Db {
     fn drop(&mut self) {
@@ -125,14 +129,8 @@ fn batch(revision: u64, disposition: Disposition) -> SourceBatch {
             source_object: opaque_id(IdDomain::Object, &["source"]),
             entries: if disposition == Disposition::Applied {
                 vec![
-                    EntryRef {
-                        layer: SeaLayer::Memory,
-                        id: "source-memory".into(),
-                    },
-                    EntryRef {
-                        layer: SeaLayer::Episode,
-                        id: "source-episode".into(),
-                    },
+                    SourceEntryRef::from_parts(SeaLayer::Memory, &["source-memory"]),
+                    SourceEntryRef::from_parts(SeaLayer::Episode, &["source-episode"]),
                 ]
             } else {
                 vec![]
@@ -145,9 +143,9 @@ fn candidate(before: &Conscience) -> Conscience {
     let mut after = before.clone();
     after
         .memories
-        .push(memory("source-memory", "SYNTHETIC-SOURCE-CANARY"));
+        .push(memory(SOURCE_MEMORY.as_str(), "SYNTHETIC-SOURCE-CANARY"));
     after.episodes.push(Episode {
-        id: "source-episode".into(),
+        id: SOURCE_EPISODE.to_string(),
         thread_id: quetzalcoatl_types::ThreadId::new_v4(),
         peer_ids: vec![],
         channel: "synthetic".into(),
@@ -186,7 +184,7 @@ fn receipts_cursors_and_keys_survive_cache_loss_and_legal_revision() -> TestResu
         state.cursor(&source.namespace, &source.cursor_lane, device),
         1
     );
-    let key_name = journal::entry_key_blob_name(SeaLayer::Memory, "source-memory");
+    let key_name = journal::entry_key_blob_name(SeaLayer::Memory, SOURCE_MEMORY.as_str());
     let key = spine.store().get_private_blob(&key_name)?;
     assert!(key.is_some());
     let (cache, cursor) = source.cache_keys(device);
@@ -225,7 +223,7 @@ fn receipts_cursors_and_keys_survive_cache_loss_and_legal_revision() -> TestResu
     )?)?;
     assert_eq!(spine.store().get_private_blob(&key_name)?, key);
     assert_eq!(
-        journal::entry_history(&mut spine, SeaLayer::Memory, "source-memory")?.len(),
+        journal::entry_history(&mut spine, SeaLayer::Memory, SOURCE_MEMORY.as_str())?.len(),
         2
     );
     assert_eq!(journal::replay(&mut spine)?, Some(revised));
@@ -334,7 +332,7 @@ fn missing_undeleted_key_is_not_regenerated_and_independent_entry_is_not_claimed
         &batch(1, Disposition::Applied),
         &context(),
     )?)?;
-    let name = journal::entry_key_blob_name(SeaLayer::Memory, "source-memory");
+    let name = journal::entry_key_blob_name(SeaLayer::Memory, SOURCE_MEMORY.as_str());
     spine.store_mut().delete_private_blob(&name)?;
     let loaded = journal::replay(&mut spine)?.ok_or("baseline missing")?;
     assert!(
@@ -416,8 +414,8 @@ fn archive_and_remote_packs_keep_source_tombstones_even_with_old_keys_and_high_h
     let mut keys = vec![];
     for (layer, id) in [
         (SeaLayer::Memory, "independent"),
-        (SeaLayer::Memory, "source-memory"),
-        (SeaLayer::Episode, "source-episode"),
+        (SeaLayer::Memory, SOURCE_MEMORY.as_str()),
+        (SeaLayer::Episode, SOURCE_EPISODE.as_str()),
     ] {
         let name = journal::entry_key_blob_name(layer, id);
         keys.push((
@@ -484,7 +482,9 @@ fn archive_and_remote_packs_keep_source_tombstones_even_with_old_keys_and_high_h
             .retain(|d| matches!(d, journal::SeaDelta::EntryPut { .. }));
         target.append_event(PackCompartment::Core, &serde_json::to_string(&change)?, 400)?;
         assert_eq!(journal::replay(target)?, Some(before.clone()));
-        assert!(journal::entry_history(target, SeaLayer::Memory, "source-memory")?.is_empty());
+        assert!(
+            journal::entry_history(target, SeaLayer::Memory, SOURCE_MEMORY.as_str())?.is_empty()
+        );
         assert_eq!(journal::erased_entries(target)?.len(), 2);
         assert!(
             journal::commit_with_source(
@@ -524,11 +524,13 @@ fn permanent_entry_remove_prevents_source_identity_reuse_with_new_entry_ids() ->
         250,
     )?;
     let mut resurrection = candidate(&erased);
-    resurrection.memories[0].id = "different-memory-id".into();
-    resurrection.episodes[0].id = "different-episode-id".into();
+    resurrection.memories[0].id = opaque_id(IdDomain::Entry, &["different-memory-id"]);
+    resurrection.episodes[0].id = opaque_id(IdDomain::Entry, &["different-episode-id"]);
     let mut source = batch(2, Disposition::Applied);
-    source.receipts[0].entries[0].id = "different-memory-id".into();
-    source.receipts[0].entries[1].id = "different-episode-id".into();
+    source.receipts[0].entries[0] =
+        SourceEntryRef::from_parts(SeaLayer::Memory, &["different-memory-id"]);
+    source.receipts[0].entries[1] =
+        SourceEntryRef::from_parts(SeaLayer::Episode, &["different-episode-id"]);
     assert!(
         journal::commit_with_source(&mut spine, &erased, &resurrection, &source, &context())
             .is_err(),
@@ -759,11 +761,11 @@ fn escaped_signed_json_replays_the_same_body_and_history() -> TestResult {
         .0
         .payload_utf8
         .replace("sea.change", r"sea.\u0063hange")
-        .replace("source-memory", r"source-\u006demory");
+        .replace("entry:", r"\u0065ntry:");
     target.append_event(PackCompartment::Core, &payload, 200)?;
     for (layer, id) in [
-        (SeaLayer::Memory, "source-memory"),
-        (SeaLayer::Episode, "source-episode"),
+        (SeaLayer::Memory, SOURCE_MEMORY.as_str()),
+        (SeaLayer::Episode, SOURCE_EPISODE.as_str()),
     ] {
         let name = journal::entry_key_blob_name(layer, id);
         target
@@ -772,7 +774,7 @@ fn escaped_signed_json_replays_the_same_body_and_history() -> TestResult {
     }
     assert_eq!(journal::replay(&mut target)?, Some(after));
     assert_eq!(
-        journal::entry_history(&mut target, SeaLayer::Memory, "source-memory")?.len(),
+        journal::entry_history(&mut target, SeaLayer::Memory, SOURCE_MEMORY.as_str())?.len(),
         1
     );
     Ok(())
@@ -928,5 +930,457 @@ fn unknown_result_cannot_be_bypassed_by_same_instance_deduplication() -> TestRes
     ));
     assert_eq!(journal::replay(&mut reopened)?, Some(after));
     assert_eq!(reopened.store().list_all_events()?.len(), 2);
+    Ok(())
+}
+
+fn assert_integrity<T>(result: StoreResult<T>) {
+    assert!(
+        matches!(
+            result,
+            Err(quetzalcoatl_types::QuetzalcoatlError::IntegrityViolation { .. })
+        ),
+        "expected semantic integrity rejection"
+    );
+}
+
+fn signed_change(
+    spine: &mut SpineEngine<RusqliteWalStore>,
+    change: &journal::SeaChangeEvent,
+) -> TestResult {
+    let event = spine.append_event(PackCompartment::Core, &serde_json::to_string(change)?, 500)?;
+    event.verify(spine.local_device().ed25519_public_key())?;
+    Ok(())
+}
+
+fn body_id_attack(layer: SeaLayer, deleted: bool) -> TestResult {
+    use quetzalcoatl_crypto::{EntryKey, open_entry, seal_entry};
+    let (_db, mut spine, empty) = fixture()?;
+    let mut independent = candidate(&empty);
+    independent.memories[0].id = "independent-memory".into();
+    independent.episodes[0].id = "independent-episode".into();
+    journal::commit(
+        &mut spine,
+        Some(&empty),
+        &independent,
+        "owner",
+        1,
+        "independent",
+        110,
+    )?;
+    if deleted {
+        journal::commit(
+            &mut spine,
+            Some(&independent),
+            &empty,
+            "owner",
+            1,
+            "erase",
+            120,
+        )?;
+    }
+    let (outer, body) = if layer == SeaLayer::Memory {
+        let mut forged = independent.memories[0].clone();
+        forged.content = "BODY-ID-ATTACK".into();
+        (SOURCE_MEMORY.as_str(), serde_json::to_vec(&forged)?)
+    } else {
+        let mut forged = independent.episodes[0].clone();
+        forged.channel = "BODY-ID-ATTACK".into();
+        (SOURCE_EPISODE.as_str(), serde_json::to_vec(&forged)?)
+    };
+    let key = EntryKey::generate();
+    let sealed = seal_entry(&key, outer, &body)?;
+    assert_eq!(open_entry(&key, outer, &sealed)?, body); // real AEAD with correct outer AAD
+    spine
+        .store_mut()
+        .put_private_blob(&journal::entry_key_blob_name(layer, outer), &key.to_hex())?;
+    let mut source = batch(1, Disposition::Applied);
+    source.receipts[0]
+        .entries
+        .retain(|entry| entry.layer == layer);
+    let change = journal::SeaChangeEvent {
+        kind: journal::SEA_CHANGE_KIND.into(),
+        schema_version: empty.schema_version,
+        actor: "system".into(),
+        epoch: 1,
+        at_ms: 500,
+        summary: "synthetic mismatch".into(),
+        deltas: vec![
+            journal::SeaDelta::EntryPut {
+                layer,
+                id: outer.into(),
+                sealed,
+            },
+            journal::SeaDelta::SourceBatch { batch: source },
+        ],
+    };
+    signed_change(&mut spine, &change)?;
+    assert_integrity(journal::replay(&mut spine));
+    assert_integrity(journal::entry_history(&mut spine, layer, outer));
+    Ok(())
+}
+#[test]
+fn fix1_memory_body_cannot_overwrite_independent_id() -> TestResult {
+    body_id_attack(SeaLayer::Memory, false)
+}
+#[test]
+fn fix1_memory_body_cannot_revive_deleted_id() -> TestResult {
+    body_id_attack(SeaLayer::Memory, true)
+}
+#[test]
+fn fix1_episode_body_cannot_overwrite_independent_id() -> TestResult {
+    body_id_attack(SeaLayer::Episode, false)
+}
+#[test]
+fn fix1_episode_body_cannot_revive_deleted_id() -> TestResult {
+    body_id_attack(SeaLayer::Episode, true)
+}
+
+#[test]
+fn fix1_duplicate_signed_batch_with_changed_body_is_rejected_by_all_readers() -> TestResult {
+    use quetzalcoatl_crypto::{EntryKey, open_entry, seal_entry};
+    for deleted in [false, true] {
+        let (_db, mut spine, before) = fixture()?;
+        let after = candidate(&before);
+        committed(journal::commit_with_source(
+            &mut spine,
+            &before,
+            &after,
+            &batch(1, Disposition::Applied),
+            &context(),
+        )?)?;
+        let event = spine.store().list_all_events()?.pop().ok_or("event")?.0;
+        let mut change: journal::SeaChangeEvent = serde_json::from_str(&event.payload_utf8)?;
+        let key = EntryKey::from_hex(
+            &spine
+                .store()
+                .get_private_blob(&journal::entry_key_blob_name(
+                    SeaLayer::Memory,
+                    SOURCE_MEMORY.as_str(),
+                ))?
+                .ok_or("key")?,
+        )?;
+        let mut altered = after.memories[0].clone();
+        altered.content = "different signed effect".into();
+        let bytes = serde_json::to_vec(&altered)?;
+        for delta in &mut change.deltas {
+            if let journal::SeaDelta::EntryPut {
+                layer: SeaLayer::Memory,
+                id,
+                sealed,
+            } = delta
+            {
+                *sealed = seal_entry(&key, id, &bytes)?;
+                assert_eq!(open_entry(&key, id, sealed)?, bytes);
+            }
+        }
+        if deleted {
+            committed(journal::commit_with_source(
+                &mut spine,
+                &after,
+                &before,
+                &batch(2, Disposition::SourceDeleted),
+                &context(),
+            )?)?;
+        }
+        signed_change(&mut spine, &change)?;
+        assert_integrity(journal::replay_sources(&spine));
+        assert_integrity(journal::erased_entries(&spine));
+        assert_integrity(journal::replay(&mut spine));
+        assert_integrity(journal::entry_history(
+            &mut spine,
+            SeaLayer::Memory,
+            SOURCE_MEMORY.as_str(),
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn fix1_exact_sealed_effect_is_applied_once_despite_json_encoding_changes() -> TestResult {
+    let (_db, mut spine, before) = fixture()?;
+    let after = candidate(&before);
+    committed(journal::commit_with_source(
+        &mut spine,
+        &before,
+        &after,
+        &batch(1, Disposition::Applied),
+        &context(),
+    )?)?;
+    let event = spine.store().list_all_events()?.pop().ok_or("event")?.0;
+    let value: serde_json::Value = serde_json::from_str(&event.payload_utf8)?;
+    let mut value = value;
+    value["deltas"].as_array_mut().ok_or("deltas")?.reverse();
+    for delta in value["deltas"].as_array_mut().ok_or("deltas")? {
+        if delta["op"] == "entry_put" {
+            for field in ["nonce_hex", "ciphertext_hex"] {
+                delta["sealed"][field] = delta["sealed"][field]
+                    .as_str()
+                    .ok_or("hex")?
+                    .to_uppercase()
+                    .into();
+            }
+        }
+    }
+    value["schema_version"] = "audit metadata cannot change conscience schema".into();
+    let equivalent = serde_json::to_string_pretty(&value)?
+        .replace('\n', " ")
+        .replace("sea.change", r"sea.\u0063hange");
+    spine
+        .append_event(PackCompartment::Core, &equivalent, 500)?
+        .verify(spine.local_device().ed25519_public_key())?;
+    for delta in value["deltas"].as_array_mut().ok_or("deltas")? {
+        if delta["op"] == "source_batch" {
+            delta["batch"]["batch_id"] =
+                opaque_id(IdDomain::Batch, &["different envelope, same event"]).into();
+        }
+    }
+    spine
+        .append_event(PackCompartment::Core, &serde_json::to_string(&value)?, 600)?
+        .verify(spine.local_device().ed25519_public_key())?;
+    assert_eq!(journal::replay(&mut spine)?, Some(after));
+    assert_eq!(
+        journal::entry_history(&mut spine, SeaLayer::Memory, SOURCE_MEMORY.as_str())?.len(),
+        1
+    );
+    assert_eq!(
+        journal::entry_history(&mut spine, SeaLayer::Episode, SOURCE_EPISODE.as_str())?.len(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn fix1_raw_source_entry_metadata_is_rejected_without_debug_leak() -> TestResult {
+    for canary in ["rawsub-CANARY", "short-token-CANARY", "entry-key-CANARY"] {
+        let mut value = serde_json::to_value(batch(1, Disposition::Applied))?;
+        value["receipts"][0]["entries"][0]["id"] = canary.into();
+        let parsed = serde_json::from_value::<SourceBatch>(value);
+        assert!(
+            parsed.is_err(),
+            "source entry ID must reject raw metadata at deserialization"
+        );
+        assert!(!format!("{parsed:?}").contains(canary));
+        let (_db, mut spine, before) = fixture()?;
+        let reference = SourceEntryRef::from_parts(SeaLayer::Memory, &[canary]);
+        let mut source = batch(1, Disposition::Applied);
+        source.receipts[0].entries = vec![reference.clone()];
+        let mut after = before.clone();
+        after
+            .memories
+            .push(memory(reference.id(), "synthetic body"));
+        committed(journal::commit_with_source(
+            &mut spine,
+            &before,
+            &after,
+            &source,
+            &context(),
+        )?)?;
+        let event = spine.store().list_all_events()?.pop().ok_or("event")?.0;
+        let change: journal::SeaChangeEvent = serde_json::from_str(&event.payload_utf8)?;
+        let key_hex = spine
+            .store()
+            .get_private_blob(&journal::entry_key_blob_name(
+                SeaLayer::Memory,
+                reference.id(),
+            ))?
+            .ok_or("key")?;
+        for output in [
+            event.payload_utf8,
+            format!("{source:?}"),
+            format!("{change:?}"),
+            format!("{reference:?}"),
+        ] {
+            assert!(!output.contains(canary));
+            assert!(!output.contains(&key_hex));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn fix1_effect_decisions_survive_cache_loss_archive_and_remote_pack_import() -> TestResult {
+    for conflict in [false, true] {
+        let (db, mut spine, before) = fixture()?;
+        let after = candidate(&before);
+        let source = batch(1, Disposition::Applied);
+        let receipt = committed(journal::commit_with_source(
+            &mut spine,
+            &before,
+            &after,
+            &source,
+            &context(),
+        )?)?;
+        let mut original: journal::SeaChangeEvent = serde_json::from_str(
+            &spine
+                .store()
+                .list_all_events()?
+                .pop()
+                .ok_or("event")?
+                .0
+                .payload_utf8,
+        )?;
+        if conflict {
+            use quetzalcoatl_crypto::{EntryKey, seal_entry};
+            let id = SOURCE_EPISODE.as_str();
+            let key = EntryKey::from_hex(
+                &spine
+                    .store()
+                    .get_private_blob(&journal::entry_key_blob_name(SeaLayer::Episode, id))?
+                    .ok_or("key")?,
+            )?;
+            let mut body = after.episodes[0].clone();
+            body.channel = "changed episode".into();
+            for delta in &mut original.deltas {
+                if let journal::SeaDelta::EntryPut {
+                    layer: SeaLayer::Episode,
+                    sealed,
+                    ..
+                } = delta
+                {
+                    *sealed = seal_entry(&key, id, &serde_json::to_vec(&body)?)?;
+                }
+            }
+        }
+        signed_change(&mut spine, &original)?;
+        let (cache, cursor) = source.cache_keys(spine.local_device().device_id());
+        spine.store_mut().delete_private_blob(&cache)?;
+        spine.store_mut().delete_private_blob(&cursor)?;
+        let mut expected = after.clone();
+        if !conflict {
+            expected.memories[0].content = "new revision remains effective".into();
+            committed(journal::commit_with_source(
+                &mut spine,
+                &after,
+                &expected,
+                &batch(2, Disposition::Applied),
+                &context(),
+            )?)?;
+        }
+        let archive = db.0.join("fix1.zip");
+        spine.export_zip(&archive, ZipExportOptions::default())?;
+        let mut restored = peer(&spine, &db.0.join("fix1-archive.sqlite"))?;
+        restored.import_zip(&archive, 1000)?;
+        let mut remote = peer(&spine, &db.0.join("fix1-remote.sqlite"))?;
+        let packs = spine.seal_checkpoint(None, 600)?;
+        for pack in packs {
+            remote.ingest_remote_packfile(
+                &pack,
+                spine.epoch_ring().current_epoch_key().ok_or("epoch")?,
+                spine.local_device().ed25519_public_key(),
+                1000,
+            )?;
+        }
+        for target in [&mut restored, &mut remote] {
+            // Conflict must be recognized even before keys are available.
+            if conflict {
+                assert_integrity(journal::replay_sources(target));
+                assert_integrity(journal::erased_entries(target));
+                assert_integrity(journal::replay(target));
+                assert_integrity(journal::entry_history(
+                    target,
+                    SeaLayer::Episode,
+                    SOURCE_EPISODE.as_str(),
+                ));
+            } else {
+                assert_eq!(
+                    journal::replay_sources(target)?.receipt(&source.namespace, &source.batch_id),
+                    Some(&receipt)
+                );
+                for (layer, id) in [
+                    (SeaLayer::Memory, SOURCE_MEMORY.as_str()),
+                    (SeaLayer::Episode, SOURCE_EPISODE.as_str()),
+                ] {
+                    let name = journal::entry_key_blob_name(layer, id);
+                    target.store_mut().put_private_blob(
+                        &name,
+                        &spine.store().get_private_blob(&name)?.ok_or("key")?,
+                    )?;
+                }
+                assert_eq!(journal::replay(target)?, Some(expected.clone()));
+                assert_eq!(
+                    journal::entry_history(target, SeaLayer::Memory, SOURCE_MEMORY.as_str())?.len(),
+                    2
+                );
+                assert_eq!(
+                    journal::entry_history(target, SeaLayer::Episode, SOURCE_EPISODE.as_str())?
+                        .len(),
+                    1
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn fix1_local_commit_rejects_ambiguous_effects_before_writing() -> TestResult {
+    for invalid in ["overlap", "duplicate", "schema"] {
+        let (_db, mut spine, before) = fixture()?;
+        let mut after = candidate(&before);
+        let mut source = batch(1, Disposition::Applied);
+        if invalid == "overlap" {
+            source
+                .receipts
+                .push(batch(2, Disposition::Applied).receipts.remove(0));
+        } else if invalid == "duplicate" {
+            after.memories.push(after.memories[0].clone());
+        } else {
+            after.schema_version = "unrelated schema change".into();
+        }
+        assert!(
+            journal::commit_with_source(&mut spine, &before, &after, &source, &context()).is_err()
+        );
+        assert_eq!(spine.store().list_all_events()?.len(), 1);
+        assert!(
+            spine
+                .store()
+                .get_private_blob(&journal::entry_key_blob_name(
+                    SeaLayer::Memory,
+                    SOURCE_MEMORY.as_str()
+                ))?
+                .is_none()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn fix1_mixed_batch_applies_new_effects_without_reapplying_old_receipt() -> TestResult {
+    let (_db, mut spine, before) = fixture()?;
+    let after = candidate(&before);
+    let first = batch(1, Disposition::Applied);
+    committed(journal::commit_with_source(
+        &mut spine,
+        &before,
+        &after,
+        &first,
+        &context(),
+    )?)?;
+    let new_entry = SourceEntryRef::from_parts(SeaLayer::Memory, &["second source memory"]);
+    let mut next = batch(2, Disposition::Applied);
+    next.receipts[0].aggregate_key = opaque_id(IdDomain::Aggregate, &["second aggregate"]);
+    next.receipts[0].source_object = opaque_id(IdDomain::Object, &["second object"]);
+    next.receipts[0].entries = vec![new_entry.clone()];
+    next.receipts.insert(0, first.receipts[0].clone());
+    let mut candidate = after.clone();
+    candidate
+        .memories
+        .push(memory(new_entry.id(), "new effect"));
+    committed(journal::commit_with_source(
+        &mut spine,
+        &after,
+        &candidate,
+        &next,
+        &context(),
+    )?)?;
+    assert_eq!(journal::replay(&mut spine)?, Some(candidate));
+    assert_eq!(
+        journal::entry_history(&mut spine, SeaLayer::Memory, SOURCE_MEMORY.as_str())?.len(),
+        1
+    );
+    assert_eq!(
+        journal::entry_history(&mut spine, SeaLayer::Memory, new_entry.id())?.len(),
+        1
+    );
     Ok(())
 }

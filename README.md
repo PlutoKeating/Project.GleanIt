@@ -297,6 +297,7 @@ SayIt Product 拉取已接通 CLI、后台调度与 master IPC；JellIt Product 
 底层 `journal::commit_with_source` 已提供一个签名来源批次、条目钥匙与本地 cache/cursor 的 SQLite 原子提交，
 来源去重和永久删除由签名历史重建；旧 `journal::commit` 不具有这项联合事务保证。
 新接口的 `maintenance_pending` 表示提交已成功但封包或 WAL 清理仍待做，不能据此重写同批事件。
+来源条目 ID 使用不透明标识；重放核对正文 ID 与签名外层 ID，相同来源身份的冲突密封操作失败关闭，确切重复不增加正文效果或 history。
 接口与故障边界见 [原子来源 journal](docs/ARCHITECTURE.md#原子来源-journal)。
 SayIt 缩范围后再放宽，会重新下载仍有效的同修订结构；范围排除不能撤回已经观察到的源删除或本人永久擦除。
 Product 接受测试的 loopback seam 只在显式 feature 集启用，CI 检查实跑计数；发布不得启用该 feature。
