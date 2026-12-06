@@ -241,8 +241,8 @@ qz import-v1 --soul-dir /path/to/v1-soul --db /path/to/v1-sessions.sqlite
 
 本仓时间编解码固定使用 `time =0.3.55`，非 Windows 的安静时段使用
 `jiff =1.1.0` 显式查询当前系统时区，Windows 使用原生 offset 查询；读取失败则停止本轮后台反思/探索。
-仅保留传递 chrono 的 `RUSTSEC-2026-0543` 维护状态例外，依据 ADR-021；
-CI 的原 Rust job 同时执行 advisories、licenses、bans、sources。上游路径与撤除条件见
+维护者按 ADR-022 豁免依赖告警，等待官方发布，不维护未发布依赖补丁；
+CI 的 Rust job 执行 licenses、bans、sources，advisories 不作为发布阻断项。风险记录见
 [供应链](docs/SECURITY.md#9-供应链)。
 
 ## 7. 许可证
@@ -281,7 +281,6 @@ CI 的原 Rust job 同时执行 advisories、licenses、bans、sources。上游�
 
 ```bash
 cargo deny check licenses bans sources
-cargo deny check advisories
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
