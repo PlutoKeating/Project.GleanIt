@@ -149,6 +149,45 @@ sequenceDiagram
 | `MEMORY` | 30 | Free | 预算内零弹窗，外部来源标 `untrusted` |
 | `CONTEXT` / `UNTRUSTED` | 10 / 0 | — | 只读参考，绝不充当指令 |
 
+### 原子来源 journal
+
+`journal::commit_with_source` 是后续来源 consumer 的底层入口，尚未接入 JellIt Product HTTP。
+调用方借出 `before/after` 候选与 `CommitContext { actor, epoch, summary, wall_ms }`，只在返回
+`SourceCommit::Committed` 后发布候选；`AlreadyApplied` 返回原签名位置，不重复写入或增加证据。
+`before` 必须等于已有 journal 的重放结果；底线与初始良知仍由既有初始化入口建立。
+旧 `journal::commit` 的签名和普通调用者保留原状，不承诺它的钥匙与事件同事务。
+
+- `AtomicLocalAppendStore: MaterializedStore` 与 vault 的 `AtomicPrivateBlobStore` 并列，无非原子 fallback。
+  `PreparedLocalAppend` 只能由 engine 构造，store 只读；只接受一个已签名事件、预期设备链头和精确的
+  `PrivateBlobCas` 集合。CAS 的 expected/replacement（包括钥匙）由 `Zeroizing` 持有，无 Debug/serde。
+- SQLite `IMMEDIATE` 事务重核链头和全部 CAS，拒绝重复 key，严格 INSERT 事件并一同修改私有块。
+  HLC 在内存试算，确认 COMMIT 后才推进；`NotCommitted` 表示确认未提交，`RecoveryRequired` 表示
+  结果无法确认，store/engine 均禁止继续 atomic 追加，必须重开并按签名记录对账。
+- 新入口不自动封包。封包阈值达到、提交后的 checkpoint 失败或返回 busy，均保留 Committed 并标记
+  `maintenance_pending`；封包沿 `seal_checkpoint` 执行。清理沿签名 `erased_entries` 重试删除钥匙；
+  重复来源批次也会重试这项清理，绝不再追加一条事件。长读者仍能看见旧页时不声称物理擦除完成。
+- `SeaDelta::SourceBatch` 保存版本、namespace、batch/event/aggregate/source object 标识、分 lane 游标、
+  revision/digest、Memory/Episode 引用和 applied/observed/source_deleted 状态。标识使用
+  `opaque_id(IdDomain, parts)` 的有域分隔散列，不包含 token、raw subject 或正文；digest 的规范化输入
+  由后续 consumer 定义。未知版本/字段、无效摘要与身份冲突失败关闭。来源只能修改其独占关联条目。
+- 私有 `sea.source/v1/cache/` 与 `cursor/` 只是最后批次和进度缓存；`replay_sources` 总是读签名历史，
+  校验来源签名并重建 receipt、独立的 `(namespace, lane, device)` 游标、关联与永久墓碑，不从缓存选账号或授权。
+  同 batch/event 同内容返回旧位置，冲突不推进游标；不同设备/lane 不取 max。
+- replay、entry_history 与 erased_entries 共用墓碑判定，先重建删除集合，再决定是否解密正文。
+  source_deleted 和来源条目的永久 EntryRemove 阻止该来源身份及其关联条目复用，独立用户条目不受影响。
+  未删除来源的新修订复用原钥匙，不以 EntryRemove 替换；已有签名 EntryPut 却缺少钥匙时拒绝重造。
+- ZIP / Packfile 沿既有签名事件传输，无新增同步协议、cache 或凭据导出。包含墓碑的历史即使再导入旧事件、
+  旧钥匙或更大 HLC 的旧密文也不会复活；仅有删除前孤立备份时，无法凭空得知后来的删除。
+
+验证入口：spine 的 `local_atomic_append`、`materialized_store_compat` 和 `store::local_append_tests`，
+eWave 的 `source_journal`、`sea_journal`，以及两个 crate 的文档测试。覆盖实际 SQLite 写点/延迟外键失败、
+COMMIT 前后 kill、busy reader、原签名 receipt 重试、cache 清空、archive roundtrip 与 remote pack 导入。
+未知提交状态的分类测试使用真实已提交事务加模拟丢失回执，不代表已复现操作系统 I/O/ROLLBACK 故障。
+
+本轮实测 bundled SQLite **3.51.1**（rusqlite 0.38.0 / libsqlite3-sys 0.36.0），命中官方
+[WAL-reset 风险范围](https://sqlite.org/wal.html#the_wal_reset_bug)：多连接同时写入/checkpoint 的罕见竞态可能损坏库，
+3.51.3 起修复；本片未升级依赖。已有 `synchronous=NORMAL` 保持不变，进程 kill 原子验证不保证断电后已提交数据不丢失。
+
 ## 7. 盲微内核
 
 `crates/quetzalcoatl-kernel` 只提供：

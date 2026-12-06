@@ -14,6 +14,13 @@ use quetzalcoatl_spine::{MaterializedStore, SpineEngine};
 use quetzalcoatl_types::{QuetzalcoatlError, Result};
 use serde::{Deserialize, Serialize};
 
+pub mod source;
+use quetzalcoatl_spine::{
+    AtomicLocalAppendStore, CommittedAppend, LocalAppendError, PrivateBlobCas,
+};
+use source::{EntryRef, integrity, parse_change};
+pub use source::{SourceBatch, SourceState, replay_sources};
+
 use crate::conscience::{
     Conscience, ConscienceManifest, DisclosureNotice, Episode, FocusConfig, IdentityBlock,
     MemoryEntry, PersonaGrant, ProtectedDirective, Relationship, ValueEntry,
@@ -50,8 +57,11 @@ impl SeaLayer {
 
 /// 一处变更。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SeaDelta {
+    SourceBatch {
+        batch: SourceBatch,
+    },
     /// 新增或整条替换一个条目；正文已封存。
     EntryPut {
         layer: SeaLayer,
@@ -320,6 +330,220 @@ pub fn commit<S: MaterializedStore>(
     Ok(Some(appended.header.seq))
 }
 
+/// 新来源写者的提交上下文；候选良知在收到 Committed 后才可发布。
+pub struct CommitContext<'a> {
+    pub actor: &'a str,
+    pub epoch: u64,
+    pub summary: &'a str,
+    pub wall_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SourceCommit {
+    Committed(CommittedAppend),
+    AlreadyApplied(CommittedAppend),
+}
+
+struct StagedEntryKeys<'a, S: MaterializedStore> {
+    store: &'a S,
+    seen: &'a BTreeSet<EntryRef>,
+    changes: BTreeMap<EntryRef, PrivateBlobCas>,
+}
+impl<S: MaterializedStore> EntryKeyStore for StagedEntryKeys<'_, S> {
+    fn load_key(&self, layer: SeaLayer, id: &str) -> Result<Option<EntryKey>> {
+        let entry = EntryRef {
+            layer,
+            id: id.into(),
+        };
+        if let Some(change) = self.changes.get(&entry) {
+            return change.replacement().map(EntryKey::from_hex).transpose();
+        }
+        let name = entry_key_blob_name(layer, id);
+        let read = PrivateBlobCas::new(name.clone(), self.store.get_private_blob(&name)?, None);
+        read.expected().map(EntryKey::from_hex).transpose()
+    }
+    fn obtain_key(&mut self, layer: SeaLayer, id: &str) -> Result<EntryKey> {
+        let entry = EntryRef {
+            layer,
+            id: id.into(),
+        };
+        if let Some(change) = self.changes.get(&entry) {
+            return change
+                .replacement()
+                .ok_or_else(|| integrity("cannot reuse a destroyed entry key"))
+                .and_then(EntryKey::from_hex);
+        }
+        let name = entry_key_blob_name(layer, id);
+        let old = self.store.get_private_blob(&name)?;
+        let mut change = PrivateBlobCas::new(name.clone(), old.clone(), old);
+        let key = if let Some(hex) = change.expected() {
+            EntryKey::from_hex(hex)?
+        } else {
+            if self.seen.contains(&entry) {
+                return Err(integrity(
+                    "entry key not ready or damaged; refusing to recreate",
+                ));
+            }
+            let key = EntryKey::generate();
+            change = PrivateBlobCas::new(name, None, Some(key.to_hex()));
+            key
+        };
+        self.changes.insert(entry, change);
+        Ok(key)
+    }
+    fn destroy_key(&mut self, layer: SeaLayer, id: &str) -> Result<()> {
+        let name = entry_key_blob_name(layer, id);
+        let change = PrivateBlobCas::new(name.clone(), self.store.get_private_blob(&name)?, None);
+        self.changes.insert(
+            EntryRef {
+                layer,
+                id: id.into(),
+            },
+            change,
+        );
+        Ok(())
+    }
+}
+
+/// 一个 SourceBatch、条目钥匙、签名事件和本地缓存/游标同事务。
+/// AlreadyApplied 的签名位置来自历史，maintenance_pending 是本次清理状态。
+/// `before` 必须与已有签名 journal 的重放结果一致；新入口不替来源写者初始化底线。
+///
+/// ```compile_fail
+/// use quetzalcoatl_spine::{MaterializedStore, SpineEngine};
+/// use quetzalcoatl_ewave::{Conscience, journal::{commit_with_source, SourceBatch, CommitContext}};
+/// fn unsupported<S: MaterializedStore>(spine: &mut SpineEngine<S>, c: &Conscience,
+///     batch: &SourceBatch, context: &CommitContext<'_>) {
+///     commit_with_source(spine, c, c, batch, context);
+/// }
+/// ```
+pub fn commit_with_source<S: AtomicLocalAppendStore>(
+    spine: &mut SpineEngine<S>,
+    before: &Conscience,
+    after: &Conscience,
+    batch: &SourceBatch,
+    context: &CommitContext<'_>,
+) -> std::result::Result<SourceCommit, LocalAppendError> {
+    if spine.atomic_append_requires_recovery() {
+        return Err(LocalAppendError::RecoveryRequired);
+    }
+    let state = replay_sources(spine)?;
+    if let Some(mut receipt) = state.duplicate(batch)? {
+        receipt.maintenance_pending = spine
+            .local_packing_pending(PackCompartment::Core)
+            .unwrap_or(true);
+        // A crash after COMMIT may leave old key pages in WAL. Retry cleanup from
+        // signed tombstones without appending another event or reporting rollback.
+        for entry in &state.tombstones {
+            if spine
+                .store_mut()
+                .delete_private_blob(&entry_key_blob_name(entry.layer, &entry.id))
+                .is_err()
+            {
+                receipt.maintenance_pending = true;
+            }
+        }
+        return Ok(SourceCommit::AlreadyApplied(receipt));
+    }
+    state.validate_new(batch, spine.local_device().device_id())?;
+    if context.epoch != spine.epoch_ring().current_epoch().0 {
+        return Err(integrity("source commit epoch mismatch").into());
+    }
+    if replay(spine)?.as_ref() != Some(before) {
+        return Err(integrity("source commit before does not match signed conscience").into());
+    }
+    let allowed = state.allowed_puts(batch);
+    let mut projected = state.clone();
+    projected.associate(batch, &[])?;
+    if flatten_entries(after)?.iter().any(|((layer, id), _)| {
+        projected.tombstones.contains(&EntryRef {
+            layer: *layer,
+            id: id.clone(),
+        })
+    }) {
+        return Err(integrity("source candidate retains a permanently deleted entry").into());
+    }
+    let mut keys = StagedEntryKeys {
+        store: spine.store(),
+        seen: &state.seen_entries,
+        changes: BTreeMap::new(),
+    };
+    let mut deltas = Vec::new();
+    for plain in diff(Some(before), after)? {
+        match plain {
+            PlainDelta::Put { layer, id, json } => {
+                if !allowed.contains(&EntryRef {
+                    layer,
+                    id: id.clone(),
+                }) {
+                    return Err(integrity(
+                        "source candidate changes unrelated or repeated evidence",
+                    )
+                    .into());
+                }
+                let key = keys.obtain_key(layer, &id)?;
+                let sealed = seal_entry(&key, &id, json.as_bytes())?;
+                deltas.push(SeaDelta::EntryPut { layer, id, sealed });
+            }
+            PlainDelta::Remove { layer, id } => {
+                if !projected.tombstones.contains(&EntryRef {
+                    layer,
+                    id: id.clone(),
+                }) {
+                    return Err(
+                        integrity("source replacement cannot permanently remove an entry").into(),
+                    );
+                }
+                deltas.push(SeaDelta::EntryRemove { layer, id });
+            }
+            PlainDelta::Ready(_) => {
+                return Err(
+                    integrity("source candidate changes unrelated conscience fields").into(),
+                );
+            }
+        }
+    }
+    let after_entries: BTreeSet<_> = flatten_entries(after)?
+        .into_iter()
+        .map(|((layer, id), _)| EntryRef { layer, id })
+        .collect();
+    if !allowed.is_subset(&after_entries) {
+        return Err(integrity("source receipt references absent candidate entries").into());
+    }
+    for entry in &projected.tombstones {
+        keys.destroy_key(entry.layer, &entry.id)?;
+    }
+    projected.associate(batch, &deltas)?;
+    let mut changes: Vec<_> = keys.changes.into_values().collect();
+    let (cache, cursor) = batch.cache_keys(spine.local_device().device_id());
+    for (name, value) in [
+        (cache, to_json(batch, "source cache")?),
+        (cursor, batch.to.to_string()),
+    ] {
+        changes.push(PrivateBlobCas::new(
+            name.clone(),
+            spine.store().get_private_blob(&name)?,
+            Some(value),
+        ));
+    }
+    deltas.push(SeaDelta::SourceBatch {
+        batch: batch.clone(),
+    });
+    let event = SeaChangeEvent {
+        kind: SEA_CHANGE_KIND.into(),
+        schema_version: after.schema_version.clone(),
+        actor: context.actor.into(),
+        epoch: context.epoch,
+        at_ms: context.wall_ms,
+        summary: context.summary.into(),
+        deltas,
+    };
+    let payload = to_json(&event, "source journal")?;
+    spine
+        .append_event_atomic(PackCompartment::Core, &payload, changes, context.wall_ms)
+        .map(SourceCommit::Committed)
+}
+
 #[derive(Default)]
 struct Rebuilt {
     schema_version: String,
@@ -394,6 +618,7 @@ impl Rebuilt {
 
     fn apply(&mut self, delta: SeaDelta, keys: &dyn EntryKeyStore) -> Result<()> {
         match delta {
+            SeaDelta::SourceBatch { .. } => {}
             SeaDelta::EntryPut { layer, id, sealed } => match keys.load_key(layer, &id)? {
                 Some(key) => {
                     let plaintext = open_entry(&key, &id, &sealed)?;
@@ -455,16 +680,19 @@ pub fn entry_history<S: MaterializedStore>(
     layer: SeaLayer,
     id: &str,
 ) -> Result<Vec<EntryVersion>> {
+    if replay_sources(spine)?.tombstones.contains(&EntryRef {
+        layer,
+        id: id.into(),
+    }) {
+        return Ok(Vec::new());
+    }
     let keys = StoreEntryKeys(spine.store_mut());
     let Some(key) = keys.load_key(layer, id)? else {
         return Ok(Vec::new());
     };
     let mut versions = Vec::new();
     for (event, _) in spine.store().list_all_events()? {
-        if !event.payload_utf8.contains(SEA_CHANGE_KIND) || !event.payload_utf8.contains(id) {
-            continue;
-        }
-        let Ok(change) = serde_json::from_str::<SeaChangeEvent>(&event.payload_utf8) else {
+        let Some(change) = parse_change(&event.payload_utf8)? else {
             continue;
         };
         for delta in &change.deltas {
@@ -498,21 +726,11 @@ pub fn entry_history<S: MaterializedStore>(
 pub fn erased_entries<S: MaterializedStore>(
     spine: &SpineEngine<S>,
 ) -> Result<Vec<(SeaLayer, String)>> {
-    let mut out = Vec::new();
-    for (event, _) in spine.store().list_all_events()? {
-        if !event.payload_utf8.contains(SEA_CHANGE_KIND) {
-            continue;
-        }
-        let Ok(change) = serde_json::from_str::<SeaChangeEvent>(&event.payload_utf8) else {
-            continue;
-        };
-        for delta in change.deltas {
-            if let SeaDelta::EntryRemove { layer, id } = delta {
-                out.push((layer, id));
-            }
-        }
-    }
-    Ok(out)
+    Ok(replay_sources(spine)?
+        .tombstones
+        .into_iter()
+        .map(|entry| (entry.layer, entry.id))
+        .collect())
 }
 
 /// 由脊柱里的变更事件重放出良知。还没有任何变更事件时返回 `None`。
@@ -520,16 +738,11 @@ pub fn erased_entries<S: MaterializedStore>(
 /// 多设备下每台设备都写自己的变更；脊柱按 HLC、设备编号、序号给出同一个全序，
 /// 所以收齐同一批事件的设备重放出同一份良知（同一条目以 HLC 靠后的写入为准）。
 pub fn replay<S: MaterializedStore>(spine: &mut SpineEngine<S>) -> Result<Option<Conscience>> {
+    let sources = replay_sources(spine)?;
     let events = spine.store().list_all_events()?;
     let mut changes: Vec<SeaChangeEvent> = Vec::new();
     for (event, _) in events {
-        // 先看类别再整段解析：脊柱里绝大多数事件不是变更事件。
-        if !event.payload_utf8.contains(SEA_CHANGE_KIND) {
-            continue;
-        }
-        if let Ok(change) = serde_json::from_str::<SeaChangeEvent>(&event.payload_utf8)
-            && change.kind == SEA_CHANGE_KIND
-        {
+        if let Some(change) = parse_change(&event.payload_utf8)? {
             changes.push(change);
         }
     }
@@ -541,6 +754,14 @@ pub fn replay<S: MaterializedStore>(spine: &mut SpineEngine<S>) -> Result<Option
     for change in changes {
         rebuilt.schema_version = change.schema_version;
         for delta in change.deltas {
+            if let SeaDelta::EntryPut { layer, id, .. } = &delta
+                && sources.tombstones.contains(&EntryRef {
+                    layer: *layer,
+                    id: id.clone(),
+                })
+            {
+                continue;
+            }
             rebuilt.apply(delta, &keys)?;
         }
     }
