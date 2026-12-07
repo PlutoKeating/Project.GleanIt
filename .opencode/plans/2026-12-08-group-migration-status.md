@@ -51,7 +51,7 @@
 2. 旧 `DaemonFabricRuntime`/`start_runtime`/`DaemonConfig.fabric`/`PersistedFabricSession`/旧登录配对类型已删除，daemon 不再依赖 `HubClient`；`FabricNodes` 只走 Registry/Direct。`crates/gleanit-fabric` 库内仍保留 `HubClient` 供 `sync_actor`/`lease_router` 适配与 relay/QAD 互操作测试，是否删除需单独评估。
 3. `create`/`add_member`/`join`/`leave`/`revoke_steward` 仍在守护进程 `state` 锁内做 HTTP；网络黑洞会拖慢 status/chat。发送路径已三段式，其余入口需同样改造。
 4. 账号名册撤销已逐 room 提交 `revoke_device` intent，但尚未联动 MLS leaf 移除与 epoch 轮换；被撤设备仍可能持有当前 epoch 密钥，需剩余 leaf 执行 Remove。fanout 只覆盖撤销设备本机已加入的房间，且为 best-effort。
-5. 缺原件补拉仍只问候选作者；作者永久离线且其他授权成员持有原件时不会去问。已批准设计的"向授权副本补拉"需扩展为按 operation 尝试所有当前成员。
+5. 作者离线补拉已实现并验证：`original_for` 先问作者，再按当前授权成员 presence 逐个尝试持有同一 operation 原件的成员；新增三成员 E2E `offline_author_original_is_served_by_another_member`，A 下线后 C 从 B 取回原件并解密。
 6. 全量 `cargo test --workspace`（含 `xvfb-run`）仍在最终代码上跑；`cargo deny`、`cargo fmt --check` 已通过；安装/验签脚本已通过，真实 2.1.9 升级到 2.2.0 与签名发行包仍需最终演练。
 7. 官方生产阻塞：`gleanit-runtime` OAuth literal-loopback 回调登记、公网 UDP 7842 QAD 实际可达性仍需真实权限验证。
 
@@ -59,6 +59,6 @@
 
 1. 在真实跨机网络复核 Welcome 交接包里的直连地址可达性（本地 DirectIp E2E 已通过）。
 2. 把建群/邀请/入群/离群/撤销改成“短锁准备 → 零锁 HTTP → 短锁应用”。
-3. 账号撤销联动 MLS Remove 与 epoch 轮换；缺原件向非作者授权副本补拉。
+3. 账号撤销联动 MLS Remove 与 epoch 轮换。
 4. 评估删除 `crates/gleanit-fabric` 内仍保留的 `HubClient`。
 5. 最终门禁、安装升级与发行确认。
