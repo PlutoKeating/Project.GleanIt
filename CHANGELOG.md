@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.0
+
+- 默认路径统一为 CausallyID OAuth + Registry DirectIp：移除 `--fabric-hub`/`--legacy-hub` 与旧 Hub 账号、配对、群日志、云恢复、被替代的 Webhook 主动接收；不保留兼容别名或新旧双路径。保留本地 ZIP 导出/导入、出站通道与本地 normalize。
+- 同一账号 2/3/4 台设备逐对直连、正文/纠正/抹除/撤销、重启与断线追平已按默认二进制验收；配对使用签名邀请与完整指纹，离线副本可补拉，撤权拒绝。
+- 群只把签名授权、候选顺序、head/摘要与短期签名地址交给元数据服务；正文、原件与 Welcome/ratchet 走授权设备 DirectIp。作者离线后，已持久化原件的其他授权成员可补拉；账号名册撤销逐 room 提交 `revoke_device`。
+- 入站支持 Telegram bot poll、飞书企业自建长连接、钉钉 Stream：事件先落本机持久 Inbox，取得控制面 ACK 水位后才向平台 ACK，再交给宿主执行一次；重投、重启、编辑不重复动作。
+- 官方侧：`gleanit-runtime` 登记 RFC 8252 回环回调，`gleanit-api` 补齐 onboarding/名册路由；修复 QAD 服务端 3× 反放大预算丢弃 CRYPTO 且不重传的问题（保留 RFC 9000 限制，预算不足不推进偏移，按 ACK/PTO 重传）。官方 UDP 7842 已从两个外部网络取得 `global_v4`。
+- Linux x64 / arm64 发行包为 `gleanit-2.2.0-linux-<arch>.tar.gz`，同一签名 bundle 分别交付 GitHub 与官方 R2；Windows/macOS 不参与本轮。
+- 验收边界：2.1.9→2.2.0 真实升级、`identity-data` 双账号跨产品隔离、正式 APK 截图与正式域 release QA 仍需维护者真实账号/设备/R2 凭据完成，不计作已通过。
+
 ## 2.1.9
 
 - 工程统一为 GleanIt：CLI 真二进制 `glit`、守护进程 `gleanitd`、`gleanit-*` 包与服务。
