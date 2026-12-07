@@ -325,9 +325,11 @@ impl Actor {
                 let candidates: Vec<String> = addr.ip_addrs().map(ToString::to_string).collect();
                 let _ = plan.backend.publish_presence(&room, candidates).await;
             }
+            let _ = plan.backend.presence(&room).await;
             let fetched = match plan.backend.fetch(&plan.plan).await {
                 Ok(fetched) => fetched,
-                Err(_) => {
+                Err(error) => {
+                    eprintln!("gleanitd group sync {room}: {error}");
                     continue;
                 }
             };
@@ -340,7 +342,8 @@ impl Actor {
             };
             core.apply_group_prepared(prepared)?;
             if let Some(owner) = core.group_owner_plan(&room)? {
-                let published = crate::group::GroupRoomRuntime::publish_owner_commit(&owner);
+                let published =
+                    crate::group::GroupRoomRuntime::publish_owner_commit_async(&owner).await;
                 core.finish_group_owner_commit(owner, published)?;
             }
         }

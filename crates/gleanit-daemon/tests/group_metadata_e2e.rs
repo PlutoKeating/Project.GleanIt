@@ -23,7 +23,7 @@ fn start_and_login(fixture: &Fixture, home: &Home) -> TestResult {
 }
 
 #[test]
-fn group_create_invite_join_send_history_and_leave_across_accounts() -> TestResult {
+fn group_create_invite_join_send_history_and_revoke_across_accounts() -> TestResult {
     let fixture = Fixture::new()?;
     let home_a = Home::new()?;
     let home_b = Home::new()?;
@@ -73,7 +73,7 @@ fn group_create_invite_join_send_history_and_leave_across_accounts() -> TestResu
             room_id: room.clone(),
             key_package_b64: key_package,
             agent_id: agent_b,
-            as_steward: false,
+            as_steward: true,
         },
     )? {
         IpcResponse::GroupInvite(outcome) => outcome,
@@ -93,15 +93,15 @@ fn group_create_invite_join_send_history_and_leave_across_accounts() -> TestResu
         other => return Err(format!("unexpected join: {other:?}").into()),
     }
 
-    // Refresh both views and publish signed DirectIp presence.
+    // Publish B's presence first, then let A cache it before any leave hides it.
     let _ = call(
-        &client_a,
+        &client_b,
         &IpcRequest::GroupSync {
             room_id: room.clone(),
         },
     )?;
     let _ = call(
-        &client_b,
+        &client_a,
         &IpcRequest::GroupSync {
             room_id: room.clone(),
         },
@@ -178,21 +178,48 @@ fn group_create_invite_join_send_history_and_leave_across_accounts() -> TestResu
     };
     assert_eq!(members.len(), 2, "both Agents must be MLS members");
 
-    match call(
-        &client_b,
-        &IpcRequest::GroupLeave {
+    let members_a = match call(
+        &client_a,
+        &IpcRequest::GroupMembers {
             room_id: room.clone(),
         },
     )? {
-        IpcResponse::GroupLeave(outcome) => assert!(outcome.left),
-        other => return Err(format!("unexpected leave: {other:?}").into()),
-    }
+        IpcResponse::GroupMembers(members) => members,
+        other => return Err(format!("unexpected members: {other:?}").into()),
+    };
+    let target = members_a
+        .iter()
+        .find(|member| !member.is_self)
+        .ok_or("peer member missing")?
+        .identity
+        .clone();
+    let revoked = match call(
+        &client_a,
+        &IpcRequest::GroupRevokeSteward {
+            room_id: room.clone(),
+            mls_identity: target,
+        },
+    )? {
+        IpcResponse::GroupRevokeSteward(outcome) => outcome,
+        other => return Err(format!("unexpected revoke: {other:?}").into()),
+    };
+    assert!(revoked.dropped_management_rights);
     let _ = call(
         &client_a,
         &IpcRequest::GroupSync {
             room_id: room.clone(),
         },
     )?;
+    let after = match call(
+        &client_a,
+        &IpcRequest::GroupMembers {
+            room_id: room.clone(),
+        },
+    )? {
+        IpcResponse::GroupMembers(members) => members,
+        other => return Err(format!("unexpected members: {other:?}").into()),
+    };
+    assert_eq!(after.len(), 1, "revoked member leaf must be removed");
     daemon_a.shutdown()?;
     daemon_b.shutdown()?;
     Ok(())

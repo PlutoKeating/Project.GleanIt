@@ -106,9 +106,13 @@ export async function groupRoom(req: Request, scope: RegistryScope): Promise<Res
     const entries: Presence[] = [];
     for (const value of rows.values()) {
       if (value.expires <= now || value.proof.room !== c.room) continue;
+      // A short-lived address is not an authorization. Keep the last verified
+      // address for the presence TTL so active members can still fetch a leave
+      // proposal authored by a member whose membership just ended. The handler
+      // independently re-checks current membership before serving any material.
       const m = await store.get<GroupMember>('member:' + value.proof.agent);
       const d = m && await store.get<Device>(deviceKey(m.agent, m.authorization_ref, value.proof.device));
-      if (m?.active && d?.active) entries.push(value.proof);
+      if (m && d?.active) entries.push(value.proof);
     }
     return json({ entries, next: null });
   }

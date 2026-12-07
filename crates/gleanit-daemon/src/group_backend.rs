@@ -25,6 +25,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
+    net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
@@ -449,6 +451,8 @@ pub struct LocalHistoryRow {
     pub ciphertext: Vec<u8>,
 }
 
+pub type GroupAddressCache = Arc<Mutex<BTreeMap<(String, String), Vec<SocketAddr>>>>;
+
 /// Everything needed for one zero-lock fetch. The caller creates it under the
 /// daemon state lock; I/O happens after the lock is released.
 #[derive(Clone)]
@@ -461,6 +465,9 @@ pub struct GroupSyncContext {
     pub node: Arc<RegistryDirect>,
     pub material: Arc<GroupMaterialStore>,
     pub view: Arc<std::sync::RwLock<GroupAuthorizationView>>,
+    /// Last verified direct addresses, retained briefly so a peer that just left
+    /// can still serve the leave proposal it authored before its presence hides.
+    pub addresses: GroupAddressCache,
 }
 
 #[derive(Clone, Debug)]
@@ -671,13 +678,18 @@ impl GroupBackend {
         &self,
         room: &str,
         target: GroupTarget,
+        as_steward: bool,
     ) -> Result<GroupAuthorization> {
         let state = self.ensure_state(room).await?;
         self.submit_intent(
             room,
             GroupAction::Invite {
                 target,
-                role: metadata::groups::InviteRole::Member,
+                role: if as_steward {
+                    metadata::groups::InviteRole::Steward
+                } else {
+                    metadata::groups::InviteRole::Member
+                },
                 expires_at: now_ms() + 600_000,
             },
             state.authorization_ref,
@@ -967,7 +979,18 @@ impl GroupBackend {
                 }
                 let original = self
                     .original_for(&plan.room, &plan.scope, receipt, &authors)
-                    .await?;
+                    .await
+                    .map_err(|error| {
+                        eprintln!(
+                            "group original unavailable room={} op={} author={}/{} seq={}: {error}",
+                            plan.room,
+                            receipt.candidate.operation_id,
+                            receipt.candidate.author_agent,
+                            receipt.candidate.author_device,
+                            receipt.seq
+                        );
+                        error
+                    })?;
                 let author = authors
                     .iter()
                     .find(|a| {
@@ -1087,11 +1110,20 @@ impl GroupBackend {
             if presence.verify(scope, author).is_err() {
                 continue;
             }
+            let addrs: Vec<std::net::SocketAddr> = presence
+                .candidates
+                .iter()
+                .filter_map(|candidate| candidate.parse().ok())
+                .collect();
+            if let Ok(mut cache) = self.context.addresses.lock() {
+                cache.insert(
+                    (presence.agent.clone(), presence.device.clone()),
+                    addrs.clone(),
+                );
+            }
             let mut addr = EndpointAddr::new(id);
-            for candidate in &presence.candidates {
-                if let Ok(socket) = candidate.parse::<std::net::SocketAddr>() {
-                    addr = addr.with_ip_addr(socket);
-                }
+            for socket in addrs {
+                addr = addr.with_ip_addr(socket);
             }
             let mut channel = match self.context.node.node.open_group(addr).await {
                 Ok(channel) => channel,
@@ -1109,6 +1141,33 @@ impl GroupBackend {
                 }
             };
             if sha256_hex(&bytes) == receipt.candidate.original_digest {
+                let _ = self.context.material.put_original(
+                    room,
+                    &receipt.candidate.operation_id,
+                    &bytes,
+                );
+                return Ok(bytes);
+            }
+        }
+        // The author may have just left, so the service already hides its presence.
+        // Use the last verified address for the leave proposal it authored.
+        let cached = self.context.addresses.lock().ok().and_then(|cache| {
+            cache
+                .get(&(
+                    receipt.candidate.author_agent.clone(),
+                    receipt.candidate.author_device.clone(),
+                ))
+                .cloned()
+        });
+        if let Some(addrs) = cached {
+            let mut addr = EndpointAddr::new(id);
+            for socket in addrs {
+                addr = addr.with_ip_addr(socket);
+            }
+            if let Ok(mut channel) = self.context.node.node.open_group(addr).await
+                && let Ok(GroupPeerReply::Original { bytes }) = channel.request(requested).await
+                && sha256_hex(&bytes) == receipt.candidate.original_digest
+            {
                 let _ = self.context.material.put_original(
                     room,
                     &receipt.candidate.operation_id,
