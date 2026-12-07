@@ -143,6 +143,11 @@ pub(crate) fn start(
                             actor.expire();
                             if let Err(e) = actor.refresh_pair_view() { actor.failed(&e); }
                             if let Err(e) = actor.drain_ingress_business() { actor.failed(&e); }
+                            if actor.session.is_some()
+                                && let Err(e) = actor.sync_groups(None).await
+                            {
+                                eprintln!("gleanitd group sync: {e}");
+                            }
                             if actor.session.is_some() && actor.attempt.is_none() && actor.operation.status().is_none() {
                                 match perform(&mut actor, Command::Refresh, &mut cancellations).await {
                                     Outcome::Done(Err(e)) => actor.failed(&e),
@@ -306,11 +311,40 @@ impl Actor {
             self.attempt = None;
         }
     }
+    async fn sync_groups(&mut self, only: Option<&str>) -> Result<()> {
+        let core = self.core.upgrade().ok_or_else(|| error("stopped"))?;
+        for room in core.group_room_ids()? {
+            if only.is_some_and(|wanted| wanted != room) {
+                continue;
+            }
+            let Some(plan) = core.group_sync_plan(&room)? else {
+                continue;
+            };
+            let Ok(fetched) = plan.backend.fetch(&plan.plan).await else {
+                continue;
+            };
+            let prepared = crate::group::PreparedSync {
+                room_id: plan.room_id.clone(),
+                commits: fetched.commits,
+                head_group_seq: fetched.head.seq,
+                after_seq: fetched.after_seq,
+                backend: plan.backend.clone(),
+            };
+            core.apply_group_prepared(prepared)?;
+            if let Some(owner) = core.group_owner_plan(&room)? {
+                let published = crate::group::GroupRoomRuntime::publish_owner_commit(&owner);
+                core.finish_group_owner_commit(owner, published)?;
+            }
+        }
+        Ok(())
+    }
+
     async fn command(&mut self, command: Command) -> Result<Reply> {
         self.expire();
         match command {
             Command::Pair(command) => return Box::pin(self.pair_command(command)).await,
             Command::Ingress(command) => return Box::pin(self.ingress_command(command)).await,
+            Command::GroupSync { room } => Box::pin(self.sync_groups(room.as_deref())).await?,
             Command::Status => {}
             Command::Begin { deployment, port } => {
                 if self.attempt.is_some() {

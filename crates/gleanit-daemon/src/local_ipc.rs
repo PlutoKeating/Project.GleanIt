@@ -123,9 +123,7 @@ pub enum IpcRequest {
         command: crate::jellit_behavior::Command,
     },
     /// 生成（或换掉）应急码。
-    RecoveryCodeCreate,
     /// 应急码的现状。
-    RecoveryCodeStatus,
     /// 等你拍板的事。
     Approvals,
     /// 拍板：同意就合进你的目录，不要就丢掉。
@@ -387,7 +385,6 @@ pub enum IpcResponse {
     ProductConnection(crate::product_connections::View),
     JellitBehavior(String),
     Approvals(Vec<crate::approvals::ApprovalView>),
-    RecoveryCode(crate::recovery_kit::RecoveryCodeStatus),
     ApprovalDecide(crate::approvals::ApprovalOutcome),
     ImportNotes(crate::notes_import::ImportReport),
     ImportUndo(crate::notes_import::UndoReport),

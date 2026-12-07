@@ -76,6 +76,9 @@ pub enum Command {
     Refresh,
     Pair(PairCommand),
     Ingress(IngressCommand),
+    GroupSync {
+        room: Option<String>,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {

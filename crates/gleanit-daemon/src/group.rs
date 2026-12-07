@@ -232,7 +232,6 @@ pub struct GroupHistoryRow {
 pub struct HistoryPlan {
     pub room_id: String,
     pub backend: Arc<GroupBackend>,
-    pub plan: GroupPlan,
 }
 
 /// 群主提交暂存提案的计划（短锁创建 → 零锁发布 → 短锁合并）。
@@ -737,9 +736,9 @@ impl GroupRoomRuntime {
                 room.engine.persist_to(store)?;
             }
         }
-        if saved {
-            self.sync_watermark(room_id, store)?;
-        }
+        // A later sync observes removals/leaves; the optimistic invitation tail does
+        // not fetch peer material while holding the daemon state lock.
+        let _ = saved;
         let room = self
             .rooms
             .get_mut(room_id)
@@ -918,25 +917,6 @@ impl GroupRoomRuntime {
         })
     }
 
-    /// 重新读取截止 Hub 真头的水位线（用于冲突后人工确认已重读全部增量）。
-    pub fn sync_watermark<S: MaterializedStore + ?Sized>(
-        &mut self,
-        room_id: &str,
-        store: &mut S,
-    ) -> Result<GroupRoomSummary> {
-        let Some(plan) = self.sync_plan(room_id)? else {
-            return self.summary(room_id);
-        };
-        let prepared = Self::fetch_sync(&plan)?;
-        self.apply_sync(prepared, store)?;
-        // 群主顺带提交已暂存的提案（如成员离群），使轮换对全体成员生效。
-        if let Some(owner_plan) = self.plan_owner_commit(room_id, store)? {
-            let published = Self::publish_owner_commit(&owner_plan);
-            self.finish_owner_commit(owner_plan, published, store)?;
-        }
-        self.summary(room_id)
-    }
-
     /// 阶段 1（短锁）：快照同步计划，绝不在此发起网络 I/O。
     pub fn sync_plan(&mut self, room_id: &str) -> Result<Option<SyncPlan>> {
         let Some(backend) = self.backend.clone() else {
@@ -963,18 +943,6 @@ impl GroupRoomRuntime {
             backend,
             plan,
         }))
-    }
-
-    /// 阶段 2（零锁）：拉取连续候选并取回每份已验原件。
-    pub fn fetch_sync(plan: &SyncPlan) -> Result<PreparedSync> {
-        let prepared = block_on(plan.backend.fetch(&plan.plan))?;
-        Ok(PreparedSync {
-            room_id: plan.room_id.clone(),
-            commits: prepared.commits,
-            head_group_seq: prepared.head.seq,
-            after_seq: prepared.after_seq,
-            backend: plan.backend.clone(),
-        })
     }
 
     /// 阶段 3（短锁）：按候选序号应用 MLS 消息，并登记未消费的语义行。
@@ -1337,7 +1305,7 @@ impl GroupRoomRuntime {
         self.summary(room_id)
     }
 
-    /// 短锁阶段：历史拉取计划（零锁执行，绝不在锁内做网络 I/O）。
+    /// 短锁阶段：历史读取计划，只读本地已验原件。
     pub fn history_plan(&mut self, room_id: &str) -> Result<Option<HistoryPlan>> {
         let Some(backend) = self.backend.clone() else {
             return Ok(None);
@@ -1347,35 +1315,28 @@ impl GroupRoomRuntime {
                 detail: format!("群 {room_id} 未加入"),
             });
         }
-        let Some(state) = backend.state.get(room_id)? else {
-            return Ok(None);
-        };
-        let plan = backend.history_plan(room_id, &state)?;
         Ok(Some(HistoryPlan {
             room_id: room_id.to_owned(),
             backend,
-            plan,
         }))
     }
 
-    /// 零锁阶段：从已验候选链取回授权区间内的历史行。
+    /// 零锁阶段：从本地已验原件返回历史行。
     pub fn fetch_history(
         plan: &HistoryPlan,
         after: u64,
         limit: u32,
     ) -> Result<Vec<GroupHistoryRow>> {
-        let prepared = block_on(plan.backend.fetch(&plan.plan))?;
-        Ok(prepared
-            .commits
+        Ok(plan
+            .backend
+            .local_history(&plan.room_id, after, limit)?
             .into_iter()
-            .filter(|commit| commit.seq > after)
-            .take(limit.clamp(1, 500) as usize)
-            .map(|commit| GroupHistoryRow {
-                server_seq: commit.seq,
-                kind: commit.kind,
-                author_device_id: commit.sender_device_id,
-                mls_epoch: commit.epoch,
-                ciphertext_b64: base64_encode(&commit.ciphertext),
+            .map(|row| GroupHistoryRow {
+                server_seq: row.seq,
+                kind: row.kind,
+                author_device_id: row.author_device,
+                mls_epoch: row.epoch,
+                ciphertext_b64: base64_encode(&row.ciphertext),
             })
             .collect())
     }

@@ -50,6 +50,16 @@ impl Network {
                 .await
                 .map_err(|_| error("account session unavailable"))?;
             let material = Arc::new(crate::group_backend::GroupMaterialStore::new(&actor.home));
+            let view = Arc::new(std::sync::RwLock::new(
+                crate::group_backend::GroupAuthorizationView::default(),
+            ));
+            direct
+                .node
+                .install_group_handler(Arc::new(crate::group_backend::GroupMaterialHandler::new(
+                    view.clone(),
+                    material.clone(),
+                )))
+                .map_err(|_| error("group handler unavailable"))?;
             let state = crate::group_backend::GroupSyncState::load(&actor.home)?;
             let context = crate::group_backend::GroupSyncContext {
                 session: session.clone(),
@@ -58,6 +68,7 @@ impl Network {
                 root: actor.root,
                 node: direct.clone(),
                 material,
+                view,
             };
             core.attach_group_backend(Some(Arc::new(crate::group_backend::GroupBackend::new(
                 context,

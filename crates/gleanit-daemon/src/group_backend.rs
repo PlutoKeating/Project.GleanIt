@@ -6,7 +6,10 @@ use crate::{account_session::AccountSession, fabric::RegistryDirect};
 use gleanit_crypto::{DeviceIdentity, hex_decode_fixed, hex_encode, verify_ed25519_signature};
 use gleanit_fabric::{
     EndpointAddr,
-    group_peer::{GroupPeerPart, GroupPeerReply, GroupPeerRequest, GroupPeerScope},
+    group_peer::{
+        GroupPeerContext, GroupPeerError, GroupPeerHandler, GroupPeerPart, GroupPeerReply,
+        GroupPeerRequest, GroupPeerResult, GroupPeerScope,
+    },
     metadata::{
         self, MetadataClient,
         groups::{
@@ -17,7 +20,7 @@ use gleanit_fabric::{
     },
 };
 use gleanit_group::floor_control::Mention;
-use gleanit_types::{AgentId, GleanItError, Result};
+use gleanit_types::{AgentId, DeviceId, GleanItError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -215,6 +218,147 @@ fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct AgentInterval {
+    joined: u64,
+    ended: Option<u64>,
+    active: bool,
+}
+
+#[derive(Default, Clone)]
+struct RoomAuthorization {
+    authority: [u8; 32],
+    agents: std::collections::BTreeMap<AgentId, AgentInterval>,
+    devices: std::collections::BTreeMap<[u8; 32], (AgentId, DeviceId)>,
+    candidates: std::collections::BTreeMap<String, (u64, AgentId)>,
+}
+
+/// Verified room state used by the cross-Agent handler. It is refreshed only from
+/// already-verified signed metadata; a TLS device key alone grants nothing.
+#[derive(Default)]
+pub struct GroupAuthorizationView {
+    rooms: std::collections::BTreeMap<String, RoomAuthorization>,
+}
+
+impl GroupAuthorizationView {
+    fn device(&self, key: &[u8; 32]) -> Option<(&str, AgentId, DeviceId)> {
+        self.rooms.iter().find_map(|(room, r)| {
+            r.devices.get(key).copied().and_then(|(agent, device)| {
+                r.agents.get(&agent).is_some_and(|i| i.active).then_some((
+                    room.as_str(),
+                    agent,
+                    device,
+                ))
+            })
+        })
+    }
+    fn can_read(&self, room: &str, agent: AgentId, seq: u64) -> bool {
+        self.rooms.get(room).is_some_and(|r| {
+            r.agents
+                .get(&agent)
+                .is_some_and(|i| i.active && seq >= i.joined && i.ended.is_none_or(|e| seq <= e))
+        })
+    }
+    fn candidate_author(&self, room: &str, op: &str) -> Option<AgentId> {
+        self.rooms
+            .get(room)
+            .and_then(|r| r.candidates.get(op))
+            .map(|(_, agent)| *agent)
+    }
+}
+
+/// Serves only exact durable originals to a currently authorized member whose
+/// Agent history interval covers the candidate. No arbitrary path or payload API.
+pub struct GroupMaterialHandler {
+    view: Arc<std::sync::RwLock<GroupAuthorizationView>>,
+    material: Arc<GroupMaterialStore>,
+}
+
+impl GroupMaterialHandler {
+    pub fn new(
+        view: Arc<std::sync::RwLock<GroupAuthorizationView>>,
+        material: Arc<GroupMaterialStore>,
+    ) -> Self {
+        Self { view, material }
+    }
+    fn check(&self, ctx: &GroupPeerContext, req: &GroupPeerRequest) -> GroupPeerResult<()> {
+        let view = self.view.read().map_err(|_| GroupPeerError::Unauthorized)?;
+        let (room, agent, device) = view
+            .device(ctx.peer_public_key())
+            .ok_or(GroupPeerError::Unauthorized)?;
+        if room != req.scope.room
+            || req.scope.requester_agent != agent
+            || req.scope.requester_device != device
+        {
+            return Err(GroupPeerError::Unauthorized);
+        }
+        let authority = view
+            .rooms
+            .get(room)
+            .map(|r| r.authority)
+            .ok_or(GroupPeerError::Unauthorized)?;
+        if authority != req.scope.authority {
+            return Err(GroupPeerError::Unauthorized);
+        }
+        if let GroupPeerPart::Original { operation_id, .. } = &req.part {
+            let seq = view
+                .rooms
+                .get(room)
+                .and_then(|r| r.candidates.get(operation_id))
+                .map(|(seq, _)| *seq)
+                .ok_or(GroupPeerError::MaterialUnavailable)?;
+            let author = view
+                .candidate_author(room, operation_id)
+                .ok_or(GroupPeerError::MaterialUnavailable)?;
+            let _ = author;
+            if !view.can_read(room, agent, seq) {
+                return Err(GroupPeerError::Unauthorized);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl GroupPeerHandler for GroupMaterialHandler {
+    fn known_device(&self, peer_public_key: &[u8; 32]) -> bool {
+        self.view
+            .read()
+            .ok()
+            .is_some_and(|v| v.device(peer_public_key).is_some())
+    }
+    fn read(
+        &self,
+        context: &GroupPeerContext,
+        request: &GroupPeerRequest,
+    ) -> GroupPeerResult<GroupPeerReply> {
+        self.check(context, request)?;
+        match &request.part {
+            GroupPeerPart::Original {
+                operation_id,
+                original_digest,
+            } => {
+                let bytes = self
+                    .material
+                    .original(&request.scope.room, operation_id)
+                    .map_err(|_| GroupPeerError::MaterialUnavailable)?
+                    .ok_or(GroupPeerError::MaterialUnavailable)?;
+                if sha256_hex(&bytes) != *original_digest {
+                    return Err(GroupPeerError::MaterialUnavailable);
+                }
+                Ok(GroupPeerReply::Original { bytes })
+            }
+            _ => Err(GroupPeerError::MaterialUnavailable),
+        }
+    }
+    fn revalidate(
+        &self,
+        context: &GroupPeerContext,
+        request: &GroupPeerRequest,
+    ) -> GroupPeerResult<()> {
+        self.check(context, request)
+    }
+}
+
 /// Per-room verified metadata cursor. Persisted separately from MLS snapshots so a
 /// restart cannot silently renumber a candidate chain.
 #[derive(Clone, Serialize, Deserialize)]
@@ -293,6 +437,14 @@ impl GroupSyncState {
     }
 }
 
+pub struct LocalHistoryRow {
+    pub seq: u64,
+    pub kind: String,
+    pub author_device: String,
+    pub epoch: u64,
+    pub ciphertext: Vec<u8>,
+}
+
 /// Everything needed for one zero-lock fetch. The caller creates it under the
 /// daemon state lock; I/O happens after the lock is released.
 #[derive(Clone)]
@@ -304,6 +456,7 @@ pub struct GroupSyncContext {
     pub root: [u8; 32],
     pub node: Arc<RegistryDirect>,
     pub material: Arc<GroupMaterialStore>,
+    pub view: Arc<std::sync::RwLock<GroupAuthorizationView>>,
 }
 
 #[derive(Clone, Debug)]
@@ -545,6 +698,8 @@ impl GroupBackend {
     }
     /// Seed the accepted chain exactly at the acknowledged admission. The head comes
     /// from the admission receipt carried in the Welcome handoff, never inferred.
+    /// An invited device is not yet a member, so the public group key is acquired
+    /// through the fixed limited-invitation endpoint.
     pub async fn activate_seed(
         &self,
         room: &str,
@@ -552,14 +707,39 @@ impl GroupBackend {
         admission_seq: u64,
         admission_head: GroupLogHead,
     ) -> Result<GroupAuthorization> {
-        let auth = self.activate(room, invite_id, admission_seq).await?;
         let client = self.context.client()?;
         let access = self.context.access().await?;
         let scope = self.scope(room);
         let author = self.author();
         let read = self.context.read(&scope, &author);
         let key = client
-            .group_key(&crate::ingress_runtime::borrowed(&access), &read)
+            .group_invitation_key(
+                &crate::ingress_runtime::borrowed(&access),
+                &read,
+                &invite_id,
+            )
+            .await
+            .map_err(metadata_error)?;
+        let intent = GroupIntent::sign(
+            &scope,
+            &author,
+            &self.context.device,
+            uuid::Uuid::new_v4().to_string(),
+            0,
+            GroupAction::Activate {
+                invite_id,
+                admission_seq,
+            },
+        )
+        .map_err(metadata_error)?;
+        let auth = client
+            .submit_group_intent(
+                &crate::ingress_runtime::borrowed(&access),
+                &scope,
+                &author,
+                &key,
+                &intent.to_bytes().map_err(metadata_error)?,
+            )
             .await
             .map_err(metadata_error)?;
         self.state.set(RoomSyncState {
@@ -573,6 +753,7 @@ impl GroupBackend {
         })?;
         Ok(auth)
     }
+
     pub async fn submit_original(
         &self,
         plan: &GroupPlan,
@@ -617,12 +798,106 @@ impl GroupBackend {
         )?;
         Ok(receipt)
     }
+    /// History is read from already verified, locally durable originals. Peer
+    /// transport is only used by the Account actor's scheduled sync.
+    pub fn local_history(
+        &self,
+        room: &str,
+        after: u64,
+        limit: u32,
+    ) -> Result<Vec<LocalHistoryRow>> {
+        let entries = {
+            let view = self
+                .context
+                .view
+                .read()
+                .map_err(|_| GleanItError::StorageError {
+                    detail: "group view lock".into(),
+                })?;
+            let Some(room_view) = view.rooms.get(room) else {
+                return Ok(Vec::new());
+            };
+            let mut entries: Vec<(String, u64)> = room_view
+                .candidates
+                .iter()
+                .map(|(op, (seq, _))| (op.clone(), *seq))
+                .filter(|(_, seq)| *seq > after)
+                .collect();
+            entries.sort_by_key(|(_, seq)| *seq);
+            entries.truncate(limit.clamp(1, 500) as usize);
+            entries
+        };
+        let mut rows = Vec::new();
+        for (operation_id, seq) in entries {
+            let Some(bytes) = self.context.material.original(room, &operation_id)? else {
+                continue;
+            };
+            let original: GroupOriginal = match serde_json::from_slice(&bytes) {
+                Ok(value) => value,
+                Err(_) => continue,
+            };
+            let ciphertext = match crate::group::base64_decode(&original.ciphertext_b64) {
+                Ok(value) => value,
+                Err(_) => continue,
+            };
+            rows.push(LocalHistoryRow {
+                seq,
+                kind: original.kind,
+                author_device: original.author_device,
+                epoch: original.claimed_base_epoch,
+                ciphertext,
+            });
+        }
+        Ok(rows)
+    }
+
+    fn install_view(&self, room: &str, room_view: RoomAuthorization) {
+        if let Ok(mut view) = self.context.view.write() {
+            view.rooms.insert(room.to_owned(), room_view);
+        }
+    }
     pub async fn fetch(&self, plan: &GroupPlan) -> Result<GroupPrepared> {
         let client = self.context.client()?;
         let access = self.context.access().await?;
         let borrowed = crate::ingress_runtime::borrowed(&access);
         let read = self.context.read(&plan.scope, &plan.author);
         let authors = self.authors(&client, &borrowed, &read, &plan.key).await?;
+        let mut room_view = RoomAuthorization {
+            authority: plan.scope.authority_digest,
+            ..Default::default()
+        };
+        let mut member_cursor: Option<String> = None;
+        loop {
+            let page = client
+                .group_members(&borrowed, &read, member_cursor.as_deref())
+                .await
+                .map_err(metadata_error)?;
+            for member in &page.entries {
+                if let (true, Ok(agent)) = (member.active, member.agent.parse::<AgentId>()) {
+                    room_view.agents.insert(
+                        agent,
+                        AgentInterval {
+                            joined: member.joined_seq,
+                            ended: member.ended_seq,
+                            active: true,
+                        },
+                    );
+                }
+            }
+            match page.next {
+                Some(next) => member_cursor = Some(next),
+                None => break,
+            }
+        }
+        for author in &authors {
+            if let (Ok(key), Ok(agent), Ok(device)) = (
+                hex_decode_fixed::<32>("group author key", &author.key),
+                author.agent.parse::<AgentId>(),
+                author.device.parse::<DeviceId>(),
+            ) {
+                room_view.devices.insert(key, (agent, device));
+            }
+        }
         let mut after = plan.after.clone();
         let mut commits = Vec::new();
         let mut guard = 0u32;
@@ -645,6 +920,7 @@ impl GroupBackend {
                 .await
                 .map_err(metadata_error)?;
             if page.entries.is_empty() {
+                self.install_view(&plan.room, room_view.clone());
                 return Ok(GroupPrepared {
                     room: plan.room.clone(),
                     commits,
@@ -653,6 +929,11 @@ impl GroupBackend {
                 });
             }
             for receipt in &page.entries {
+                if let Ok(agent) = receipt.candidate.author_agent.parse::<AgentId>() {
+                    room_view
+                        .candidates
+                        .insert(receipt.candidate.operation_id.clone(), (receipt.seq, agent));
+                }
                 let original = self
                     .original_for(&plan.room, &plan.scope, receipt, &authors)
                     .await?;
@@ -670,6 +951,7 @@ impl GroupBackend {
                 after = receipt.log_head();
             }
             if after.seq >= page.through {
+                self.install_view(&plan.room, room_view.clone());
                 return Ok(GroupPrepared {
                     room: plan.room.clone(),
                     commits,
@@ -785,6 +1067,11 @@ impl GroupBackend {
                 continue;
             };
             if sha256_hex(&bytes) == receipt.candidate.original_digest {
+                let _ = self.context.material.put_original(
+                    room,
+                    &receipt.candidate.operation_id,
+                    &bytes,
+                );
                 return Ok(bytes);
             }
         }
@@ -961,4 +1248,117 @@ fn decode_original(
         log_head: receipt.log_head(),
         original: bytes.to_vec(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device() -> Result<DeviceIdentity> {
+        DeviceIdentity::generate(DeviceId::new_v4()).map_err(|e| storage_error("test device", e))
+    }
+
+    fn author(device: &DeviceIdentity) -> GroupAuthor {
+        let record = device.public_record();
+        GroupAuthor {
+            owner: hex_encode(&[2; 32]),
+            root: hex_encode(&[3; 32]),
+            agent: "22222222-2222-4222-8222-222222222222".into(),
+            device: record.device_id.to_string(),
+            key: hex_encode(&record.ed25519_pubkey),
+        }
+    }
+
+    #[test]
+    fn original_signature_and_digest_bind_the_exact_ciphertext() -> Result<()> {
+        let device = device()?;
+        let author = author(&device);
+        let agent: AgentId = author
+            .agent
+            .parse()
+            .map_err(|_| storage_error("agent", "invalid"))?;
+        let original = GroupOriginal::sign(
+            "11111111-1111-4111-8111-111111111111",
+            [7; 32],
+            &device,
+            agent,
+            "33333333-3333-4333-8333-333333333333".into(),
+            4,
+            2,
+            "message",
+            "human",
+            &[],
+            b"ciphertext",
+        )?;
+        original.verify([7; 32], &author)?;
+        let digest = original.digest()?;
+        assert_eq!(
+            digest,
+            sha256_hex(
+                &serde_json::to_vec(&original).map_err(|e| { storage_error("original", e) })?
+            )
+        );
+        let mut changed = original.clone();
+        changed.ciphertext_b64 = crate::group::base64_encode(b"different");
+        if changed.verify([7; 32], &author).is_ok() {
+            return Err(storage_error("original", "tampered signature accepted"));
+        }
+        if changed.digest()? == digest {
+            return Err(storage_error("original", "digest did not change"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn view_only_authorizes_active_agents_inside_their_history_interval() {
+        let mut view = GroupAuthorizationView::default();
+        let key = [9u8; 32];
+        let agent = AgentId::new_v4();
+        let device = DeviceId::new_v4();
+        let mut room = RoomAuthorization {
+            authority: [7; 32],
+            ..Default::default()
+        };
+        room.agents.insert(
+            agent,
+            AgentInterval {
+                joined: 3,
+                ended: Some(5),
+                active: true,
+            },
+        );
+        room.devices.insert(key, (agent, device));
+        room.candidates.insert("op".into(), (4, agent));
+        view.rooms.insert("room".into(), room);
+        assert!(view.device(&key).is_some());
+        assert!(view.can_read("room", agent, 4));
+        assert!(!view.can_read("room", agent, 2));
+        assert!(!view.can_read("room", agent, 6));
+        assert_eq!(view.candidate_author("room", "op"), Some(agent));
+        // An inactive agent is rejected even if a device key remains cached.
+        if let Some(room) = view.rooms.get_mut("room")
+            && let Some(interval) = room.agents.get_mut(&agent)
+        {
+            interval.active = false;
+        }
+        assert!(view.device(&key).is_none());
+        assert!(!view.can_read("room", agent, 4));
+    }
+
+    #[test]
+    fn material_store_roundtrips_exact_bytes_and_reports_missing() -> Result<()> {
+        let home =
+            std::env::temp_dir().join(format!("gleanit-group-material-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&home).map_err(|e| storage_error("tmp", e))?;
+        let store = GroupMaterialStore::new(&home);
+        store.put_original("room", "op", b"exact")?;
+        assert_eq!(store.original("room", "op")?, Some(b"exact".to_vec()));
+        assert_eq!(store.original("room", "absent")?, None);
+        store.put_keypackage("room", "invite", b"kp")?;
+        assert_eq!(store.keypackage("room", "invite")?, Some(b"kp".to_vec()));
+        store.put_join("room", "invite", b"welcome")?;
+        assert_eq!(store.join("room", "invite")?, Some(b"welcome".to_vec()));
+        let _ = std::fs::remove_dir_all(&home);
+        Ok(())
+    }
 }
