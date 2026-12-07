@@ -136,6 +136,16 @@ Ruling: 自托管沿用现有TS唯一业务加持久平台适配 — 避免为�
 2/3/4节点全连接用户入口测试、删除被替代旧路径、整体门禁/独立review/发行。
 
 外部阻塞：官方UDP7842云侧规则尚未可查；当前阿里账号无目标实例，账号切换handoff超时，不能轮询或猜改。
+
+### 2026-12-08 官方 QAD 公网边界复核
+
+- 源站 `i-wz94rxp5mvev8nptntje`（Alibaba Cloud，cn-shenzhen，内网 172.18.48.171，公网 47.115.33.61）上 `gleanit-bootstrap` 容器 healthy，host 网络 `*:7842` 有 UDP 监听。
+- 本机 `openssl s_client -quic` 对 `1.1.1.1:443` 完成 TLS/QUIC 握手；对 `47.115.33.61:7842`（hosts 临时指向真实 IP、SNI/ALPN 正确）18 秒无任何握手响应。
+- Azure `20.200.216.6` 发出的 QUIC Version Negotiation 探针同样无响应；该探针只作辅助，不单独作为 QUIC 结论。
+- 此前 SSH 内存 UDP 转发到同一服务回环的 QAD 探针已通过，说明服务、证书与 ALPN 正常；剩余缺口在公网 UDP 入站。
+- 当前浏览器登录的阿里云主账号 `rose765321` 在 cn-shenzhen 看不到该实例与安全组；实例属于另一个阿里云账号，本轮无法修改安全组。
+- 新增 `crates/gleanit-fabric/examples/check_qad.rs`：按数据面同样的 `insert_relay` 路径向 `https://gleanit-qad.plutokeating.beer:7842` 探测 observed global_v4，供安全组放行后从外部网络复验。`fmt`/`clippy -D warnings` 通过。运行：`cargo run -p gleanit-fabric --example check_qad -- https://gleanit-qad.plutokeating.beer`。
+- 下一步：由拥有该实例的阿里云账号对安全组加入 UDP 7842/7842 入站 0.0.0.0/0，然后在本机与 Azure 各跑一次 `check_qad`；两条都拿到 global_v4 才算公网 QAD 通过。
 官方OAuth本地权威登记已有device scopes/refresh/public none，但仅旧用途customscheme；需只追加issuer专属loopback URI，
 不能部署后置Product grants整包或覆盖其它客户端。生产当前登记/管理通道尚未核验。
 
