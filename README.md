@@ -10,8 +10,8 @@ GleanIt 不是聊天应用，也不是又一个 agent 框架。它把一个 Agen
 仓库名 `Project.GleanIt`，项目名 GleanIt，命令名 `glit`。运行时与 crate 使用 `gleanit-*`，
 守护进程为 `gleanitd`，默认数据目录为 `~/.gleanit`（可用 `GLEANIT_HOME` 指定）。全新环境直接安装，不提供旧名称兼容入口。
 
-逐场景的需求与现状以 [docs/USER_SCENARIOS.md](docs/USER_SCENARIOS.md) 为准；当前执行计划是
-`.opencode/plans/2026-11-28-quetzalcoatl-host-native-plan.md`。
+逐场景的需求与现状以 [docs/USER_SCENARIOS.md](docs/USER_SCENARIOS.md) 为准；当前迁移状态与剩余动作是
+[.opencode/plans/2026-12-08-group-migration-status.md](.opencode/plans/2026-12-08-group-migration-status.md)。
 
 - 当前工作区版本：`2.2.0`（本轮仅发行 Linux x64 / arm64）
 
