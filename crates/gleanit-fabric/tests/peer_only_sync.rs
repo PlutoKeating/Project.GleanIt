@@ -21,7 +21,7 @@ use gleanit_fabric::{
 use gleanit_kernel::{BlindKernel, HeartScheduler, LeasePosture, SleepPhase};
 use gleanit_sandbox::{SandboxConfig, SandboxManager};
 use gleanit_spine::{MaterializedStore, RusqliteWalStore, SpineEngine};
-use gleanit_types::{AgentId, DeviceId, Epoch, HlcTimestamp};
+use gleanit_types::{AgentId, DeviceId, HlcTimestamp};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
@@ -263,8 +263,12 @@ async fn run_peer_fixture(
     let root_key = AccountRootKey::generate()?;
     let device_a = DeviceIdentity::generate(DeviceId::new_v4())?;
     let device_b = DeviceIdentity::generate(DeviceId::new_v4())?;
-    let mut ring = EpochKeyRing::new_genesis(agent_id, &root_key, device_a.public_record())?;
-    ring.insert_epoch_key(Epoch::new(1), EpochKey::generate()?);
+    let mut ring = EpochKeyRing::new_genesis_with_key(
+        agent_id,
+        &root_key,
+        device_a.public_record(),
+        EpochKey::generate()?,
+    )?;
     let _ = ring.add_device(&root_key, device_b.public_record())?;
     if let Some((device, _)) = observer {
         ring.add_device(&root_key, device.public_record())?;
@@ -438,7 +442,7 @@ async fn run_peer_fixture(
             // A already has a pooled direct connection. Revoke on B only: stale A is
             // not trusted to tear down its own connection or discard old references.
             ring.revoke_device(&root_key, device_a.device_id())?;
-            node_b.sync_membership(&ring);
+            node_b.sync_membership(&ring)?;
             assert!(
                 tokio::time::timeout(
                     Duration::from_secs(8),

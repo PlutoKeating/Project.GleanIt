@@ -4,16 +4,22 @@
 //! `gleanit-fabric` — 基于 `iroh 1.5` 的零中心端到端加密穿透平面、
 //! 密文 Packfile 双模同步器、两态围栏动态 `Router` 租约协调器与跨机异构 `RemoteWorkerPool`。
 
+pub mod account;
+pub mod control_plane;
 pub mod endpoint;
+pub mod ingress_peer;
 pub mod jellit;
 pub mod lease_router;
+pub mod metadata;
 pub mod notify;
+pub mod peer_keys;
 pub mod product_connections;
 pub mod registry_witness;
 pub mod sayit;
 pub mod sync_actor;
 pub mod worker_pool;
 
+pub use control_plane::ControlPlaneConfig;
 pub use endpoint::{
     FABRIC_ALPN, FabricNode, FabricNodeConfig, FabricPeerEndpoint, FabricRelaySettings,
     FabricRpcHandler, FabricRpcRequest, FabricRpcResponse, GroupCommitReceipt, GroupCommitRecord,
@@ -23,6 +29,7 @@ pub use endpoint::{
     WebhookIngressDeviceKey, WebhookIngressEnvelope, WebhookIngressStatus,
     parse_ca_certs_pem_or_der,
 };
+pub use iroh::EndpointAddr;
 pub use lease_router::{
     FencedDeliveryOutcome, FencedLeaseCoordinator, LeaseCoordinatorConfig, LeaseNetworkOutcome,
     LeaseNetworkReport, LeaseWitnessBackend, MonotonicClock, OutboxReconcileItem,

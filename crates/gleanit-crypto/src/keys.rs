@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::{
@@ -1953,9 +1953,18 @@ impl EpochKeyRing {
         root_key: &AccountRootKey,
         initial_device: DevicePublicRecord,
     ) -> Result<Self> {
+        Self::new_genesis_with_key(agent_id, root_key, initial_device, EpochKey::generate()?)
+    }
+
+    /// 用本地已持有的创世纪元钥匙构造密钥环，设备封装与环内钥匙保持一致。
+    pub fn new_genesis_with_key(
+        agent_id: AgentId,
+        root_key: &AccountRootKey,
+        initial_device: DevicePublicRecord,
+        key1: EpochKey,
+    ) -> Result<Self> {
         let root_verifying_key = root_key.verifying_key_bytes()?;
         let epoch1 = Epoch::new(1);
-        let key1 = EpochKey::generate()?;
 
         let signed = root_key.sign_membership_change(
             agent_id,
@@ -1989,8 +1998,8 @@ impl EpochKeyRing {
     /// 不用根私钥、只凭根公钥恢复密钥环：逐条核对签名后重放成员变更日志。
     ///
     /// 根私钥被口令包裹后，守护进程每次启动走这条路。`records` 是已知设备的完整公开记录
-    /// （本机加上持久化的其它设备）；每条「加入」变更都要能在其中找到公钥一致的那一台，
-    /// 被吊销掉的设备可以没有记录。
+    /// （本机加上持久化的其它设备）；存活设备必须有公钥一致的记录。
+    /// 转换顺序和吊销的公钥绑定从签名历史验证，被吊销掉的设备可以没有完整记录。
     pub fn restore_verified(
         agent_id: AgentId,
         root_verifying_key: [u8; 32],
@@ -1998,48 +2007,69 @@ impl EpochKeyRing {
         membership_log: Vec<SignedMembershipChange>,
         epoch_keys: BTreeMap<Epoch, EpochKey>,
     ) -> Result<Self> {
-        let mut active: BTreeMap<DeviceId, Option<DevicePublicRecord>> = BTreeMap::new();
+        if membership_log.first().is_none_or(|change| {
+            change.op != MemberOperation::AddDevice || change.epoch != Epoch::new(1)
+        }) {
+            return Err(integrity_err("成员历史必须从纪元 1 的创世加入开始"));
+        }
+        let mut active = BTreeMap::new();
+        let mut used_ids = BTreeSet::new();
+        let mut used_keys = BTreeSet::new();
         let mut current_epoch = Epoch::new(1);
         for change in &membership_log {
             if change.agent_id != agent_id {
                 return Err(integrity_err("成员变更日志里出现了别的 Agent"));
             }
             AccountRootKey::verify_membership_change(&root_verifying_key, change)?;
-            if change.epoch > current_epoch {
-                current_epoch = change.epoch;
-            }
+            let public_keys = (change.ed25519_pubkey, change.xwing_pubkey_blake3);
             match change.op {
                 MemberOperation::AddDevice => {
-                    let record = records
-                        .iter()
-                        .find(|r| r.device_id == change.device_id)
-                        .filter(|r| {
-                            r.ed25519_pubkey == change.ed25519_pubkey
-                                && ArtifactId::from_bytes(*blake3::hash(&r.xwing_pubkey).as_bytes())
-                                    == change.xwing_pubkey_blake3
-                        })
-                        .cloned();
-                    active.insert(change.device_id, record);
+                    if change.epoch != current_epoch
+                        || active.len() >= 16
+                        || !used_ids.insert(change.device_id)
+                        || !used_keys.insert(change.ed25519_pubkey)
+                    {
+                        return Err(integrity_err("成员加入纪元、数量或身份复用非法"));
+                    }
+                    let key = VerifyingKey::from_bytes(&change.ed25519_pubkey)
+                        .map_err(|_| integrity_err("成员签名公钥非法"))?;
+                    if key.is_weak() {
+                        return Err(integrity_err("成员签名公钥非法"));
+                    }
+                    active.insert(change.device_id, public_keys);
                 }
                 MemberOperation::RevokeDevice => {
+                    if change.epoch != current_epoch.next()?
+                        || active.len() <= 1
+                        || active.get(&change.device_id) != Some(&public_keys)
+                    {
+                        return Err(integrity_err("成员吊销纪元、目标或公钥绑定非法"));
+                    }
                     active.remove(&change.device_id);
+                    current_epoch = change.epoch;
                 }
             }
         }
         let mut active_devices = BTreeMap::new();
-        for (device_id, record) in active {
-            let record = record.ok_or_else(|| {
-                integrity_err(format!("激活设备 {device_id} 缺少与签名一致的公开记录"))
-            })?;
-            active_devices.insert(device_id, record);
-        }
-        if active_devices.is_empty() {
-            return Err(integrity_err("成员变更日志重放后没有任何激活设备"));
+        for (device_id, (ed25519_pubkey, xwing_pubkey_blake3)) in active {
+            let record = records
+                .iter()
+                .find(|record| record.device_id == device_id)
+                .filter(|record| {
+                    record.ed25519_pubkey == ed25519_pubkey
+                        && record.xwing_pubkey.len() == XWING_PK_LEN
+                        && ArtifactId::from_bytes(*blake3::hash(&record.xwing_pubkey).as_bytes())
+                            == xwing_pubkey_blake3
+                })
+                .ok_or_else(|| {
+                    integrity_err(format!("激活设备 {device_id} 缺少与签名一致的公开记录"))
+                })?;
+            active_devices.insert(device_id, record.clone());
         }
         if let Some(max_key_epoch) = epoch_keys.keys().next_back()
             && *max_key_epoch > current_epoch
         {
-            current_epoch = *max_key_epoch;
+            return Err(integrity_err("纪元钥匙超出成员历史已授权的纪元"));
         }
         let mut wrapped_entries = BTreeMap::new();
         if let Some(key) = epoch_keys.get(&current_epoch) {
@@ -2086,11 +2116,31 @@ impl EpochKeyRing {
         self.epoch_keys.get(&epoch)
     }
 
-    pub fn insert_epoch_key(&mut self, epoch: Epoch, key: EpochKey) {
+    /// 只填充成员历史已授权的钥匙槽；同值幂等，不推进纪元或覆盖不同钥匙。
+    pub fn insert_epoch_key(&mut self, epoch: Epoch, key: EpochKey) -> Result<()> {
         if epoch > self.current_epoch {
-            self.current_epoch = epoch;
+            return Err(integrity_err("纪元钥匙超出成员历史已授权的纪元"));
+        }
+        if let Some(existing) = self.epoch_keys.get(&epoch) {
+            return if existing == &key {
+                Ok(())
+            } else {
+                Err(integrity_err("同一纪元已有不同钥匙"))
+            };
+        }
+        if epoch == self.current_epoch {
+            let wrapped = self
+                .active_devices
+                .iter()
+                .map(|(&device_id, record)| {
+                    wrap_epoch_key_for_device(self.agent_id, epoch, &key, record)
+                        .map(|entry| ((epoch, device_id), entry))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            self.wrapped_entries.extend(wrapped);
         }
         self.epoch_keys.insert(epoch, key);
+        Ok(())
     }
 
     #[must_use]

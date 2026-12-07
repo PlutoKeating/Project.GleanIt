@@ -204,7 +204,7 @@ fn anp_p9_floor_control_golden_vector_cases_match_exactly() {
     let vector = load_vector();
     assert_eq!(
         vector["protocol"].as_str(),
-        Some("GleanIt-ANP-P9-FloorGate-v1")
+        Some("Quetzalcoatl-ANP-P9-FloorGate-v1")
     );
     assert_eq!(vector["constants"]["max_consecutive_agent_hops"], 3);
     let agents = vec![

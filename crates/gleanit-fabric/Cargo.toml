@@ -37,6 +37,7 @@ gleanit-sandbox.workspace = true
 gleanit-spine.workspace = true
 gleanit-types.workspace = true
 rand_core.workspace = true
+oauth2.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
@@ -49,5 +50,6 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 rcgen.workspace = true
 rusqlite.workspace = true

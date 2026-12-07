@@ -82,8 +82,12 @@ async fn namespace_device() -> Result<(), Box<dyn Error>> {
     let root = AccountRootKey::from_bytes(key("fixture/root"));
     let epoch = Epoch::new(1);
     let epoch_key = EpochKey::from_bytes(key("fixture/epoch"));
-    let mut ring = EpochKeyRing::new_genesis(agent, &root, dev(1)?.public_record())?;
-    ring.insert_epoch_key(epoch, epoch_key.clone());
+    let mut ring = EpochKeyRing::new_genesis_with_key(
+        agent,
+        &root,
+        dev(1)?.public_record(),
+        epoch_key.clone(),
+    )?;
     ring.add_device(&root, dev(2)?.public_record())?;
     let seen = Arc::new(Receive {
         key: epoch_key.clone(),
