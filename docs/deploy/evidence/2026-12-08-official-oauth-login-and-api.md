@@ -40,11 +40,26 @@
 - 安全组：`sg-wz9f0h7du7njemworeyx` 增加入方向 `自定义 UDP 7842/7842，0.0.0.0/0，优先级 1，描述 GleanIt QAD`（2026-12-08 05:49:22）。
 - 放行前：本机 `openssl s_client -quic` 对 `47.115.33.61:7842` 无响应；对 `1.1.1.1:443` 正常。
 - 放行后：同一命令完成 QUIC/TLS 握手，证书 `CN=gleanit-qad.plutokeating.beer`（Let's Encrypt，ISRG Root X1 链），ALPN `/iroh-qad/0` 通过。
-- 未完成（且现有探针不足以下结论）：`cargo run -p gleanit-fabric --example check_qad -- https://gleanit-qad.plutokeating.beer` 在本机、Azure `20.200.216.6`、源站回环三条路径都报 `udp_v4=false/global_v4=None`。
-  - 本机 `openssl s_client -quic` 对同一地址握手成功，证书链 `leaf ← Let's Encrypt YR1 ← ISRG Root YR ← ISRG Root X1`；UDP/TLS 公网可达已确认。
-  - 该 `check_qad` 例子的裸 `Endpoint::insert_relay` 探针 **对本地完整 `gleanit-hub` 与自签证书同样超时**，而仓库的 `FabricNode` 数据面探针 `data_qad_discovers_its_own_socket_without_relay_transport` 1/1 通过。因此裸探针失败不能证明官方 QAD 服务故障，不能据此改服务器。
-  - 有效验收应使用生产同路径：`FabricNode::bind` + `configure_data_qad` + `wait_for_data_qad_global_v4`，从外部网络取得 `global_v4`。该探针尚未执行，故 QAD observed-address 仍为未验证项。
-  - 下一步：把 `data_qad_config` 的 FabricNode 探针参数化为官方 `https://gleanit-qad.plutokeating.beer:7842`，在 Azure 跑一次；拿到 `global_v4` 后再决定是否需要重建 bootstrap 镜像或修证书链。
+### 真实故障与修复
+
+- 表面现象：真实 Rust 客户端（`FabricNode` 数据面）在本机、Azure、源站回环都报 `udp_v4=false/global_v4=None`，而同一地址的 `openssl s_client -quic` 能完成 QUIC/TLS 握手。
+- 根因（`hub/internal/relay/qad_udp.go`）：服务端在 3× 反放大预算下直接在 `sendLongPacketLocked` 丢弃超预算的 Handshake 包，但调用方已推进 CRYPTO `writeOffset`，且全文件没有 CRYPTO 重传。rustls/noq 的 ClientHello 只发一个 1200 字节 Initial（预算 3600），官方证书链约 4.0KB、TLS 飞行区约 4.4KB，只发出 3005 字节 CRYPTO 后静默停住。
+- Go 的 `verify-qad.py` 发两个 1200 字节 Initial（预算 7200），仓库单测用 718 字节自签链，所以此前一直通过；本地用大链复刻后失败签名与官方逐包一致。
+- 修复（提交 `da3499ec`）：TLS 输出先进入 `pendingCrypto`，只有包真正写出才推进 `writeOffset`；已发区间进入 `unackedCrypto`，按 ACK 退休、250ms PTO 重传（每空间最多 6 次）；3× 反放大限制保留，地址验证后按实际接收字节放宽预算并顺序补发。新增 `qad_amplification_test.go` 两条回归（大链 + 小 ClientHello、丢首个 Handshake 包）。
+- 修复前/后（同一大链环回脚本）：`global_v4=None` → `global_v4=Some(127.0.0.1:…)`；新增回归修复前均超时、修复后通过；`go test ./internal/relay ./internal/bootstrap ./cmd/gleanit-bootstrap` 通过。
+
+### 官方部署与验收
+
+- 镜像 `gleanit-bootstrap:src-da3499ec`（ID `sha256:d2ff829d30585b6b28e051c57f9ffa218998fd8129bf045b882c1181803e5c00`），由修复二进制 + 旧镜像 CA bundle 的 scratch 镜像构建。
+- 部署：备份 `/opt/gleanit-bootstrap/image.env` 为 `image.env.bak-20261208`，把 `GLEANIT_BOOTSTRAP_IMAGE` 改为新 tag，`docker compose --env-file image.env up -d`；容器 `gleanit-bootstrap-bootstrap-1` 重启，`QAD listening on [::]:7842/udp`。
+- 官方健康：`https://gleanit-hub.plutokeating.beer/healthz` → `{"service":"gleanit-bootstrap","status":"ok","qad":"listening"}`。
+- 生产同路径探针（`FabricNode::bind` + `configure_data_qad` + `wait_for_data_qad_global_v4`）：
+  - Azure `20.200.216.6`：`global_v4=Some(20.200.216.6:59696)`。
+  - 本机：`global_v4=Some(120.230.113.20:11366)`。
+  - 两处均返回 `preferred_relay=Some("https://gleanit-qad.plutokeating.beer/")`。
+- 回滚：把 `image.env` 恢复为 `GLEANIT_BOOTSTRAP_IMAGE=gleanit-bootstrap:src-308aa76de2e2`，`cd /opt/gleanit-bootstrap && docker compose --env-file image.env up -d`；旧镜像仍在。
+
+
 
 ## 复验命令
 
