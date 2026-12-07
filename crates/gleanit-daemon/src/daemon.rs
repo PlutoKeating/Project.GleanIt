@@ -2724,8 +2724,7 @@ impl SharedDaemonCore {
             }
             IpcRequest::GroupJoin {
                 room_id,
-                welcome_b64,
-                ratchet_tree_b64,
+                handoff_b64,
             } => {
                 let Ok(mut guard) = self.state.lock() else {
                     return ipc_lock_error();
@@ -2735,12 +2734,7 @@ impl SharedDaemonCore {
                     ref mut kernel,
                     ..
                 } = *guard;
-                match group.join(
-                    &room_id,
-                    &welcome_b64,
-                    &ratchet_tree_b64,
-                    kernel.spine_mut().store_mut(),
-                ) {
+                match group.join(&room_id, &handoff_b64, kernel.spine_mut().store_mut()) {
                     Ok(summary) => (IpcResponse::GroupRoom(summary), false),
                     Err(err) => ipc_error_response(err),
                 }

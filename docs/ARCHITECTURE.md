@@ -300,8 +300,9 @@ SQLite UPSERT，不经签名事件 append。待发布的 add/remove/proposal Com
 
 邀请交接另按 KeyPackage 摘要保存本机回执，独立于最新 publication；原收件人、协管/普通成员意图、
 签名公钥、Welcome/树/Commit 及原 epoch 保持绑定。合并 Add 后即记录确认，后续正常 commit 不能
-覆盖原交接。**Welcome 当前由本地 CLI 交接**：`glit group invite` 打印 Welcome，
-`glit group join --welcome` 读入；正文与其它原件经 DirectIp，Welcome 后续会走授权 DirectIp。
+覆盖原交接。**Welcome 经授权 DirectIp 交付**：`glit group invite` 只输出邀请元数据、候选/KeyPackage
+摘要与发起端设备公钥、直连地址，`glit group join --handoff` 读入后由加入方凭已验签的 Invite 目标设备
+一次性许可，向发起端取回 Welcome、ratchet tree 与签名回执；手工交接不携带 MLS 密钥材料。
 成员授权和本机 grant 注册表先完成，之后才记录授权尾步骤完成；成功返回也可能丢失，故不删除回执
 或用 TTL 猜测交付。已撤销/离群的原签名公钥使回执永久失效；同 KeyPackage 更改目标/授权输入会被拒绝。
 这些回执仅在同一 spine 私有表 snapshot 中保留，没有云队列或自动回收；没有原绑定回执的旧邀请不自动推断/迁移。
