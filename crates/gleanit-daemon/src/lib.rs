@@ -48,11 +48,7 @@ pub use daemon::{
     resolve_gleanit_home, resolve_web_console_dir, restore_offline,
 };
 pub use domains::{DomainPackSummary, DomainPackView, DomainRuntime};
-pub use fabric::{
-    DaemonFabricConfig, FabricLoginRequest, FabricLoginResult, FabricNodesReport,
-    FabricPairApproveResult, FabricPairJoinResult, FabricPairStartResult, FabricPeerRow,
-    FabricRevokeResult, FabricStatus, PersistedFabricSession, load_persisted_session,
-};
+pub use fabric::{FabricNodesReport, FabricPeerRow, FabricStatus};
 pub use group::{
     GroupInviteOutcome, GroupLeaveOutcome, GroupMemberView, GroupRevokeOutcome, GroupRoomRuntime,
     GroupRoomSummary, GroupSendOutcome, base64_decode, base64_encode,

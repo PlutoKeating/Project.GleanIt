@@ -52,7 +52,7 @@ use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::fabric::{DaemonFabricConfig, DaemonFabricRuntime, FabricStatus};
+use crate::fabric::FabricStatus;
 use crate::local_ipc::{
     IpcClient, IpcHandler, IpcRequest, IpcResponse, LocalIpcServerHandle, start_local_ipc_server,
 };
@@ -105,8 +105,6 @@ pub struct DaemonConfig {
     pub sandbox_exec_override: Option<PathBuf>,
     pub upstream_bearer_token: Option<String>,
     pub discovery_search_paths: Option<Vec<PathBuf>>,
-    /// 可选 `gleanit-fabric` 接入（默认 `None` 即完全关闭，不建节点、不写文件、零网络动作）。
-    pub fabric: Option<DaemonFabricConfig>,
     pub witness_mode: crate::registry_lease::WitnessMode,
     /// 同源 Web 控制台静态资源目录（`GLEANIT_WEB_DIR` 或可执行文件旁 `web/`）。
     pub web_dir: Option<PathBuf>,
@@ -143,9 +141,6 @@ impl DaemonConfig {
         let sandbox_exec_override = std::env::var_os("GLEANIT_SANDBOX_EXEC_BIN")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from);
-        // The default runtime is the account-scoped Registry DirectIp node. The
-        // legacy Hub fabric is never selected implicitly.
-        let fabric = None;
         let web_dir = resolve_web_console_dir();
 
         Self {
@@ -162,7 +157,6 @@ impl DaemonConfig {
                 .ok()
                 .filter(|token| !token.trim().is_empty()),
             discovery_search_paths: None,
-            fabric,
             witness_mode,
             web_dir,
             desktop_notifications: false,
@@ -1152,40 +1146,6 @@ pub(crate) fn write_restored_identity(
     )
 }
 
-/// 配对接管时：按配对来的身份写出身份文件与密钥文件。
-pub(crate) fn write_adopted_identity(
-    glit_home: &Path,
-    adoption: &crate::pair_adopt::PairAdoption,
-) -> Result<()> {
-    let epoch1 = adoption.epoch_keys.get(&1).cloned();
-    write_json_private(
-        &glit_home.join(SOVEREIGN_KEYS_FILE),
-        &SovereignKeysFile {
-            root_key_hex: Some(adoption.root_key_hex.clone()),
-            root_key_sealed: None,
-            root_pubkey_hex: None,
-            ed25519_seed_hex: adoption.ed25519_seed_hex.clone(),
-            xwing_seed_hex: adoption.xwing_seed_hex.clone(),
-            epoch1_key_hex: epoch1,
-        },
-        "密钥文件",
-    )?;
-    write_json_private(
-        &glit_home.join(SOVEREIGN_STATE_FILE),
-        &SovereignStateFile {
-            agent_id: adoption.agent_id,
-            device_id: adoption.device_id,
-            graph_json_v2: SerpentineGraph::new(Default::default())?.to_json_v2()?,
-            root_key_hex: None,
-            ed25519_seed_hex: None,
-            xwing_seed_hex: None,
-            epoch1_key_hex: None,
-            conscience: None,
-        },
-        "主权身份文件",
-    )
-}
-
 /// 恢复之后：用恢复包的口令封存根私钥（这个口令也成为本机的口令）。
 pub(crate) fn seal_restored_root(
     glit_home: &Path,
@@ -1507,9 +1467,8 @@ pub(crate) struct SharedDaemonCore {
     /// 用户自己的宿主会话登记表（有自己的锁，读它不需要全局状态锁）。
     pub(crate) host_sessions: crate::host_sessions::HostSessionRegistry,
     pub(crate) approvals: crate::approvals::ApprovalQueue,
-    fabric: Mutex<Option<Arc<DaemonFabricRuntime>>>,
     registry: Option<crate::registry_lease::RegistryView>,
-    account: std::sync::OnceLock<crate::network_account::Controller>,
+    pub(crate) account: std::sync::OnceLock<crate::network_account::Controller>,
     direct: std::sync::OnceLock<Arc<crate::fabric::RegistryDirect>>,
     // Last: a retained core must close its kernel/SQLite and all other fields
     // before relinquishing its share of the home lifetime (including cleanup).
@@ -1791,8 +1750,37 @@ impl SharedDaemonCore {
         guard.group.summary(room_id)
     }
 
-    pub(crate) fn fabric_runtime(&self) -> Option<Arc<DaemonFabricRuntime>> {
-        self.fabric.lock().ok().and_then(|g| g.clone())
+    /// 账号作用域的 Registry DirectIp 节点与元数据租约视图。
+    pub(crate) fn fabric_nodes_report(&self) -> crate::fabric::FabricNodesReport {
+        let mut report = crate::fabric::FabricNodesReport::disabled();
+        report.local_device_id = Some(self.runtime_info.device_id);
+        report.hub_url = self
+            .account
+            .get()
+            .and_then(|account| account.status().ok())
+            .and_then(|status| status.origin);
+        if let Some(direct) = self.direct.get() {
+            direct.fill_nodes(&mut report);
+        }
+        if let Some((fence, _)) = self.registry.as_ref().and_then(|r| r.active()) {
+            report.router_holder = report.local_device_id;
+            report.witness_epoch = fence;
+            report.lease = String::from("registry_witness_local_only");
+        } else if self.config.witness_mode == crate::registry_lease::WitnessMode::Registry
+            || self.direct.get().is_some()
+        {
+            report.lease = String::from("registry_unverified");
+        }
+        report
+    }
+
+    /// 账号网络最近的同步健康度：`(最后一次完整同步时刻, 是否完整性失败)`。
+    pub(crate) fn account_sync_health(&self) -> Option<(Option<u64>, bool)> {
+        let network = self.account.get()?.status().ok()?.network?;
+        Some((
+            (network.state == "synced").then(now_unix_ms),
+            network.state == "integrity_failed",
+        ))
     }
 
     /// 通道长连接所有权锚点：联网时跟随 Registry `witness_epoch` 与 Router 持有者，
@@ -1806,15 +1794,6 @@ impl SharedDaemonCore {
     fn channel_lease_anchor(&self) -> (u64, String) {
         if let Some(registry) = &self.registry {
             return registry.active().unwrap_or_default();
-        }
-        if let Some(runtime) = self.fabric_runtime() {
-            let report = runtime.nodes_report();
-            let holder = report.router_holder.map(|d| d.to_string());
-            return crate::channels::resolve_lease_anchor(
-                Some(report.witness_epoch),
-                holder.as_deref(),
-                &self.runtime_info.device_id.to_string(),
-            );
         }
         (0, String::new())
     }
@@ -2305,30 +2284,26 @@ impl SharedDaemonCore {
                     total_verifier_runs: guard.kernel.total_verifier_runs(),
                     spine_events_count: events_count,
                     sleep_phase: guard.kernel.heart().phase(),
-                    fabric: self.fabric_runtime().map_or_else(
-                        || {
-                            let mut status = FabricStatus::disabled();
-                            if self.config.witness_mode
-                                == crate::registry_lease::WitnessMode::Registry
-                                || self.direct.get().is_some()
-                            {
-                                status.data_sync = "waiting_direct".into();
-                                if let Some(direct) = self.direct.get() {
-                                    direct.fill_status(&mut status);
-                                }
-                                status.witness_epoch =
-                                    self.registry.as_ref().and_then(|r| r.active()).map(|g| g.0);
-                                status.lease = if status.witness_epoch.is_some() {
-                                    "registry_witness_local_only"
-                                } else {
-                                    "registry_unverified"
-                                }
-                                .into();
+                    fabric: {
+                        let mut status = FabricStatus::disabled();
+                        if self.config.witness_mode == crate::registry_lease::WitnessMode::Registry
+                            || self.direct.get().is_some()
+                        {
+                            status.data_sync = "waiting_direct".into();
+                            if let Some(direct) = self.direct.get() {
+                                direct.fill_status(&mut status);
                             }
-                            status
-                        },
-                        |rt| rt.status(),
-                    ),
+                            status.witness_epoch =
+                                self.registry.as_ref().and_then(|r| r.active()).map(|g| g.0);
+                            status.lease = if status.witness_epoch.is_some() {
+                                "registry_witness_local_only"
+                            } else {
+                                "registry_unverified"
+                            }
+                            .into();
+                        }
+                        status
+                    },
                     group_rooms: guard.group.room_count(),
                     channels: channel_health,
                 };
@@ -2649,27 +2624,12 @@ impl SharedDaemonCore {
                 if self.config.witness_mode == crate::registry_lease::WitnessMode::Registry
                     || self.direct.get().is_some()
                 {
-                    let mut report = crate::fabric::FabricNodesReport::disabled();
-                    report.local_device_id = Some(self.runtime_info.device_id);
-                    if let Some(direct) = self.direct.get() {
-                        direct.fill_nodes(&mut report);
-                    }
-                    if let Some((fence, _)) = self.registry.as_ref().and_then(|r| r.active()) {
-                        report.router_holder = report.local_device_id;
-                        report.witness_epoch = fence;
-                        report.lease = "registry_witness_local_only".into();
-                    } else {
-                        report.lease = "registry_unverified".into();
-                    }
-                    return (IpcResponse::FabricNodes(Box::new(report)), false);
+                    return (
+                        IpcResponse::FabricNodes(Box::new(self.fabric_nodes_report())),
+                        false,
+                    );
                 }
-                let Some(runtime) = self.fabric_runtime() else {
-                    return fabric_disabled_response();
-                };
-                (
-                    IpcResponse::FabricNodes(Box::new(runtime.nodes_report())),
-                    false,
-                )
+                fabric_disabled_response()
             }
             IpcRequest::GroupCreate {
                 room_id,
@@ -3489,12 +3449,7 @@ impl DaemonHandle {
         self.background.clear();
         crate::network_account::shutdown_elapsed("periodic_workers_join", stage);
         let stage = std::time::Instant::now();
-        if let Some(core) = self.core.take() {
-            // fabric 必须在脊柱锁释放前完成 `<100ms` 租约释放与节点关闭。
-            if let Some(runtime) = core.fabric_runtime() {
-                runtime.shutdown();
-            }
-        }
+        self.core.take();
         crate::network_account::shutdown_elapsed("core_sqlite_drop", stage);
         let stage = std::time::Instant::now();
         if let Some(lifetime) = self.lifetime.take() {
@@ -3536,7 +3491,7 @@ impl Drop for DaemonHandle {
 pub struct GleanItDaemon;
 
 impl GleanItDaemon {
-    pub fn start(mut config: DaemonConfig) -> Result<DaemonHandle> {
+    pub fn start(config: DaemonConfig) -> Result<DaemonHandle> {
         // One fixed home lock covers recovery and the complete daemon lifetime.
         let home_lock = HomeLock::acquire(&config.gleanit_home)?;
         let resumed = crate::pair_adopt::resume_adoption(&config.gleanit_home)?;
@@ -3546,10 +3501,6 @@ impl GleanItDaemon {
                 detail: "adoption journal disappeared during startup".into(),
             });
         }
-        if !adoption.permits_normal_network() {
-            config.fabric = None;
-        }
-
         // 2. 加载或初始化主权身份、RusqliteWalStore、Conscience 与 SerpentineGraph
         let (spine, conscience, graph, persisted) =
             load_or_init_sovereign_bundle(&config.gleanit_home)?;
@@ -3645,46 +3596,6 @@ impl GleanItDaemon {
         );
         group_runtime.restore(kernel.spine().store())?;
 
-        // 3b. 可选 fabric 接入：在构建 core 之前先按内核身份启动 `iroh` 节点与入站 RPC 处理器。
-        let (fabric_runtime, fabric_core_slot) = if let Some(fabric_cfg) = config.fabric.clone() {
-            let (agent_id, device, epoch_ring) = {
-                let agent_id = kernel.spine().agent_id();
-                let device = kernel.spine().local_device().clone();
-                let ring = kernel.spine().epoch_ring().clone();
-                (agent_id, device, ring)
-            };
-            let sandbox_available = worker_sandbox.probe().is_ok_and(|p| p.available);
-            let discovered_harnesses: Vec<String> = harness_host
-                .discover()
-                .map(|r| {
-                    r.agents
-                        .iter()
-                        .map(|a| format!("{:?}", a.kind).to_lowercase())
-                        .collect()
-                })
-                .unwrap_or_default();
-            match crate::fabric::start_runtime(
-                &config.gleanit_home,
-                fabric_cfg,
-                agent_id,
-                device,
-                epoch_ring,
-                sandbox_available,
-                discovered_harnesses,
-            ) {
-                Ok(runtime) => {
-                    let slot = runtime.core_slot();
-                    (Some(runtime), Some(slot))
-                }
-                Err(error) => {
-                    eprintln!("gleanitd: fabric 暂不可用，守护进程继续启动：{error}");
-                    (None, None)
-                }
-            }
-        } else {
-            (None, None)
-        };
-
         struct DeferredHandler {
             slot: Arc<Mutex<Option<Arc<SharedDaemonCore>>>>,
         }
@@ -3752,7 +3663,6 @@ impl GleanItDaemon {
             sayit_pull: Mutex::new(()),
             product_operations: std::array::from_fn(|_| Mutex::new(())),
             jellit: Mutex::default(),
-            fabric: Mutex::new(fabric_runtime.clone()),
             registry: registry_view,
             account: Default::default(),
             direct: Default::default(),
@@ -3809,18 +3719,6 @@ impl GleanItDaemon {
                 },
             )?);
         }
-        // 已持久化 Hub 会话时，守护进程启动即自动登记本设备独立入站公钥。
-        // 挂上弱引用并启动心跳线程（仅当 fabric 已启用时需要）。
-        // 注意：必须先释放 core_slot 锁再调用 tick_now，否则会与 `core()` 的同一把锁自锁。
-        if let (Some(runtime), Some(slot)) = (&fabric_runtime, &fabric_core_slot) {
-            if let Ok(mut guard) = slot.lock() {
-                *guard = Some(Arc::downgrade(&shared_core));
-            }
-            runtime.start_ticker();
-            // 重启续用既有会话时立即抢占一次 witness_epoch，避免状态短暂停留在 Standby。
-            runtime.tick_and_record();
-        }
-
         write_private_file(&run_dir.join("daemon.token"), handle.ipc_token.as_bytes())?;
         let info_bytes = serde_json::to_vec_pretty(&handle.runtime_info).map_err(|e| {
             GleanItError::SerializationError {

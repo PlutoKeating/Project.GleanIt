@@ -1028,7 +1028,7 @@ impl SharedDaemonCore {
         let devices = self.sea_devices_view();
         let last_seen = self.host_sessions.last_seen_ms();
         let pending_approvals = self.approvals.len();
-        let sync_health = self.fabric_runtime().map(|runtime| runtime.sync_health());
+        let sync_health = self.account_sync_health();
         let Some(overview) = self.with_state(|state| {
             let conscience = &state.conscience;
             let active = || {
@@ -1293,13 +1293,18 @@ impl SharedDaemonCore {
         if device == self.runtime_info.device_id {
             return error("PERMISSION_DENIED", "不能吊销正在使用的这台设备。");
         }
-        let Some(runtime) = self.fabric_runtime() else {
+        let Some(account) = self.account.get() else {
             return error(
                 "PERMISSION_DENIED",
-                "这台设备没有接入 Hub，没有可以吊销的其它设备。",
+                "这台设备没有接入账号，没有可以吊销的其它设备。",
             );
         };
-        if let Err(err) = runtime.revoke_device(&home, device, Some(passphrase)) {
+        if let Err(err) = account.call(crate::network_account::Command::Pair(
+            crate::network_account::PairCommand::Revoke {
+                device,
+                passphrase: Some(passphrase.to_string()),
+            },
+        )) {
             return from_error(&err);
         }
         let _ = self.with_state(|state| state.seal_root_with(&home, passphrase));
@@ -1383,23 +1388,7 @@ impl SharedDaemonCore {
             name: String::from("这台设备"),
             added_ms: self.runtime_info.started_ms,
         };
-        let Some(runtime) = self.fabric_runtime() else {
-            return DevicesView {
-                devices: vec![Device {
-                    id: this_id,
-                    name: this_device.name.clone(),
-                    added_ms: this_device.added_ms,
-                    last_seen_ms: Some(now_unix_ms()),
-                    holds_control: true,
-                }],
-                this_device,
-                hub: HubSummary {
-                    url: None,
-                    connected: false,
-                },
-            };
-        };
-        let report = runtime.nodes_report();
+        let report = self.fabric_nodes_report();
         let holder = report.router_holder.map(|d| d.to_string());
         let mut devices = vec![Device {
             id: this_id.clone(),
