@@ -14,6 +14,15 @@ GleanIt 不是聊天应用，也不是又一个 agent 框架。它把一个 Agen
 `.opencode/plans/2026-11-28-quetzalcoatl-host-native-plan.md`。
 
 - 当前工作区版本：`2.1.9`（本轮仅发行 Linux x64 / arm64）
+
+连接修复分支正在接通默认登录、配对和持续直连同步。官方引导入口已恢复 TLS/WS；
+专用 bootstrap、可自托管元数据适配、数据 socket QAD 仍须完成联合接线与发行验收。
+当前局部测试不代表 2.1.9 的多设备问题已经修复；进度见
+[修复计划](.opencode/plans/2026-12-07-peer-connectivity.md)和
+[官方入口证据](docs/deploy/evidence/2026-12-07-official-bootstrap.md)。
+
+本分支固定使用带逐连接选路补丁的 iroh 1.5.0；来源、校验与退出条件见 [依赖补丁说明](vendor/README.md)。
+
 - 唯一终端简写：`glit`；其余二进制/服务/包名一律全拼 `gleanit-*`
 - 许可证：核心与客户端 `Apache-2.0`；`hub/` 引导服 `AGPL-3.0-only`（见 [许可证](#许可证)）
 - 已有自动化证据：`ConscienceBench` T1/T2/T3 认证报告
