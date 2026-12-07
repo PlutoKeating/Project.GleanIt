@@ -15,9 +15,7 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `bootstrap/` | 当前受支持的部署：Dockerfile、compose、TLS 与 QAD 说明、环境变量模板、验证脚本 |
-| `Dockerfile` / `compose.yaml` / `gleanit-hub.service` | 旧 `gleanit-hub` 完整服务端的构建与编排，保留源码，不在用户路径上 |
-| `hub.env.example` | 引导服务与元数据边的环境变量说明模板 |
+| `bootstrap/` | 唯一可部署的 Hub 服务：Dockerfile、compose、TLS 与 QAD 说明、环境变量模板、验证脚本；旧 `gleanit-hub` 的 Dockerfile、compose 与 service 已删除 |
 
 部署请进入 `bootstrap/`，按那里的 README 操作：
 

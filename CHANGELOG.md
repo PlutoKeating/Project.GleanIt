@@ -8,7 +8,7 @@
 - 入站支持 Telegram bot poll、飞书企业自建长连接、钉钉 Stream：事件先落本机持久 Inbox，取得控制面 ACK 水位后才向平台 ACK，再交给宿主执行一次；重投、重启、编辑不重复动作。
 - 官方侧：`gleanit-runtime` 登记 RFC 8252 回环回调，`gleanit-api` 补齐 onboarding/名册路由；修复 QAD 服务端 3× 反放大预算丢弃 CRYPTO 且不重传的问题（保留 RFC 9000 限制，预算不足不推进偏移，按 ACK/PTO 重传）。官方 UDP 7842 已从两个外部网络取得 `global_v4`。
 - Linux x64 / arm64 发行包为 `gleanit-2.2.0-linux-<arch>.tar.gz`，同一签名 bundle 分别交付 GitHub 与官方 R2；Windows/macOS 不参与本轮。
-- 验收边界：真实 2.1.9 home 若没有 `fabric/membership_state.json`，2.2.0 会拒绝重新创世并启动失败（旧 Hub 成员日志缺失）；需要一次性旧 Hub 迁移或显式重新配对，方案待定。`identity-data` 双账号跨产品隔离、正式 APK 截图与正式域 release QA 仍需真实账号/设备完成，不计作已通过。
+- 验收边界：2.2.0 面向全新安装，不提供 2.1.9 旧 Hub 迁移或兼容路径；旧 Hub 服务与 `sync.quetzal` 入口已停用。`identity-data` 双账号跨产品隔离、正式 APK 截图与正式域 release QA 仍需真实账号/设备完成，不计作已通过。
 
 ## 2.1.9
 

@@ -655,7 +655,7 @@ GleanIt 在产品系列里负责长期保存、治理与供给：SayIt 负责收
 | 群 | 签名授权/候选/head/摘要/presence 走元数据面；正文、原件、Welcome/ratchet 走授权 DirectIp；作者离线后其他授权成员可补拉 |
 | 入站 | Telegram bot poll、飞书企业自建长连接、钉钉 Stream；持久 Inbox、控制面 ACK 水位、平台 ACK、宿主执行一次 |
 | 发行 | `v2.2.0` Linux x64/arm64 签名包；GitHub Release 与官方 R2 同一签名 bundle |
-| 未完成 | 真实 2.1.9→2.2.0 升级：旧 home 没有 `fabric/membership_state.json` 时 2.2.0 拒绝重新创世，需要旧 Hub 一次性迁移或显式重新配对；`identity-data` 双账号跨产品隔离、正式 APK 截图、正式域 release QA、R2/GitHub 双发布完整演练 |
+| 未完成 | `identity-data` 双账号跨产品隔离、正式 APK 截图、正式域 release QA、R2/GitHub 双发布完整演练。2.2.0 面向全新安装，不提供 2.1.9 旧 Hub 迁移路径；旧 Hub 服务与入口已停用。 |
 
 ## 附录 B：管理配置面
 
