@@ -207,6 +207,73 @@ async fn keypackage_original_archive_and_join_round_trip() -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn join_permit_is_one_shot_and_bound_to_the_inviter_key() -> TestResult {
+    let a = DeviceIdentity::generate(DeviceId::new_v4())?;
+    let b = DeviceIdentity::generate(DeviceId::new_v4())?;
+    let root_a = AccountRootKey::generate()?;
+    let root_b = AccountRootKey::generate()?;
+    let agent_a = AgentId::new_v4();
+    let agent_b = AgentId::new_v4();
+    let ring_a = EpochKeyRing::new_genesis(agent_a, &root_a, a.public_record())?;
+    let ring_b = EpochKeyRing::new_genesis(agent_b, &root_b, b.public_record())?;
+    let inviter_key = a.public_record().ed25519_pubkey;
+    let scope = GroupPeerScope {
+        authority: [7; 32],
+        room: "11111111-1111-4111-8111-111111111111".into(),
+        requester_agent: agent_b,
+        requester_device: b.device_id(),
+    };
+    // The invited device is a known group device (the inviter may serve it), while
+    // the joiner has no handler-derived permission to dial the inviter.
+    let handler = Arc::new(Material::new(scope.clone(), &[&b]));
+    let na = node(agent_a, a, ring_a).await?;
+    let nb = node(agent_b, b, ring_b).await?;
+    na.install_group_handler(handler.clone())?;
+    nb.install_group_handler(handler.clone())?;
+    let addr = na.endpoint_addr()?;
+    assert!(
+        nb.open_group(addr.clone()).await.is_err(),
+        "ordinary open must not accept a permit-only peer"
+    );
+    nb.permit_group_peer([9; 32])?;
+    assert!(
+        nb.open_group_permitted(addr.clone()).await.is_err(),
+        "a permit for another key must not dial the inviter"
+    );
+    nb.revoke_group_peer_permit(&[9; 32])?;
+
+    nb.permit_group_peer(inviter_key)?;
+    let mut channel = nb.open_group_permitted(addr.clone()).await?;
+    let join = GroupPeerRequest {
+        scope,
+        part: GroupPeerPart::Join {
+            invite_id: "33333333-3333-4333-8333-333333333333".into(),
+            candidate_digest: "cd".repeat(32),
+            keypackage_digest: "ab".repeat(32),
+        },
+    };
+    match channel.request(join.clone()).await? {
+        GroupPeerReply::Join {
+            welcome,
+            ratchet_tree,
+            ..
+        } => {
+            assert_eq!(welcome, b"synthetic-welcome");
+            assert_eq!(ratchet_tree, b"synthetic-tree");
+        }
+        _ => return Err("unexpected group reply".into()),
+    }
+    // The permit is consumed by the first successful reply, so neither the channel
+    // nor a fresh dial can reuse it.
+    assert!(channel.request(join).await.is_err());
+    assert!(nb.open_group_permitted(addr).await.is_err());
+    drop(channel);
+    na.shutdown().await;
+    nb.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unauthorized_scope_and_revoked_handler_fail_closed() -> TestResult {
     let f = Fixture::new().await?;
     let mut channel = f.nb.open_group(f.na.endpoint_addr()?).await?;

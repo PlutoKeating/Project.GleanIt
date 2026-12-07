@@ -7,12 +7,16 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::future::Future;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use crate::group_backend::{GroupBackend, GroupOriginal, GroupPlan, GroupWireCommit};
-use gleanit_crypto::hex_encode;
-use gleanit_fabric::metadata::groups::{GroupAction, GroupLogHead, GroupTarget};
+use crate::group_backend::{GroupBackend, GroupOriginal, GroupPlan, GroupWireCommit, StoredJoin};
+use gleanit_crypto::{hex_decode_fixed, hex_encode};
+use gleanit_fabric::group_peer::GroupPeerReply;
+use gleanit_fabric::metadata::groups::{
+    GroupAction, GroupAuthor, GroupLogHead, GroupReceipt, GroupScope, GroupTarget,
+};
 use gleanit_group::commit_barrier::InterveningEvent;
 use gleanit_group::facilitator::FacilitatorHolder;
 use gleanit_group::floor_control::{AnpP9FloorGate, FloorInput, Mention, SenderKind};
@@ -153,10 +157,12 @@ pub struct GroupMemberView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupInviteOutcome {
     pub room_id: String,
+    /// Invitee's one-time KeyPackage handoff (their private material stays local).
     pub key_package_b64: Option<String>,
-    pub welcome_b64: Option<String>,
-    pub ratchet_tree_b64: Option<String>,
-    pub commit_b64: Option<String>,
+    /// Inviter's join handoff: invite admission metadata, digests, and the inviter
+    /// device key/addresses. It deliberately carries no MLS Welcome or ratchet tree;
+    /// the invitee pulls those from the inviter over authorized DirectIp.
+    pub handoff_b64: Option<String>,
     pub mls_epoch: u64,
 }
 
@@ -373,8 +379,12 @@ struct KeyPackageBundle {
     keypackage_b64: String,
 }
 
+/// Inviter-signed admission metadata and dial hints. Pure metadata: the MLS
+/// Welcome, ratchet tree and admission receipt stay on the inviter and cross only
+/// the restricted DirectIp group endpoint.
 #[derive(Clone, Serialize, Deserialize)]
-struct WelcomeBundle {
+#[serde(deny_unknown_fields)]
+struct JoinHandoff {
     v: u32,
     room: String,
     secrecy_level: u8,
@@ -382,8 +392,15 @@ struct WelcomeBundle {
     admission_seq: u64,
     admission_head_seq: u64,
     admission_head: String,
-    welcome_b64: String,
-    ratchet_tree_b64: String,
+    /// Digest of the signed admission candidate receipt; binds the pull request.
+    candidate_digest: String,
+    keypackage_digest: String,
+    inviter_owner: String,
+    inviter_root: String,
+    inviter_agent: String,
+    inviter_device: String,
+    inviter_key: String,
+    inviter_candidates: Vec<String>,
     epoch: u64,
 }
 
@@ -451,6 +468,21 @@ impl GroupRoomRuntime {
         message_bytes: &[u8],
         intent_id: Option<&str>,
     ) -> Result<Option<AppliedSend>> {
+        Ok(self
+            .publish_mls_message_receipt(room_id, mls_epoch, parent_seq, message_bytes, intent_id)?
+            .map(|(sent, _)| sent))
+    }
+
+    /// Same publication path, additionally returning the service-signed receipt so
+    /// the inviter can hand its digest to the invitee for the DirectIp join pull.
+    fn publish_mls_message_receipt(
+        &self,
+        room_id: &str,
+        mls_epoch: u64,
+        parent_seq: u64,
+        message_bytes: &[u8],
+        intent_id: Option<&str>,
+    ) -> Result<Option<(AppliedSend, GroupReceipt)>> {
         let Some(backend) = self.backend.clone() else {
             return Ok(None);
         };
@@ -471,14 +503,17 @@ impl GroupRoomRuntime {
         )?;
         let receipt =
             block_on(backend.submit_original(&plan, &operation_id, &original, intent_id))?;
-        Ok(Some(AppliedSend {
-            server_seq: receipt.seq,
-            causal_parent_seq: Some(parent_seq),
-            watermark_resolution: String::from("metadata_candidate"),
-            submitted_epoch: mls_epoch,
-            appended_ciphertext: message_bytes.to_vec(),
-            log_head: receipt.log_head(),
-        }))
+        Ok(Some((
+            AppliedSend {
+                server_seq: receipt.seq,
+                causal_parent_seq: Some(parent_seq),
+                watermark_resolution: String::from("metadata_candidate"),
+                submitted_epoch: mls_epoch,
+                appended_ciphertext: message_bytes.to_vec(),
+                log_head: receipt.log_head(),
+            },
+            receipt,
+        )))
     }
 
     fn note_published_seq(&mut self, room_id: &str, seq: Option<u64>) {
@@ -648,14 +683,13 @@ impl GroupRoomRuntime {
         Ok(GroupInviteOutcome {
             room_id: room_id.to_owned(),
             key_package_b64: Some(base64_encode(&bytes)),
-            welcome_b64: None,
-            ratchet_tree_b64: None,
-            commit_b64: None,
+            handoff_b64: None,
             mls_epoch: 0,
         })
     }
 
-    /// 群主消费远端 KeyPackage 交接包：先取得签名邀请授权，再推进纪元并返回 Welcome 包。
+    /// 群主消费远端 KeyPackage 交接包：先取得签名邀请授权，再推进纪元，把 Welcome
+    /// 材料存入本机 Join 记录，并只返回邀请元数据与直连提示的交接包。
     #[allow(clippy::too_many_arguments)]
     pub fn add_member<S: MaterializedStore + ?Sized>(
         &mut self,
@@ -685,13 +719,14 @@ impl GroupRoomRuntime {
             });
         }
         let key_package = base64_decode(&bundle.keypackage_b64)?;
+        let keypackage_digest = crate::group_backend::sha256_hex(&key_package);
         let target = GroupTarget {
             owner: bundle.owner,
             agent: bundle.agent,
             root: bundle.root,
             device: bundle.device,
             key: bundle.key,
-            keypackage_digest: crate::group_backend::sha256_hex(&key_package),
+            keypackage_digest: keypackage_digest.clone(),
         };
         let authorization = block_on(backend.authorize_target(room_id, target, as_steward))?;
         let invite_id = authorization.intent.operation_id.clone();
@@ -715,7 +750,7 @@ impl GroupRoomRuntime {
         if let Some(room) = self.rooms.get(room_id) {
             room.engine.persist_to(store)?;
         }
-        let mut published_head = None;
+        let mut published_receipt = None;
         if !invitation.committed {
             let handoff = &invitation.handoff;
             if !self.rooms.get(room_id).is_some_and(|room| {
@@ -729,17 +764,17 @@ impl GroupRoomRuntime {
                     detail: String::from("邀请回执与待发布Commit不匹配"),
                 });
             }
-            let sent = self.publish_mls_message(
+            let sent = self.publish_mls_message_receipt(
                 room_id,
                 handoff.epoch,
                 invitation.parent_seq,
                 &handoff.commit,
                 Some(&invite_id),
             )?;
-            if let Some(sent) = &sent {
-                published_head = Some((sent.server_seq, sent.log_head.clone()));
+            if let Some((sent, receipt)) = &sent {
+                published_receipt = Some((sent.server_seq, sent.log_head.clone(), receipt.clone()));
             }
-            self.note_published_seq(room_id, sent.as_ref().map(|s| s.server_seq));
+            self.note_published_seq(room_id, sent.as_ref().map(|(sent, _)| sent.server_seq));
             if let Some(room) = self.rooms.get_mut(room_id) {
                 room.engine.commit_pending()?;
                 room.engine.persist_to(store)?;
@@ -789,61 +824,168 @@ impl GroupRoomRuntime {
                 room.engine.persist_to(store)?;
             }
         }
-        let (admission_seq, admission_head) =
-            published_head.ok_or_else(|| GleanItError::StorageError {
+        let (admission_seq, admission_head, receipt) =
+            published_receipt.ok_or_else(|| GleanItError::StorageError {
                 detail: String::from("邀请缺少已确认的候选回执"),
             })?;
-        let welcome = WelcomeBundle {
+        let candidates: Vec<String> = backend
+            .context
+            .node
+            .node
+            .endpoint_addr()
+            .map_err(|err| storage_error("邀请直连地址", err))?
+            .ip_addrs()
+            .map(ToString::to_string)
+            .collect();
+        if candidates.is_empty() {
+            return Err(GleanItError::DeliveryRefused {
+                detail: String::from("发起端没有可用直连地址，加入方无法经 DirectIp 取回 Welcome"),
+            });
+        }
+        let record = backend.context.device.public_record();
+        let bundle = JoinHandoff {
             v: 1,
             room: room_id.to_owned(),
             secrecy_level,
-            invite_id,
+            invite_id: invite_id.clone(),
             admission_seq,
             admission_head_seq: admission_head.seq,
             admission_head: admission_head.head,
-            welcome_b64: base64_encode(&handoff.welcome),
-            ratchet_tree_b64: base64_encode(&handoff.ratchet_tree),
+            candidate_digest: receipt.candidate_digest.clone(),
+            keypackage_digest: keypackage_digest.clone(),
+            inviter_owner: hex_encode(&backend.owner),
+            inviter_root: hex_encode(&backend.context.root),
+            inviter_agent: backend.context.agent.to_string(),
+            inviter_device: record.device_id.to_string(),
+            inviter_key: hex_encode(&record.ed25519_pubkey),
+            inviter_candidates: candidates,
             epoch: mls_epoch,
         };
-        let bytes = serde_json::to_vec(&welcome).map_err(|e| GleanItError::SerializationError {
+        backend.context.material.put_join(
+            room_id,
+            &invite_id,
+            &serde_json::to_vec(&StoredJoin {
+                invite_id: invite_id.clone(),
+                candidate_digest: receipt.candidate_digest.clone(),
+                keypackage_digest: keypackage_digest.clone(),
+                proof: serde_json::to_vec(&receipt).map_err(|e| {
+                    GleanItError::SerializationError {
+                        detail: e.to_string(),
+                    }
+                })?,
+                welcome: handoff.welcome,
+                ratchet_tree: handoff.ratchet_tree,
+            })
+            .map_err(|e| GleanItError::SerializationError {
+                detail: e.to_string(),
+            })?,
+        )?;
+        let bytes = serde_json::to_vec(&bundle).map_err(|e| GleanItError::SerializationError {
             detail: e.to_string(),
         })?;
         Ok(GroupInviteOutcome {
             room_id: room_id.to_owned(),
             key_package_b64: None,
-            welcome_b64: Some(base64_encode(&bytes)),
-            ratchet_tree_b64: Some(base64_encode(&handoff.ratchet_tree)),
-            commit_b64: Some(base64_encode(&handoff.commit)),
+            handoff_b64: Some(base64_encode(&bytes)),
             mls_epoch,
         })
     }
 
+    /// Join from an inviter handoff: pull the winning claim (receipt, Welcome,
+    /// ratchet tree) from the inviter over limited DirectIp, verify the admission,
+    /// then activate and join. Any transport or verification failure leaves the
+    /// pending KeyPackage and local state untouched.
     pub fn join<S: MaterializedStore + ?Sized>(
         &mut self,
         room_id: &str,
-        welcome_b64: &str,
-        _ratchet_tree_b64: &str,
+        handoff_b64: &str,
         store: &mut S,
     ) -> Result<GroupRoomSummary> {
         let backend = self.backend_or_error()?;
-        let bundle: WelcomeBundle =
-            serde_json::from_slice(&base64_decode(welcome_b64)?).map_err(|e| {
+        let bundle: JoinHandoff =
+            serde_json::from_slice(&base64_decode(handoff_b64)?).map_err(|e| {
                 GleanItError::SerializationError {
-                    detail: format!("群 Welcome 交接包: {e}"),
+                    detail: format!("群 Join 交接包: {e}"),
                 }
             })?;
         if bundle.v != 1 || bundle.room != room_id {
             return Err(GleanItError::IntegrityViolation {
-                detail: String::from("Welcome 交接包与房间不匹配"),
+                detail: String::from("Join 交接包与房间不匹配"),
             });
         }
-        let pending = self
+        let pending_digest = self
             .pending_joins
-            .remove(room_id)
+            .get(room_id)
+            .map(|pending| crate::group_backend::sha256_hex(pending.key_package_bytes()))
             .ok_or_else(|| GleanItError::PermissionDenied {
                 detail: format!(
                     "缺少群 {room_id} 的待入群 KeyPackage 私钥材料，请先执行 `glit group invite --room {room_id}` 获取 KeyPackage"
                 ),
+            })?;
+        if pending_digest != bundle.keypackage_digest {
+            return Err(GleanItError::IntegrityViolation {
+                detail: String::from("Join 交接包与本地 KeyPackage 摘要不匹配"),
+            });
+        }
+        let inviter_key = hex_decode_fixed::<32>("join inviter key", &bundle.inviter_key)?;
+        let candidates: Vec<SocketAddr> = bundle
+            .inviter_candidates
+            .iter()
+            .filter_map(|candidate| candidate.parse().ok())
+            .collect();
+        if candidates.is_empty() {
+            return Err(GleanItError::IntegrityViolation {
+                detail: String::from("Join 交接包缺少可用直连地址"),
+            });
+        }
+        let reply = block_on_peer(backend.fetch_join(
+            room_id,
+            &bundle.invite_id,
+            &bundle.candidate_digest,
+            &bundle.keypackage_digest,
+            inviter_key,
+            &candidates,
+        ))?;
+        let GroupPeerReply::Join {
+            proof,
+            welcome,
+            ratchet_tree,
+        } = reply
+        else {
+            return Err(GleanItError::IntegrityViolation {
+                detail: String::from("发起端返回了非 Join 材料"),
+            });
+        };
+        let receipt: GroupReceipt =
+            serde_json::from_slice(&proof).map_err(|e| GleanItError::SerializationError {
+                detail: format!("群 Join 回执: {e}"),
+            })?;
+        if receipt.room != room_id
+            || receipt.candidate_digest != bundle.candidate_digest
+            || receipt.seq != bundle.admission_seq
+            || receipt.seq != bundle.admission_head_seq
+            || receipt.head != bundle.admission_head
+        {
+            return Err(GleanItError::IntegrityViolation {
+                detail: String::from("Join 回执与交接包不匹配"),
+            });
+        }
+        let key = block_on(backend.invitation_key(room_id, &bundle.invite_id))?;
+        let scope = GroupScope {
+            authority_digest: backend.authority,
+            room: room_id.to_owned(),
+        };
+        let author = GroupAuthor {
+            owner: bundle.inviter_owner.clone(),
+            root: bundle.inviter_root.clone(),
+            agent: bundle.inviter_agent.clone(),
+            device: bundle.inviter_device.clone(),
+            key: bundle.inviter_key.clone(),
+        };
+        receipt
+            .verify(&scope, &key, &author)
+            .map_err(|_| GleanItError::IntegrityViolation {
+                detail: String::from("Join 回执签名或绑定不成立"),
             })?;
         block_on(backend.activate_seed(
             room_id,
@@ -853,9 +995,14 @@ impl GroupRoomRuntime {
                 seq: bundle.admission_head_seq,
                 head: bundle.admission_head.clone(),
             },
+            key,
         ))?;
-        let welcome = base64_decode(&bundle.welcome_b64)?;
-        let ratchet_tree = base64_decode(&bundle.ratchet_tree_b64)?;
+        let pending =
+            self.pending_joins
+                .remove(room_id)
+                .ok_or_else(|| GleanItError::PermissionDenied {
+                    detail: format!("缺少群 {room_id} 的待入群 KeyPackage 私钥材料"),
+                })?;
         let engine = GroupRoomEngine::join(pending, &welcome, &ratchet_tree)?;
         engine.persist_to(store)?;
         let identity = self.identity_for(room_id)?;
@@ -1773,6 +1920,34 @@ pub fn submit_prepared(prepared: &PreparedSend) -> Result<Option<AppliedSend>> {
         appended_ciphertext: prepared.mls_ciphertext.clone(),
         log_head: receipt.log_head(),
     }))
+}
+
+/// Runtime for outbound DirectIp dials issued from the blocking join path. It must
+/// keep running after `block_on` returns: iroh spawns per-connection driver tasks on
+/// the dialing runtime, and a runtime that stops being driven would leave the
+/// endpoint close waiting forever at daemon shutdown.
+fn group_peer_runtime() -> Result<&'static tokio::runtime::Runtime> {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    if let Some(runtime) = RUNTIME.get() {
+        return Ok(runtime);
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .thread_name("gleanit-group-peer")
+        .enable_all()
+        .build()
+        .map_err(|err| storage_error("构造群直连取回运行时失败", err))?;
+    let _ = RUNTIME.set(runtime);
+    RUNTIME
+        .get()
+        .ok_or_else(|| storage_error("群直连取回运行时初始化失败", "OnceLock 未就绪"))
+}
+
+fn block_on_peer<F, T>(future: F) -> Result<T>
+where
+    F: Future<Output = Result<T>>,
+{
+    group_peer_runtime()?.block_on(future)
 }
 
 fn group_runtime() -> Result<&'static tokio::runtime::Runtime> {

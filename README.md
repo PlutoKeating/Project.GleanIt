@@ -256,8 +256,9 @@ glit import-v1 --soul-dir /path/to/v1-soul --db /path/to/v1-sessions.sqlite
 云端只存群签名授权、候选顺序、head 与摘要、短期签名地址 presence；正文、Welcome 与树材料
 不上云，由授权成员经 DirectIp 交换。云端不仲裁 MLS epoch。群 Commit 的未知发布结果通过
 spine 私有表 snapshot 保留原 pending 与字节，不凭同设备身份或 HTTP 失败清理候选。
-邀请 Welcome 当前仍由本地 CLI 交接（`glit group invite` 输出、`glit group join --welcome` 读入），
-正文与原件经 DirectIp；Welcome 后续会走授权 DirectIp。授权回执独立保存，后续正常 epoch 不会覆盖未交付结果；
+群邀请手工交接只传邀请元数据、候选/KeyPackage 摘要与发起端设备公钥、直连地址
+（`glit group invite` 输出、`glit group join --handoff` 读入）；Welcome、ratchet tree 与授权回执
+由加入方凭 Invite 目标设备的一次性许可经受限 DirectIp 取回并验证。授权回执独立保存，后续正常 epoch 不会覆盖未交付结果；
 同 KeyPackage 只能恢复原收件人/授权意图，已撤销或离群的旧邀请不能重新授权。
 
 本仓时间编解码固定使用 `time =0.3.55`，非 Windows 的安静时段使用

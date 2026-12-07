@@ -18,6 +18,9 @@ struct State {
     handler: Option<Arc<dyn GroupPeerHandler>>,
     generation: u64,
     connections: Vec<WeakConnectionHandle>,
+    /// One-shot dial permits for a device that is not yet a room member (the
+    /// invited joiner). They never authorize inbound serving or plain `open`.
+    permits: std::collections::BTreeSet<[u8; 32]>,
 }
 
 async fn wait_direct(conn: &Connection) -> GroupPeerResult<()> {
@@ -71,13 +74,50 @@ impl GroupPeerService {
             connection.close(403u32.into(), b"group authorization changed");
         }
     }
-    pub(crate) fn allowed(&self, public_key: &[u8; 32]) -> bool {
+    fn known(&self, public_key: &[u8; 32]) -> bool {
         self.state.read().is_ok_and(|state| {
             state
                 .handler
                 .as_ref()
                 .is_some_and(|handler| handler.known_device(public_key))
         })
+    }
+    /// A permit covers exactly one remote device key and never widens the
+    /// handler-derived room authorization used by ordinary `open`.
+    fn permitted(&self, public_key: &[u8; 32]) -> bool {
+        self.state
+            .read()
+            .is_ok_and(|state| state.permits.contains(public_key))
+    }
+    pub(crate) fn allowed(&self, public_key: &[u8; 32]) -> bool {
+        self.state.read().is_ok_and(|state| {
+            state
+                .handler
+                .as_ref()
+                .is_some_and(|handler| handler.known_device(public_key))
+                || state.permits.contains(public_key)
+        })
+    }
+    pub(crate) fn permit(&self, public_key: [u8; 32]) -> GroupPeerResult<()> {
+        self.state
+            .write()
+            .map_err(|_| GroupPeerError::Unauthorized)?
+            .permits
+            .insert(public_key);
+        Ok(())
+    }
+    pub(crate) fn revoke_permit(&self, public_key: &[u8; 32]) -> GroupPeerResult<()> {
+        self.state
+            .write()
+            .map_err(|_| GroupPeerError::Unauthorized)?
+            .permits
+            .remove(public_key);
+        Ok(())
+    }
+    fn consume_permit(&self, public_key: &[u8; 32]) {
+        if let Ok(mut state) = self.state.write() {
+            state.permits.remove(public_key);
+        }
     }
     pub(crate) fn track(&self, conn: &Connection) -> GroupPeerResult<()> {
         if !self.allowed(conn.remote_id().as_bytes()) {
@@ -151,7 +191,31 @@ impl GroupPeerService {
         endpoint: &Endpoint,
         addr: EndpointAddr,
     ) -> GroupPeerResult<GroupPeerChannel> {
-        if !self.allowed(addr.id.as_bytes()) || addr.ip_addrs().next().is_none() {
+        if !self.known(addr.id.as_bytes()) {
+            return Err(GroupPeerError::Unauthorized);
+        }
+        self.channel(endpoint, addr, None).await
+    }
+    /// Dial a peer that holds a one-shot permit instead of a room binding. Only the
+    /// permitted inviter key may be reached; the first successful reply consumes it.
+    pub(crate) async fn open_permitted(
+        &self,
+        endpoint: &Endpoint,
+        addr: EndpointAddr,
+    ) -> GroupPeerResult<GroupPeerChannel> {
+        if !self.permitted(addr.id.as_bytes()) {
+            return Err(GroupPeerError::Unauthorized);
+        }
+        let permit = *addr.id.as_bytes();
+        self.channel(endpoint, addr, Some(permit)).await
+    }
+    async fn channel(
+        &self,
+        endpoint: &Endpoint,
+        addr: EndpointAddr,
+        permit: Option<[u8; 32]>,
+    ) -> GroupPeerResult<GroupPeerChannel> {
+        if addr.ip_addrs().next().is_none() {
             return Err(GroupPeerError::Unauthorized);
         }
         let direct = addr
@@ -168,6 +232,7 @@ impl GroupPeerService {
             connection,
             service: self.clone(),
             context,
+            permit,
         })
     }
     pub(crate) async fn serve(&self, conn: Connection) {
@@ -235,6 +300,8 @@ pub struct GroupPeerChannel {
     connection: CloseOnDrop,
     service: GroupPeerService,
     context: GroupPeerContext,
+    /// Present only for a permit-backed channel; consumed by the first reply.
+    permit: Option<[u8; 32]>,
 }
 impl GroupPeerChannel {
     pub async fn request(&mut self, request: GroupPeerRequest) -> GroupPeerResult<GroupPeerReply> {
@@ -262,6 +329,9 @@ impl GroupPeerChannel {
         };
         let reply = self.service.bounded(conn, &self.context, work).await?;
         cancellation.0 = None;
+        if let Some(permit) = self.permit.take() {
+            self.service.consume_permit(&permit);
+        }
         Ok(reply)
     }
 }
