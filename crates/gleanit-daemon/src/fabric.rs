@@ -1219,17 +1219,6 @@ impl DaemonFabricRuntime {
         }
     }
 
-    /// 立刻把恢复包交给 Hub（刚生成应急码时）。没登录 Hub 时返回假。
-    pub(crate) fn upload_recovery_kit_now(&self) -> Result<bool> {
-        let Some(token) = self.session_token() else {
-            return Ok(false);
-        };
-        let Some(core) = self.core() else {
-            return Ok(false);
-        };
-        core.upload_recovery_kit(&self.hub_client(Some(&token))?, &self.rt)
-    }
-
     /// 同步一次；失败了记下来，给状态栏与治理面看。
     pub(crate) fn tick_and_record(&self) {
         if self.tick_now().is_err() {

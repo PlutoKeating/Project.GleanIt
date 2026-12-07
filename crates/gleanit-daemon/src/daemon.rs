@@ -1651,6 +1651,69 @@ impl SharedDaemonCore {
     pub(crate) fn set_account_direct(&self, direct: Arc<crate::fabric::RegistryDirect>) {
         let _ = self.direct.set(direct);
     }
+    pub(crate) fn group_room_ids(&self) -> Result<Vec<String>> {
+        let guard = self.state.lock().map_err(|_| GleanItError::StorageError {
+            detail: String::from("daemon lock poisoned"),
+        })?;
+        Ok(guard
+            .group
+            .summaries()
+            .into_iter()
+            .map(|summary| summary.room_id)
+            .collect())
+    }
+
+    pub(crate) fn group_sync_plan(&self, room: &str) -> Result<Option<crate::group::SyncPlan>> {
+        let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
+            detail: String::from("daemon lock poisoned"),
+        })?;
+        guard.group.sync_plan(room)
+    }
+
+    pub(crate) fn apply_group_prepared(&self, prepared: crate::group::PreparedSync) -> Result<()> {
+        let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
+            detail: String::from("daemon lock poisoned"),
+        })?;
+        let DaemonMutableState {
+            ref mut group,
+            ref mut kernel,
+            ..
+        } = *guard;
+        group.apply_sync(prepared, kernel.spine_mut().store_mut())?;
+        Ok(())
+    }
+
+    pub(crate) fn group_owner_plan(
+        &self,
+        room: &str,
+    ) -> Result<Option<crate::group::OwnerCommitPlan>> {
+        let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
+            detail: String::from("daemon lock poisoned"),
+        })?;
+        let DaemonMutableState {
+            ref mut group,
+            ref mut kernel,
+            ..
+        } = *guard;
+        group.plan_owner_commit(room, kernel.spine_mut().store_mut())
+    }
+
+    pub(crate) fn finish_group_owner_commit(
+        &self,
+        plan: crate::group::OwnerCommitPlan,
+        published: Result<Option<crate::group::AppliedSend>>,
+    ) -> Result<()> {
+        let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
+            detail: String::from("daemon lock poisoned"),
+        })?;
+        let DaemonMutableState {
+            ref mut group,
+            ref mut kernel,
+            ..
+        } = *guard;
+        group.finish_owner_commit(plan, published, kernel.spine_mut().store_mut())
+    }
+
     pub(crate) fn attach_group_backend(
         &self,
         backend: Option<Arc<crate::group_backend::GroupBackend>>,
@@ -1717,47 +1780,16 @@ impl SharedDaemonCore {
     /// 三段式群同步：短锁取计划 → 零锁拉取 → 短锁应用，再以同样形状完成群主提案提交。
     /// Hub 网络 I/O 绝不在 `self.state` 锁内发生（保持 status/chat 亚秒响应）。
     fn sync_group_room_phased(&self, room_id: &str) -> Result<crate::group::GroupRoomSummary> {
-        let lock_error = || GleanItError::StorageError {
+        // The Account actor owns the runtime that bound the DirectIp node. Direct
+        // peer fetch must run there; this call is the single sync entry point.
+        if let Some(account) = self.account.get() {
+            let _ = account.call(crate::network_account::Command::GroupSync {
+                room: Some(room_id.to_owned()),
+            });
+        }
+        let guard = self.state.lock().map_err(|_| GleanItError::StorageError {
             detail: String::from("群状态锁中毒"),
-        };
-        let plan = {
-            let mut guard = self.state.lock().map_err(|_| lock_error())?;
-            guard.group.sync_plan(room_id)?
-        };
-        let Some(plan) = plan else {
-            let guard = self.state.lock().map_err(|_| lock_error())?;
-            return guard.group.summary(room_id);
-        };
-        let prepared = crate::group::GroupRoomRuntime::fetch_sync(&plan)?;
-        {
-            let mut guard = self.state.lock().map_err(|_| lock_error())?;
-            let DaemonMutableState {
-                ref mut group,
-                ref mut kernel,
-                ..
-            } = *guard;
-            group.apply_sync(prepared, kernel.spine_mut().store_mut())?;
-        }
-        let owner_plan = {
-            let mut guard = self.state.lock().map_err(|_| lock_error())?;
-            let DaemonMutableState {
-                ref mut group,
-                ref mut kernel,
-                ..
-            } = *guard;
-            group.plan_owner_commit(room_id, kernel.spine_mut().store_mut())?
-        };
-        if let Some(owner_plan) = owner_plan {
-            let published = crate::group::GroupRoomRuntime::publish_owner_commit(&owner_plan);
-            let mut guard = self.state.lock().map_err(|_| lock_error())?;
-            let DaemonMutableState {
-                ref mut group,
-                ref mut kernel,
-                ..
-            } = *guard;
-            group.finish_owner_commit(owner_plan, published, kernel.spine_mut().store_mut())?;
-        }
-        let guard = self.state.lock().map_err(|_| lock_error())?;
+        })?;
         guard.group.summary(room_id)
     }
 
@@ -2399,14 +2431,6 @@ impl SharedDaemonCore {
                 Err(err) => ipc_error_response(err),
             },
             IpcRequest::Approvals => (IpcResponse::Approvals(self.pending_approvals()), false),
-            IpcRequest::RecoveryCodeCreate => match self.create_recovery_code() {
-                Ok(status) => (IpcResponse::RecoveryCode(status), false),
-                Err(err) => ipc_error_response(err),
-            },
-            IpcRequest::RecoveryCodeStatus => (
-                IpcResponse::RecoveryCode(self.recovery_code_status()),
-                false,
-            ),
             IpcRequest::ApprovalDecide { id, approve } => {
                 match self.decide_approval(&id, approve) {
                     Ok(outcome) => (IpcResponse::ApprovalDecide(outcome), false),

@@ -32,7 +32,6 @@ pub mod network_account;
 pub mod notes_import;
 pub mod pair_adopt;
 pub mod peer_key_material;
-pub mod recovery_kit;
 pub mod reflection;
 pub mod registry_lease;
 pub mod sayit_pull;
