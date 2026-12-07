@@ -684,7 +684,7 @@ impl GroupRoomRuntime {
             key: bundle.key,
             keypackage_digest: crate::group_backend::sha256_hex(&key_package),
         };
-        let authorization = block_on(backend.authorize_target(room_id, target))?;
+        let authorization = block_on(backend.authorize_target(room_id, target, as_steward))?;
         let invite_id = authorization.intent.operation_id.clone();
         let (invitation, saved) = {
             let room =
@@ -1137,7 +1137,7 @@ impl GroupRoomRuntime {
     }
 
     /// 零锁阶段：把群主 Commit 作为签名候选发布。
-    pub fn publish_owner_commit(plan: &OwnerCommitPlan) -> Result<Option<AppliedSend>> {
+    pub async fn publish_owner_commit_async(plan: &OwnerCommitPlan) -> Result<Option<AppliedSend>> {
         let operation_id = uuid::Uuid::new_v4().to_string();
         let original = GroupOriginal::sign(
             &plan.room_id,
@@ -1152,11 +1152,10 @@ impl GroupRoomRuntime {
             &[],
             &plan.commit,
         )?;
-        let receipt =
-            block_on(
-                plan.backend
-                    .submit_original(&plan.plan, &operation_id, &original, None),
-            )?;
+        let receipt = plan
+            .backend
+            .submit_original(&plan.plan, &operation_id, &original, None)
+            .await?;
         Ok(Some(AppliedSend {
             server_seq: receipt.seq,
             causal_parent_seq: Some(plan.parent_seq),
@@ -1167,7 +1166,10 @@ impl GroupRoomRuntime {
         }))
     }
 
-    /// 短锁阶段：只合并同一发布计划；结果不明时保留已落盘pending与原字节。
+    pub fn publish_owner_commit(plan: &OwnerCommitPlan) -> Result<Option<AppliedSend>> {
+        block_on(Self::publish_owner_commit_async(plan))
+    }
+
     pub fn finish_owner_commit<S: MaterializedStore + ?Sized>(
         &mut self,
         plan: OwnerCommitPlan,

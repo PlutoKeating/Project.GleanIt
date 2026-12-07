@@ -361,9 +361,8 @@ describe.each(['node', 'workerd'] as const)('%s group public contract', adapter 
     expect((await post(guest, room, 'presence', guestPresence)).status).toBe(200);
     const entries = (await (await get(u, room, 'presence')).json() as { entries: { agent: string; device: string; candidates: string[] }[] }).entries;
     expect(entries.map(e => [e.agent, e.candidates])).toEqual(expect.arrayContaining([[u.agent, ['203.0.113.5:5000']], [guest.agent, ['203.0.113.6:6000']]]));
-    // Removed members stop being advertised; no presence payload is retained on the service.
+    // A removed member cannot publish a new address; the last one expires shortly.
     expect((await post(u, room, 'intents', intent(u, room, 'remove_agent', 1, { target_agent: guest.agent }))).status).toBe(200);
-    const after = (await (await get(u, room, 'presence')).json() as { entries: { device: string }[] }).entries;
-    expect(after.map(e => e.device)).not.toContain(guest.device.id);
+    expect((await post(guest, room, 'presence', presence(guest, room, ['203.0.113.7:6000']))).status).toBe(403);
   });
 });

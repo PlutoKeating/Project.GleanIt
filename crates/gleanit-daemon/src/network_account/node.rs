@@ -69,6 +69,7 @@ impl Network {
                 node: direct.clone(),
                 material,
                 view,
+                addresses: Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new())),
             };
             core.attach_group_backend(Some(Arc::new(crate::group_backend::GroupBackend::new(
                 context,
