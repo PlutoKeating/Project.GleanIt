@@ -3100,8 +3100,7 @@ fn run_group(args: &[String]) -> Result<()> {
     let mut level: u8 = 1;
     let mut key_package: Option<String> = None;
     let mut agent: Option<AgentId> = None;
-    let mut welcome: Option<String> = None;
-    let mut ratchet_tree: Option<String> = None;
+    let mut handoff: Option<String> = None;
     let mut text = String::new();
     let mut identity: Option<String> = None;
     let mut mentions: Vec<Mention> = Vec::new();
@@ -3160,19 +3159,11 @@ fn run_group(args: &[String]) -> Result<()> {
                     "--agent",
                 )?);
             }
-            "--welcome" => {
+            "--handoff" => {
                 i += 1;
-                welcome = Some(
+                handoff = Some(
                     rest.get(i)
-                        .ok_or_else(|| GleanItError::invalid_id("--welcome", "缺少 base64"))?
-                        .clone(),
-                );
-            }
-            "--ratchet-tree" => {
-                i += 1;
-                ratchet_tree = Some(
-                    rest.get(i)
-                        .ok_or_else(|| GleanItError::invalid_id("--ratchet-tree", "缺少 base64"))?
+                        .ok_or_else(|| GleanItError::invalid_id("--handoff", "缺少 base64"))?
                         .clone(),
                 );
             }
@@ -3324,11 +3315,8 @@ fn run_group(args: &[String]) -> Result<()> {
         },
         "join" => IpcRequest::GroupJoin {
             room_id: require_group_room(room)?,
-            welcome_b64: welcome.ok_or_else(|| {
-                GleanItError::invalid_id("glit group join", "缺少 --welcome <base64>")
-            })?,
-            ratchet_tree_b64: ratchet_tree.ok_or_else(|| {
-                GleanItError::invalid_id("glit group join", "缺少 --ratchet-tree <base64>")
+            handoff_b64: handoff.ok_or_else(|| {
+                GleanItError::invalid_id("glit group join", "缺少 --handoff <base64>")
             })?,
         },
         "leave" => IpcRequest::GroupLeave {
@@ -3440,17 +3428,9 @@ fn run_group(args: &[String]) -> Result<()> {
                 println!("KeyPackage handoff (send to group owner):");
                 println!("{kp}");
             }
-            if let Some(welcome) = outcome.welcome_b64 {
-                println!("Welcome handoff (send to joining member):");
-                println!("{welcome}");
-            }
-            if let Some(tree) = outcome.ratchet_tree_b64 {
-                println!("RatchetTree handoff:");
-                println!("{tree}");
-            }
-            if let Some(commit) = outcome.commit_b64 {
-                println!("Commit (metadata candidate):");
-                println!("{commit}");
+            if let Some(handoff) = outcome.handoff_b64 {
+                println!("Join handoff (send to joining member):");
+                println!("{handoff}");
             }
             println!("mls_epoch={}", outcome.mls_epoch);
         }

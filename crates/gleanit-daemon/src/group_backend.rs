@@ -162,6 +162,12 @@ fn metadata_error(err: metadata::MetadataError) -> GleanItError {
     }
 }
 
+fn peer_error(err: GroupPeerError) -> GleanItError {
+    GleanItError::StorageError {
+        detail: format!("group join direct exchange: {err}"),
+    }
+}
+
 fn session_error(err: crate::account_session::SessionError) -> GleanItError {
     GleanItError::PermissionDenied {
         detail: format!("group session: {err:?}"),
@@ -227,12 +233,47 @@ struct AgentInterval {
     active: bool,
 }
 
+/// Verified `Invite` authorization: only this exact device may pull its Welcome.
+#[derive(Clone)]
+struct InviteGrant {
+    key: [u8; 32],
+    agent: AgentId,
+    device: DeviceId,
+    keypackage_digest: String,
+}
+
+impl InviteGrant {
+    fn from_target(target: &GroupTarget) -> Option<Self> {
+        Some(Self {
+            key: hex_decode_fixed::<32>("group invite key", &target.key).ok()?,
+            agent: target.agent.parse().ok()?,
+            device: target.device.parse().ok()?,
+            keypackage_digest: target.keypackage_digest.clone(),
+        })
+    }
+}
+
 #[derive(Default, Clone)]
 struct RoomAuthorization {
     authority: [u8; 32],
     agents: std::collections::BTreeMap<AgentId, AgentInterval>,
     devices: std::collections::BTreeMap<[u8; 32], (AgentId, DeviceId)>,
     candidates: std::collections::BTreeMap<String, (u64, AgentId)>,
+    /// Signed `Invite` intents still cover a not-yet-member device's join handshake.
+    invites: std::collections::BTreeMap<String, InviteGrant>,
+}
+
+/// Durable join material served to the exact invited device. The digest fields are
+/// copied into the metadata handoff so a request cannot pick another candidate.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredJoin {
+    pub invite_id: String,
+    pub candidate_digest: String,
+    pub keypackage_digest: String,
+    pub proof: Vec<u8>,
+    pub welcome: Vec<u8>,
+    pub ratchet_tree: Vec<u8>,
 }
 
 /// Verified room state used by the cross-Agent handler. It is refreshed only from
@@ -243,6 +284,7 @@ pub struct GroupAuthorizationView {
 }
 
 impl GroupAuthorizationView {
+    #[cfg(test)]
     fn device(&self, key: &[u8; 32]) -> Option<(&str, AgentId, DeviceId)> {
         self.rooms.iter().find_map(|(room, r)| {
             r.devices.get(key).copied().and_then(|(agent, device)| {
@@ -260,6 +302,13 @@ impl GroupAuthorizationView {
                 .get(&agent)
                 .is_some_and(|i| i.active && seq >= i.joined && i.ended.is_none_or(|e| seq <= e))
         })
+    }
+    /// A signed invite target may complete a QUIC handshake, but only the `Join`
+    /// part accepts that key; every other part still needs an active room binding.
+    fn known_device(&self, key: &[u8; 32]) -> bool {
+        self.rooms
+            .values()
+            .any(|r| r.devices.contains_key(key) || r.invites.values().any(|g| g.key == *key))
     }
 }
 
@@ -282,14 +331,36 @@ impl GroupMaterialHandler {
         let Some(room_view) = view.rooms.get(&req.scope.room) else {
             return Err(GroupPeerError::Unauthorized);
         };
+        if room_view.authority != req.scope.authority {
+            return Err(GroupPeerError::Unauthorized);
+        }
+        // A not-yet-member device reaches exactly its own signed invite: same TLS
+        // key, same target Agent/device and the digest it was invited with.
+        if let GroupPeerPart::Join {
+            invite_id,
+            keypackage_digest,
+            ..
+        } = &req.part
+        {
+            let Some(grant) = room_view.invites.get(invite_id) else {
+                return Err(GroupPeerError::Unauthorized);
+            };
+            if grant.key != *ctx.peer_public_key()
+                || grant.agent != req.scope.requester_agent
+                || grant.device != req.scope.requester_device
+                || grant.keypackage_digest != *keypackage_digest
+            {
+                return Err(GroupPeerError::Unauthorized);
+            }
+            return Ok(());
+        }
         let Some((agent, device)) = room_view.devices.get(ctx.peer_public_key()).copied() else {
             return Err(GroupPeerError::Unauthorized);
         };
-        if req.scope.requester_agent != agent || req.scope.requester_device != device {
+        if !room_view.agents.get(&agent).is_some_and(|i| i.active) {
             return Err(GroupPeerError::Unauthorized);
         }
-        let authority = room_view.authority;
-        if authority != req.scope.authority {
+        if req.scope.requester_agent != agent || req.scope.requester_device != device {
             return Err(GroupPeerError::Unauthorized);
         }
         if let GroupPeerPart::Original { operation_id, .. } = &req.part {
@@ -314,7 +385,7 @@ impl GroupPeerHandler for GroupMaterialHandler {
         self.view
             .read()
             .ok()
-            .is_some_and(|v| v.device(peer_public_key).is_some())
+            .is_some_and(|v| v.known_device(peer_public_key))
     }
     fn read(
         &self,
@@ -338,6 +409,32 @@ impl GroupPeerHandler for GroupMaterialHandler {
                     return Err(GroupPeerError::MaterialUnavailable);
                 }
                 Ok(GroupPeerReply::Original { bytes })
+            }
+            GroupPeerPart::Join {
+                invite_id,
+                candidate_digest,
+                keypackage_digest,
+            } => {
+                let stored = self
+                    .material
+                    .join(&request.scope.room, invite_id)
+                    .map_err(|_| GroupPeerError::MaterialUnavailable)?;
+                let Some(bytes) = stored else {
+                    return Err(GroupPeerError::MaterialUnavailable);
+                };
+                let record: StoredJoin = serde_json::from_slice(&bytes)
+                    .map_err(|_| GroupPeerError::MaterialUnavailable)?;
+                if record.invite_id != *invite_id
+                    || record.candidate_digest != *candidate_digest
+                    || record.keypackage_digest != *keypackage_digest
+                {
+                    return Err(GroupPeerError::MaterialUnavailable);
+                }
+                Ok(GroupPeerReply::Join {
+                    proof: record.proof,
+                    welcome: record.welcome,
+                    ratchet_tree: record.ratchet_tree,
+                })
             }
             _ => Err(GroupPeerError::MaterialUnavailable),
         }
@@ -729,20 +826,37 @@ impl GroupBackend {
         as_steward: bool,
     ) -> Result<GroupAuthorization> {
         let state = self.ensure_state(room).await?;
-        self.submit_intent(
-            room,
-            GroupAction::Invite {
-                target,
-                role: if as_steward {
-                    metadata::groups::InviteRole::Steward
-                } else {
-                    metadata::groups::InviteRole::Member
+        let grant = InviteGrant::from_target(&target);
+        let authorization = self
+            .submit_intent(
+                room,
+                GroupAction::Invite {
+                    target,
+                    role: if as_steward {
+                        metadata::groups::InviteRole::Steward
+                    } else {
+                        metadata::groups::InviteRole::Member
+                    },
+                    expires_at: now_ms() + 600_000,
                 },
-                expires_at: now_ms() + 600_000,
-            },
-            state.authorization_ref,
-        )
-        .await
+                state.authorization_ref,
+            )
+            .await?;
+        // Only the signed invite target key may pull this room's Welcome. The grant
+        // is rebuilt from the intent log on every sync, so it survives a restart.
+        if let Some(grant) = grant
+            && let Ok(mut view) = self.context.view.write()
+        {
+            view.rooms
+                .entry(room.to_owned())
+                .or_insert_with(|| RoomAuthorization {
+                    authority: self.authority,
+                    ..Default::default()
+                })
+                .invites
+                .insert(authorization.intent.operation_id.clone(), grant);
+        }
+        Ok(authorization)
     }
     pub async fn activate(
         &self,
@@ -760,30 +874,33 @@ impl GroupBackend {
         )
         .await
     }
+    /// Public group key for an invited device that is not yet a member. The key
+    /// verifies the inviter's admission receipt before any local state changes.
+    pub async fn invitation_key(&self, room: &str, invite_id: &str) -> Result<GroupKey> {
+        let client = self.context.client()?;
+        let access = self.context.access().await?;
+        let scope = self.scope(room);
+        let author = self.author();
+        let read = self.context.read(&scope, &author);
+        client
+            .group_invitation_key(&crate::ingress_runtime::borrowed(&access), &read, invite_id)
+            .await
+            .map_err(metadata_error)
+    }
     /// Seed the accepted chain exactly at the acknowledged admission. The head comes
-    /// from the admission receipt carried in the Welcome handoff, never inferred.
-    /// An invited device is not yet a member, so the public group key is acquired
-    /// through the fixed limited-invitation endpoint.
+    /// from the admission receipt carried in the join handoff, never inferred.
     pub async fn activate_seed(
         &self,
         room: &str,
         invite_id: String,
         admission_seq: u64,
         admission_head: GroupLogHead,
+        key: GroupKey,
     ) -> Result<GroupAuthorization> {
         let client = self.context.client()?;
         let access = self.context.access().await?;
         let scope = self.scope(room);
         let author = self.author();
-        let read = self.context.read(&scope, &author);
-        let key = client
-            .group_invitation_key(
-                &crate::ingress_runtime::borrowed(&access),
-                &read,
-                &invite_id,
-            )
-            .await
-            .map_err(metadata_error)?;
         let intent = GroupIntent::sign(
             &scope,
             &author,
@@ -942,6 +1059,7 @@ impl GroupBackend {
             entry.agents = room_view.agents;
             entry.devices = room_view.devices;
             entry.candidates.extend(room_view.candidates);
+            entry.invites.extend(room_view.invites);
         }
     }
     pub async fn fetch(&self, plan: &GroupPlan) -> Result<GroupPrepared> {
@@ -949,9 +1067,11 @@ impl GroupBackend {
         let access = self.context.access().await?;
         let borrowed = crate::ingress_runtime::borrowed(&access);
         let read = self.context.read(&plan.scope, &plan.author);
-        let (authors, device_states) = self.authors(&client, &borrowed, &read, &plan.key).await?;
+        let (authors, device_states, invites) =
+            self.authors(&client, &borrowed, &read, &plan.key).await?;
         let mut room_view = RoomAuthorization {
             authority: plan.scope.authority_digest,
+            invites,
             ..Default::default()
         };
         let mut member_cursor: Option<String> = None;
@@ -1082,10 +1202,15 @@ impl GroupBackend {
         access: &metadata::AccountAccess<'_>,
         read: &GroupRead<'_>,
         key: &GroupKey,
-    ) -> Result<(Vec<GroupAuthor>, BTreeMap<(String, String), bool>)> {
+    ) -> Result<(
+        Vec<GroupAuthor>,
+        BTreeMap<(String, String), bool>,
+        BTreeMap<String, InviteGrant>,
+    )> {
         let mut after = 0u64;
         let mut authors = Vec::new();
         let mut devices: BTreeMap<(String, String), bool> = BTreeMap::new();
+        let mut invites: BTreeMap<String, InviteGrant> = BTreeMap::new();
         loop {
             let page = client
                 .group_intents(access, read, key, after)
@@ -1098,6 +1223,11 @@ impl GroupBackend {
                 );
                 devices.insert(actor, true);
                 match &auth.intent.action {
+                    GroupAction::Invite { target, .. } => {
+                        if let Some(grant) = InviteGrant::from_target(target) {
+                            invites.insert(auth.intent.operation_id.clone(), grant);
+                        }
+                    }
                     GroupAction::RevokeDevice { target_device } => {
                         devices.insert(
                             (auth.intent.author_agent.clone(), target_device.clone()),
@@ -1138,7 +1268,7 @@ impl GroupBackend {
             (a.agent.as_str(), a.device.as_str()).cmp(&(b.agent.as_str(), b.device.as_str()))
         });
         authors.dedup();
-        Ok((authors, devices))
+        Ok((authors, devices, invites))
     }
     async fn original_for(
         &self,
@@ -1284,7 +1414,7 @@ impl GroupBackend {
         let scope = self.scope(room);
         let author = self.author();
         let read = self.context.read(&scope, &author);
-        let (authors, _device_states) = self
+        let (authors, _device_states, _invites) = self
             .authors(
                 &client,
                 &crate::ingress_runtime::borrowed(&access),
@@ -1311,6 +1441,56 @@ impl GroupBackend {
             out.push((p.agent, p.device, addrs));
         }
         Ok(out)
+    }
+    /// Pull the winning Join material (signed receipt, Welcome, ratchet tree) from
+    /// the inviter over a one-shot limited DirectIp dial. The joiner is not yet a
+    /// member, so no presence read or room authorization exists here; only the
+    /// signed invite target key and the handoff's own candidates are used.
+    pub async fn fetch_join(
+        &self,
+        room: &str,
+        invite_id: &str,
+        candidate_digest: &str,
+        keypackage_digest: &str,
+        inviter_key: [u8; 32],
+        inviter_candidates: &[SocketAddr],
+    ) -> Result<GroupPeerReply> {
+        let id = gleanit_fabric::EndpointId::from_bytes(&inviter_key).map_err(|_| {
+            GleanItError::IntegrityViolation {
+                detail: "join inviter endpoint".into(),
+            }
+        })?;
+        let request = GroupPeerRequest {
+            scope: GroupPeerScope {
+                authority: self.authority,
+                room: room.to_owned(),
+                requester_agent: self.context.agent,
+                requester_device: self.context.device.device_id(),
+            },
+            part: GroupPeerPart::Join {
+                invite_id: invite_id.to_owned(),
+                candidate_digest: candidate_digest.to_owned(),
+                keypackage_digest: keypackage_digest.to_owned(),
+            },
+        };
+        let node = &self.context.node.node;
+        node.permit_group_peer(inviter_key).map_err(peer_error)?;
+        for socket in inviter_candidates {
+            let addr = EndpointAddr::new(id).with_ip_addr(*socket);
+            let Ok(mut channel) = node.open_group_permitted(addr).await else {
+                continue;
+            };
+            match channel.request(request.clone()).await {
+                Ok(reply @ GroupPeerReply::Join { .. }) => return Ok(reply),
+                Ok(_) => break,
+                Err(_) => continue,
+            }
+        }
+        // The permit never outlives this single join attempt.
+        let _ = node.revoke_group_peer_permit(&inviter_key);
+        Err(GleanItError::StorageError {
+            detail: "group join material unavailable".into(),
+        })
     }
     pub async fn publish_presence(&self, room: &str, candidates: Vec<String>) -> Result<()> {
         let state = self.ensure_state(room).await?;

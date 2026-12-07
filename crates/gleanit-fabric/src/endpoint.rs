@@ -1636,6 +1636,29 @@ impl FabricNode {
         self.group.open(&self.endpoint, peer_addr).await
     }
 
+    /// One-shot dial permit for a device that is not yet a room member (the invited
+    /// joiner fetching its Welcome). It covers only this key, is consumed by the
+    /// first successful group reply, and never widens ordinary `open_group`.
+    pub fn permit_group_peer(&self, peer_key: [u8; 32]) -> crate::group_peer::GroupPeerResult<()> {
+        self.group.permit(peer_key)
+    }
+
+    /// Drop an unused or failed permit so it cannot outlive its single join attempt.
+    pub fn revoke_group_peer_permit(
+        &self,
+        peer_key: &[u8; 32],
+    ) -> crate::group_peer::GroupPeerResult<()> {
+        self.group.revoke_permit(peer_key)
+    }
+
+    /// Dial only a peer covered by a live one-shot permit.
+    pub async fn open_group_permitted(
+        &self,
+        peer_addr: EndpointAddr,
+    ) -> crate::group_peer::GroupPeerResult<crate::group_peer::GroupPeerChannel> {
+        self.group.open_permitted(&self.endpoint, peer_addr).await
+    }
+
     /// Install the restricted key handler. Scope must come from the same pinned
     /// deployment/account as this node's Registry view. Replacement revokes all
     /// existing key sessions and permits; ordinary RPC authorization is unchanged.

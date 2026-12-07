@@ -79,14 +79,71 @@ fn group_create_invite_join_send_history_and_revoke_across_accounts() -> TestRes
         IpcResponse::GroupInvite(outcome) => outcome,
         other => return Err(format!("unexpected add: {other:?}").into()),
     };
-    let welcome = added.welcome_b64.ok_or("welcome_b64")?;
-    let ratchet = added.ratchet_tree_b64.ok_or("ratchet_tree_b64")?;
+    let handoff = added.handoff_b64.ok_or("handoff_b64")?;
+    let handoff_json: serde_json::Value =
+        serde_json::from_slice(&gleanit_daemon::base64_decode(&handoff)?)?;
+    // The manual handoff is metadata only: no MLS Welcome, ratchet tree, commit or
+    // any other bulk key material. Those cross the restricted DirectIp endpoint.
+    for banned in [
+        "welcome_b64",
+        "ratchet_tree_b64",
+        "welcome",
+        "ratchet_tree",
+        "commit_b64",
+    ] {
+        assert!(
+            handoff_json.get(banned).is_none(),
+            "join handoff must not carry {banned}"
+        );
+    }
+    for (field, value) in handoff_json.as_object().ok_or("handoff object")? {
+        if let Some(text) = value.as_str() {
+            assert!(
+                text.len() <= 128,
+                "join handoff field {field} looks like bulk key material"
+            );
+        }
+    }
+    assert_eq!(
+        handoff_json["candidate_digest"].as_str().map(str::len),
+        Some(64)
+    );
+    assert_eq!(
+        handoff_json["keypackage_digest"].as_str().map(str::len),
+        Some(64)
+    );
+    assert!(
+        handoff_json["inviter_candidates"]
+            .as_array()
+            .is_some_and(|candidates| !candidates.is_empty()),
+        "inviter must offer at least one direct address"
+    );
+    // A tampered candidate digest cannot pull the winning claim. The pending
+    // KeyPackage and local state must survive the failure for the real retry.
+    let mut tampered = handoff_json.clone();
+    tampered["candidate_digest"] = serde_json::Value::String("00".repeat(32));
+    if let Some(first) = handoff_json["inviter_candidates"]
+        .as_array()
+        .and_then(|candidates| candidates.first())
+        .cloned()
+    {
+        tampered["inviter_candidates"] = serde_json::Value::Array(vec![first]);
+    }
     match call(
         &client_b,
         &IpcRequest::GroupJoin {
             room_id: room.clone(),
-            welcome_b64: welcome,
-            ratchet_tree_b64: ratchet,
+            handoff_b64: gleanit_daemon::base64_encode(&serde_json::to_vec(&tampered)?),
+        },
+    )? {
+        IpcResponse::Error { .. } => {}
+        other => return Err(format!("tampered handoff must not join: {other:?}").into()),
+    }
+    match call(
+        &client_b,
+        &IpcRequest::GroupJoin {
+            room_id: room.clone(),
+            handoff_b64: handoff,
         },
     )? {
         IpcResponse::GroupRoom(summary) => assert_eq!(summary.room_id, room),

@@ -44,7 +44,7 @@
 
 ## 已知剩余（按优先级）
 
-1. 群 Welcome 仍由本地 CLI 交接（`glit group invite` 输出、`glit group join --welcome` 读入）。正文/原件已 DirectIp；Welcome 与 KeyPackage 的授权 DirectIp 交付未实现，文档已如实标注。
+1. 群 Welcome/KeyPackage 的授权 DirectIp 交付已实现：`glit group invite` 输出只含邀请元数据、摘要与发起端设备公钥/直连地址的交接包，`glit group join --handoff` 读入后由加入方凭 Invite 目标设备的一次性许可向发起端取回 Welcome、ratchet tree 与签名回执并验证后入群。手工交接不再携带 MLS 密钥材料。
 2. 旧 `DaemonFabricRuntime`/`start_runtime`/`DaemonConfig.fabric`/`PersistedFabricSession`/旧登录配对类型已删除，daemon 不再依赖 `HubClient`；`FabricNodes` 只走 Registry/Direct。`crates/gleanit-fabric` 库内仍保留 `HubClient` 供 `sync_actor`/`lease_router` 适配与 relay/QAD 互操作测试，是否删除需单独评估。
 3. `create`/`add_member`/`join`/`leave`/`revoke_steward` 仍在守护进程 `state` 锁内做 HTTP；网络黑洞会拖慢 status/chat。发送路径已三段式，其余入口需同样改造。
 4. 账号名册撤销已逐 room 提交 `revoke_device` intent，但尚未联动 MLS leaf 移除与 epoch 轮换；被撤设备仍可能持有当前 epoch 密钥，需剩余 leaf 执行 Remove。fanout 只覆盖撤销设备本机已加入的房间，且为 best-effort。
@@ -54,8 +54,8 @@
 
 ## 下一步
 
-1. 处理是否实现 Welcome/KeyPackage 的 DirectIp 交付；若本轮不做，验收口径明确为“正文/原件 DirectIp，Welcome 本地交接”。
-2. 删除旧 `DaemonFabricRuntime`/`config.fabric`/`HubClient`，只保留 `RegistryDirect`、`DaemonFabricRpcHandler` 与 bootstrap relay/QAD。
-3. 把建群/邀请/入群/离群/撤销改成“短锁准备 → 零锁 HTTP → 短锁应用”。
-4. 账号撤销联动群 `revoke_device` 与 MLS Remove。
-5. 最终门禁与安装升级验收。
+1. 在真实跨机网络复核 Welcome 交接包里的直连地址可达性（本地 DirectIp E2E 已通过）。
+2. 把建群/邀请/入群/离群/撤销改成“短锁准备 → 零锁 HTTP → 短锁应用”。
+3. 账号撤销联动 MLS Remove 与 epoch 轮换；缺原件向非作者授权副本补拉。
+4. 评估删除 `crates/gleanit-fabric` 内仍保留的 `HubClient`。
+5. 最终门禁、安装升级与发行确认。

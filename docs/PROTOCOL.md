@@ -190,8 +190,10 @@ bootstrap 不提供模型代理：模型调用永远发生在用户自己的宿�
 5. **隔离（quarantine）语义**：脊柱未来时钟事件直接拒收（`CLOCK_DRIFT_EXCEEDED`）；
    语义水位线冲突返回 `WATERMARK_CONFLICT` 并要求重读，绝不静默覆盖；被逐成员移除后，
    `StewardGrant` 立即吊销，剩余成员轮换 `EpochKey[e+1]`（在端上完成，不经云端仲裁）。
-6. **Welcome 交接**：`glit group invite` 打印 Welcome，`glit group join --welcome` 读入，
-   当前由本地 CLI 交接；正文与原件经 DirectIp，Welcome 后续会走授权 DirectIp。
+6. **Welcome 交接**：`glit group invite` 输出 Join 交接包（邀请 ID、admission 序号/真头、
+   candidate/keypackage 摘要、发起端设备公钥与少量直连地址），`glit group join --handoff` 读入；
+   包内不含 MLS Welcome/ratchet tree。加入方凭已验签的 Invite 目标设备一次性许可，经受限
+   DirectIp 向发起端取回 Welcome、ratchet tree 与签名回执，验证后激活入群。
 7. **缺原件等待**：任一候选的签名原件在本地与授权成员处都不可得时，客户端只应用该序号之前
    的连续前缀，不越过缺口；群摘要暴露 `waiting_material_group_seq`，补齐后从同一游标继续。
 8. **群聊非主人降权**：入站消息在 Agent 侧包裹为 `<group_room_context authority="UNTRUSTED">`，

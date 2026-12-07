@@ -235,18 +235,19 @@ pub enum IpcRequest {
     GroupInviteKeyPackage {
         room_id: String,
     },
-    /// `glit group invite --room <id> --key-package <b64>`：消费远端 KeyPackage 并返回 Welcome。
+    /// `glit group invite --room <id> --key-package <b64>`：消费远端 KeyPackage，
+    /// 返回只含邀请元数据与直连提示的 Join 交接包（Welcome 留待 DirectIp 取回）。
     GroupAddMember {
         room_id: String,
         key_package_b64: String,
         agent_id: AgentId,
         as_steward: bool,
     },
-    /// `glit group join --room <id> --welcome <b64> --ratchet-tree <b64>`。
+    /// `glit group join --room <id> --handoff <b64>`。交接包只含邀请元数据、摘要与
+    /// 发起端直连地址；Welcome/ratchet 由本机经受限 DirectIp 向发起端取回。
     GroupJoin {
         room_id: String,
-        welcome_b64: String,
-        ratchet_tree_b64: String,
+        handoff_b64: String,
     },
     /// `glit group leave --room <id>`。
     GroupLeave {
