@@ -1124,17 +1124,8 @@ impl SharedDaemonCore {
     /// 状态栏：只读登记表，不碰全局状态锁。
     pub(crate) fn handle_host_status_line(&self, session_id: Option<&str>) -> IpcResponse {
         let mut view = self.host_sessions.status_line(session_id);
-        if let Some(runtime) = self.fabric_runtime() {
-            view.sync_stalled =
-                crate::host_sessions::sync_stalled(runtime.sync_health(), now_unix_ms());
-            match runtime.update_state() {
-                crate::version_gate::UpdateState::Current => {}
-                crate::version_gate::UpdateState::Available(version) => view.update = Some(version),
-                crate::version_gate::UpdateState::Required(version) => {
-                    view.update = Some(version);
-                    view.update_required = true;
-                }
-            }
+        if let Some(health) = self.account_sync_health() {
+            view.sync_stalled = crate::host_sessions::sync_stalled(health, now_unix_ms());
         }
         IpcResponse::HostStatusLine(view)
     }

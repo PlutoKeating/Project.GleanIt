@@ -299,7 +299,6 @@ fn wait_for_daemon_runtime(home: &Path) {
 
 fn start_real_daemon(home: &Path) -> gleanit_daemon::DaemonHandle {
     let mut config = DaemonConfig::new(home.to_path_buf());
-    config.fabric = None;
     config.discovery_search_paths = Some(Vec::new());
     let daemon = GleanItDaemon::start(config).expect("真实守护进程启动");
     wait_for_daemon_runtime(home);

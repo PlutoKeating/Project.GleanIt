@@ -15,7 +15,6 @@ fn offline_config(home: &std::path::Path) -> gleanit_daemon::DaemonConfig {
         home.to_path_buf(),
         gleanit_daemon::registry_lease::WitnessMode::Disabled,
     );
-    config.fabric = None;
     config.discovery_search_paths = Some(Vec::new());
     config
 }

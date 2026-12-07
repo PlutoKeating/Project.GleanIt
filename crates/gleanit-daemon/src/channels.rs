@@ -358,20 +358,6 @@ fn channel_error_to_glit(err: ChannelError) -> GleanItError {
     }
 }
 
-/// 将 fabric 租约视图归一成通道长连接所有权锚点。
-/// `router_holder == None` 时返回空持有者，触发所有长连接关闭。
-#[must_use]
-pub(crate) fn resolve_lease_anchor(
-    witness_epoch: Option<u64>,
-    router_holder: Option<&str>,
-    _local_device_id: &str,
-) -> (u64, String) {
-    match router_holder.filter(|h| !h.trim().is_empty()) {
-        Some(holder) => (witness_epoch.unwrap_or(0), String::from(holder)),
-        None => (witness_epoch.unwrap_or(0), String::new()),
-    }
-}
-
 /// 通道描述符注册表（供 CLI 展示；名称与实现同源）。
 #[must_use]
 pub fn descriptor_map() -> BTreeMap<String, gleanit_channels::ChannelDescriptor> {
@@ -454,18 +440,6 @@ mod tests {
     use super::*;
     use gleanit_channels::{MockTransport, drivers_with_transport};
     use std::sync::Arc;
-
-    #[test]
-    fn lease_anchor_handles_holder_transitions_including_none() {
-        assert_eq!(
-            resolve_lease_anchor(Some(7), Some("device-a"), "local"),
-            (7, String::from("device-a"))
-        );
-        assert_eq!(
-            resolve_lease_anchor(None, None, "local"),
-            (0, String::new())
-        );
-    }
 
     #[test]
     fn runtime_reconcile_binds_local_holder_and_reports_remote_holder() {

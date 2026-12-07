@@ -25,7 +25,6 @@ fn actual_core_retries_memory_and_fts_erasure_after_key_was_already_deleted()
     let home =
         Home(std::env::temp_dir().join(format!("peer-replay-retry-{}", uuid::Uuid::new_v4())));
     let mut config = DaemonConfig::new_with_witness_mode(home.0.clone(), WitnessMode::Disabled);
-    config.fabric = None;
     config.discovery_search_paths = Some(Vec::new());
     let mut daemon = GleanItDaemon::start(config)?;
     let core = daemon.test_core().ok_or("actual daemon core")?;
@@ -232,7 +231,6 @@ fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
         std::env::temp_dir().join(format!("peer-budgeted-tombstone-{}", uuid::Uuid::new_v4())),
     );
     let mut config = DaemonConfig::new_with_witness_mode(home.0.clone(), WitnessMode::Disabled);
-    config.fabric = None;
     config.discovery_search_paths = Some(Vec::new());
     let mut daemon = GleanItDaemon::start(config)?;
     let core = daemon.test_core().ok_or("real core")?;

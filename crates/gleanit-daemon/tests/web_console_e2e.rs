@@ -46,7 +46,6 @@ struct RunningDaemon {
 impl RunningDaemon {
     fn start(web_dir: Option<PathBuf>, home: &Path) -> Result<Self, Box<dyn Error>> {
         let mut config = DaemonConfig::new(home.to_path_buf());
-        config.fabric = None;
         config.discovery_search_paths = Some(Vec::new());
         config.web_dir = web_dir;
         let handle = GleanItDaemon::start(config)?;
