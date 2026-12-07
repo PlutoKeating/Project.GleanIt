@@ -1651,6 +1651,16 @@ impl SharedDaemonCore {
     pub(crate) fn set_account_direct(&self, direct: Arc<crate::fabric::RegistryDirect>) {
         let _ = self.direct.set(direct);
     }
+    pub(crate) fn attach_group_backend(
+        &self,
+        backend: Option<Arc<crate::group_backend::GroupBackend>>,
+    ) -> Result<()> {
+        let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
+            detail: String::from("daemon lock poisoned"),
+        })?;
+        guard.group.attach_backend(backend);
+        Ok(())
+    }
     pub(crate) fn account_enrollment(
         &self,
         access: &gleanit_fabric::metadata::AccountAccess<'_>,
@@ -1970,16 +1980,30 @@ impl SharedDaemonCore {
             )?;
             let title = format!("worker-code: {}", req.task);
             let run = match ingress {
-                Some((_, id)) => guard.kernel.ensure_commit_run(id, title, Some(wt_dir.clone()), now_ms)?,
-                None => guard.kernel.spawn_commit_run(title, Some(wt_dir.clone()), now_ms)?,
+                Some((_, id)) => {
+                    guard
+                        .kernel
+                        .ensure_commit_run(id, title, Some(wt_dir.clone()), now_ms)?
+                }
+                None => guard
+                    .kernel
+                    .spawn_commit_run(title, Some(wt_dir.clone()), now_ms)?,
             };
             if ingress.is_some() {
                 if run.status != gleanit_kernel::RunStatus::Active {
-                    return Err(GleanItError::PermissionDenied { detail: "ingress run is already terminal".into() });
+                    return Err(GleanItError::PermissionDenied {
+                        detail: "ingress run is already terminal".into(),
+                    });
                 }
-                if run.checkpoint_lock.as_ref().and_then(|cp| cp.workspace_tree_blake3)
-                    != Some(gleanit_kernel::compute_workspace_tree_blake3(&wt_dir)?) {
-                    return Err(GleanItError::IntegrityViolation { detail: "ingress run workspace changed before dispatch".into() });
+                if run
+                    .checkpoint_lock
+                    .as_ref()
+                    .and_then(|cp| cp.workspace_tree_blake3)
+                    != Some(gleanit_kernel::compute_workspace_tree_blake3(&wt_dir)?)
+                {
+                    return Err(GleanItError::IntegrityViolation {
+                        detail: "ingress run workspace changed before dispatch".into(),
+                    });
                 }
             }
             let _ = guard.kernel.authorize_capability(
@@ -2126,7 +2150,9 @@ impl SharedDaemonCore {
             mcp_endpoint_url: Some(mcp_server.endpoint_url().to_owned()),
         };
 
-        if let Some((business_id, id)) = ingress { self.ingress_dispatch_started(business_id, id)?; }
+        if let Some((business_id, id)) = ingress {
+            self.ingress_dispatch_started(business_id, id)?;
+        }
         let worker_outcome_res = if self.config.worker_binary_override.is_some() {
             AcpJsonRpcDriver::new(selected_kind).execute_turn(&launch_ctx, &req.task)
         } else {
@@ -2908,15 +2934,6 @@ impl SharedDaemonCore {
                     Err(err) => ipc_error_response(err),
                 }
             }
-            IpcRequest::GroupClaimOwner { room_id } => {
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                match guard.group.claim_owner(&room_id) {
-                    Ok(summary) => (IpcResponse::GroupRoom(summary), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
             IpcRequest::GroupList => {
                 let Ok(guard) = self.state.lock() else {
                     return ipc_lock_error();
@@ -2972,7 +2989,7 @@ impl SharedDaemonCore {
                     }
                 };
                 // 阶段 2：释放全局状态锁做网络 I/O，Hub 黑洞时不得阻塞 status/chat。
-                let pushed = crate::group::push_prepared_to_hub(&prepared);
+                let pushed = crate::group::submit_prepared(&prepared);
                 let applied = pushed.as_ref().ok().and_then(|value| value.clone());
                 // 阶段 3：短持锁应用结果并持久化。
                 let finished = {
@@ -3805,23 +3822,6 @@ impl GleanItDaemon {
             persisted.device_id,
             persisted.ed25519_seed_hex.clone(),
         );
-        if let Some(fabric_cfg) = &config.fabric {
-            let session = crate::fabric::load_persisted_session(&config.gleanit_home);
-            let token = session
-                .filter(|s| s.hub_url == fabric_cfg.hub_url)
-                .map(|s| s.session_token);
-            let ca_certs = fabric_cfg
-                .hub_ca_file
-                .as_ref()
-                .and_then(|path| fs::read(path).ok())
-                .and_then(|raw| gleanit_fabric::parse_ca_certs_pem_or_der(&raw).ok())
-                .unwrap_or_default();
-            let _ = group_runtime.with_hub(crate::group::GroupHubBinding {
-                base_url: fabric_cfg.hub_url.clone(),
-                session_token: token,
-                custom_ca_certs_der: ca_certs,
-            });
-        }
         group_runtime.restore(kernel.spine().store())?;
 
         // 3b. 可选 fabric 接入：在构建 core 之前先按内核身份启动 `iroh` 节点与入站 RPC 处理器。

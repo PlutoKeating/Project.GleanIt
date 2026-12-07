@@ -1,19 +1,19 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
-//! `gleanitd` 群房间运行时：每加入一个群即构造独立 `GroupRoomEngine` + `AnpP9FloorGate` +
-//! `UnreadWatermarkBarrier`，经 Hub `/v1/groups/*` 原子定序密文提交，并把 MLS snapshot 写入spine私有表。
+//! `gleanitd` 群房间运行时：每加入一个群即构造独立 `GroupRoomEngine` + `AnpP9FloorGate`；
+//! 云端只排序签名候选，原始密文经授权成员 DirectIp 交付，MLS snapshot 写入 spine 私有表。
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
-use gleanit_fabric::{GroupCommitRecord, HubClient, HubClientConfig};
-use gleanit_group::commit_barrier::{
-    GroupHead, InterveningEvent, SubmittedCommit, UnreadWatermarkBarrier,
-};
+use crate::group_backend::{GroupBackend, GroupOriginal, GroupPlan, GroupWireCommit};
+use gleanit_crypto::hex_encode;
+use gleanit_fabric::metadata::groups::{GroupAction, GroupLogHead, GroupTarget};
+use gleanit_group::commit_barrier::InterveningEvent;
 use gleanit_group::facilitator::FacilitatorHolder;
 use gleanit_group::floor_control::{AnpP9FloorGate, FloorInput, Mention, SenderKind};
 use gleanit_group::mls_room::{GroupRoomEngine, MlsIdentity, PendingJoin};
@@ -139,7 +139,7 @@ pub struct GroupRoomSummary {
     pub pending_semantic_group_seq: Option<u64>,
     /// 本机是否是群主（负责提交离群提案）。
     pub is_owner: bool,
-    pub hub_connected: bool,
+    pub metadata_connected: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,25 +183,30 @@ pub struct PreparedSend {
     pub kind: String,
     pub author_kind: String,
     pub parent_seq: u64,
-    pub hub_client: Option<HubClient>,
+    pub backend: Option<Arc<GroupBackend>>,
+    pub plan: Option<GroupPlan>,
+    pub original: Option<GroupOriginal>,
+    pub intent_id: Option<String>,
     pub agent_id: AgentId,
     pub device_id: DeviceId,
 }
 
-/// 阶段 1 同步计划：只含房间与 Hub 客户端快照，绝不携带 MLS 状态。
+/// 阶段 1 同步计划：只含房间与已验证元数据游标，绝不携带 MLS 状态。
 pub struct SyncPlan {
     pub room_id: String,
     /// 拉取起点 = MLS 游标，而不是语义水位线。
     pub after_seq: u64,
-    pub client: HubClient,
+    pub backend: Arc<GroupBackend>,
+    pub plan: GroupPlan,
 }
 
-/// 阶段 2 产物：截止 Hub 真头的提交页（已在零锁阶段拉全）。
+/// 阶段 2 产物：截止已验真头的提交页（已在零锁阶段拉全）。
 pub struct PreparedSync {
     pub room_id: String,
-    pub commits: Vec<GroupCommitRecord>,
+    pub commits: Vec<GroupWireCommit>,
     pub head_group_seq: u64,
     pub after_seq: u64,
+    pub backend: Arc<GroupBackend>,
 }
 
 /// 被群主显式隔离（跳过）的 Hub 提交：审计记录，绝不允许静默忽略。
@@ -226,7 +231,8 @@ pub struct GroupHistoryRow {
 /// 历史拉取计划（短锁快照，零锁执行）。
 pub struct HistoryPlan {
     pub room_id: String,
-    pub client: HubClient,
+    pub backend: Arc<GroupBackend>,
+    pub plan: GroupPlan,
 }
 
 /// 群主提交暂存提案的计划（短锁创建 → 零锁发布 → 短锁合并）。
@@ -235,7 +241,8 @@ pub struct OwnerCommitPlan {
     pub mls_epoch: u64,
     pub parent_seq: u64,
     pub commit: Vec<u8>,
-    pub client: Option<HubClient>,
+    pub backend: Arc<GroupBackend>,
+    pub plan: GroupPlan,
     pub agent_id: AgentId,
     pub device_id: DeviceId,
 }
@@ -247,8 +254,9 @@ pub struct AppliedSend {
     pub causal_parent_seq: Option<u64>,
     pub watermark_resolution: String,
     pub submitted_epoch: u64,
-    /// 真正提交到 Hub 的密文字节（发送结果必须回报它，而非本地待发布副本）。
+    /// 真正提交到云端候选日志的密文字节。
     pub appended_ciphertext: Vec<u8>,
+    pub log_head: GroupLogHead,
 }
 
 /// 纪元写入决策：只区分“持平直发”与“本地恰领先 1 的纯密钥轮换”。
@@ -318,26 +326,6 @@ pub struct GroupLeaveOutcome {
     pub left: bool,
 }
 
-/// Hub 连接绑定（复用 `glit login` 持久化会话）。
-#[derive(Clone)]
-pub struct GroupHubBinding {
-    pub base_url: String,
-    pub session_token: Option<String>,
-    pub custom_ca_certs_der: Vec<Vec<u8>>,
-}
-
-impl std::fmt::Debug for GroupHubBinding {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GroupHubBinding")
-            .field("base_url", &self.base_url)
-            .field(
-                "has_session_token",
-                &self.session_token.as_ref().is_some_and(|t| !t.is_empty()),
-            )
-            .finish_non_exhaustive()
-    }
-}
-
 struct ManagedRoom {
     engine: GroupRoomEngine,
     identity: MlsIdentity,
@@ -366,8 +354,32 @@ pub struct GroupRoomRuntime {
     rooms: BTreeMap<String, ManagedRoom>,
     pending_joins: BTreeMap<String, PendingJoin>,
     stewards: StewardRegistry,
-    hub: Option<GroupHubBinding>,
-    hub_client: Option<HubClient>,
+    backend: Option<Arc<GroupBackend>>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct KeyPackageBundle {
+    v: u32,
+    room: String,
+    owner: String,
+    root: String,
+    agent: String,
+    device: String,
+    key: String,
+    keypackage_b64: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct WelcomeBundle {
+    v: u32,
+    room: String,
+    invite_id: String,
+    admission_seq: u64,
+    admission_head_seq: u64,
+    admission_head: String,
+    welcome_b64: String,
+    ratchet_tree_b64: String,
+    epoch: u64,
 }
 
 impl GroupRoomRuntime {
@@ -386,45 +398,19 @@ impl GroupRoomRuntime {
             rooms: BTreeMap::new(),
             pending_joins: BTreeMap::new(),
             stewards: StewardRegistry::new(),
-            hub: None,
-            hub_client: None,
+            backend: None,
         }
     }
 
-    pub fn with_hub(&mut self, hub: GroupHubBinding) -> Result<()> {
-        let client = HubClient::new(HubClientConfig {
-            base_url: hub.base_url.clone(),
-            session_token: hub.session_token.clone(),
-            custom_ca_certs_der: hub.custom_ca_certs_der.clone(),
-        })?;
-        self.hub = Some(hub);
-        self.hub_client = Some(client);
-        Ok(())
+    /// Attach the account-scoped metadata/peer backend after login. Detaching keeps
+    /// rooms local but refuses new cloud-coordinated operations.
+    pub fn attach_backend(&mut self, backend: Option<Arc<GroupBackend>>) {
+        self.backend = backend;
     }
 
-    /// 惰性刷新 Hub 会话令牌：`glit login` 在守护进程启动后才完成时也能立即生效。
-    fn refresh_hub_session(&mut self) -> Result<()> {
-        let Some(binding) = &self.hub else {
-            return Ok(());
-        };
-        let token = crate::fabric::load_persisted_session(&self.home)
-            .filter(|session| session.hub_url == binding.base_url)
-            .map(|session| session.session_token);
-        if token
-            == self
-                .hub_client
-                .as_ref()
-                .and_then(|c| c.session_token().map(str::to_owned))
-        {
-            return Ok(());
-        }
-        let client = HubClient::new(HubClientConfig {
-            base_url: binding.base_url.clone(),
-            session_token: token,
-            custom_ca_certs_der: binding.custom_ca_certs_der.clone(),
-        })?;
-        self.hub_client = Some(client);
-        Ok(())
+    #[must_use]
+    pub fn backend(&self) -> Option<Arc<GroupBackend>> {
+        self.backend.clone()
     }
 
     #[must_use]
@@ -432,50 +418,62 @@ impl GroupRoomRuntime {
         self.rooms.len()
     }
 
-    /// 把一条序列化的 MLS proposal/commit 作为不透明密文发布到 Hub 群日志。
-    ///
-    /// 返回 Hub 分配的 server_seq；未配置 Hub 时返回 `None`（纯本地模式）。
-    /// Hub 只看到 `kind = mls_commit` 与服务端派生的 `hop = 0`，绝不解析 MLS 明文。
+    fn backend_or_error(&self) -> Result<Arc<GroupBackend>> {
+        self.backend
+            .clone()
+            .ok_or_else(|| GleanItError::PermissionDenied {
+                detail: String::from("群元数据后端未就绪，请先登录账号"),
+            })
+    }
+
+    fn room_plan(&self, backend: &GroupBackend, room_id: &str) -> Result<GroupPlan> {
+        let state = backend
+            .state
+            .get(room_id)?
+            .ok_or_else(|| GleanItError::PermissionDenied {
+                detail: format!("群 {room_id} 缺少已验元数据游标"),
+            })?;
+        backend.plan(room_id, &state)
+    }
+
+    /// Publish one opaque MLS proposal/commit as a signed candidate. Cloud only
+    /// orders the digest; the original stays local until an authorized peer pulls it.
     fn publish_mls_message(
         &self,
         room_id: &str,
         mls_epoch: u64,
         parent_seq: u64,
         message_bytes: &[u8],
-        reencrypt_only: bool,
-    ) -> Result<Option<u64>> {
-        let Some(client) = self
-            .hub_client
-            .as_ref()
-            .filter(|client| client.session_token().is_some())
-        else {
+        intent_id: Option<&str>,
+    ) -> Result<Option<AppliedSend>> {
+        let Some(backend) = self.backend.clone() else {
             return Ok(None);
         };
-        if reencrypt_only {
-            return publish_epoch_commit(
-                client,
-                room_id,
-                self.agent_id,
-                self.device_id,
-                mls_epoch,
-                parent_seq,
-                message_bytes,
-            )
-            .map(Some);
-        }
-        let receipt = block_on(client.append_group_commit(
+        let plan = self.room_plan(&backend, room_id)?;
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        let original = GroupOriginal::sign(
             room_id,
+            backend.authority,
+            &backend.context.device,
             self.agent_id,
-            self.device_id,
+            operation_id.clone(),
             mls_epoch,
             parent_seq,
-            &serde_json::json!([]),
-            &base64_encode(message_bytes),
             MLS_COMMIT_KIND,
             "agent",
-            reencrypt_only,
-        ))?;
-        Ok(Some(receipt.server_seq))
+            &[],
+            message_bytes,
+        )?;
+        let receipt =
+            block_on(backend.submit_original(&plan, &operation_id, &original, intent_id))?;
+        Ok(Some(AppliedSend {
+            server_seq: receipt.seq,
+            causal_parent_seq: Some(parent_seq),
+            watermark_resolution: String::from("metadata_candidate"),
+            submitted_epoch: mls_epoch,
+            appended_ciphertext: message_bytes.to_vec(),
+            log_head: receipt.log_head(),
+        }))
     }
 
     fn note_published_seq(&mut self, room_id: &str, seq: Option<u64>) {
@@ -586,16 +584,14 @@ impl GroupRoomRuntime {
                 detail: format!("群房间 {room_id} 已加入"),
             });
         }
-        self.refresh_hub_session()?;
+        let backend = self.backend_or_error()?;
         let identity = self.identity_for(room_id)?;
+        // A real KeyPackage digest binds the creating device's room offer; it is not
+        // reused as group state and no private material leaves this call.
+        let offer = GroupRoomEngine::prepare_join(room_id, &identity)?;
+        let digest = crate::group_backend::sha256_hex(offer.key_package_bytes());
+        let _key = block_on(backend.create(room_id, digest))?;
         let engine = GroupRoomEngine::create(room_id, &identity)?;
-        // Hub 登记必须先成功（owner 由 Hub 原子写入），随后才落本地 MLS 快照与注册表，
-        // 避免 Hub 失败后留下“有脊柱快照、无注册表”的孤儿房间。
-        if let Some(client) = &self.hub_client
-            && client.session_token().is_some()
-        {
-            block_on(client.create_group_room(room_id, self.agent_id, secrecy_level))?;
-        }
         engine.persist_to(store)?;
         self.rooms.insert(
             room_id.to_owned(),
@@ -616,20 +612,34 @@ impl GroupRoomRuntime {
         self.summary(room_id)
     }
 
-    /// 无参 `invite`：打印本成员一次性 KeyPackage，供群主验签加群。
+    /// 无参 `invite`：输出一次性的 KeyPackage 与账号绑定交接包。
     pub fn invite_key_package(&mut self, room_id: &str) -> Result<GroupInviteOutcome> {
         if self.rooms.contains_key(room_id) {
             return Err(GleanItError::DeliveryRefused {
                 detail: format!("本 Agent 已在群 {room_id} 中"),
             });
         }
+        let backend = self.backend_or_error()?;
         let identity = self.identity_for(room_id)?;
         let pending = GroupRoomEngine::prepare_join(room_id, &identity)?;
-        let key_package_b64 = base64_encode(pending.key_package_bytes());
+        let record = backend.context.device.public_record();
+        let bundle = KeyPackageBundle {
+            v: 1,
+            room: room_id.to_owned(),
+            owner: hex_encode(&backend.owner),
+            root: hex_encode(&backend.context.root),
+            agent: backend.context.agent.to_string(),
+            device: record.device_id.to_string(),
+            key: hex_encode(&record.ed25519_pubkey),
+            keypackage_b64: base64_encode(pending.key_package_bytes()),
+        };
+        let bytes = serde_json::to_vec(&bundle).map_err(|e| GleanItError::SerializationError {
+            detail: e.to_string(),
+        })?;
         self.pending_joins.insert(room_id.to_owned(), pending);
         Ok(GroupInviteOutcome {
             room_id: room_id.to_owned(),
-            key_package_b64: Some(key_package_b64),
+            key_package_b64: Some(base64_encode(&bytes)),
             welcome_b64: None,
             ratchet_tree_b64: None,
             commit_b64: None,
@@ -637,7 +647,7 @@ impl GroupRoomRuntime {
         })
     }
 
-    /// 群主消费远端 KeyPackage：本地推进纪元并返回 Welcome 交接载荷。
+    /// 群主消费远端 KeyPackage 交接包：先取得签名邀请授权，再推进纪元并返回 Welcome 包。
     #[allow(clippy::too_many_arguments)]
     pub fn add_member<S: MaterializedStore + ?Sized>(
         &mut self,
@@ -647,8 +657,36 @@ impl GroupRoomRuntime {
         as_steward: bool,
         store: &mut S,
     ) -> Result<GroupInviteOutcome> {
-        self.refresh_hub_session()?;
-        let key_package = base64_decode(key_package_b64)?;
+        let backend = self.backend_or_error()?;
+        let bundle: KeyPackageBundle = serde_json::from_slice(&base64_decode(key_package_b64)?)
+            .map_err(|e| GleanItError::SerializationError {
+                detail: format!("群 KeyPackage 交接包: {e}"),
+            })?;
+        if bundle.v != 1 || bundle.room != room_id {
+            return Err(GleanItError::IntegrityViolation {
+                detail: String::from("KeyPackage 交接包与房间不匹配"),
+            });
+        }
+        let target_agent: AgentId = bundle
+            .agent
+            .parse()
+            .map_err(|_| GleanItError::invalid_id("group add-member", "交接包 agent 非法"))?;
+        if target_agent != agent_id {
+            return Err(GleanItError::PermissionDenied {
+                detail: String::from("KeyPackage 交接包与目标 Agent 不一致"),
+            });
+        }
+        let key_package = base64_decode(&bundle.keypackage_b64)?;
+        let target = GroupTarget {
+            owner: bundle.owner,
+            agent: bundle.agent,
+            root: bundle.root,
+            device: bundle.device,
+            key: bundle.key,
+            keypackage_digest: crate::group_backend::sha256_hex(&key_package),
+        };
+        let authorization = block_on(backend.authorize_target(room_id, target))?;
+        let invite_id = authorization.intent.operation_id.clone();
         let (invitation, saved) = {
             let room =
                 self.rooms
@@ -662,16 +700,14 @@ impl GroupRoomRuntime {
                 agent_id,
                 as_steward,
                 room.semantic_read_seq,
-                self.hub_client
-                    .as_ref()
-                    .is_some_and(|client| client.session_token().is_some()),
+                true,
             )?;
             (invitation, saved)
         };
-        // 先把待定 Commit 落盘：发布后崩溃可在重启时合并待定状态收敛。
         if let Some(room) = self.rooms.get(room_id) {
             room.engine.persist_to(store)?;
         }
+        let mut published_head = None;
         if !invitation.committed {
             let handoff = &invitation.handoff;
             if !self.rooms.get(room_id).is_some_and(|room| {
@@ -685,23 +721,23 @@ impl GroupRoomRuntime {
                     detail: String::from("邀请回执与待发布Commit不匹配"),
                 });
             }
-            // 结果不明时复用原pending；已确认的旧邀请绝不重发Add或合并其它pending。
-            let seq = self.publish_mls_message(
+            let sent = self.publish_mls_message(
                 room_id,
                 handoff.epoch,
                 invitation.parent_seq,
                 &handoff.commit,
-                true,
+                Some(&invite_id),
             )?;
-            self.note_published_seq(room_id, seq);
+            if let Some(sent) = &sent {
+                published_head = Some((sent.server_seq, sent.log_head.clone()));
+            }
+            self.note_published_seq(room_id, sent.as_ref().map(|s| s.server_seq));
             if let Some(room) = self.rooms.get_mut(room_id) {
                 room.engine.commit_pending()?;
                 room.engine.persist_to(store)?;
             }
         }
         if saved {
-            // Before retrying an authorization tail, observe later removals/leaves.
-            // Invitation receipts survive the normal commits produced by this sync.
             self.sync_watermark(room_id, store)?;
         }
         let room = self
@@ -715,9 +751,7 @@ impl GroupRoomRuntime {
             agent_id,
             as_steward,
             room.semantic_read_seq,
-            self.hub_client
-                .as_ref()
-                .is_some_and(|client| client.session_token().is_some()),
+            true,
         )?;
         let handoff = invitation.handoff;
         let mls_epoch = handoff.epoch;
@@ -738,14 +772,7 @@ impl GroupRoomRuntime {
                     grant_epoch,
                     crate::daemon::now_unix_ms(),
                 )?;
-                // 授予可吊销托管权；`revoke-steward` 会立即剥夺并轮换纪元。
                 self.stewards.issue(steward)?;
-            }
-            if let Some(client) = &self.hub_client
-                && client.session_token().is_some()
-            {
-                let role = if as_steward { "steward" } else { "member" };
-                block_on(client.add_group_member(room_id, agent_id, role))?;
             }
             self.persist_registry()?;
             if let Some(room) = self.rooms.get_mut(room_id) {
@@ -753,10 +780,28 @@ impl GroupRoomRuntime {
                 room.engine.persist_to(store)?;
             }
         }
+        let (admission_seq, admission_head) =
+            published_head.ok_or_else(|| GleanItError::StorageError {
+                detail: String::from("邀请缺少已确认的候选回执"),
+            })?;
+        let welcome = WelcomeBundle {
+            v: 1,
+            room: room_id.to_owned(),
+            invite_id,
+            admission_seq,
+            admission_head_seq: admission_head.seq,
+            admission_head: admission_head.head,
+            welcome_b64: base64_encode(&handoff.welcome),
+            ratchet_tree_b64: base64_encode(&handoff.ratchet_tree),
+            epoch: mls_epoch,
+        };
+        let bytes = serde_json::to_vec(&welcome).map_err(|e| GleanItError::SerializationError {
+            detail: e.to_string(),
+        })?;
         Ok(GroupInviteOutcome {
             room_id: room_id.to_owned(),
             key_package_b64: None,
-            welcome_b64: Some(base64_encode(&handoff.welcome)),
+            welcome_b64: Some(base64_encode(&bytes)),
             ratchet_tree_b64: Some(base64_encode(&handoff.ratchet_tree)),
             commit_b64: Some(base64_encode(&handoff.commit)),
             mls_epoch,
@@ -767,9 +812,21 @@ impl GroupRoomRuntime {
         &mut self,
         room_id: &str,
         welcome_b64: &str,
-        ratchet_tree_b64: &str,
+        _ratchet_tree_b64: &str,
         store: &mut S,
     ) -> Result<GroupRoomSummary> {
+        let backend = self.backend_or_error()?;
+        let bundle: WelcomeBundle =
+            serde_json::from_slice(&base64_decode(welcome_b64)?).map_err(|e| {
+                GleanItError::SerializationError {
+                    detail: format!("群 Welcome 交接包: {e}"),
+                }
+            })?;
+        if bundle.v != 1 || bundle.room != room_id {
+            return Err(GleanItError::IntegrityViolation {
+                detail: String::from("Welcome 交接包与房间不匹配"),
+            });
+        }
         let pending = self
             .pending_joins
             .remove(room_id)
@@ -778,8 +835,17 @@ impl GroupRoomRuntime {
                     "缺少群 {room_id} 的待入群 KeyPackage 私钥材料，请先执行 `glit group invite --room {room_id}` 获取 KeyPackage"
                 ),
             })?;
-        let welcome = base64_decode(welcome_b64)?;
-        let ratchet_tree = base64_decode(ratchet_tree_b64)?;
+        block_on(backend.activate_seed(
+            room_id,
+            bundle.invite_id.clone(),
+            bundle.admission_seq,
+            GroupLogHead {
+                seq: bundle.admission_head_seq,
+                head: bundle.admission_head.clone(),
+            },
+        ))?;
+        let welcome = base64_decode(&bundle.welcome_b64)?;
+        let ratchet_tree = base64_decode(&bundle.ratchet_tree_b64)?;
         let engine = GroupRoomEngine::join(pending, &welcome, &ratchet_tree)?;
         engine.persist_to(store)?;
         let identity = self.identity_for(room_id)?;
@@ -790,8 +856,8 @@ impl GroupRoomRuntime {
                 engine,
                 identity,
                 secrecy_level: 1,
-                semantic_read_seq: 0,
-                mls_cursor_seq: 0,
+                semantic_read_seq: bundle.admission_seq,
+                mls_cursor_seq: bundle.admission_seq,
                 pending_semantic_seq: None,
                 own_published_seq: 0,
                 quarantined: Vec::new(),
@@ -807,21 +873,21 @@ impl GroupRoomRuntime {
         room_id: &str,
         store: &mut S,
     ) -> Result<GroupLeaveOutcome> {
-        self.refresh_hub_session()?;
         if !self.rooms.contains_key(room_id) {
             return Ok(GroupLeaveOutcome {
                 room_id: room_id.to_owned(),
                 left: false,
             });
         }
-        // Hub 先行：成员行未删掉就绝不丢弃本地房间，否则重试只会得到 left:false 而 Hub 权限仍在。
-        // 删除是幂等的（Hub 404 视为成功），因此“Hub 已删、本地未清”的崩溃可由下次调用收敛。
-        if let Some(client) = &self.hub_client
-            && client.session_token().is_some()
-        {
-            block_on(client.remove_group_member(room_id, self.agent_id))?;
-        }
-        // 尾步骤全部先于“移出内存”完成：任一失败都能原地重试，绝不返回 left:false。
+        let backend = self.backend_or_error()?;
+        let state = backend
+            .state
+            .get(room_id)?
+            .ok_or_else(|| GleanItError::PermissionDenied {
+                detail: format!("群 {room_id} 缺少已验元数据游标"),
+            })?;
+        // Publish the leave proposal while still authorized, then ask the service to
+        // revoke this Agent. Remaining members committed to the proposal rotate it out.
         let (proposal, local_epoch, parent_seq) = {
             let room =
                 self.rooms
@@ -833,16 +899,8 @@ impl GroupRoomRuntime {
             let proposal = room.engine.leave_proposal()?;
             (proposal, room.engine.mls_epoch(), parent_seq)
         };
-        // 离群提案同样要进 Hub 群日志，其余成员才能在同步时应用。
-        // 已被踢出的成员重试时 Hub 会 403/409：此时提案无人需要，视为已完成。
-        match self.publish_mls_message(room_id, local_epoch, parent_seq, &proposal, false) {
-            Ok(seq) => self.note_published_seq(room_id, seq),
-            Err(err @ GleanItError::PermissionDenied { .. })
-            | Err(err @ GleanItError::WatermarkConflict { .. }) => {
-                let _ = err;
-            }
-            Err(err) => return Err(err),
-        }
+        self.publish_mls_message(room_id, local_epoch, parent_seq, &proposal, None)?;
+        block_on(backend.submit_intent(room_id, GroupAction::Leave, state.authorization_ref))?;
         let proposal_path = format!("groups/leave/{room_id}");
         store.put_private_blob(&proposal_path, &base64_encode(&proposal))?;
         let room = self
@@ -852,7 +910,6 @@ impl GroupRoomRuntime {
                 detail: format!("群 {room_id} 未加入"),
             })?;
         room.engine.persist_to(store)?;
-        // 先写“不含该房间”的注册表，成功后才从内存移除：写盘失败则内存原样保留可重试。
         self.persist_registry_excluding(room_id)?;
         self.rooms.remove(room_id);
         Ok(GroupLeaveOutcome {
@@ -882,13 +939,15 @@ impl GroupRoomRuntime {
 
     /// 阶段 1（短锁）：快照同步计划，绝不在此发起网络 I/O。
     pub fn sync_plan(&mut self, room_id: &str) -> Result<Option<SyncPlan>> {
-        self.refresh_hub_session()?;
-        let Some(client) = self
-            .hub_client
-            .as_ref()
-            .filter(|client| client.session_token().is_some())
-            .cloned()
-        else {
+        let Some(backend) = self.backend.clone() else {
+            return Ok(None);
+        };
+        if !self.rooms.contains_key(room_id) {
+            return Err(GleanItError::PermissionDenied {
+                detail: format!("群 {room_id} 未加入"),
+            });
+        }
+        let Some(state) = backend.state.get(room_id)? else {
             return Ok(None);
         };
         let room = self
@@ -897,26 +956,28 @@ impl GroupRoomRuntime {
             .ok_or_else(|| GleanItError::PermissionDenied {
                 detail: format!("群 {room_id} 未加入"),
             })?;
+        let plan = backend.plan(room_id, &state)?;
         Ok(Some(SyncPlan {
             room_id: room_id.to_owned(),
             after_seq: room.mls_cursor_seq,
-            client,
+            backend,
+            plan,
         }))
     }
 
-    /// 阶段 2（零锁）：分页拉取截止真头的全部提交。
+    /// 阶段 2（零锁）：拉取连续候选并取回每份已验原件。
     pub fn fetch_sync(plan: &SyncPlan) -> Result<PreparedSync> {
-        let (commits, head_group_seq, _) =
-            fetch_commits_until_head(&plan.client, &plan.room_id, plan.after_seq)?;
+        let prepared = block_on(plan.backend.fetch(&plan.plan))?;
         Ok(PreparedSync {
             room_id: plan.room_id.clone(),
-            commits,
-            head_group_seq,
-            after_seq: plan.after_seq,
+            commits: prepared.commits,
+            head_group_seq: prepared.head.seq,
+            after_seq: prepared.after_seq,
+            backend: plan.backend.clone(),
         })
     }
 
-    /// 阶段 3（短锁）：按 `server_seq` 顺序应用 MLS 消息，并登记未消费的语义行。
+    /// 阶段 3（短锁）：按候选序号应用 MLS 消息，并登记未消费的语义行。
     ///
     /// 绝不允许乱序：出现缺口立即冲突；重复序号直接跳过；已被本地纪元包含的
     /// 提交（例如入群 Welcome 已带到某纪元）也跳过，避免回放历史 Commit。
@@ -931,6 +992,7 @@ impl GroupRoomRuntime {
         let self_agent = self.agent_id;
         let self_agent_str = self_agent.to_string();
         let mut applied_any = false;
+        let mut last_advance: Option<(u64, GroupLogHead)> = None;
         {
             let room = self.rooms.get_mut(&prepared.room_id).ok_or_else(|| {
                 GleanItError::PermissionDenied {
@@ -939,10 +1001,10 @@ impl GroupRoomRuntime {
             })?;
             let mut expected = prepared.after_seq.saturating_add(1);
             for commit in &prepared.commits {
-                if commit.server_seq < expected {
+                if commit.seq < expected {
                     continue;
                 }
-                if commit.server_seq != expected {
+                if commit.seq != expected {
                     return Err(GleanItError::WatermarkConflict {
                         last_seen_seq: expected.saturating_sub(1),
                         head_seq: prepared.head_group_seq,
@@ -951,10 +1013,11 @@ impl GroupRoomRuntime {
                 if room
                     .quarantined
                     .iter()
-                    .any(|record| record.server_seq == commit.server_seq)
+                    .any(|record| record.server_seq == commit.seq)
                 {
                     // 群主已审计隔离：跳过但绝不推进语义水位线，且在 summary 中持续可见。
-                    expected = commit.server_seq.saturating_add(1);
+                    last_advance = Some((commit.seq, commit.log_head.clone()));
+                    expected = commit.seq.saturating_add(1);
                     continue;
                 }
                 if commit.kind == MLS_COMMIT_KIND {
@@ -963,45 +1026,43 @@ impl GroupRoomRuntime {
                     // 作者相同仍不足以认定同一Commit，必须核原epoch及精确字节。
                     let same_device =
                         pending_commit_belongs_to_device(&commit.sender_device_id, self.device_id);
-                    if commit.mls_epoch > local_epoch {
-                        if commit.mls_epoch != local_epoch.saturating_add(1) {
+                    if commit.epoch > local_epoch {
+                        if commit.epoch != local_epoch.saturating_add(1) {
                             // MLS 纪元不得跳步应用：宁可冲突让上层重读，也不乱序合入。
                             return Err(GleanItError::WatermarkConflict {
-                                last_seen_seq: commit.server_seq.saturating_sub(1),
+                                last_seen_seq: commit.seq.saturating_sub(1),
                                 head_seq: prepared.head_group_seq,
                             });
                         }
-                        let decoded = base64_decode(&commit.ciphertext_b64)?;
                         if room.engine.has_pending_commit() {
                             if !from_self
                                 || !same_device
                                 || !room.engine.publication_matches(
-                                    commit.mls_epoch,
-                                    commit.causal_parent_seq,
-                                    &decoded,
+                                    commit.epoch,
+                                    commit.parent_seq,
+                                    &commit.ciphertext,
                                 )
                             {
                                 return Err(GleanItError::WatermarkConflict {
-                                    last_seen_seq: commit.server_seq.saturating_sub(1),
+                                    last_seen_seq: commit.seq.saturating_sub(1),
                                     head_seq: prepared.head_group_seq,
                                 });
                             }
                             room.engine.commit_pending()?;
                         } else {
-                            room.engine.process_incoming(&decoded)?;
+                            room.engine.process_incoming(&commit.ciphertext)?;
                         }
                         applied_any = true;
-                    } else if commit.mls_epoch == local_epoch {
+                    } else if commit.epoch == local_epoch {
                         if from_self && same_device {
                             // 只有“本设备”发布的当前纪元行才是本地已生效的重复；
                             // 同一 Agent 的另一台设备的提案必须照常入队，否则群主按引用
                             // 提交时该设备无法解析引用，会永久卡死同步。
-                            // 当前epoch的旧行不能确认本地尚未发布的E+1候选。
                         } else {
                             // 对端当前纪元：先解析（损坏载荷立即 fail closed），
                             // 提案处理失败必须上抛；已合入的历史 Commit 允许幂等重放。
                             use gleanit_group::mls_room::IncomingMlsKind;
-                            let decoded = base64_decode(&commit.ciphertext_b64)?;
+                            let decoded = commit.ciphertext.clone();
                             let kind = gleanit_group::mls_room::GroupRoomEngine::inspect_incoming(
                                 &decoded,
                             )?;
@@ -1016,24 +1077,32 @@ impl GroupRoomRuntime {
                             }
                         }
                     }
-                } else if commit.server_seq > room.semantic_read_seq {
+                } else if commit.seq > room.semantic_read_seq {
                     // 语义行：登记未读，绝不推进水位线。
                     if let Ok(event) = commit_to_event(commit)
                         && event.is_semantic_for(self_agent, room.semantic_read_seq)
                     {
                         let pending = room
                             .pending_semantic_seq
-                            .map_or(commit.server_seq, |seq| seq.min(commit.server_seq));
+                            .map_or(commit.seq, |seq| seq.min(commit.seq));
                         room.pending_semantic_seq = Some(pending);
                     }
                 }
-                expected = commit.server_seq.saturating_add(1);
+                last_advance = Some((commit.seq, commit.log_head.clone()));
+                expected = commit.seq.saturating_add(1);
             }
             // 提案入队同样属于必须持久化的状态（否则重启后 server_seq 已标记已读却丢提案）。
             if applied_any || room.engine.has_publication() {
                 room.engine.persist_to(store)?;
             }
             room.mls_cursor_seq = prepared.head_group_seq;
+        }
+        if let Some((seq, head)) = last_advance
+            && let Some(mut state) = prepared.backend.state.get(&prepared.room_id)?
+        {
+            state.log_head_seq = seq;
+            state.log_head = head.head;
+            prepared.backend.state.set(state)?;
         }
         self.persist_registry()?;
         self.summary(&prepared.room_id)
@@ -1069,12 +1138,11 @@ impl GroupRoomRuntime {
         room_id: &str,
         store: &mut S,
     ) -> Result<Option<OwnerCommitPlan>> {
-        self.refresh_hub_session()?;
-        let client = self
-            .hub_client
-            .as_ref()
-            .filter(|client| client.session_token().is_some())
-            .cloned();
+        let backend = self.backend_or_error()?;
+        let Some(state) = backend.state.get(room_id)? else {
+            return Ok(None);
+        };
+        let plan = backend.plan(room_id, &state)?;
         let Some(room) = self.rooms.get_mut(room_id) else {
             return Ok(None);
         };
@@ -1085,7 +1153,7 @@ impl GroupRoomRuntime {
         let commit = room.engine.commit_pending_proposals()?;
         let parent_seq = room
             .engine
-            .publication_parent_seq(room.semantic_read_seq, client.is_some())?;
+            .publication_parent_seq(room.semantic_read_seq, true)?;
         // 先落盘待定状态：发布后崩溃可在重启时通过合并待定 Commit 收敛。
         room.engine.persist_to(store)?;
         Ok(Some(OwnerCommitPlan {
@@ -1093,38 +1161,53 @@ impl GroupRoomRuntime {
             mls_epoch,
             parent_seq,
             commit,
-            client,
+            backend,
+            plan,
             agent_id: self.agent_id,
             device_id: self.device_id,
         }))
     }
 
-    /// 零锁阶段：把群主 Commit 发布到 Hub 群日志（无 Hub 时返回 `None`）。
-    pub fn publish_owner_commit(plan: &OwnerCommitPlan) -> Result<Option<u64>> {
-        let Some(client) = &plan.client else {
-            return Ok(None);
-        };
-        publish_epoch_commit(
-            client,
+    /// 零锁阶段：把群主 Commit 作为签名候选发布。
+    pub fn publish_owner_commit(plan: &OwnerCommitPlan) -> Result<Option<AppliedSend>> {
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        let original = GroupOriginal::sign(
             &plan.room_id,
+            plan.backend.authority,
+            &plan.backend.context.device,
             plan.agent_id,
-            plan.device_id,
+            operation_id.clone(),
             plan.mls_epoch,
             plan.parent_seq,
+            MLS_COMMIT_KIND,
+            "agent",
+            &[],
             &plan.commit,
-        )
-        .map(Some)
+        )?;
+        let receipt =
+            block_on(
+                plan.backend
+                    .submit_original(&plan.plan, &operation_id, &original, None),
+            )?;
+        Ok(Some(AppliedSend {
+            server_seq: receipt.seq,
+            causal_parent_seq: Some(plan.parent_seq),
+            watermark_resolution: String::from("metadata_candidate"),
+            submitted_epoch: plan.mls_epoch,
+            appended_ciphertext: plan.commit.clone(),
+            log_head: receipt.log_head(),
+        }))
     }
 
     /// 短锁阶段：只合并同一发布计划；结果不明时保留已落盘pending与原字节。
     pub fn finish_owner_commit<S: MaterializedStore + ?Sized>(
         &mut self,
         plan: OwnerCommitPlan,
-        published: Result<Option<u64>>,
+        published: Result<Option<AppliedSend>>,
         store: &mut S,
     ) -> Result<()> {
         match published {
-            Ok(seq) => {
+            Ok(sent) => {
                 if let Some(room) = self.rooms.get_mut(&plan.room_id) {
                     if !room.engine.publication_matches(
                         plan.mls_epoch,
@@ -1138,7 +1221,7 @@ impl GroupRoomRuntime {
                     room.engine.commit_pending()?;
                     room.engine.persist_to(store)?;
                 }
-                self.note_published_seq(&plan.room_id, seq);
+                self.note_published_seq(&plan.room_id, sent.as_ref().map(|s| s.server_seq));
                 Ok(())
             }
             Err(err) => Err(err),
@@ -1256,13 +1339,7 @@ impl GroupRoomRuntime {
 
     /// 短锁阶段：历史拉取计划（零锁执行，绝不在锁内做网络 I/O）。
     pub fn history_plan(&mut self, room_id: &str) -> Result<Option<HistoryPlan>> {
-        self.refresh_hub_session()?;
-        let Some(client) = self
-            .hub_client
-            .as_ref()
-            .filter(|client| client.session_token().is_some())
-            .cloned()
-        else {
+        let Some(backend) = self.backend.clone() else {
             return Ok(None);
         };
         if !self.rooms.contains_key(room_id) {
@@ -1270,31 +1347,35 @@ impl GroupRoomRuntime {
                 detail: format!("群 {room_id} 未加入"),
             });
         }
+        let Some(state) = backend.state.get(room_id)? else {
+            return Ok(None);
+        };
+        let plan = backend.history_plan(room_id, &state)?;
         Ok(Some(HistoryPlan {
             room_id: room_id.to_owned(),
-            client,
+            backend,
+            plan,
         }))
     }
 
-    /// 零锁阶段：取回 Hub 群日志中的历史行（含对端应用消息密文）。
+    /// 零锁阶段：从已验候选链取回授权区间内的历史行。
     pub fn fetch_history(
         plan: &HistoryPlan,
         after: u64,
         limit: u32,
     ) -> Result<Vec<GroupHistoryRow>> {
-        let (commits, _, _) = block_on(plan.client.list_group_commits(
-            &plan.room_id,
-            after,
-            limit.clamp(1, 500),
-        ))?;
-        Ok(commits
+        let prepared = block_on(plan.backend.fetch(&plan.plan))?;
+        Ok(prepared
+            .commits
             .into_iter()
+            .filter(|commit| commit.seq > after)
+            .take(limit.clamp(1, 500) as usize)
             .map(|commit| GroupHistoryRow {
-                server_seq: commit.server_seq,
+                server_seq: commit.seq,
                 kind: commit.kind,
                 author_device_id: commit.sender_device_id,
-                mls_epoch: commit.mls_epoch,
-                ciphertext_b64: commit.ciphertext_b64,
+                mls_epoch: commit.epoch,
+                ciphertext_b64: base64_encode(&commit.ciphertext),
             })
             .collect())
     }
@@ -1310,33 +1391,6 @@ impl GroupRoomRuntime {
             return Ok(Vec::new());
         };
         Self::fetch_history(&plan, after, limit)
-    }
-
-    /// 确认本机是群主（旧注册表升级用）：Hub 建群对同 owner 幂等返回，据此补写 `is_owner`。
-    pub fn claim_owner(&mut self, room_id: &str) -> Result<GroupRoomSummary> {
-        self.refresh_hub_session()?;
-        let secrecy_level = self
-            .rooms
-            .get(room_id)
-            .ok_or_else(|| GleanItError::PermissionDenied {
-                detail: format!("群 {room_id} 未加入"),
-            })?
-            .secrecy_level;
-        let Some(client) = self
-            .hub_client
-            .as_ref()
-            .filter(|client| client.session_token().is_some())
-        else {
-            return Err(GleanItError::StorageError {
-                detail: String::from("未配置 Hub 会话，无法确认群主身份"),
-            });
-        };
-        block_on(client.create_group_room(room_id, self.agent_id, secrecy_level))?;
-        if let Some(room) = self.rooms.get_mut(room_id) {
-            room.is_owner = true;
-        }
-        self.persist_registry()?;
-        self.summary(room_id)
     }
 
     pub fn summaries(&self) -> Vec<GroupRoomSummary> {
@@ -1364,10 +1418,7 @@ impl GroupRoomRuntime {
             quarantined: room.quarantined.clone(),
             pending_semantic_group_seq: room.pending_semantic_seq,
             is_owner: room.is_owner,
-            hub_connected: self
-                .hub_client
-                .as_ref()
-                .is_some_and(|client| client.session_token().is_some()),
+            metadata_connected: self.backend.is_some(),
         })
     }
 
@@ -1412,7 +1463,8 @@ impl GroupRoomRuntime {
         kind: &str,
         parent_seq: u64,
     ) -> Result<PreparedSend> {
-        self.refresh_hub_session()?;
+        let backend = self.backend_or_error()?;
+        let plan = self.room_plan(&backend, room_id)?;
         let room = self
             .rooms
             .get_mut(room_id)
@@ -1450,6 +1502,23 @@ impl GroupRoomRuntime {
             SenderKind::PeerAgent => "agent",
             SenderKind::OwnerHuman | SenderKind::OtherHuman => "human",
         };
+        let original = if should_speak {
+            Some(GroupOriginal::sign(
+                room_id,
+                backend.authority,
+                &backend.context.device,
+                self.agent_id,
+                uuid::Uuid::new_v4().to_string(),
+                local_epoch,
+                parent_seq,
+                kind,
+                author_kind,
+                &mentions,
+                &mls_ciphertext,
+            )?)
+        } else {
+            None
+        };
         Ok(PreparedSend {
             room_id: room_id.to_owned(),
             mls_ciphertext,
@@ -1462,10 +1531,10 @@ impl GroupRoomRuntime {
             kind: kind.to_owned(),
             author_kind: author_kind.to_owned(),
             parent_seq,
-            hub_client: self
-                .hub_client
-                .clone()
-                .filter(|c| c.session_token().is_some()),
+            backend: Some(backend),
+            plan: Some(plan),
+            original,
+            intent_id: None,
             agent_id: self.agent_id,
             device_id: self.device_id,
         })
@@ -1539,7 +1608,7 @@ impl GroupRoomRuntime {
             "message",
             0,
         )?;
-        let pushed = push_prepared_to_hub(&prepared);
+        let pushed = submit_prepared(&prepared);
         let applied = pushed.as_ref().ok().and_then(Clone::clone);
         let outcome = self.finish_send(prepared, applied, store)?;
         pushed?;
@@ -1553,7 +1622,7 @@ impl GroupRoomRuntime {
         mls_identity: &[u8],
         store: &mut S,
     ) -> Result<GroupRevokeOutcome> {
-        self.refresh_hub_session()?;
+        let backend = self.backend_or_error()?;
         let matching: Vec<StewardGrant> = self
             .stewards
             .list_for_group(room_id)
@@ -1602,11 +1671,19 @@ impl GroupRoomRuntime {
             room.engine.cancel_invitations_for(mls_identity);
             room.engine.persist_to(store)?;
         }
-        if let Some(client) = &self.hub_client
-            && client.session_token().is_some()
-        {
-            block_on(client.remove_group_member(room_id, grant.steward_agent_id))?;
-        }
+        let state = backend
+            .state
+            .get(room_id)?
+            .ok_or_else(|| GleanItError::PermissionDenied {
+                detail: format!("群 {room_id} 缺少已验元数据游标"),
+            })?;
+        block_on(backend.submit_intent(
+            room_id,
+            GroupAction::RevokeSteward {
+                target_agent: grant.steward_agent_id.to_string(),
+            },
+            state.authorization_ref,
+        ))?;
         // MLS 踢人 + 纪元轮换；若上次已踢成功（成员已不在群），则跳过以避免重复操作。
         let (pending_commit, new_epoch, revoked_epoch, parent_seq) = {
             let room =
@@ -1623,12 +1700,9 @@ impl GroupRoomRuntime {
                 .any(|member| member == &identity_name)
             {
                 let handoff = room.engine.remove_member(&identity_name)?;
-                let parent_seq = room.engine.publication_parent_seq(
-                    room.semantic_read_seq,
-                    self.hub_client
-                        .as_ref()
-                        .is_some_and(|client| client.session_token().is_some()),
-                )?;
+                let parent_seq = room
+                    .engine
+                    .publication_parent_seq(room.semantic_read_seq, true)?;
                 (Some(handoff.commit), handoff.epoch, current, parent_seq)
             } else {
                 (None, current, current, room.semantic_read_seq)
@@ -1640,8 +1714,8 @@ impl GroupRoomRuntime {
                 room.engine.persist_to(store)?;
             }
             // 再把同一份 MLS Commit 发布到 Hub，成功后才在本地推进纪元。
-            let seq = self.publish_mls_message(room_id, new_epoch, parent_seq, commit, true)?;
-            self.note_published_seq(room_id, seq);
+            let sent = self.publish_mls_message(room_id, new_epoch, parent_seq, commit, None)?;
+            self.note_published_seq(room_id, sent.as_ref().map(|s| s.server_seq));
             let room =
                 self.rooms
                     .get_mut(room_id)
@@ -1672,7 +1746,7 @@ impl GroupRoomRuntime {
     }
 }
 
-fn commit_to_event(commit: &GroupCommitRecord) -> Result<InterveningEvent> {
+fn commit_to_event(commit: &GroupWireCommit) -> Result<InterveningEvent> {
     // 任何解析失败或未知 kind 一律按“语义约束”处理（fail closed），绝不放行旧水位线。
     let mentions: Vec<Mention> = match serde_json::from_value(commit.mentions.clone()) {
         Ok(parsed) => parsed,
@@ -1687,190 +1761,44 @@ fn commit_to_event(commit: &GroupCommitRecord) -> Result<InterveningEvent> {
         _ => String::from("constraint_update"),
     };
     Ok(InterveningEvent {
-        seq: commit.server_seq,
+        seq: commit.seq,
         kind,
         mentions,
-        parent_seq: Some(commit.causal_parent_seq),
+        parent_seq: Some(commit.parent_seq),
         summary: None,
         emoji: None,
         sender_agent_id: commit.sender_agent_id.parse().ok(),
     })
 }
 
-// HTTP errors (including 500, timeout and a lost response) do not prove that an
-// append failed. Reconcile exact bytes first; if the epoch is still available,
-// resend the original Commit. The Hub's atomic E -> E+1 constraint arbitrates races.
-fn publish_epoch_commit(
-    client: &HubClient,
-    room_id: &str,
-    agent: AgentId,
-    device: DeviceId,
-    epoch: u64,
-    parent_seq: u64,
-    bytes: &[u8],
-) -> Result<u64> {
-    let (commits, head, hub_epoch) = fetch_commits_until_head(client, room_id, 0)?;
-    // Only the FIRST row at E+1 won the atomic epoch advance. A later ordinary
-    // row can replay even these exact bytes and must not impersonate that winner.
-    if let Some(commit) = commits
-        .iter()
-        .filter(|c| c.mls_epoch == epoch)
-        .min_by_key(|c| c.server_seq)
-    {
-        if commit.kind == MLS_COMMIT_KIND
-            && commit.group_id == room_id
-            && commit.sender_agent_id == agent.to_string()
-            && pending_commit_belongs_to_device(&commit.sender_device_id, device)
-            && commit.causal_parent_seq == parent_seq
-            && base64_decode(&commit.ciphertext_b64)? == bytes
-        {
-            return Ok(commit.server_seq);
-        }
-        return Err(GleanItError::WatermarkConflict {
-            last_seen_seq: parent_seq,
-            head_seq: head,
-        });
-    }
-    if hub_epoch >= epoch {
-        return Err(GleanItError::WatermarkConflict {
-            last_seen_seq: parent_seq,
-            head_seq: head,
-        });
-    }
-    let receipt = block_on(client.append_group_commit(
-        room_id,
-        agent,
-        device,
-        epoch,
-        parent_seq,
-        &serde_json::json!([]),
-        &base64_encode(bytes),
-        MLS_COMMIT_KIND,
-        "agent",
-        true,
-    ))?;
-    Ok(receipt.server_seq)
-}
-
-/// 分页拉取截止 `last_seen` 之后的全部提交；任何缺口/截断一律 fail closed。
-fn fetch_commits_until_head(
-    client: &HubClient,
-    room_id: &str,
-    last_seen: u64,
-) -> Result<(Vec<GroupCommitRecord>, u64, u64)> {
-    let mut all = Vec::new();
-    let mut cursor = last_seen;
-    let mut head;
-    let mut epoch;
-    loop {
-        let (page, page_head, page_epoch) =
-            block_on(client.list_group_commits(room_id, cursor, 200))?;
-        head = page_head;
-        epoch = page_epoch;
-        if page.is_empty() {
-            break;
-        }
-        if page
-            .first()
-            .is_some_and(|first| first.server_seq > cursor.saturating_add(1))
-        {
-            return Err(GleanItError::WatermarkConflict {
-                last_seen_seq: cursor,
-                head_seq: head,
-            });
-        }
-        let Some(last) = page.last() else {
-            break;
-        };
-        cursor = last.server_seq;
-        all.extend(page);
-        if cursor >= head {
-            break;
-        }
-    }
-    if head > cursor {
-        return Err(GleanItError::WatermarkConflict {
-            last_seen_seq: cursor,
-            head_seq: head,
-        });
-    }
-    Ok((all, head, epoch))
-}
-
-/// 网络阶段（不持有守护进程全局状态锁）：拉取群头、跑水位线屏障、必要时重加密后提交。
-pub fn push_prepared_to_hub(prepared: &PreparedSend) -> Result<Option<AppliedSend>> {
-    let Some(client) = &prepared.hub_client else {
+/// 网络阶段（不持有守护进程全局状态锁）：把已准备的原件提交为签名候选。
+pub fn submit_prepared(prepared: &PreparedSend) -> Result<Option<AppliedSend>> {
+    let Some(backend) = &prepared.backend else {
         return Ok(None);
     };
     if !prepared.should_speak {
         return Ok(None);
     }
-    let (commits, head_seq, hub_epoch) =
-        fetch_commits_until_head(client, &prepared.room_id, prepared.last_seen_group_seq)?;
-    let events: Vec<InterveningEvent> = commits
-        .iter()
-        .map(commit_to_event)
-        .collect::<Result<Vec<_>>>()?;
-    let head = GroupHead {
-        group_id: prepared.room_id.clone(),
-        head_group_seq: head_seq,
-        current_mls_epoch: hub_epoch,
+    let (Some(plan), Some(original)) = (&prepared.plan, &prepared.original) else {
+        return Ok(None);
     };
-    let submitted = SubmittedCommit {
-        last_seen_group_seq: prepared.last_seen_group_seq,
-        mls_epoch: prepared.local_epoch,
-        submitting_agent_id: prepared.agent_id,
-    };
-    let barrier = UnreadWatermarkBarrier::resolve(&head, &submitted, &events)?;
-
-    // Layer 1：纪元门禁 fail closed。Hub 领先说明本机还没处理轮换 Commit，缺 `EpochKey[e+1]`，
-    // 此时任何重封都会发布接收方无法解开的字节 → 必须冲突待重读；本地领先超过 1 同为真分歧。
-    // 只有“持平直发”与“本地恰领先 1 的纯密钥轮换”允许上线。
-    let plan = plan_epoch_write(
-        prepared.local_epoch,
-        hub_epoch,
-        prepared.last_seen_group_seq,
-        head_seq,
-    )?;
-    let (target_epoch, reencrypt_only) = match plan {
-        EpochWritePlan::PublishCurrent { epoch } => (epoch, false),
-        EpochWritePlan::PublishAdvance { epoch } => (epoch, true),
-    };
-    // 两条可发布路径提交的都是 MLS 本体密文，绝不丢弃 nonce/epoch 再重封；
-    // 若将来必须重封，只能发布 `frame_epoch_ciphertext` 的自描述封套。
-    let payload = prepared.mls_ciphertext.clone();
-    let mentions_json = serde_json::to_value(&prepared.mentions).map_err(|err| {
-        GleanItError::SerializationError {
-            detail: err.to_string(),
-        }
-    })?;
-    let causal_parent = if prepared.parent_seq > 0 {
-        prepared.parent_seq
-    } else {
-        barrier.attached_causal_parent_seq.unwrap_or(0)
-    };
-    let receipt = block_on(client.append_group_commit(
-        &prepared.room_id,
-        prepared.agent_id,
-        prepared.device_id,
-        target_epoch,
-        causal_parent,
-        &mentions_json,
-        &base64_encode(&payload),
-        &prepared.kind,
-        &prepared.author_kind,
-        reencrypt_only,
+    let receipt = block_on(backend.submit_original(
+        plan,
+        &original.operation_id,
+        original,
+        prepared.intent_id.as_deref(),
     ))?;
     Ok(Some(AppliedSend {
-        server_seq: receipt.server_seq,
-        causal_parent_seq: Some(causal_parent),
-        watermark_resolution: barrier.resolution.as_wire_str().to_owned(),
-        submitted_epoch: target_epoch,
-        appended_ciphertext: payload,
+        server_seq: receipt.seq,
+        causal_parent_seq: Some(prepared.parent_seq),
+        watermark_resolution: String::from("metadata_candidate"),
+        submitted_epoch: prepared.local_epoch,
+        appended_ciphertext: prepared.mls_ciphertext.clone(),
+        log_head: receipt.log_head(),
     }))
 }
 
-fn hub_runtime() -> Result<&'static tokio::runtime::Runtime> {
+fn group_runtime() -> Result<&'static tokio::runtime::Runtime> {
     static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     if let Some(runtime) = RUNTIME.get() {
         return Ok(runtime);
@@ -1878,18 +1806,18 @@ fn hub_runtime() -> Result<&'static tokio::runtime::Runtime> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|err| storage_error("构造 Hub 群组同步运行时失败", err))?;
+        .map_err(|err| storage_error("构造群组同步运行时失败", err))?;
     let _ = RUNTIME.set(runtime);
     RUNTIME
         .get()
-        .ok_or_else(|| storage_error("Hub 群组同步运行时初始化失败", "OnceLock 未就绪"))
+        .ok_or_else(|| storage_error("群组同步运行时初始化失败", "OnceLock 未就绪"))
 }
 
 fn block_on<F, T>(future: F) -> Result<T>
 where
     F: Future<Output = Result<T>>,
 {
-    hub_runtime()?.block_on(future)
+    group_runtime()?.block_on(future)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1934,11 +1862,6 @@ impl RoomRegistry {
     }
 }
 
-#[allow(dead_code)]
-fn hub_debug(binding: &GroupHubBinding) -> String {
-    format!("{binding:?}")
-}
-
 /// 供守护进程状态摘要使用的最小路径引用。
 #[allow(dead_code)]
 pub fn registry_path_for(home: &Path) -> PathBuf {
@@ -1951,20 +1874,22 @@ mod tests {
     use super::*;
     use gleanit_group::floor_control::MentionKind;
 
-    fn record(kind: &str, mentions: serde_json::Value) -> GroupCommitRecord {
-        GroupCommitRecord {
-            group_id: String::from("room"),
-            server_seq: 7,
-            mls_epoch: 1,
-            causal_parent_seq: 3,
+    fn record(kind: &str, mentions: serde_json::Value) -> GroupWireCommit {
+        GroupWireCommit {
+            seq: 7,
+            epoch: 1,
+            parent_seq: 3,
             sender_agent_id: String::from("not-a-valid-agent-id"),
             sender_device_id: String::from("dev"),
             mentions,
-            ciphertext_b64: String::from("Y3Q="),
+            ciphertext: b"ct".to_vec(),
             kind: String::from(kind),
             author_kind: String::from("agent"),
-            hop: 2,
-            created_at_ms: 0,
+            log_head: GroupLogHead {
+                seq: 7,
+                head: "00".repeat(32),
+            },
+            original: Vec::new(),
         }
     }
 

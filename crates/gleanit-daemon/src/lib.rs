@@ -10,6 +10,7 @@ pub mod daemon;
 pub mod domains;
 pub mod fabric;
 pub mod group;
+pub mod group_backend;
 pub mod host_connect;
 pub mod host_connect_codex;
 pub mod host_connect_dsh;
@@ -56,8 +57,8 @@ pub use fabric::{
     FabricRevokeResult, FabricStatus, PersistedFabricSession, load_persisted_session,
 };
 pub use group::{
-    GroupHubBinding, GroupInviteOutcome, GroupLeaveOutcome, GroupMemberView, GroupRevokeOutcome,
-    GroupRoomRuntime, GroupRoomSummary, GroupSendOutcome, base64_decode, base64_encode,
+    GroupInviteOutcome, GroupLeaveOutcome, GroupMemberView, GroupRevokeOutcome, GroupRoomRuntime,
+    GroupRoomSummary, GroupSendOutcome, base64_decode, base64_encode,
 };
 pub use ingress_key::{ChannelIngressKey, ingress_and_device_keys_differ};
 pub use local_ipc::{IpcClient, IpcRequest, IpcResponse, validate_loopback_host_and_origin};

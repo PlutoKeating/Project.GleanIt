@@ -30,7 +30,7 @@ pub use endpoint::{
     WebhookIngressDeviceKey, WebhookIngressEnvelope, WebhookIngressStatus,
     parse_ca_certs_pem_or_der,
 };
-pub use iroh::EndpointAddr;
+pub use iroh::{EndpointAddr, EndpointId};
 pub use lease_router::{
     FencedDeliveryOutcome, FencedLeaseCoordinator, LeaseCoordinatorConfig, LeaseNetworkOutcome,
     LeaseNetworkReport, LeaseWitnessBackend, MonotonicClock, OutboxReconcileItem,

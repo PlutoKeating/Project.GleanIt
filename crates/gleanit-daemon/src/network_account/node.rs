@@ -44,6 +44,28 @@ impl Network {
         )
         .await?;
         core.set_account_direct(direct.clone());
+        if let Some(session) = &actor.session {
+            let access = session
+                .access()
+                .await
+                .map_err(|_| error("account session unavailable"))?;
+            let material = Arc::new(crate::group_backend::GroupMaterialStore::new(&actor.home));
+            let state = crate::group_backend::GroupSyncState::load(&actor.home)?;
+            let context = crate::group_backend::GroupSyncContext {
+                session: session.clone(),
+                device: actor.device.clone(),
+                agent: actor.agent,
+                root: actor.root,
+                node: direct.clone(),
+                material,
+            };
+            core.attach_group_backend(Some(Arc::new(crate::group_backend::GroupBackend::new(
+                context,
+                access.authority(),
+                access.subject_hash(),
+                state,
+            ))))?;
+        }
         let endpoint_id = hex_encode(direct.node.endpoint_id()?.as_bytes());
         actor
             .status

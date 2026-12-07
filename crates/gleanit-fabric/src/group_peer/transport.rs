@@ -33,14 +33,20 @@ impl GroupPeerService {
         }
     }
     pub(crate) fn install(&self, handler: Arc<dyn GroupPeerHandler>) -> GroupPeerResult<()> {
-        let mut state = self.state.write().map_err(|_| GroupPeerError::Unauthorized)?;
+        let mut state = self
+            .state
+            .write()
+            .map_err(|_| GroupPeerError::Unauthorized)?;
         Self::close(&mut state);
         state.generation = state.generation.saturating_add(1);
         state.handler = Some(handler);
         Ok(())
     }
     pub(crate) fn remove(&self) -> GroupPeerResult<()> {
-        let mut state = self.state.write().map_err(|_| GroupPeerError::Unauthorized)?;
+        let mut state = self
+            .state
+            .write()
+            .map_err(|_| GroupPeerError::Unauthorized)?;
         Self::close(&mut state);
         state.generation = state.generation.saturating_add(1);
         state.handler = None;
@@ -63,7 +69,10 @@ impl GroupPeerService {
         if !self.allowed(conn.remote_id().as_bytes()) {
             return Err(GroupPeerError::Unauthorized);
         }
-        let mut state = self.state.write().map_err(|_| GroupPeerError::Unauthorized)?;
+        let mut state = self
+            .state
+            .write()
+            .map_err(|_| GroupPeerError::Unauthorized)?;
         state
             .connections
             .retain(|c| c.upgrade().is_some_and(|c| c.close_reason().is_none()));
@@ -75,7 +84,10 @@ impl GroupPeerService {
             return Err(GroupPeerError::Unauthorized);
         }
         crate::endpoint::require_direct(conn).map_err(|_| GroupPeerError::Unauthorized)?;
-        let state = self.state.read().map_err(|_| GroupPeerError::Unauthorized)?;
+        let state = self
+            .state
+            .read()
+            .map_err(|_| GroupPeerError::Unauthorized)?;
         if state.handler.is_none() || !self.allowed(conn.remote_id().as_bytes()) {
             return Err(GroupPeerError::Unauthorized);
         }
@@ -91,11 +103,11 @@ impl GroupPeerService {
         }
         Ok(())
     }
-    fn handler(
-        &self,
-        context: &GroupPeerContext,
-    ) -> GroupPeerResult<Arc<dyn GroupPeerHandler>> {
-        let state = self.state.read().map_err(|_| GroupPeerError::Unauthorized)?;
+    fn handler(&self, context: &GroupPeerContext) -> GroupPeerResult<Arc<dyn GroupPeerHandler>> {
+        let state = self
+            .state
+            .read()
+            .map_err(|_| GroupPeerError::Unauthorized)?;
         if state.generation != context.generation {
             return Err(GroupPeerError::Unauthorized);
         }
@@ -163,8 +175,8 @@ impl GroupPeerService {
                 let reply = handler.read(&context, &request)?;
                 reply.validate(&request)?;
                 handler.revalidate(&context, &request)?;
-                let bytes = serde_json::to_vec(&reply)
-                    .map_err(|_| GroupPeerError::InvalidResponse)?;
+                let bytes =
+                    serde_json::to_vec(&reply).map_err(|_| GroupPeerError::InvalidResponse)?;
                 send.write_all(&(bytes.len() as u32).to_be_bytes())
                     .await
                     .map_err(|_| GroupPeerError::Transport)?;
@@ -201,16 +213,12 @@ pub struct GroupPeerChannel {
     context: GroupPeerContext,
 }
 impl GroupPeerChannel {
-    pub async fn request(
-        &mut self,
-        request: GroupPeerRequest,
-    ) -> GroupPeerResult<GroupPeerReply> {
+    pub async fn request(&mut self, request: GroupPeerRequest) -> GroupPeerResult<GroupPeerReply> {
         request.validate()?;
         let mut cancellation = CancelGuard(Some(self.connection.0.clone()));
         let conn = &self.connection.0;
         let work = async {
-            let bytes = serde_json::to_vec(&request)
-                .map_err(|_| GroupPeerError::InvalidRequest)?;
+            let bytes = serde_json::to_vec(&request).map_err(|_| GroupPeerError::InvalidRequest)?;
             if bytes.len() > MAX_REQUEST_BYTES {
                 return Err(GroupPeerError::Limit);
             }

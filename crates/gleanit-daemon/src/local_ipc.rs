@@ -300,10 +300,6 @@ pub enum IpcRequest {
         server_seq: u64,
         reason: String,
     },
-    /// `glit group claim-owner --room <id>`：旧注册表升级时确认群主身份。
-    GroupClaimOwner {
-        room_id: String,
-    },
     /// `glit group list`。
     GroupList,
     /// `glit group members --room <id>`。
