@@ -20,6 +20,7 @@
 - 文档已按新架构重写：`README.md`、`docs/PROTOCOL.md`、`docs/SECURITY.md`、`docs/ARCHITECTURE.md`、`docs/USER_SCENARIOS.md`、`hub/deploy/README.md`、`hub/deploy/hub.env.example`、`website` 文档页。`bash scripts/tests/docs_links.test.sh` 6/6；`website npm test` 98/98。
 - `services/gleanit-api` 测试 269/269；`cargo check --workspace --all-targets` 通过；`cargo deny check licenses bans sources` 通过；daemon 库 69/69，account_controller 26/26，fabric group_peer 3/3，group_metadata 10/10。
 - 全量 `cargo test -p gleanit-daemon --tests --test-threads=1`：36 个测试二进制全部 `test result: ok`，无失败（证据 `/tmp/opencode/daemon-tests.log`）。
+- 合并旧 Hub 运行时删除（GleanIt `2b1e0095`）后复跑：34 个测试二进制全部 ok（`/tmp/opencode/daemon-tests-hub-removal.log`）。
 - 版本已提升到 `2.2.0`；`Cargo.lock`、README 发行说明、`docs/RELEASE.md` 已同步。
 - 安装/验签脚本：`gen_sums.test.sh` 11/11、`install_verify_sig.test.sh` 148/148、`install_network.test.sh` 148/148（138 次连接全部 loopback）。
 - 独立 reviewer 第二轮确认：P0-1 原件先落盘、P0-4 按房间查设备、P0-5 仅 active owner 可接管、账号名册撤销逐 room 提交 `revoke_device` 均已修；剩余项为原件原子写/名册撤销覆盖/MLS leaf 轮换，均已记录。原子写已改为 `write_private_file_atomic`。
@@ -44,7 +45,7 @@
 ## 已知剩余（按优先级）
 
 1. 群 Welcome 仍由本地 CLI 交接（`glit group invite` 输出、`glit group join --welcome` 读入）。正文/原件已 DirectIp；Welcome 与 KeyPackage 的授权 DirectIp 交付未实现，文档已如实标注。
-2. 旧 `fabric.rs` 的 `DaemonFabricRuntime`/`start_runtime`/`HubClient` 模块仍在，且 `DaemonConfig.fabric` 仍可被测试设置；用户 CLI 已无 `--fabric-hub`，默认路径不启用。需在后续一次性删除并迁移 `FabricNodes`/`SharedCoreSlot`/`RegistryDirect` 共用部分。
+2. 旧 `DaemonFabricRuntime`/`start_runtime`/`DaemonConfig.fabric`/`PersistedFabricSession`/旧登录配对类型已删除，daemon 不再依赖 `HubClient`；`FabricNodes` 只走 Registry/Direct。`crates/gleanit-fabric` 库内仍保留 `HubClient` 供 `sync_actor`/`lease_router` 适配与 relay/QAD 互操作测试，是否删除需单独评估。
 3. `create`/`add_member`/`join`/`leave`/`revoke_steward` 仍在守护进程 `state` 锁内做 HTTP；网络黑洞会拖慢 status/chat。发送路径已三段式，其余入口需同样改造。
 4. 账号名册撤销已逐 room 提交 `revoke_device` intent，但尚未联动 MLS leaf 移除与 epoch 轮换；被撤设备仍可能持有当前 epoch 密钥，需剩余 leaf 执行 Remove。fanout 只覆盖撤销设备本机已加入的房间，且为 best-effort。
 5. 缺原件补拉仍只问候选作者；作者永久离线且其他授权成员持有原件时不会去问。已批准设计的"向授权副本补拉"需扩展为按 operation 尝试所有当前成员。
