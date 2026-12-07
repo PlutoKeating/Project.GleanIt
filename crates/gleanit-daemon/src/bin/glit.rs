@@ -17,7 +17,7 @@ use gleanit_daemon::host_connect::{
 use gleanit_daemon::host_hook::{HOST_CLAUDE_CODE, run_hook, run_status_line};
 use gleanit_daemon::local_ipc::GroupSenderWire;
 use gleanit_daemon::{
-    DaemonConfig, DaemonFabricConfig, DelegateRunRequest, GleanItDaemon, IpcClient, IpcRequest,
+    DaemonConfig, DelegateRunRequest, GleanItDaemon, IpcClient, IpcRequest,
     IpcResponse, export_offline_or_via_ipc, import_v1_offline_or_via_ipc, resolve_gleanit_home,
     restore_offline,
 };
@@ -112,11 +112,6 @@ fn run_up(args: &[String]) -> Result<()> {
     let mut home: Option<PathBuf> = None;
     let mut foreground = false;
     let mut upstream_url: Option<String> = None;
-    let mut fabric_hub: Option<String> = None;
-    let mut fabric_ca_file: Option<PathBuf> = None;
-    let mut fabric_relay_url: Option<String> = None;
-    let mut fabric_qad_port: Option<u16> = None;
-    let mut fabric_mdns: Option<bool> = None;
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
@@ -134,44 +129,6 @@ fn run_up(args: &[String]) -> Result<()> {
                     detail: String::from("--upstream-url 缺少参数"),
                 })?;
                 upstream_url = Some(v.clone());
-            }
-            "--fabric-hub" => {
-                i += 1;
-                let v = args.get(i).ok_or_else(|| GleanItError::StorageError {
-                    detail: String::from("--fabric-hub 缺少 URL 参数"),
-                })?;
-                fabric_hub = Some(v.clone());
-            }
-            "--fabric-ca-file" => {
-                i += 1;
-                let v = args.get(i).ok_or_else(|| GleanItError::StorageError {
-                    detail: String::from("--fabric-ca-file 缺少路径参数"),
-                })?;
-                fabric_ca_file = Some(PathBuf::from(v));
-            }
-            "--fabric-relay-url" => {
-                i += 1;
-                let v = args.get(i).ok_or_else(|| GleanItError::StorageError {
-                    detail: String::from("--fabric-relay-url 缺少 URL 参数"),
-                })?;
-                fabric_relay_url = Some(v.clone());
-            }
-            "--fabric-qad-port" => {
-                i += 1;
-                let v = args.get(i).ok_or_else(|| GleanItError::StorageError {
-                    detail: String::from("--fabric-qad-port 缺少端口参数"),
-                })?;
-                fabric_qad_port =
-                    Some(v.parse::<u16>().map_err(|e| GleanItError::StorageError {
-                        detail: format!("非法 --fabric-qad-port: {e}"),
-                    })?);
-            }
-            "--fabric-mdns" => {
-                i += 1;
-                let v = args.get(i).ok_or_else(|| GleanItError::StorageError {
-                    detail: String::from("--fabric-mdns 缺省 0|1 参数"),
-                })?;
-                fabric_mdns = Some(!matches!(v.trim(), "0" | "false" | "off"));
             }
             other => {
                 return Err(GleanItError::StorageError {
@@ -194,17 +151,6 @@ fn run_up(args: &[String]) -> Result<()> {
         return Ok(());
     }
 
-    let explicit_fabric = fabric_hub.map(|hub| DaemonFabricConfig {
-        relay_url: fabric_relay_url.clone().unwrap_or_else(|| hub.clone()),
-        hub_url: hub,
-        hub_ca_file: fabric_ca_file.clone(),
-        qad_port: fabric_qad_port.unwrap_or(7842),
-        enable_mdns: fabric_mdns.unwrap_or(true),
-        enable_direct_objects: std::env::var("GLEANIT_DIRECT_OBJECTS").as_deref()
-            == Ok("local-acceptance"),
-        tick_interval_ms: 5_000,
-    });
-
     if foreground {
         let mut cfg = DaemonConfig::new(glit_home);
         if let Some(u) = upstream_url {
@@ -212,9 +158,6 @@ fn run_up(args: &[String]) -> Result<()> {
             cfg.upstream_endpoints.openai_base_url = u.clone();
             cfg.upstream_endpoints.codex_chatgpt_base_url = u.clone();
             cfg.upstream_endpoints.gemini_base_url = u;
-        }
-        if let Some(f) = explicit_fabric {
-            cfg.fabric = Some(f);
         }
         let mut handle = GleanItDaemon::start(cfg)?;
         println!(
@@ -228,7 +171,6 @@ fn run_up(args: &[String]) -> Result<()> {
     // 安装器装好了管这个家目录的用户服务时，交给服务去起：自己另起一个不归服务管的进程，
     // 升级后服务起的新版本拿不到锁，机器上就一直跑着旧版本。
     if upstream_url.is_none()
-        && explicit_fabric.is_none()
         && let Some(how) = start_user_service(&glit_home)
     {
         let deadline = Instant::now() + UP_READY_TIMEOUT;
@@ -287,16 +229,6 @@ fn run_up(args: &[String]) -> Result<()> {
         .stderr(Stdio::from(stderr_log));
     if let Some(u) = upstream_url {
         cmd.arg("--upstream-url").arg(u);
-    }
-    if let Some(f) = &explicit_fabric {
-        cmd.arg("--fabric-hub").arg(&f.hub_url);
-        cmd.arg("--fabric-relay-url").arg(&f.relay_url);
-        cmd.arg("--fabric-qad-port").arg(f.qad_port.to_string());
-        if let Some(ca) = &f.hub_ca_file {
-            cmd.arg("--fabric-ca-file").arg(ca);
-        }
-        cmd.arg("--fabric-mdns")
-            .arg(if f.enable_mdns { "1" } else { "0" });
     }
 
     let mut child = cmd.spawn().map_err(|e| GleanItError::StorageError {
