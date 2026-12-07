@@ -645,6 +645,18 @@ GleanIt 在产品系列里负责长期保存、治理与供给：SayIt 负责收
 
 一句话：2.0.0 已发布并上线，V1 已下线，开发机回到未安装状态，等所有者亲自安装验收。
 
+## 附录 A.1：2.2.0 当前状态（2026-12-08）
+
+| 项 | 实况 |
+|---|---|
+| 官方 OAuth | `gleanit-runtime` 已登记 RFC 8252 回环回调；Edge 真实 `glit login` 成功，首台 `registry_active`，同账号第二台 `pairing_required` |
+| 官方元数据面 | `gleanit-api` Worker `70aca049` 已含 `/api/agents/default` 等 onboarding/名册路由；`/api/me`、`/api/devices` 正常 |
+| 公网 UDP 7842 QAD | 安全组已放行；QAD 服务端修复反放大预算丢 CRYPTO/不重传后，Azure 与本机分别取得 `global_v4`；证据见 `docs/deploy/evidence/2026-12-08-official-oauth-login-and-api.md` |
+| 群 | 签名授权/候选/head/摘要/presence 走元数据面；正文、原件、Welcome/ratchet 走授权 DirectIp；作者离线后其他授权成员可补拉 |
+| 入站 | Telegram bot poll、飞书企业自建长连接、钉钉 Stream；持久 Inbox、控制面 ACK 水位、平台 ACK、宿主执行一次 |
+| 发行 | `v2.2.0` Linux x64/arm64 签名包；GitHub Release 与官方 R2 同一签名 bundle |
+| 未完成 | 真实 2.1.9→2.2.0 升级：旧 home 没有 `fabric/membership_state.json` 时 2.2.0 拒绝重新创世，需要旧 Hub 一次性迁移或显式重新配对；`identity-data` 双账号跨产品隔离、正式 APK 截图、正式域 release QA、R2/GitHub 双发布完整演练 |
+
 ## 附录 B：管理配置面
 
 没有集中式内容管理后台；bootstrap 只有健康端点，元数据面只保存签名元数据，都不能读取或修改用户内容。管理员能动的只有四处：

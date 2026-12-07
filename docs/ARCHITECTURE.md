@@ -243,7 +243,9 @@ bundled SQLite 固定为 **3.54.1**（rusqlite `=0.43.0` / libsqlite3-sys 0.40.0
   和完成记录。SayIt Product pull 经该权威记录加载 vault；JellIt 数据消费仍未接通。字段合同、失败分类与验证入口见
   [Product connections](contracts/product-connections.md)。
 - `iroh 1.5` 负责 QUIC 打洞与 DirectIp 直连同步；公网反射地址发现完全依赖 bootstrap 的
-  UDP `:7842` QAD（ALPN `/iroh-qad/0`），relay 只在中继兜底时转发。
+  UDP `:7842` QAD（ALPN `/iroh-qad/0`），relay 只在中继兜底时转发。QAD 的 relay 与 UDP 主机
+  可以分开；服务端在 3× 反放大限制下保留未发送 CRYPTO、地址验证后续发并按 ACK/PTO 重传，
+  避免大证书链或小 ClientHello 被截断。
 - Registry 见证的租约允许全量外部通道写；断网超宽限期进入 `PartitionLocal`：本地对话与紧急本地告警
   可用，非幂等公网外发进入 Outbox，重获见证后再对账发送。租约不阻止设备间同步。
 - 单物理主机唯一脊柱持有者：GUI 与 `glit` 检测到 `gleanitd` 在线时只走 IPC；离线时才允许

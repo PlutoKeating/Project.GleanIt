@@ -24,6 +24,10 @@ export const messages: Messages = {
         },
         {
           kind: "p",
+          text: "从 2.1.9 升级且旧 home 带旧 Hub 身份时，2.2.0 目前可能因缺少本地签名成员日志而拒绝启动。先保留旧 home，不要删除；按[多设备](/docs/guide/devices)重新配对，或等待一次性迁移说明。",
+        },
+        {
+          kind: "p",
           text: "已经在用 DeepSeek Harness，也可以在 dsh 里装适配包。完整运行时会在后台验签、下载并登记：",
         },
         { kind: "cmd", label: "DeepSeek Harness（桌面版把 web 换成 desktop）：", head: "Terminal", text: DSH },
@@ -93,6 +97,10 @@ export const messages: Messages = {
         {
           kind: "p",
           text: "The Linux installer detects x64 or arm64 and checks the signature and file contents before installing. On Windows, choose an available package on the [download page](/download). The Windows installer is not yet Authenticode-signed, so SmartScreen may warn.",
+        },
+        {
+          kind: "p",
+          text: "When upgrading from 2.1.9 with a home that still carries the old Hub identity, 2.2.0 may refuse to start because the local signed membership log is missing. Keep the old home, do not delete it; re-pair as described in [More devices](/docs/guide/devices), or wait for the one-time migration note.",
         },
         {
           kind: "p",
