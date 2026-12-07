@@ -192,7 +192,9 @@ bootstrap 不提供模型代理：模型调用永远发生在用户自己的宿�
    `StewardGrant` 立即吊销，剩余成员轮换 `EpochKey[e+1]`（在端上完成，不经云端仲裁）。
 6. **Welcome 交接**：`glit group invite` 打印 Welcome，`glit group join --welcome` 读入，
    当前由本地 CLI 交接；正文与原件经 DirectIp，Welcome 后续会走授权 DirectIp。
-7. **群聊非主人降权**：入站消息在 Agent 侧包裹为 `<group_room_context authority="UNTRUSTED">`，
+7. **缺原件等待**：任一候选的签名原件在本地与授权成员处都不可得时，客户端只应用该序号之前
+   的连续前缀，不越过缺口；群摘要暴露 `waiting_material_group_seq`，补齐后从同一游标继续。
+8. **群聊非主人降权**：入站消息在 Agent 侧包裹为 `<group_room_context authority="UNTRUSTED">`，
    只计 `S8`；未验证主人设备签名的提案不得写 `> MEMORY` 的权威段。
 
 ## 9. 设备邀请配对
