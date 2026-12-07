@@ -1,0 +1,47 @@
+# 群与入站迁移状态 2026-12-08
+
+分支 `fix/peer-connectivity-20261207`，未推送。以下只记录已验证事实与剩余动作。
+
+## 已完成并验证
+
+- 默认直连：固定 vendored iroh 1.5.0 + 社区 Draft PR #4717 补丁 + 本地 fix1；独立默认二进制 2/3/4 端矩阵、正文互读、纠正、抹除、重启重连通过。
+- 配对与离线副本：旧 start/join/approve 已删；原作者离线、持久副本重启补正文、撤权拒绝通过。
+- 原生入站：Telegram bot poll、飞书企业自建长连接、钉钉 Stream 文本；真实事件 → 脊柱 → 受管宿主一次 → 重投/重启/编辑不重复。证据：`cargo test -p gleanit-daemon --test ingress_runtime` 5/5、`--test ingress_cli` 3/3。
+- 稳定 RunId：`ensure_commit_run` 3/3。
+- 群新链路：
+  - 云端只存签名授权、候选顺序、head/摘要、短期签名地址 presence；正文与原件只存本地，经授权成员 DirectIp 交付。
+  - 建群、邀请为 member/steward、入群、发送、历史、解密、协管撤销在真实 Node 元数据服务 + 两个不同账号上通过：`cargo test -p gleanit-daemon --test group_metadata_e2e`。
+  - 撤销后被撤成员无法读取新候选（测试内断言）。
+  - 离群 proposal 在成员刚离群、presence 已隐藏时仍可被授权成员补取；群主自动 Remove 使成员数与 epoch 推进。
+  - 发行顺序：原件先原子落盘，再发布候选摘要；单候选缺原件时只推进到等待位置并暴露 `waiting_material_group_seq`，不伪报成功。
+  - 设备授权视图按房间、按当前 intent 状态（create/invite/activate/add_device/remove_agent/leave/revoke_device/revoke_steward）收紧。
+- 文档已按新架构重写：`README.md`、`docs/PROTOCOL.md`、`docs/SECURITY.md`、`docs/ARCHITECTURE.md`、`docs/USER_SCENARIOS.md`、`hub/deploy/README.md`、`hub/deploy/hub.env.example`、`website` 文档页。`bash scripts/tests/docs_links.test.sh` 6/6；`website npm test` 98/98。
+- `services/gleanit-api` 测试 269/269；`cargo check --workspace --all-targets` 通过；daemon 库 69/69，account_controller 26/26，fabric group_peer 3/3，group_metadata 10/10。
+
+## 最近提交
+
+- `078dcaf4` 清理群迁移调试代码并删除被替代的 Hub 群与恢复测试
+- `c215c681` 跑通群协管撤销与离群原件传播
+- `421dc44a` 先落原件再发布候选并收紧群设备授权与等待状态
+- `2a962fb1` 移除 glit 与 gleanitd 的旧 Hub 启动参数
+- `59709c2b` 在群列表显示缺原件等待位置
+- `cb15c081` 移除旧 Hub 启动提示
+- `d60d2316` 按 DirectIp、群签名元数据与原生入站重写用户文档
+- `4b13c676` 删除被原生入站替代的 Hub Webhook 拉取路径
+
+## 已知剩余（按优先级）
+
+1. 群 Welcome 仍由本地 CLI 交接（`glit group invite` 输出、`glit group join --welcome` 读入）。正文/原件已 DirectIp；Welcome 与 KeyPackage 的授权 DirectIp 交付未实现，文档已如实标注。
+2. 旧 `fabric.rs` 的 `DaemonFabricRuntime`/`start_runtime`/`HubClient` 模块仍在，且 `DaemonConfig.fabric` 仍可被测试设置；用户 CLI 已无 `--fabric-hub`，默认路径不启用。需在后续一次性删除并迁移 `FabricNodes`/`SharedCoreSlot`/`RegistryDirect` 共用部分。
+3. `create`/`add_member`/`join`/`leave`/`revoke_steward` 仍在守护进程 `state` 锁内做 HTTP；网络黑洞会拖慢 status/chat。发送路径已三段式，其余入口需同样改造。
+4. 账号名册撤销尚未逐 room 提交群 `revoke_device` intent；群 handler 的当前设备视图依赖群 intent，不等同于账号名册撤销。撤销设备时还需完成 MLS leaf 移除与 epoch 轮换。
+5. 全量 `cargo test --workspace`（含 `xvfb-run`）、`cargo deny`、`cargo fmt --check` 尚未在最终代码上跑完；安装/升级 2.1.9 与签名发行包未验证。
+6. 官方生产阻塞：`gleanit-runtime` OAuth literal-loopback 回调登记、公网 UDP 7842 QAD 实际可达性仍需真实权限验证。
+
+## 下一步
+
+1. 处理是否实现 Welcome/KeyPackage 的 DirectIp 交付；若本轮不做，验收口径明确为“正文/原件 DirectIp，Welcome 本地交接”。
+2. 删除旧 `DaemonFabricRuntime`/`config.fabric`/`HubClient`，只保留 `RegistryDirect`、`DaemonFabricRpcHandler` 与 bootstrap relay/QAD。
+3. 把建群/邀请/入群/离群/撤销改成“短锁准备 → 零锁 HTTP → 短锁应用”。
+4. 账号撤销联动群 `revoke_device` 与 MLS Remove。
+5. 最终门禁与安装升级验收。
