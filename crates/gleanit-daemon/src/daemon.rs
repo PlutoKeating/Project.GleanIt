@@ -3151,9 +3151,7 @@ fn fabric_disabled_response() -> (IpcResponse, bool) {
     (
         IpcResponse::Error {
             code: String::from("PERMISSION_DENIED"),
-            detail: String::from(
-                "账号节点未就绪：请先执行 `glit login`，等待账号同步完成",
-            ),
+            detail: String::from("账号节点未就绪：请先执行 `glit login`，等待账号同步完成"),
         },
         false,
     )
@@ -3941,7 +3939,6 @@ pub fn import_v1_offline_or_via_ipc(
 fn _discovery_reexport_guard() {
     let _ = discover_coding_agents;
 }
-
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
