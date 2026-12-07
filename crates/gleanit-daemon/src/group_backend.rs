@@ -579,7 +579,7 @@ impl GroupBackend {
             GroupAction::Create { keypackage_digest },
         )
         .map_err(metadata_error)?;
-        let unverified = client
+        let unverified = match client
             .create_group(
                 &crate::ingress_runtime::borrowed(&access),
                 &scope,
@@ -587,7 +587,18 @@ impl GroupBackend {
                 &intent.to_bytes().map_err(metadata_error)?,
             )
             .await
-            .map_err(metadata_error)?;
+        {
+            Ok(unverified) => unverified,
+            Err(metadata::MetadataError::Conflict) => {
+                // A previous attempt may have created the room before its local
+                // state was written. Adopt only if this account is the active owner.
+                let state = self.ensure_state(room).await?;
+                return state.key.ok_or_else(|| GleanItError::IntegrityViolation {
+                    detail: "group key pin missing after create retry".into(),
+                });
+            }
+            Err(error) => return Err(metadata_error(error)),
+        };
         let read = self.context.read(&scope, &author);
         let key = client
             .group_key(&crate::ingress_runtime::borrowed(&access), &read)
