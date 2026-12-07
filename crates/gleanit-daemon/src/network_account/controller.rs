@@ -339,6 +339,7 @@ impl Actor {
                 head_group_seq: fetched.head.seq,
                 after_seq: fetched.after_seq,
                 backend: plan.backend.clone(),
+                waiting: fetched.waiting,
             };
             core.apply_group_prepared(prepared)?;
             if let Some(owner) = core.group_owner_plan(&room)? {

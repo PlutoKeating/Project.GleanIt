@@ -176,14 +176,32 @@ impl Fixture {
             qad_port,
         })
     }
+    #[allow(dead_code)]
     pub fn login(&self, home: &Home) -> std::io::Result<Output> {
-        let mut child = io_context(
+        let child = io_context(
             "fixture_login_spawn",
             self.login_command(home)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn(),
         )?;
+        self.wait_login(child)
+    }
+    /// Test-only fixture variant for cross-account scenarios. Ordinary tests keep
+    /// the single fixture subject so pairing/device behavior is unchanged.
+    #[allow(dead_code)]
+    pub fn login_as(&self, home: &Home, sub: &str) -> std::io::Result<Output> {
+        let child = io_context(
+            "fixture_login_as_spawn",
+            self.login_command(home)
+                .env("ACCOUNT_LOGIN_SUB", sub)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn(),
+        )?;
+        self.wait_login(child)
+    }
+    fn wait_login(&self, mut child: Child) -> std::io::Result<Output> {
         let deadline = Instant::now() + Duration::from_secs(20);
         while io_context("fixture_login_try_wait", child.try_wait())?.is_none() {
             if Instant::now() > deadline {
@@ -228,16 +246,6 @@ impl Fixture {
                 ),
             )
             .env("ACCOUNT_FIXTURE", &self.home.0)
-            .env(
-                "ACCOUNT_LOGIN_SUB",
-                format!(
-                    "fixture-{}",
-                    home.0
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| String::from("account"))
-                ),
-            )
             .env("DISPLAY", ":fixture")
             .env_remove("GLIT_NO_BROWSER");
         cmd

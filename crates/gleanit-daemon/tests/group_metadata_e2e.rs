@@ -12,8 +12,8 @@ fn call(client: &IpcClient, request: &IpcRequest) -> TestResult<IpcResponse> {
     Ok(client.call(request)?)
 }
 
-fn start_and_login(fixture: &Fixture, home: &Home) -> TestResult {
-    let login = fixture.login(home)?;
+fn start_and_login(fixture: &Fixture, home: &Home, sub: &str) -> TestResult {
+    let login = fixture.login_as(home, sub)?;
     assert!(
         login.status.success(),
         "fixture login failed: {}",
@@ -29,8 +29,8 @@ fn group_create_invite_join_send_history_and_revoke_across_accounts() -> TestRes
     let home_b = Home::new()?;
     let mut daemon_a = GleanItDaemon::start(DaemonConfig::new(home_a.0.clone()))?;
     let mut daemon_b = GleanItDaemon::start(DaemonConfig::new(home_b.0.clone()))?;
-    start_and_login(&fixture, &home_a)?;
-    start_and_login(&fixture, &home_b)?;
+    start_and_login(&fixture, &home_a, "group-account-a")?;
+    start_and_login(&fixture, &home_b, "group-account-b")?;
     let client_a =
         IpcClient::from_runtime_info(daemon_a.runtime_info(), daemon_a.ipc_token().to_owned());
     let client_b =
@@ -220,6 +220,48 @@ fn group_create_invite_join_send_history_and_revoke_across_accounts() -> TestRes
         other => return Err(format!("unexpected members: {other:?}").into()),
     };
     assert_eq!(after.len(), 1, "revoked member leaf must be removed");
+    // A revoked Agent can no longer read new candidates, even if it keeps its
+    // local room and DirectIp endpoint.
+    let post_revoke = match call(
+        &client_a,
+        &IpcRequest::GroupSend {
+            room_id: room.clone(),
+            text: "after revoke".into(),
+            mentions: vec![gleanit_group::floor_control::Mention {
+                kind: gleanit_group::floor_control::MentionKind::Addressee,
+                target_agent_id: Some(agent_a),
+            }],
+            sender_kind: gleanit_daemon::local_ipc::GroupSenderWire::Owner,
+            human_typing_active: false,
+            kind: "message".into(),
+            parent_seq: 0,
+        },
+    )? {
+        IpcResponse::GroupSend(outcome) => outcome,
+        other => return Err(format!("unexpected post-revoke send: {other:?}").into()),
+    };
+    let post_seq = post_revoke.server_seq.ok_or("post server_seq")?;
+    let _ = call(
+        &client_b,
+        &IpcRequest::GroupSync {
+            room_id: room.clone(),
+        },
+    )?;
+    let denied_history = match call(
+        &client_b,
+        &IpcRequest::GroupHistory {
+            room_id: room.clone(),
+            after: 0,
+            limit: 50,
+        },
+    )? {
+        IpcResponse::GroupHistory(rows) => rows,
+        other => return Err(format!("unexpected denied history: {other:?}").into()),
+    };
+    assert!(
+        denied_history.iter().all(|row| row.server_seq != post_seq),
+        "revoked member must not receive new material"
+    );
     daemon_a.shutdown()?;
     daemon_b.shutdown()?;
     Ok(())

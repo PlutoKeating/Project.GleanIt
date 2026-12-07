@@ -1781,9 +1781,9 @@ impl SharedDaemonCore {
         // The Account actor owns the runtime that bound the DirectIp node. Direct
         // peer fetch must run there; this call is the single sync entry point.
         if let Some(account) = self.account.get() {
-            let _ = account.call(crate::network_account::Command::GroupSync {
+            account.call(crate::network_account::Command::GroupSync {
                 room: Some(room_id.to_owned()),
-            });
+            })?;
         }
         let guard = self.state.lock().map_err(|_| GleanItError::StorageError {
             detail: String::from("群状态锁中毒"),
