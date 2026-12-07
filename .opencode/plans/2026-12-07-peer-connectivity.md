@@ -146,6 +146,13 @@ Ruling: 自托管沿用现有TS唯一业务加持久平台适配 — 避免为�
 - 当前浏览器登录的阿里云主账号 `rose765321` 在 cn-shenzhen 看不到该实例与安全组；实例属于另一个阿里云账号，本轮无法修改安全组。
 - 新增 `crates/gleanit-fabric/examples/check_qad.rs`：按数据面同样的 `insert_relay` 路径向 `https://gleanit-qad.plutokeating.beer:7842` 探测 observed global_v4，供安全组放行后从外部网络复验。`fmt`/`clippy -D warnings` 通过。运行：`cargo run -p gleanit-fabric --example check_qad -- https://gleanit-qad.plutokeating.beer`。
 - 下一步：由拥有该实例的阿里云账号对安全组加入 UDP 7842/7842 入站 0.0.0.0/0，然后在本机与 Azure 各跑一次 `check_qad`；两条都拿到 global_v4 才算公网 QAD 通过。
+
+### 2026-12-08 后续：安全组已放行，OAuth 已通
+
+- 阿里云账号已切换为 `PlutoKeating`，实例可见。安全组 `sg-wz9f0h7du7njemworeyx` 增加入方向 `自定义 UDP 7842/7842，0.0.0.0/0，优先级 1，描述 GleanIt QAD`（05:49:22）。
+- 放行后本机 `openssl s_client -quic -connect 47.115.33.61:7842 -servername gleanit-qad.plutokeating.beer -alpn /iroh-qad/0` 完成 QUIC/TLS 握手，证书链 ISRG Root X1 → Let's Encrypt YR1 → `CN=gleanit-qad.plutokeating.beer`。
+- 本机 `check_qad` 仍报 `udp_v4=false/global_v4=None`，可能受本机透明网络影响；已把静态兼容的探针复制到 Azure `20.200.216.6` 复验，结果待回填。
+- 官方 OAuth：`gleanit-runtime` 回环回调已在 Luwu 生产登记（修订 `luwu-id-00031-wms`），`gleanit-api` Worker 已更新到 `70aca049`（含 `/api/agents/default`），真实 Edge `glit login` 成功；首台 `registry_active`，第二台 `pairing_required`。登录监听已修 Chromium 预连接导致的空 400（提交 `806b104f`）。证据见 `docs/deploy/evidence/2026-12-08-official-oauth-login-and-api.md`。
 官方OAuth本地权威登记已有device scopes/refresh/public none，但仅旧用途customscheme；需只追加issuer专属loopback URI，
 不能部署后置Product grants整包或覆盖其它客户端。生产当前登记/管理通道尚未核验。
 
