@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
-
 #![allow(dead_code)]
 //! `gleanitd` 的 `gleanit-fabric` 可选接入层：`iroh` 节点、两态围栏租约、密文 Packfile 同步、
 //! Hub 认证会话（`OPAQUE` PIN / Bearer 令牌）、抗量子 `X-Wing` 设备配对与跨机 Worker 能力广播。

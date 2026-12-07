@@ -17,9 +17,8 @@ use gleanit_daemon::host_connect::{
 use gleanit_daemon::host_hook::{HOST_CLAUDE_CODE, run_hook, run_status_line};
 use gleanit_daemon::local_ipc::GroupSenderWire;
 use gleanit_daemon::{
-    DaemonConfig, DelegateRunRequest, GleanItDaemon, IpcClient, IpcRequest,
-    IpcResponse, export_offline_or_via_ipc, import_v1_offline_or_via_ipc, resolve_gleanit_home,
-    restore_offline,
+    DaemonConfig, DelegateRunRequest, GleanItDaemon, IpcClient, IpcRequest, IpcResponse,
+    export_offline_or_via_ipc, import_v1_offline_or_via_ipc, resolve_gleanit_home, restore_offline,
 };
 use gleanit_group::floor_control::{Mention, MentionKind};
 use gleanit_harness::{
