@@ -33,10 +33,10 @@ import (
 	"testing"
 	"time"
 
+	"gleanit-hub/internal/relay"
 	"golang.org/x/crypto/chacha20"
 	"golang.org/x/crypto/chacha20poly1305"
 	"lukechampine.com/blake3"
-	"gleanit-hub/internal/relay"
 )
 
 func mustDecodeHexSpaced(t *testing.T, raw string) []byte {
@@ -1010,8 +1010,31 @@ func sealQuicShortPacket(dcid []byte, pn uint64, frames []byte, keys *quicTestKe
 	return pkt
 }
 
-func runQADClientProbe(t *testing.T, network string, serverAddr *net.UDPAddr, cipherSuites []uint16) (net.IP, uint16, *net.UDPAddr) {
+// qadProbeOpts tunes the wire client for regression tests. The zero value keeps
+// the permissive self-signed behaviour used by the existing cases.
+type qadProbeOpts struct {
+	// roots verifies the server certificate instead of skipping verification.
+	roots *x509.CertPool
+	// serverName overrides the TLS server name.
+	serverName string
+	// curves narrows the key exchange list, e.g. to X25519 so the ClientHello
+	// fits one datagram like a rustls/noq client.
+	curves []tls.CurveID
+	// dropDatagram simulates loss of a received datagram; index is 1-based.
+	dropDatagram func(index int, data []byte) bool
+	// readTimeout bounds the wait for the observed address.
+	readTimeout time.Duration
+}
+
+func runQADClientProbe(t *testing.T, network string, serverAddr *net.UDPAddr, cipherSuites []uint16, options ...qadProbeOpts) (net.IP, uint16, *net.UDPAddr) {
 	t.Helper()
+	var opts qadProbeOpts
+	if len(options) > 0 {
+		opts = options[0]
+	}
+	if opts.readTimeout <= 0 {
+		opts.readTimeout = 3 * time.Second
+	}
 	udpConn, err := net.ListenUDP(network, nil)
 	if err != nil {
 		t.Fatalf("ListenUDP(%s): %v", network, err)
@@ -1028,15 +1051,24 @@ func runQADClientProbe(t *testing.T, network string, serverAddr *net.UDPAddr, ci
 	clientInitKeys := newQuicTestKeys(tls.TLS_AES_128_GCM_SHA256, hkdfExpandLabelSHA256(initPRK, "client in", 32))
 	serverInitKeys := newQuicTestKeys(tls.TLS_AES_128_GCM_SHA256, hkdfExpandLabelSHA256(initPRK, "server in", 32))
 
-	qclient := tls.QUICClient(&tls.QUICConfig{
-		TLSConfig: &tls.Config{
-			InsecureSkipVerify: true,
-			MinVersion:         tls.VersionTLS13,
-			ServerName:         "localhost",
-			NextProtos:         []string{relay.ALPNQuicAddrDiscovery},
-			CipherSuites:       cipherSuites,
-		},
-	})
+	tlsConf := &tls.Config{
+		InsecureSkipVerify: true,
+		MinVersion:         tls.VersionTLS13,
+		ServerName:         "localhost",
+		NextProtos:         []string{relay.ALPNQuicAddrDiscovery},
+		CipherSuites:       cipherSuites,
+	}
+	if opts.roots != nil {
+		tlsConf.InsecureSkipVerify = false
+		tlsConf.RootCAs = opts.roots
+	}
+	if opts.serverName != "" {
+		tlsConf.ServerName = opts.serverName
+	}
+	if len(opts.curves) > 0 {
+		tlsConf.CurvePreferences = opts.curves
+	}
+	qclient := tls.QUICClient(&tls.QUICConfig{TLSConfig: tlsConf})
 	defer func() { _ = qclient.Close() }()
 
 	// Client transport parameters: initial_source_connection_id (0x0f), max_idle_timeout (0x01 = 30000),
@@ -1053,7 +1085,7 @@ func runQADClientProbe(t *testing.T, network string, serverAddr *net.UDPAddr, ci
 	clientTP = appendQuicVarInt(clientTP, 1) // Role::receive_only()
 	qclient.SetTransportParameters(clientTP)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := qclient.Start(ctx); err != nil {
 		t.Fatalf("qclient.Start: %v", err)
@@ -1063,6 +1095,16 @@ func runQADClientProbe(t *testing.T, network string, serverAddr *net.UDPAddr, ci
 	var serverSCID []byte
 	var gotServerObservedTP bool
 	var pnInit, pnHS, pnApp uint64
+	var recvInitPN, recvHSPN int64 = -1, -1
+	var ackInit, ackHS bool
+	var datagramIndex int
+	ackFrameFor := func(largest int64) []byte {
+		frames := []byte{0x02} // ACK
+		frames = appendQuicVarInt(frames, uint64(largest))
+		frames = appendQuicVarInt(frames, 0) // ACK Delay
+		frames = appendQuicVarInt(frames, 0) // ACK Range Count
+		return appendQuicVarInt(frames, 0)
+	}
 
 	drainAndSend := func() {
 		var initCrypto, hsCrypto []byte
@@ -1144,17 +1186,37 @@ func runQADClientProbe(t *testing.T, network string, serverAddr *net.UDPAddr, ci
 			fr = appendQuicVarInt(fr, 0)
 			fr = appendQuicVarInt(fr, uint64(len(hsCrypto)))
 			fr = append(fr, hsCrypto...)
-			pkt := sealQuicLongPacket(2, serverSCID, clientSCID[:], pnHS, fr, 0, hsWriteKeys)
+			pkt := sealQuicLongPacket(2, serverSCID, clientSCID[:], pnHS, fr, 1200, hsWriteKeys)
 			pnHS++
 			if _, err := udpConn.WriteToUDP(pkt, serverAddr); err != nil {
 				t.Fatalf("WriteToUDP Handshake: %v", err)
+			}
+		}
+
+		// Acknowledge received packets in their own space, padded to 1200 like a
+		// real QUIC client. This is also what lets the server grow its 3x
+		// anti-amplification budget before our Handshake CRYPTO exists.
+		if ackInit {
+			pkt := sealQuicLongPacket(0, serverSCID, clientSCID[:], pnInit, ackFrameFor(recvInitPN), 1200, clientInitKeys)
+			pnInit++
+			ackInit = false
+			if _, err := udpConn.WriteToUDP(pkt, serverAddr); err != nil {
+				t.Fatalf("WriteToUDP Initial ACK: %v", err)
+			}
+		}
+		if ackHS && hsWriteKeys != nil {
+			pkt := sealQuicLongPacket(2, serverSCID, clientSCID[:], pnHS, ackFrameFor(recvHSPN), 1200, hsWriteKeys)
+			pnHS++
+			ackHS = false
+			if _, err := udpConn.WriteToUDP(pkt, serverAddr); err != nil {
+				t.Fatalf("WriteToUDP Handshake ACK: %v", err)
 			}
 		}
 	}
 
 	drainAndSend()
 
-	_ = udpConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	_ = udpConn.SetReadDeadline(time.Now().Add(opts.readTimeout))
 	buf := make([]byte, 4096)
 	var observedIP net.IP
 	var observedPort uint16
@@ -1170,7 +1232,11 @@ func runQADClientProbe(t *testing.T, network string, serverAddr *net.UDPAddr, ci
 		if err != nil {
 			t.Fatalf("ReadFromUDP waiting for QAD response: %v", err)
 		}
+		datagramIndex++
 		raw := append([]byte(nil), buf[:n]...)
+		if opts.dropDatagram != nil && opts.dropDatagram(datagramIndex, raw) {
+			continue
+		}
 		for len(raw) > 0 {
 			if (raw[0] & 0x80) != 0 {
 				// Long Header
@@ -1223,6 +1289,17 @@ func runQADClientProbe(t *testing.T, network string, serverAddr *net.UDPAddr, ci
 				plain, err := rk.aead.Open(nil, rk.nonce(pn), thisPkt[pnOffset+pnLen:], thisPkt[:pnOffset+pnLen])
 				if err != nil {
 					t.Fatalf("decrypt server long packet (type=%d): %v", pktType, err)
+				}
+				if pktType == 0 {
+					if int64(pn) > recvInitPN {
+						recvInitPN = int64(pn)
+					}
+					ackInit = true
+				} else {
+					if int64(pn) > recvHSPN {
+						recvHSPN = int64(pn)
+					}
+					ackHS = true
 				}
 				parseQuicFramesForTest(t, plain, func(off uint64, data []byte) {
 					if level == tls.QUICEncryptionLevelInitial {

@@ -37,6 +37,12 @@ const (
 	qadIdleTimeout         = 15 * time.Second
 	qadMaxSessions         = 4096
 	qadCryptoChunk         = 950
+	// qadCryptoPTO is the retransmission interval for handshake CRYPTO that the
+	// peer has not acknowledged, and qadMaxCryptoRetransmits bounds it.
+	qadCryptoPTO            = 250 * time.Millisecond
+	qadMaxCryptoRetransmits = 6
+	// qadMaxAckSpan bounds how many packet numbers a single ACK frame may retire.
+	qadMaxAckSpan = 4096
 )
 
 var quicV1InitialSalt = []byte{
@@ -257,6 +263,29 @@ type pnSpaceState struct {
 	nextSendPN    uint64
 	writeOffset   uint64
 	cryptoIn      *cryptoAssembler
+
+	// pendingCrypto holds TLS output that has not been put on the wire yet.
+	// Bytes blocked by the 3x anti-amplification limit stay here (in order,
+	// starting at writeOffset) instead of being dropped, and are sent as soon
+	// as the peer validates its address and the budget grows.
+	pendingCrypto []byte
+	// unackedCrypto keeps sent CRYPTO ranges so a lost handshake datagram can
+	// be retransmitted. Entries are retired by peer ACKs.
+	unackedCrypto     []cryptoChunk
+	cryptoRetransmits int
+	lastCryptoSendAt  time.Time
+}
+
+// cryptoChunk is a contiguous CRYPTO stream range carried by packet pn.
+type cryptoChunk struct {
+	offset uint64
+	data   []byte
+	pn     uint64
+}
+
+// pnRange is an inclusive packet-number range acknowledged by the peer.
+type pnRange struct {
+	lo, hi uint64
 }
 
 func newPNSpace() *pnSpaceState {
@@ -476,6 +505,21 @@ func (q *QADServer) maintenanceTick(now time.Time) {
 		if sess.handshakeDone && sess.reportSent && sess.reportRetransmits < 2 && now.Sub(sess.lastReportSentAt) >= 150*time.Millisecond {
 			sess.reportRetransmits++
 			q.sendHandshakeDoneAndObservedLocked(sess, now)
+		}
+		// A handshake datagram may have been lost after address validation. The
+		// client is silent until it gets the rest of the flight, so retransmit
+		// unacknowledged CRYPTO on our own timer (bounded by qadCryptoPTO).
+		if !sess.handshakeDone {
+			for idx := 0; idx <= 1; idx++ {
+				sp := sess.spaces[idx]
+				if len(sp.unackedCrypto) == 0 || sp.cryptoRetransmits >= qadMaxCryptoRetransmits {
+					continue
+				}
+				if now.Sub(sp.lastCryptoSendAt) < qadCryptoPTO {
+					continue
+				}
+				q.retransmitSpaceCryptoLocked(sess, idx, now)
+			}
 		}
 	}
 }
@@ -857,22 +901,44 @@ func (q *QADServer) processDecryptedPayloadLocked(
 				return
 			}
 			cur = cur[n3:]
-			_, n4, err := ReadQuicVarInt(cur)
+			firstRange, n4, err := ReadQuicVarInt(cur)
 			if err != nil {
 				return
 			}
 			cur = cur[n4:]
+			var ackedRanges []pnRange
+			addRange := func(hi, lo uint64) {
+				if hi >= lo {
+					ackedRanges = append(ackedRanges, pnRange{lo: lo, hi: hi})
+				}
+			}
+			lo := uint64(0)
+			if largestAcked >= firstRange {
+				lo = largestAcked - firstRange
+			}
+			addRange(largestAcked, lo)
+			prevLow := lo
 			for i := uint64(0); i < rangeCount; i++ {
-				_, ng, err := ReadQuicVarInt(cur)
+				gap, ng, err := ReadQuicVarInt(cur)
 				if err != nil {
 					return
 				}
 				cur = cur[ng:]
-				_, nr, err := ReadQuicVarInt(cur)
+				rlen, nr, err := ReadQuicVarInt(cur)
 				if err != nil {
 					return
 				}
 				cur = cur[nr:]
+				if prevLow < gap+2 {
+					continue
+				}
+				hi := prevLow - gap - 2
+				l := uint64(0)
+				if hi >= rlen {
+					l = hi - rlen
+				}
+				addRange(hi, l)
+				prevLow = l
 			}
 			if ft == 0x03 {
 				for i := 0; i < 3; i++ {
@@ -882,6 +948,11 @@ func (q *QADServer) processDecryptedPayloadLocked(
 					}
 					cur = cur[ne:]
 				}
+			}
+			if spaceIdx <= 1 {
+				// Retire CRYPTO ranges the peer has seen; anything left is
+				// retransmitted by the maintenance timer.
+				space.retireAckedCrypto(ackedRanges)
 			}
 			if spaceIdx == 2 && sess.reportSent && largestAcked >= 0 {
 				// Client acknowledged our 1-RTT HANDSHAKE_DONE + OBSERVED_ADDRESS packet!
@@ -1063,53 +1134,37 @@ func (q *QADServer) flushPendingLocked(sess *qadSession, now time.Time) {
 
 	// 1. Send Initial space ACK + CRYPTO chunks
 	initSp := sess.spaces[0]
-	if initSp.writeKeys != nil && (initSp.needAck || len(cryptoOut[0]) > 0) {
-		if len(cryptoOut[0]) == 0 {
+	initSp.pendingCrypto = append(initSp.pendingCrypto, cryptoOut[0]...)
+	if initSp.writeKeys != nil && (initSp.needAck || len(initSp.pendingCrypto) > 0) {
+		if len(initSp.pendingCrypto) == 0 {
 			var frames []byte
+			hadAck := initSp.needAck
 			frames = initSp.appendAckFrame(frames)
 			if len(frames) > 0 {
-				q.sendLongPacketLocked(sess, 0, frames, now)
+				if _, ok := q.sendLongPacketLocked(sess, 0, frames, now); !ok && hadAck {
+					initSp.needAck = true
+				}
 			}
 		} else {
-			for off := 0; off < len(cryptoOut[0]); {
-				end := min(off+qadCryptoChunk, len(cryptoOut[0]))
-				chunk := cryptoOut[0][off:end]
-				var frames []byte
-				frames = initSp.appendAckFrame(frames)
-				frames = append(frames, 0x06)
-				frames = AppendQuicVarInt(frames, initSp.writeOffset)
-				frames = AppendQuicVarInt(frames, uint64(len(chunk)))
-				frames = append(frames, chunk...)
-				initSp.writeOffset += uint64(len(chunk))
-				q.sendLongPacketLocked(sess, 0, frames, now)
-				off = end
-			}
+			q.drainSpaceCryptoLocked(sess, 0, now)
 		}
 	}
 
 	// 2. Send Handshake space ACK + CRYPTO chunks
 	hsSp := sess.spaces[1]
-	if hsSp.writeKeys != nil && (hsSp.needAck || len(cryptoOut[1]) > 0) {
-		if len(cryptoOut[1]) == 0 {
+	hsSp.pendingCrypto = append(hsSp.pendingCrypto, cryptoOut[1]...)
+	if hsSp.writeKeys != nil && (hsSp.needAck || len(hsSp.pendingCrypto) > 0) {
+		if len(hsSp.pendingCrypto) == 0 {
 			var frames []byte
+			hadAck := hsSp.needAck
 			frames = hsSp.appendAckFrame(frames)
 			if len(frames) > 0 {
-				q.sendLongPacketLocked(sess, 2, frames, now)
+				if _, ok := q.sendLongPacketLocked(sess, 2, frames, now); !ok && hadAck {
+					hsSp.needAck = true
+				}
 			}
 		} else {
-			for off := 0; off < len(cryptoOut[1]); {
-				end := min(off+qadCryptoChunk, len(cryptoOut[1]))
-				chunk := cryptoOut[1][off:end]
-				var frames []byte
-				frames = hsSp.appendAckFrame(frames)
-				frames = append(frames, 0x06)
-				frames = AppendQuicVarInt(frames, hsSp.writeOffset)
-				frames = AppendQuicVarInt(frames, uint64(len(chunk)))
-				frames = append(frames, chunk...)
-				hsSp.writeOffset += uint64(len(chunk))
-				q.sendLongPacketLocked(sess, 2, frames, now)
-				off = end
-			}
+			q.drainSpaceCryptoLocked(sess, 1, now)
 		}
 	}
 
@@ -1125,6 +1180,119 @@ func (q *QADServer) flushPendingLocked(sess *qadSession, now time.Time) {
 				q.sendShortPacketLocked(sess, frames, now)
 			}
 		}
+	}
+}
+
+// cryptoFrames builds an ACK (when one is pending) plus one CRYPTO frame.
+// It reports whether the ACK was consumed, so a caller whose packet is blocked
+// by the anti-amplification budget can restore it.
+func (s *pnSpaceState) cryptoFrames(offset uint64, data []byte) (frames []byte, hadAck bool) {
+	hadAck = s.needAck
+	frames = s.appendAckFrame(nil)
+	frames = append(frames, 0x06)
+	frames = AppendQuicVarInt(frames, offset)
+	frames = AppendQuicVarInt(frames, uint64(len(data)))
+	return append(frames, data...), hadAck
+}
+
+// drainSpaceCryptoLocked sends queued CRYPTO while the peer's anti-amplification
+// budget allows it. Bytes that do not fit stay queued and are retried after the
+// peer validates its address; writeOffset only advances once a packet really
+// went out, so no stream range is skipped.
+func (q *QADServer) drainSpaceCryptoLocked(sess *qadSession, spaceIdx int, now time.Time) {
+	sp := sess.spaces[spaceIdx]
+	if sp.writeKeys == nil {
+		return
+	}
+	pktType := uint8(2)
+	if spaceIdx == 0 {
+		pktType = 0
+	}
+	sent := false
+	for len(sp.pendingCrypto) > 0 {
+		n := min(qadCryptoChunk, len(sp.pendingCrypto))
+		frames, hadAck := sp.cryptoFrames(sp.writeOffset, sp.pendingCrypto[:n])
+		pn, ok := q.sendLongPacketLocked(sess, pktType, frames, now)
+		if !ok {
+			if hadAck {
+				sp.needAck = true
+			}
+			break
+		}
+		sent = true
+		sp.unackedCrypto = append(sp.unackedCrypto, cryptoChunk{
+			offset: sp.writeOffset,
+			data:   append([]byte(nil), sp.pendingCrypto[:n]...),
+			pn:     pn,
+		})
+		sp.writeOffset += uint64(n)
+		sp.pendingCrypto = sp.pendingCrypto[n:]
+	}
+	if len(sp.pendingCrypto) == 0 {
+		sp.pendingCrypto = nil
+	}
+	if sent {
+		sp.lastCryptoSendAt = now
+	}
+}
+
+// retransmitSpaceCryptoLocked resends CRYPTO ranges the peer has not
+// acknowledged, so a dropped handshake datagram cannot stall the handshake.
+// It obeys the same 3x budget as new data.
+func (q *QADServer) retransmitSpaceCryptoLocked(sess *qadSession, spaceIdx int, now time.Time) {
+	sp := sess.spaces[spaceIdx]
+	if sp.writeKeys == nil || len(sp.unackedCrypto) == 0 {
+		return
+	}
+	if sp.cryptoRetransmits >= qadMaxCryptoRetransmits {
+		return
+	}
+	pktType := uint8(2)
+	if spaceIdx == 0 {
+		pktType = 0
+	}
+	sent := false
+	for i := range sp.unackedCrypto {
+		c := &sp.unackedCrypto[i]
+		frames, hadAck := sp.cryptoFrames(c.offset, c.data)
+		pn, ok := q.sendLongPacketLocked(sess, pktType, frames, now)
+		if !ok {
+			if hadAck {
+				sp.needAck = true
+			}
+			break
+		}
+		c.pn = pn
+		sent = true
+	}
+	if sent {
+		sp.cryptoRetransmits++
+		sp.lastCryptoSendAt = now
+	}
+}
+
+// retireAckedCrypto drops ranges the peer acknowledged. A space with no
+// outstanding CRYPTO resets its retransmission budget.
+func (s *pnSpaceState) retireAckedCrypto(acked []pnRange) {
+	if len(s.unackedCrypto) == 0 || len(acked) == 0 {
+		return
+	}
+	kept := s.unackedCrypto[:0]
+	for _, c := range s.unackedCrypto {
+		seen := false
+		for _, r := range acked {
+			if c.pn >= r.lo && c.pn <= r.hi {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			kept = append(kept, c)
+		}
+	}
+	s.unackedCrypto = kept
+	if len(kept) == 0 {
+		s.cryptoRetransmits = 0
 	}
 }
 
@@ -1147,14 +1315,14 @@ func (q *QADServer) sendHandshakeDoneAndObservedLocked(sess *qadSession, now tim
 	q.sendShortPacketLocked(sess, frames, now)
 }
 
-func (q *QADServer) sendLongPacketLocked(sess *qadSession, pktType uint8, frames []byte, _ time.Time) {
+func (q *QADServer) sendLongPacketLocked(sess *qadSession, pktType uint8, frames []byte, _ time.Time) (uint64, bool) {
 	spaceIdx := 0
 	if pktType == 2 {
 		spaceIdx = 1
 	}
 	sp := sess.spaces[spaceIdx]
 	if sp.writeKeys == nil || len(frames) == 0 {
-		return
+		return 0, false
 	}
 
 	var hdr []byte
@@ -1173,7 +1341,6 @@ func (q *QADServer) sendLongPacketLocked(sess *qadSession, pktType uint8, frames
 	pnOffset := len(hdr)
 
 	pn := sp.nextSendPN
-	sp.nextSendPN++
 	var pn4 [4]byte
 	binary.BigEndian.PutUint32(pn4[:], uint32(pn))
 	hdr = append(hdr, pn4[:]...)
@@ -1181,19 +1348,25 @@ func (q *QADServer) sendLongPacketLocked(sess *qadSession, pktType uint8, frames
 	pkt := sp.writeKeys.aead.Seal(hdr, sp.writeKeys.packetNonce(pn), frames, hdr)
 	mask, err := sp.writeKeys.headerMask(pkt[pnOffset+4 : pnOffset+20])
 	if err != nil {
-		return
+		return 0, false
 	}
 	pkt[0] ^= mask[0] & 0x0f
 	for i := 0; i < 4; i++ {
 		pkt[pnOffset+i] ^= mask[1+i]
 	}
 
-	// RFC 9000 §8.1 3x anti-amplification guard prior to address validation
+	// RFC 9000 §8.1 3x anti-amplification guard prior to address validation.
+	// A blocked packet is not written and does not consume a packet number; the
+	// caller keeps the CRYPTO range queued.
 	if !sess.addressValidated && sess.bytesSent+len(pkt) > 3*sess.bytesRecv {
-		return
+		return 0, false
 	}
 	sess.bytesSent += len(pkt)
-	_, _ = q.udpConn.WriteToUDP(pkt, sess.remoteAddr)
+	if _, err := q.udpConn.WriteToUDP(pkt, sess.remoteAddr); err != nil {
+		return 0, false
+	}
+	sp.nextSendPN++
+	return pn, true
 }
 
 func (q *QADServer) sendShortPacketLocked(sess *qadSession, frames []byte, _ time.Time) {
