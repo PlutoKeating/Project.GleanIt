@@ -1,0 +1,90 @@
+--- a/src/socket/remote_map/remote_state.rs
++++ b/src/socket/remote_map/remote_state.rs
+@@ -688,6 +688,7 @@
+     /// Applies the peer preference where established, selecting a local fallback elsewhere.
+     fn apply_selected_path(&mut self) {
+         let preferred = self.state.selected_path.clone();
++        let mut reselect = false;
+         for (conn_id, conn_state) in &mut self.connections {
+             let Some(conn) = conn_state.handle.upgrade() else {
+                 continue;
+@@ -708,8 +709,32 @@
+             let id = chosen.id();
+             let addr = conn_state.paths[&id].addr.clone();
+             // Make the replacement available before changing any other path.
+-            self.state
+-                .set_path_status(*conn_id, &chosen, &addr, PathStatus::Available);
++            if let Err(error) = self
++                .state
++                .set_path_status(*conn_id, &chosen, &addr, PathStatus::Available)
++            {
++                if error == noq::SetPathStatusError::ClosedPath {
++                    // Exclude the discarded path before any reselection. Keep the
++                    // entry until its queued Abandoned event handles bookkeeping.
++                    conn_state.paths.get_mut(&id).unwrap().closing = true;
++                    conn_state.path_state.record_abandoned(id, &conn);
++                }
++                let previous = conn_state
++                    .selected_path
++                    .as_ref()
++                    .and_then(|addr| conn_state.path_id(addr))
++                    .filter(|id| {
++                        conn.path(*id)
++                            .is_some_and(|path| matches!(path.status(), Ok(PathStatus::Available)))
++                    });
++                conn_state.selected_path = previous.map(|id| conn_state.paths[&id].addr.clone());
++                conn_state.path_state.record_selected(previous);
++                // A retained Available path needs no replacement. Otherwise retry
++                // now, without depending on delivery of another path event. Each
++                // ClosedPath retry excludes one registered candidate.
++                reselect |= error == noq::SetPathStatusError::ClosedPath && previous.is_none();
++                continue;
++            }
+             // Only the client prunes. Keep an established IP even when the
+             // selected transport is a relay or custom transport.
+             let keep_ip = if addr.is_ip() {
+@@ -742,12 +767,16 @@
+                     } else {
+                         PathStatus::Backup
+                     };
+-                    self.state
++                    let _ = self
++                        .state
+                         .set_path_status(*conn_id, &path, &entry.addr, status);
+                 }
+             }
+             conn_state.selected_path = Some(addr);
+             conn_state.path_state.record_selected(Some(id));
++        }
++        if reselect {
++            self.select_path();
+         }
+     }
+ 
+@@ -1036,9 +1065,16 @@
+         path: &noq::Path,
+         network_path: &transports::FourTuple,
+         status: PathStatus,
+-    ) {
++    ) -> Result<(), noq::SetPathStatusError> {
+         match path.set_status(status) {
+-            Err(error) => warn!(?error, ?network_path, ?status, "set_status failed"),
++            // A non-multipath connection already has an Available path, but noq
++            // rejects the multipath-only setter even when no change is needed.
++            Err(noq::SetPathStatusError::MultipathNotNegotiated)
++                if matches!(path.status(), Ok(current) if current == status) => {}
++            Err(error) => {
++                warn!(?error, ?network_path, ?status, "set_status failed");
++                return Err(error);
++            }
+             Ok(prev_status) if prev_status != status => {
+                 event!(
+                     target: "iroh::_events::path::set_status",
+@@ -1053,6 +1089,7 @@
+             }
+             Ok(_) => {}
+         }
++        Ok(())
+     }
+ 
+     fn open_path_on_conn(

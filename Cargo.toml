@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+exclude = ["vendor/iroh"]
 members = [
     "crates/gleanit-types",
     "crates/gleanit-channels",
@@ -46,7 +47,11 @@ curve25519-dalek = { version = "=5.1.0", features = ["digest", "rand_core"] }
 ed25519-dalek = { version = "=3.0.0", features = ["rand_core"] }
 hkdf = "0.12.4"
 hmac = "0.12.1"
-iroh = { version = "1.5.0", features = ["unstable-net-report"] }
+futures-util = { version = "=0.3.34", features = ["sink"] }
+prost = "=0.14.6"
+tokio-websockets = { version = "=0.13.3", features = ["client", "ring", "fastrand", "rustls-native-roots"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+iroh = { version = "=1.5.0", features = ["unstable-net-report"] }
 iroh-mdns-address-lookup = "0.6.1"
 iroh-relay = { version = "1.5.0", default-features = false, features = ["tls-ring"] }
 jiff = { version = "=1.1.0", default-features = false, features = ["tz-system", "tzdb-zoneinfo"] }
@@ -55,6 +60,7 @@ openmls = { version = "=0.10.0-rc.1", default-features = false }
 openmls_memory_storage = { version = "=0.7.0-rc.1", default-features = false }
 openmls_rust_crypto = { version = "=0.7.0-rc.1", default-features = false }
 openmls_traits = { version = "=0.7.0-rc.1", default-features = false }
+oauth2 = { version = "=5.0.0", default-features = false, features = ["timing-resistant-secret-traits"] }
 gleanit-channels = { version = "2.0.0", path = "crates/gleanit-channels" }
 gleanit-crypto = { version = "2.0.0", path = "crates/gleanit-crypto" }
 gleanit-daemon = { version = "2.0.0", path = "crates/gleanit-daemon" }
@@ -90,3 +96,6 @@ x25519-dalek = { version = "=3.0.0", features = ["static_secrets"] }
 zeroize = { version = "1.9.2", features = ["derive"] }
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 zstd = "0.13.5"
+
+[patch.crates-io]
+iroh = { path = "vendor/iroh" }
