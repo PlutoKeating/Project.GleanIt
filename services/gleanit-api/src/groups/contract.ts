@@ -24,6 +24,7 @@ export interface Candidate {
 }
 export interface Receipt { authority: string; room: string; candidate: Candidate; candidate_digest: string; seq: number; previous_head: string; head: string; signature: string }
 export interface Authorization { authority: string; room: string; version: number; at_seq: number; intent: Intent; actor: { owner: string; root: string; key: string; roster_tip: string }; signature: string }
+export interface Presence { room: string; agent: string; device: string; candidates: string[]; issued_at: number; nonce: string; signature: string }
 const base = ['room', 'operation_id', 'author_agent', 'author_device', 'authorization_ref', 'action', 'signature'];
 const object = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 export function parseIntent(v: unknown): Intent | null {
@@ -56,9 +57,15 @@ export function parseIntent(v: unknown): Intent | null {
     default: return null;
   }
 }
-export function parseCandidate(v: unknown): Candidate | null {
-  if (!fields(v, 'room', 'operation_id', 'author_agent', 'author_device', 'observed_log_head', 'claimed_base_epoch', 'original_digest', 'authorization_ref', 'signature') || !uuid(v.room) || !uuid(v.operation_id) || !uuid(v.author_agent) || !uuid(v.author_device) || !fields(v.observed_log_head, 'seq', 'head') || !uint(v.observed_log_head.seq) || !hex(v.observed_log_head.head, 32) || !uint(v.claimed_base_epoch) || !hex(v.original_digest, 32) || !fields(v.authorization_ref, 'version', 'intent_id') || !uint(v.authorization_ref.version) || (v.authorization_ref.intent_id !== null && !uuid(v.authorization_ref.intent_id)) || !hex(v.signature, 64)) return null;
+export function parseCandidate(v: unknown): Candidate | null {  if (!fields(v, 'room', 'operation_id', 'author_agent', 'author_device', 'observed_log_head', 'claimed_base_epoch', 'original_digest', 'authorization_ref', 'signature') || !uuid(v.room) || !uuid(v.operation_id) || !uuid(v.author_agent) || !uuid(v.author_device) || !fields(v.observed_log_head, 'seq', 'head') || !uint(v.observed_log_head.seq) || !hex(v.observed_log_head.head, 32) || !uint(v.claimed_base_epoch) || !hex(v.original_digest, 32) || !fields(v.authorization_ref, 'version', 'intent_id') || !uint(v.authorization_ref.version) || (v.authorization_ref.intent_id !== null && !uuid(v.authorization_ref.intent_id)) || !hex(v.signature, 64)) return null;
   return { room: v.room, operation_id: v.operation_id, author_agent: v.author_agent, author_device: v.author_device, observed_log_head: { seq: v.observed_log_head.seq, head: v.observed_log_head.head }, claimed_base_epoch: v.claimed_base_epoch, original_digest: v.original_digest, authorization_ref: { version: v.authorization_ref.version, intent_id: v.authorization_ref.intent_id }, signature: v.signature };
+}
+export function presenceProjection(actor: Actor, p: Presence): unknown[] {
+  return ['gleanit/group-presence/v1', actor.authority, p.room, p.agent, p.device, p.candidates, p.issued_at, p.nonce];
+}
+export function parsePresence(v: unknown): Presence | null {
+  if (!object(v) || !fields(v, 'room', 'agent', 'device', 'candidates', 'issued_at', 'nonce', 'signature') || !uuid(v.room) || !uuid(v.agent) || !uuid(v.device) || !Array.isArray(v.candidates) || v.candidates.length > 8 || !v.candidates.every(c => typeof c === 'string') || !uint(v.issued_at) || !uuid(v.nonce) || !hex(v.signature, 64)) return null;
+  return { room: v.room, agent: v.agent, device: v.device, candidates: [...v.candidates] as string[], issued_at: v.issued_at, nonce: v.nonce, signature: v.signature };
 }
 export function intentProjection(a: Actor, p: Intent): unknown[] {
   let args: unknown[];

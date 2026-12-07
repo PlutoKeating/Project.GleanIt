@@ -517,7 +517,7 @@ pub fn verify_invitation(
     Ok(())
 }
 
-fn candidates(values: &[String]) -> R<()> {
+pub(super) fn candidates(values: &[String]) -> R<()> {
     let mut seen = BTreeSet::new();
     if values.len() > 8 {
         return Err(E::InvalidRequest);

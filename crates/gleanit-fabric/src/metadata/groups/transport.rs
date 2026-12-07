@@ -53,6 +53,37 @@ impl MetadataClient {
     }
     /// HTTPS provenance only. Caller must persist/confirm this key before passing
     /// it as expected_key. Later reads must use matches_pin, never replace the pin.
+    pub async fn submit_group_presence(
+        &self,
+        access: &AccountAccess<'_>,
+        scope: &GroupScope,
+        author: &GroupAuthor,
+        exact_body: &[u8],
+    ) -> R<GroupPresence> {
+        access.check(&self.config, true)?;
+        author.check(access, scope)?;
+        let p: GroupPresence = decode(exact_body)?;
+        p.verify(scope, author)?;
+        let r: GroupPresence = self
+            .group_post(access, scope, author, "presence", exact_body)
+            .await?;
+        r.verify(scope, author)?;
+        if r != p {
+            return Err(E::Integrity);
+        }
+        Ok(r)
+    }
+    /// HTTPS provenance only. Callers verify each device signature against a key
+    /// derived from the signed group intent log, never from this response.
+    pub async fn group_presence(
+        &self,
+        access: &AccountAccess<'_>,
+        read: &GroupRead<'_>,
+    ) -> R<GroupPresences> {
+        let r: GroupPresences = self.group_get(access, read, "presence", "").await?;
+        r.validate()?;
+        Ok(r)
+    }
     pub async fn group_key(&self, access: &AccountAccess<'_>, read: &GroupRead<'_>) -> R<GroupKey> {
         let k: GroupKey = self.group_get(access, read, "key", "").await?;
         k.validate(read.scope)?;

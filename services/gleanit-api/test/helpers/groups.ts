@@ -45,6 +45,10 @@ export function resign(u: User, p: Candidate, d = u.device) {
   return p;
 }
 export const target = (u: User) => ({ owner: u.owner, agent: u.agent, root: u.root, device: u.device.id, key: u.device.key, keypackage_digest: 'cd'.repeat(32) });
+export function presence(u: User, room: string, candidates: string[], d = u.device, issued_at = Date.now()) {
+  const nonce = id();
+  return { room, agent: u.agent, device: d.id, candidates, issued_at, nonce, signature: u.sign(J(['gleanit/group-presence/v1', u.A, room, u.agent, d.id, candidates, issued_at, nonce]), d) };
+}
 export function readHeaders(u: User, room: string, resource: string, query = '', d = u.device) {
   const issued_at = Date.now(), params = new URLSearchParams(query); params.sort();
   return { 'X-GleanIt-Device': d.id, 'X-GleanIt-Issued-At': String(issued_at), 'X-GleanIt-Signature': u.sign(J(['gleanit/group-read/v1', u.A, u.owner, u.agent, room, d.id, resource, params.toString(), issued_at]), d) };
