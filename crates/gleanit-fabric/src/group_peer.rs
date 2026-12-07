@@ -202,12 +202,11 @@ impl GroupPeerReply {
             (GroupPeerPart::KeyPackage { .. }, Self::KeyPackage { keypackage_digest, bytes })
                 if hex32(keypackage_digest) && !bytes.is_empty() => Ok(()),
             (
-                GroupPeerPart::Original { original_digest, .. },
+                GroupPeerPart::Original { .. },
                 Self::Original { bytes },
-            ) if !bytes.is_empty()
-                && original_digest == &hex_digest(&serde_json::to_vec(self).map_err(|_| GroupPeerError::InvalidResponse)?) =>
-            {
-                // The daemon verifies SHA256(Original), not this transport checksum.
+            ) if !bytes.is_empty() => {
+                // The daemon verifies SHA256(Original) against the signed candidate;
+                // this transport layer only enforces the closed reply shape and size.
                 Ok(())
             }
             (GroupPeerPart::Archive { after, .. }, Self::Archive { bytes, next, done })
@@ -220,7 +219,4 @@ impl GroupPeerReply {
         }
     }
 }
-fn hex_digest(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    gleanit_crypto::hex_encode(&Sha256::digest(bytes))
-}
+
