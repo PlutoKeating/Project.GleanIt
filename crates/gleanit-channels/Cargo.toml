@@ -13,7 +13,23 @@ workspace = true
 [dependencies]
 base64.workspace = true
 hmac.workspace = true
+gleanit-crypto.workspace = true
 gleanit-types.workspace = true
+rand_core.workspace = true
+rusqlite.workspace = true
 serde.workspace = true
 sha2.workspace = true
 serde_json.workspace = true
+futures-util.workspace = true
+prost.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+rustls-pki-types.workspace = true
+tokio = { workspace = true, features = ["macros"] }
+tokio-websockets.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true
+tokio-rustls.workspace = true
+tokio-websockets = { workspace = true, features = ["server"] }

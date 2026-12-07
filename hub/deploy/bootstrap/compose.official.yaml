@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Official bootstrap: local HTTP for Tunnel, direct UDP QAD with its own DNS/SAN.
+name: gleanit-bootstrap
+services:
+  bootstrap:
+    image: ${GLEANIT_BOOTSTRAP_IMAGE:?set the verified immutable bootstrap image}
+    restart: unless-stopped
+    network_mode: host
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      GLEANIT_BOOTSTRAP_ADDR: 127.0.0.1:8811
+      GLEANIT_BOOTSTRAP_TLS: "false"
+      GLEANIT_BOOTSTRAP_QAD_ADDR: 0.0.0.0:7842
+      GLEANIT_BOOTSTRAP_TLS_CERT_FILE: /certs/fullchain.pem
+      GLEANIT_BOOTSTRAP_TLS_KEY_FILE: /certs/privkey.pem
+      GLEANIT_BOOTSTRAP_TLS_SERVER_NAME: gleanit-qad.plutokeating.beer
+      GLEANIT_BOOTSTRAP_MAX_CONNECTIONS: "1024"
+      GLEANIT_BOOTSTRAP_QUEUE_DEPTH: "64"
+      GLEANIT_BOOTSTRAP_ESTABLISH_TIMEOUT: 10s
+    volumes:
+      - /etc/gleanit-bootstrap/tls:/certs:ro
+    stop_grace_period: 15s

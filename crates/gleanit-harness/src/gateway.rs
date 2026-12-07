@@ -8,7 +8,7 @@ use std::fmt;
 use std::fs;
 use std::hint::black_box;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -169,7 +169,43 @@ struct GatewayInner {
 pub struct GatewayServerHandle {
     bound_addr: SocketAddr,
     stop: Arc<AtomicBool>,
-    join_handle: Option<JoinHandle<()>>,
+    join_handle: Option<JoinHandle<Result<()>>>,
+}
+
+/// A cloned socket interrupts an incomplete request during shutdown. The worker
+/// sends EOF on normal completion, so retaining this descriptor never delays a
+/// normal response. Finished workers are reaped rather than retained forever.
+struct GatewayConnection {
+    socket: TcpStream,
+    thread: Option<JoinHandle<()>>,
+}
+impl GatewayConnection {
+    fn stop(&self) -> Result<()> {
+        match self.socket.shutdown(Shutdown::Both) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotConnected => Ok(()),
+            Err(e) => Err(GleanItError::StorageError {
+                detail: format!("gateway connection shutdown: {e}"),
+            }),
+        }
+    }
+    fn finish(&mut self) -> Result<()> {
+        let Some(thread) = self.thread.take() else {
+            return Ok(());
+        };
+        let stopped = self.stop();
+        let joined = thread.join().map_err(|_| GleanItError::StorageError {
+            detail: "gateway connection worker panicked".into(),
+        });
+        stopped.and(joined)
+    }
+}
+impl Drop for GatewayConnection {
+    fn drop(&mut self) {
+        if let Err(error) = self.finish() {
+            eprintln!("gateway shutdown: {error}");
+        }
+    }
 }
 
 impl GatewayServerHandle {
@@ -184,17 +220,71 @@ impl GatewayServerHandle {
     }
 
     pub fn shutdown(&mut self) {
+        if let Err(error) = self.try_shutdown() {
+            eprintln!("gateway shutdown: {error}");
+        }
+    }
+
+    /// Stop accepting, close pending sockets and join every accepted connection.
+    /// A completed shutdown is idempotent and never contacts a later listener.
+    pub fn try_shutdown(&mut self) -> Result<()> {
+        let Some(h) = self.join_handle.take() else {
+            return Ok(());
+        };
         self.stop.store(true, Ordering::Relaxed);
         let _ = TcpStream::connect_timeout(&self.bound_addr, Duration::from_millis(20));
-        if let Some(h) = self.join_handle.take() {
-            let _ = h.join();
-        }
+        h.join().map_err(|_| GleanItError::StorageError {
+            detail: "gateway acceptor panicked".into(),
+        })?
     }
 }
 
 impl Drop for GatewayServerHandle {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::*;
+    #[test]
+    fn partial_connection_is_closed_and_its_real_worker_is_joined()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let gateway = LoopbackGateway::new(
+            GatewayConfig::default(),
+            Arc::new(HttpsUpstreamTransport::new()?),
+        );
+        let weak = Arc::downgrade(&gateway.inner);
+        let mut handle = gateway.serve_loopback(SocketAddr::from(([127, 0, 0, 1], 0)))?;
+        drop(gateway);
+        let mut socket = TcpStream::connect(handle.bound_addr())?;
+        socket.write_all(b"G")?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        // One reference is the acceptor; the second proves this exact pending
+        // connection has a real worker, rather than only occupying the backlog.
+        while weak.strong_count() < 2 && std::time::Instant::now() < deadline {
+            thread::yield_now();
+        }
+        assert!(weak.strong_count() >= 2);
+        handle.try_shutdown()?;
+        assert!(
+            weak.upgrade().is_none(),
+            "a gateway worker outlived shutdown"
+        );
+        socket.set_read_timeout(Some(Duration::from_millis(200)))?;
+        let mut body = Vec::new();
+        match socket.read_to_end(&mut body) {
+            Ok(_) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ) => {}
+            Err(e) => return Err(e.into()),
+        }
+        handle.try_shutdown()?;
+        Ok(())
     }
 }
 
@@ -377,7 +467,23 @@ impl LoopbackGateway {
         let gw_clone = self.clone();
 
         let join_handle = thread::spawn(move || {
+            let mut connections: Vec<GatewayConnection> = Vec::new();
+            let mut errors = Vec::new();
             while !stop_bg.load(Ordering::Relaxed) {
+                let mut i = 0;
+                while i < connections.len() {
+                    if connections[i]
+                        .thread
+                        .as_ref()
+                        .is_none_or(JoinHandle::is_finished)
+                    {
+                        if let Err(error) = connections.swap_remove(i).finish() {
+                            errors.push(error.to_string());
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
                 match listener.accept() {
                     Ok((mut stream, peer)) => {
                         if !peer.ip().is_loopback() {
@@ -387,8 +493,20 @@ impl LoopbackGateway {
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
                         let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
                         let gw_conn = gw_clone.clone();
-                        thread::spawn(move || {
+                        let socket = match stream.try_clone() {
+                            Ok(socket) => socket,
+                            Err(e) => {
+                                errors.push(format!("gateway socket tracking: {e}"));
+                                continue;
+                            }
+                        };
+                        let worker = thread::spawn(move || {
                             gw_conn.handle_connection(&mut stream);
+                            let _ = stream.shutdown(Shutdown::Both);
+                        });
+                        connections.push(GatewayConnection {
+                            socket,
+                            thread: Some(worker),
                         });
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -398,6 +516,25 @@ impl LoopbackGateway {
                         thread::sleep(Duration::from_millis(10));
                     }
                 }
+            }
+            // Close all reads before joining any in-flight request. Forwarded
+            // requests retain their existing transport/cancellation semantics.
+            for connection in &connections {
+                if let Err(error) = connection.stop() {
+                    errors.push(error.to_string());
+                }
+            }
+            for connection in &mut connections {
+                if let Err(error) = connection.finish() {
+                    errors.push(error.to_string());
+                }
+            }
+            if errors.is_empty() {
+                Ok(())
+            } else {
+                Err(GleanItError::StorageError {
+                    detail: errors.join("; "),
+                })
             }
         });
 

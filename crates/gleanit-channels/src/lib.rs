@@ -10,7 +10,9 @@
 //! 3. 出站超限必须显式分片或带可见截断标记，绝不静默丢字；
 //! 4. 所有驱动均可注入 mock transport，CI 零真实网络。
 
+pub mod connectors;
 pub mod drivers;
+pub mod inbox;
 pub mod outbound;
 pub mod supervisor;
 

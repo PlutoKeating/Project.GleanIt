@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Apply together with compose.yaml. These are read-only TLS inputs, not data volumes.
+services:
+  bootstrap:
+    environment:
+      GLEANIT_BOOTSTRAP_TLS: "true"
+      GLEANIT_BOOTSTRAP_TLS_CERT_FILE: /run/secrets/tls_cert
+      GLEANIT_BOOTSTRAP_TLS_KEY_FILE: /run/secrets/tls_key
+      GLEANIT_BOOTSTRAP_TLS_SERVER_NAME: ${BOOTSTRAP_SERVER_NAME:?set certificate hostname}
+      GLEANIT_BOOTSTRAP_QAD_ADDR: 0.0.0.0:7842
+    ports:
+      - "0.0.0.0:7842:7842/udp"
+    secrets: [tls_cert, tls_key]
+secrets:
+  tls_cert:
+    file: ${BOOTSTRAP_CERT_FILE:?set full certificate chain path}
+  tls_key:
+    file: ${BOOTSTRAP_KEY_FILE:?set TLS private key path}
