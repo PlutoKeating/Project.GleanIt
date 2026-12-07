@@ -13,12 +13,12 @@ GleanIt 不是聊天应用，也不是又一个 agent 框架。它把一个 Agen
 逐场景的需求与现状以 [docs/USER_SCENARIOS.md](docs/USER_SCENARIOS.md) 为准；当前执行计划是
 `.opencode/plans/2026-11-28-quetzalcoatl-host-native-plan.md`。
 
-- 当前工作区版本：`2.1.9`（本轮仅发行 Linux x64 / arm64）
+- 当前工作区版本：`2.2.0`（本轮仅发行 Linux x64 / arm64）
 
-连接修复分支正在接通默认登录、配对和持续直连同步。官方引导入口已恢复 TLS/WS；
-专用 bootstrap、可自托管元数据适配、数据 socket QAD 仍须完成联合接线与发行验收。
-当前局部测试不代表 2.1.9 的多设备问题已经修复；进度见
-[修复计划](.opencode/plans/2026-12-07-peer-connectivity.md)和
+`2.2.0` 完成默认账号 OAuth + Registry DirectIp 同步、群签名元数据候选 + 成员 DirectIp 原件交付、
+以及 Telegram bot / 飞书企业自建 / 钉钉 Stream 三类原生入站；旧 Hub 账号、Pack、群定序、
+云恢复与 Webhook 拉取不再默认启用。当前状态与剩余项见
+[群与入站迁移状态](.opencode/plans/2026-12-08-group-migration-status.md)和
 [官方入口证据](docs/deploy/evidence/2026-12-07-official-bootstrap.md)。
 
 本分支固定使用带逐连接选路补丁的 iroh 1.5.0；来源、校验与退出条件见 [依赖补丁说明](vendor/README.md)。
@@ -162,8 +162,8 @@ curl -fsSL https://gleanit.plutokeating.beer/install | bash -s -- --prefix "$HOM
 
 官方一行安装支持 Linux x64 / arm64。Windows x64 提供完整运行时、Velopack 安装器与便携 zip；安装器暂未启用 Authenticode，SmartScreen 可能提示。macOS 仍只有源码与最小治理外壳。
 
-`2.1.9` 仅发布 Linux 双架构运行时（含内嵌 Web 治理资源），Windows/macOS 与独立配套包不参与本轮发行。
-发行文件为 `gleanit-2.1.9-linux-{x64,arm64}.tar.gz`。旧发行原件与 tag 不重标；本次切换使用全新命名，
+`2.2.0` 仅发布 Linux 双架构运行时（含内嵌 Web 治理资源），Windows/macOS 与独立配套包不参与本轮发行。
+发行文件为 `gleanit-2.2.0-linux-{x64,arm64}.tar.gz`。旧发行原件与 tag 不重标；本次切换使用全新命名，
 旧包从现行渠道撤回，新包、发行 reader 与 `/install` 在同一发布阶段切换。实际发布验收以 [发行说明](docs/RELEASE.md) 的证据为准。
 
 从源码构建（Linux 需 GTK4 >= 4.14、libadwaita >= 1.9、xvfb）：

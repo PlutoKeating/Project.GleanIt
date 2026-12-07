@@ -7,6 +7,17 @@
 仓库 `Project.GleanIt`，项目 GleanIt，CLI `glit`。2.1.9 起包名与运行时采用 `gleanit`，
 默认 `~/.gleanit`，不提供旧命令别名或目录回退。历史 tag 和签名原件保持原身份。
 
+## 2.2.0 默认直连、群签名候选与原生入站
+
+- 默认路径改为账号 OAuth + Registry DirectIp；旧 Hub 账号/Pack/群定序/云恢复/Webhook 拉取
+  不再默认启用，`glit up`/`gleanitd` 不再接受 `--fabric-hub` 等旧参数。
+- 群只把签名授权、候选顺序、head/摘要与短期签名地址 presence 交给元数据服务；正文与原件
+  经授权成员 DirectIp 交付，云端不仲裁 MLS epoch。Welcome 目前仍由本地 CLI 交接。
+- 入站支持 Telegram bot poll、飞书企业自建长连接、钉钉 Stream；通用 push Webhook/企微 XML/IMAP
+  不在本版联网入站范围。
+- 发行文件为 `gleanit-2.2.0-linux-{x64,arm64}.tar.gz`；旧发行原件与 tag 不重标。
+- 验收证据与剩余项见 `.opencode/plans/2026-12-08-group-migration-status.md`。
+
 ## 2.1.9 全新命名切换
 
 - 构建一次 Linux x64 / arm64；签名一次；两发布 job 下载同一个 `release-bundle` artifact。
@@ -211,7 +222,7 @@ curl 和 wget 都要求索引、清单、签名的最终 HTTP 状态为 200。�
 ## 5. 验证签名（任何人、不依赖 GitHub 账号）
 
 ```bash
-TAG=v2.1.9   # 示例：须已发布并在授权槽中，且签名清单包含该架构
+TAG=v2.2.0   # 示例：须已发布并在授权槽中，且签名清单包含该架构
 ASSET="gleanit-${TAG#v}-linux-x64.tar.gz"
 BASE="https://gleanit.plutokeating.beer/api/distribution/v1/releases/$TAG"
 

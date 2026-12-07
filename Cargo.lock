@@ -1693,7 +1693,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-channels"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -1718,7 +1718,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-crypto"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "argon2",
  "blake3",
@@ -1741,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-daemon"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "aes 0.8.4",
  "base64 0.22.1",
@@ -1780,7 +1780,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-desktop"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "gleanit-daemon",
  "gtk4",
@@ -1794,7 +1794,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-domains"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -1810,7 +1810,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-ewave"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -1826,7 +1826,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-fabric"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -1860,7 +1860,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-group"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "blake3",
  "chacha20poly1305 0.10.1",
@@ -1883,7 +1883,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-harness"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "blake3",
  "gleanit-crypto",
@@ -1906,7 +1906,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-install"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -1921,7 +1921,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-kernel"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -1937,7 +1937,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-sandbox"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "blake3",
  "gleanit-crypto",
@@ -1952,7 +1952,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-sandbox-mxc"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "gleanit-sandbox",
  "mxc-sdk",
@@ -1961,7 +1961,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-semantic"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -1974,7 +1974,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-spine"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "blake3",
  "gleanit-crypto",
@@ -1989,7 +1989,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-tray"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "ksni",
  "native-windows-derive",
@@ -1999,7 +1999,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-types"
-version = "2.1.9"
+version = "2.2.0"
 dependencies = [
  "serde",
  "serde_json",
