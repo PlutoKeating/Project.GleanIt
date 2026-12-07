@@ -197,6 +197,84 @@ async fn data_qad_rejects_untrusted_certificate() -> TestResult {
     Ok(())
 }
 
+/// Operator probe over the production `FabricNode::bind` -> `configure_data_qad`
+/// path. Ignored by default; prints the observation instead of asserting it.
+///
+/// ```text
+/// cargo test -p gleanit-fabric --test real_iroh_go_hub_interop \
+///   qad_operator_probe_prints_global_v4 -- --ignored --exact --nocapture
+/// ```
+///
+/// Without `GLEANIT_QAD_TARGET` it starts the repo Go hub on loopback (control
+/// group). With `GLEANIT_QAD_TARGET=https://host[:port]` it probes that host; an
+/// optional `GLEANIT_QAD_CA` names a DER certificate to trust instead of the
+/// embedded roots. No identity, GLEANIT_HOME or user payload is read or written.
+#[ignore = "operator probe: prints the QAD observation, run explicitly"]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn qad_operator_probe_prints_global_v4() -> TestResult {
+    // Keep the control-group hub alive for the whole probe; dropping it kills
+    // the child process.
+    let hub = match std::env::var("GLEANIT_QAD_TARGET") {
+        Ok(_) => None,
+        Err(_) => Some(RunningGoHub::spawn().await?),
+    };
+    let (url, port, ca) = match (std::env::var("GLEANIT_QAD_TARGET"), &hub) {
+        (_, Some(hub)) => (
+            hub.https_url.clone(),
+            hub.qad_port,
+            vec![hub.ca_cert_der.clone()],
+        ),
+        (Ok(target), None) => {
+            let authority = target
+                .trim_end_matches('/')
+                .split_once("://")
+                .and_then(|(_, rest)| rest.split(['/', '?', '#']).next())
+                .ok_or("GLEANIT_QAD_TARGET must be an https URL")?;
+            let port = match authority.rsplit_once(':') {
+                Some((_, p)) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => {
+                    p.parse::<u16>()?
+                }
+                _ => 7842,
+            };
+            let ca = match std::env::var("GLEANIT_QAD_CA") {
+                Ok(path) => vec![fs::read(path)?],
+                Err(_) => Vec::new(),
+            };
+            (target, port, ca)
+        }
+        (Err(_), None) => return Err("no QAD target selected".into()),
+    };
+    let config = data_qad_config(
+        Some(FabricRelaySettings {
+            relay_url: url.clone(),
+            qad_port: port,
+            auth_token: None,
+            custom_ca_certs_der: ca,
+        }),
+        reserve_free_udp_port()?,
+    )?;
+    let node = FabricNode::bind(config, None).await?;
+    let bootstrap = node.wait_for_qad_global_v4(Duration::from_secs(3)).await;
+    println!(
+        "bootstrap_global_v4={:?}",
+        bootstrap.as_ref().map(|r| r.global_v4)
+    );
+    node.configure_data_qad(&url, port).await?;
+    let outcome = node
+        .wait_for_data_qad_global_v4(Duration::from_secs(25))
+        .await;
+    match &outcome {
+        Ok(report) => println!(
+            "global_v4={:?} preferred_relay={:?}",
+            report.global_v4, report.preferred_relay
+        ),
+        Err(err) => println!("global_v4=None url={url}:{port} error={err}"),
+    }
+    node.shutdown().await;
+    outcome?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn data_qad_configuration_rejects_invalid_urls_and_ports() -> TestResult {
     let node = FabricNode::bind(data_qad_config(None, 0)?, None).await?;
