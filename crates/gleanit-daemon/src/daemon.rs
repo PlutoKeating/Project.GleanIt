@@ -3347,7 +3347,7 @@ fn fabric_disabled_response() -> (IpcResponse, bool) {
         IpcResponse::Error {
             code: String::from("PERMISSION_DENIED"),
             detail: String::from(
-                "fabric 未启用：请设置 GLEANIT_FABRIC_HUB_URL（或 glit up --fabric-hub）后重启 gleanitd",
+                "账号节点未就绪：请先执行 `glit login`，等待账号同步完成",
             ),
         },
         false,
