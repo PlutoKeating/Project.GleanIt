@@ -193,19 +193,19 @@ impl GroupMaterialStore {
         self.room(room).join("join").join(invite_id)
     }
     pub fn put_original(&self, room: &str, operation_id: &str, bytes: &[u8]) -> Result<()> {
-        crate::daemon::write_private_file(&self.original_path(room, operation_id), bytes)
+        crate::daemon::write_private_file_atomic(&self.original_path(room, operation_id), bytes)
     }
     pub fn original(&self, room: &str, operation_id: &str) -> Result<Option<Vec<u8>>> {
         read_optional(&self.original_path(room, operation_id))
     }
     pub fn put_keypackage(&self, room: &str, operation_id: &str, bytes: &[u8]) -> Result<()> {
-        crate::daemon::write_private_file(&self.keypackage_path(room, operation_id), bytes)
+        crate::daemon::write_private_file_atomic(&self.keypackage_path(room, operation_id), bytes)
     }
     pub fn keypackage(&self, room: &str, operation_id: &str) -> Result<Option<Vec<u8>>> {
         read_optional(&self.keypackage_path(room, operation_id))
     }
     pub fn put_join(&self, room: &str, invite_id: &str, bytes: &[u8]) -> Result<()> {
-        crate::daemon::write_private_file(&self.join_path(room, invite_id), bytes)
+        crate::daemon::write_private_file_atomic(&self.join_path(room, invite_id), bytes)
     }
     pub fn join(&self, room: &str, invite_id: &str) -> Result<Option<Vec<u8>>> {
         read_optional(&self.join_path(room, invite_id))
