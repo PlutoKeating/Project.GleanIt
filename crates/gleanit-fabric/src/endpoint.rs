@@ -610,6 +610,7 @@ struct SovereignAuthHook {
     objects: bool,
     keys: Option<crate::peer_keys::KeyService>,
     ingress: Option<crate::ingress_peer::IngressService>,
+    group: Option<crate::group_peer::GroupPeerService>,
     peers: Arc<RwLock<AuthorizedPeerDirectory>>,
     weak_conns: Arc<Mutex<BTreeMap<EndpointId, Vec<WeakConnectionHandle>>>>,
 }
@@ -629,6 +630,17 @@ impl EndpointHooks for SovereignAuthHook {
         if alpn == crate::ingress_peer::INGRESS_ALPN {
             return if self
                 .ingress
+                .as_ref()
+                .is_some_and(|s| s.allowed(remote_addr.id.as_bytes()))
+            {
+                BeforeConnectOutcome::Accept
+            } else {
+                BeforeConnectOutcome::Reject
+            };
+        }
+        if alpn == crate::group_peer::GROUP_ALPN {
+            return if self
+                .group
                 .as_ref()
                 .is_some_and(|s| s.allowed(remote_addr.id.as_bytes()))
             {
@@ -677,6 +689,21 @@ impl EndpointHooks for SovereignAuthHook {
             return AfterHandshakeOutcome::Reject {
                 error_code: 403u32.into(),
                 reason: b"ingress authorization unavailable".to_vec(),
+            };
+        }
+        if conn.alpn() == crate::group_peer::GROUP_ALPN {
+            if let Some(group) = &self.group
+                && group.track(conn).is_ok()
+                && let Ok(mut conns) = self.weak_conns.lock()
+            {
+                let list = conns.entry(conn.remote_id()).or_default();
+                list.retain(|w| w.upgrade().is_some());
+                list.push(conn.weak_handle());
+                return AfterHandshakeOutcome::Accept;
+            }
+            return AfterHandshakeOutcome::Reject {
+                error_code: 403u32.into(),
+                reason: b"group authorization unavailable".to_vec(),
             };
         }
         if conn.alpn() == crate::peer_keys::KEYS_ALPN {
@@ -801,7 +828,8 @@ pub(crate) fn require_direct(conn: &Connection) -> Result<()> {
     if (conn.alpn() == FABRIC_ALPN
         || conn.alpn() == pack_store::ALPN
         || conn.alpn() == crate::peer_keys::KEYS_ALPN
-        || conn.alpn() == crate::ingress_peer::INGRESS_ALPN)
+        || conn.alpn() == crate::ingress_peer::INGRESS_ALPN
+        || conn.alpn() == crate::group_peer::GROUP_ALPN)
         && conn.close_reason().is_none()
         && matches!(
             inspect_connection_best_path(conn),
@@ -1062,6 +1090,7 @@ pub struct FabricNode {
     endpoint: Endpoint,
     keys: crate::peer_keys::KeyService,
     ingress: crate::ingress_peer::IngressService,
+    group: crate::group_peer::GroupPeerService,
     objects: ObjectPlane,
     bootstrap: Endpoint,
     mem_lookup: MemoryLookup,
@@ -1122,6 +1151,7 @@ impl FabricNode {
             &config.device,
             registry.clone(),
         );
+        let group = crate::group_peer::GroupPeerService::new(local_dev_id);
         let mut directory = AuthorizedPeerDirectory::from_ring(&config.epoch_ring, local_dev_id);
         directory.registry = registry;
         let peers = Arc::new(RwLock::new(directory));
@@ -1134,6 +1164,7 @@ impl FabricNode {
             objects: objects_enabled,
             keys: Some(keys.clone()),
             ingress: Some(ingress.clone()),
+            group: Some(group.clone()),
             peers: Arc::clone(&peers),
             weak_conns: Arc::clone(&weak_conns),
         };
@@ -1151,12 +1182,14 @@ impl FabricNode {
                     pack_store::ALPN.to_vec(),
                     crate::peer_keys::KEYS_ALPN.to_vec(),
                     crate::ingress_peer::INGRESS_ALPN.to_vec(),
+                    crate::group_peer::GROUP_ALPN.to_vec(),
                 ]
             } else {
                 vec![
                     FABRIC_ALPN.to_vec(),
                     crate::peer_keys::KEYS_ALPN.to_vec(),
                     crate::ingress_peer::INGRESS_ALPN.to_vec(),
+                    crate::group_peer::GROUP_ALPN.to_vec(),
                 ]
             })
             .portmapper_config(PortmapperConfig::Disabled)
@@ -1203,6 +1236,7 @@ impl FabricNode {
                 objects: false,
                 keys: None,
                 ingress: None,
+                group: None,
                 ..auth_hook
             });
         if let Some(bind_addr) = config.bind_ipv4 {
@@ -1300,6 +1334,7 @@ impl FabricNode {
         let agent_id = config.agent_id;
         let keys_accept = keys.clone();
         let ingress_accept = ingress.clone();
+        let group_accept = group.clone();
 
         let accept_join = tokio::spawn(async move {
             while let Some(incoming) = ep_accept.accept().await {
@@ -1313,6 +1348,7 @@ impl FabricNode {
                 let local_cap_clone = local_cap_ann.clone();
                 let keys_conn = keys_accept.clone();
                 let ingress_conn = ingress_accept.clone();
+                let group_conn = group_accept.clone();
 
                 tokio::spawn(async move {
                     let Ok(conn) = accepting.await else {
@@ -1324,6 +1360,10 @@ impl FabricNode {
                     }
                     if conn.alpn() == crate::peer_keys::KEYS_ALPN {
                         keys_conn.serve(conn).await;
+                        return;
+                    }
+                    if conn.alpn() == crate::group_peer::GROUP_ALPN {
+                        group_conn.serve(conn).await;
                         return;
                     }
                     let remote_id = conn.remote_id();
@@ -1532,6 +1572,7 @@ impl FabricNode {
             endpoint,
             keys,
             ingress,
+            group,
             objects,
             bootstrap,
             mem_lookup,
@@ -1571,6 +1612,28 @@ impl FabricNode {
         peer_addr: EndpointAddr,
     ) -> crate::ingress_peer::IngressResult<crate::ingress_peer::IngressChannel> {
         self.ingress.open(&self.endpoint, peer_addr).await
+    }
+
+    /// Install the restricted cross-Agent group material handler. The handler
+    /// re-derives room permission from its own verified metadata on every read.
+    pub fn install_group_handler(
+        &self,
+        handler: Arc<dyn crate::group_peer::GroupPeerHandler>,
+    ) -> crate::group_peer::GroupPeerResult<()> {
+        self.group.install(handler)
+    }
+
+    /// Immediately closes all group exchanges, retaining the fixed device identity.
+    pub fn remove_group_handler(&self) -> crate::group_peer::GroupPeerResult<()> {
+        self.group.remove()
+    }
+
+    /// Direct data candidates only. No bootstrap dial or relay fallback.
+    pub async fn open_group(
+        &self,
+        peer_addr: EndpointAddr,
+    ) -> crate::group_peer::GroupPeerResult<crate::group_peer::GroupPeerChannel> {
+        self.group.open(&self.endpoint, peer_addr).await
     }
 
     /// Install the restricted key handler. Scope must come from the same pinned
