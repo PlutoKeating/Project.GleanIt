@@ -66,7 +66,6 @@ Commands:
   sayit       Product: connect --projects id,id (or --all-projects) | reauthorize | status | disconnect | cancel | pull [--home DIR]
   jellit      Product: connect | reauthorize | status | disconnect | cancel; --purpose behavior|feedback
               Product data pull is not connected in this build.
-  webhook     零知识 Webhook 入站：pull [--limit N] | status | register | rotate
   domain      五大首发领域包：list | show <id> | use <id>
               本版本仅完成领域包的声明、校验与切换审计；
               实机执行（紧急告警、引用强制、答案拦截）随 Runner 接入生效
@@ -2507,130 +2506,6 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
     })?)
 }
 
-fn run_webhook(args: &[String]) -> Result<()> {
-    let mut home: Option<PathBuf> = None;
-    let mut json_mode = false;
-    let mut action: Option<String> = None;
-    let mut after = 0i64;
-    let mut limit = 100u32;
-    let mut i = 0usize;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--json" => json_mode = true,
-            "--home" => {
-                i += 1;
-                let v = args.get(i).ok_or_else(|| GleanItError::StorageError {
-                    detail: String::from("--home 缺少目录参数"),
-                })?;
-                home = Some(PathBuf::from(v));
-            }
-            "--after" => {
-                i += 1;
-                let v = args.get(i).ok_or_else(|| GleanItError::StorageError {
-                    detail: String::from("--after 缺少游标"),
-                })?;
-                after = v.parse::<i64>().map_err(|e| GleanItError::StorageError {
-                    detail: format!("非法 --after: {e}"),
-                })?;
-            }
-            "--limit" => {
-                i += 1;
-                let v = args.get(i).ok_or_else(|| GleanItError::StorageError {
-                    detail: String::from("--limit 缺少数量"),
-                })?;
-                limit = v.parse::<u32>().map_err(|e| GleanItError::StorageError {
-                    detail: format!("非法 --limit: {e}"),
-                })?;
-            }
-            "pull" | "status" | "register" | "rotate" => {
-                action = Some(String::from(args[i].as_str()))
-            }
-            other => {
-                return Err(GleanItError::StorageError {
-                    detail: format!("未知选项: {other}"),
-                });
-            }
-        }
-        i += 1;
-    }
-    let glit_home = resolve_gleanit_home(home);
-    let client = require_daemon(&glit_home)?;
-    match action.as_deref().unwrap_or("status") {
-        "pull" => match client.call(&IpcRequest::WebhookPull { after, limit })? {
-            IpcResponse::WebhookPull(report) => {
-                if json_mode {
-                    print_json(&report)?;
-                } else {
-                    println!(
-                        "pulled={} persisted={} acked={} queue_depth={} next_cursor={}",
-                        report.pulled,
-                        report.persisted,
-                        report.acked,
-                        report.queue_depth,
-                        report.next_cursor
-                    );
-                    for failure in &report.failures {
-                        println!(
-                            "  - {} [{}] {}",
-                            failure.event_id, failure.error_code, failure.detail
-                        );
-                    }
-                }
-                Ok(())
-            }
-            IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),
-            other => Err(GleanItError::StorageError {
-                detail: format!("未知的 IPC 响应: {other:?}"),
-            }),
-        },
-        "register" | "rotate" => {
-            match client.call(&IpcRequest::WebhookRegisterKey {
-                rotate: action.as_deref() == Some("rotate"),
-            })? {
-                IpcResponse::WebhookQueueStatus(status) => {
-                    if json_mode {
-                        print_json(&status)?;
-                    } else {
-                        println!(
-                            "registered={} key_id={} device_id={} queue_depth={}",
-                            status.registered, status.key_id, status.device_id, status.queue_depth
-                        );
-                    }
-                    Ok(())
-                }
-                IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),
-                other => Err(GleanItError::StorageError {
-                    detail: format!("未知的 IPC 响应: {other:?}"),
-                }),
-            }
-        }
-        "status" => match client.call(&IpcRequest::WebhookStatus)? {
-            IpcResponse::WebhookQueueStatus(status) => {
-                if json_mode {
-                    print_json(&status)?;
-                } else {
-                    println!(
-                        "registered={} key_id={} device_id={} queue_depth={} max_queue={}",
-                        status.registered,
-                        status.key_id,
-                        status.device_id,
-                        status.queue_depth,
-                        status.max_queue
-                    );
-                }
-                Ok(())
-            }
-            IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),
-            other => Err(GleanItError::StorageError {
-                detail: format!("未知的 IPC 响应: {other:?}"),
-            }),
-        },
-        other => Err(GleanItError::StorageError {
-            detail: format!("未知 webhook 子命令 `{other}`"),
-        }),
-    }
-}
-
 /// 读口令：`--passphrase-stdin` 时读标准输入的第一行；否则在终端上提示输入（不回显）。
 ///
 /// 交互式输入统一走 `rpassword`（Unix 与 Windows 共用同一条路径）。绝不调用 `stty`：
@@ -3150,7 +3025,6 @@ fn dispatch_cli(raw_args: Vec<String>) -> Result<()> {
         "reflect" => run_reflect(rest),
         "bring" => run_bring(rest),
         "approve" => run_approve(rest),
-        "webhook" => run_webhook(rest),
         "domain" => run_domain(rest),
         other => Err(GleanItError::StorageError {
             detail: format!("未知子命令 `{other}`\n{USAGE_TEXT}"),

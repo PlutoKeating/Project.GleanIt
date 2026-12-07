@@ -18,7 +18,6 @@ pub mod host_connect_opencode;
 pub mod host_hook;
 pub mod host_mcp;
 pub mod host_sessions;
-pub mod ingress_key;
 pub mod ingress_runtime;
 pub mod jellit_behavior;
 pub mod local_ipc;
@@ -41,7 +40,6 @@ mod sea_ops;
 mod sea_sync;
 pub mod version_gate;
 pub mod web_console;
-pub mod webhook;
 
 pub use channels::{ChannelRuntime, LocalIntentSpool};
 pub use daemon::{
@@ -59,8 +57,6 @@ pub use group::{
     GroupInviteOutcome, GroupLeaveOutcome, GroupMemberView, GroupRevokeOutcome, GroupRoomRuntime,
     GroupRoomSummary, GroupSendOutcome, base64_decode, base64_encode,
 };
-pub use ingress_key::{ChannelIngressKey, ingress_and_device_keys_differ};
 pub use local_ipc::{IpcClient, IpcRequest, IpcResponse, validate_loopback_host_and_origin};
 pub use platform_crypto::{decrypt_json_envelope, decrypt_wecom};
 pub use sea_governance::DirectiveDraft;
-pub use webhook::{WebhookPullFailure, WebhookPullReport, WebhookPulledEvent, decrypt_and_persist};

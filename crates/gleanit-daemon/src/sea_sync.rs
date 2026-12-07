@@ -16,6 +16,7 @@ const SENT_FILE: &str = "fabric/sealed_keys_sent.json";
 /// 本机持久化的待撤销钥匙名。
 const PENDING_DELETES_FILE: &str = "fabric/sealed_keys_pending_deletes.json";
 /// 纪元钥匙在这条路上的名字前缀。
+#[allow(dead_code)]
 pub(crate) const EPOCH_KEY_PREFIX: &str = "epoch-key/";
 
 #[derive(Default, Serialize, Deserialize)]
