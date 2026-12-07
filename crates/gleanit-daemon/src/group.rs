@@ -137,6 +137,8 @@ pub struct GroupRoomSummary {
     pub quarantined: Vec<GroupQuarantineRecord>,
     /// 最早的未消费语义行；`Some` 时发送必须冲突直到显式消费。
     pub pending_semantic_group_seq: Option<u64>,
+    /// 第一个缺少已验原件、尚未能应用的候选序号。
+    pub waiting_material_group_seq: Option<u64>,
     /// 本机是否是群主（负责提交离群提案）。
     pub is_owner: bool,
     pub metadata_connected: bool,
@@ -207,6 +209,7 @@ pub struct PreparedSync {
     pub head_group_seq: u64,
     pub after_seq: u64,
     pub backend: Arc<GroupBackend>,
+    pub waiting: Option<u64>,
 }
 
 /// 被群主显式隔离（跳过）的 Hub 提交：审计记录，绝不允许静默忽略。
@@ -336,6 +339,8 @@ struct ManagedRoom {
     mls_cursor_seq: u64,
     /// 最早的未消费语义行（约束/点名追问/打断等）。
     pending_semantic_seq: Option<u64>,
+    /// 缺原件而停在此候选之前。
+    waiting_material_seq: Option<u64>,
     /// 本机自己发布到的最大 server_seq（仅诊断/去重，不参与已读判定）。
     own_published_seq: u64,
     /// 群主显式隔离的提交（同步时跳过，但必须在状态里可见）。
@@ -372,6 +377,7 @@ struct KeyPackageBundle {
 struct WelcomeBundle {
     v: u32,
     room: String,
+    secrecy_level: u8,
     invite_id: String,
     admission_seq: u64,
     admission_head_seq: u64,
@@ -517,6 +523,7 @@ impl GroupRoomRuntime {
                 last_seen_group_seq: room.semantic_read_seq,
                 mls_cursor_group_seq: room.mls_cursor_seq,
                 pending_semantic_group_seq: room.pending_semantic_seq,
+                waiting_material_group_seq: room.waiting_material_seq,
                 own_published_group_seq: room.own_published_seq,
                 quarantined: room.quarantined.clone(),
                 is_owner: room.is_owner,
@@ -563,6 +570,7 @@ impl GroupRoomRuntime {
                     semantic_read_seq: entry.last_seen_group_seq,
                     mls_cursor_seq: entry.mls_cursor_group_seq,
                     pending_semantic_seq: entry.pending_semantic_group_seq,
+                    waiting_material_seq: entry.waiting_material_group_seq,
                     own_published_seq: entry.own_published_group_seq,
                     quarantined: entry.quarantined,
                     is_owner: entry.is_owner,
@@ -602,6 +610,7 @@ impl GroupRoomRuntime {
                 semantic_read_seq: 0,
                 mls_cursor_seq: 0,
                 pending_semantic_seq: None,
+                waiting_material_seq: None,
                 own_published_seq: 0,
                 quarantined: Vec::new(),
                 is_owner: true,
@@ -745,6 +754,7 @@ impl GroupRoomRuntime {
             .ok_or_else(|| GleanItError::PermissionDenied {
                 detail: format!("群 {room_id} 尚未在本机创建/加入"),
             })?;
+        let secrecy_level = room.secrecy_level;
         let invitation = room.engine.prepare_invitation(
             &key_package,
             agent_id,
@@ -786,6 +796,7 @@ impl GroupRoomRuntime {
         let welcome = WelcomeBundle {
             v: 1,
             room: room_id.to_owned(),
+            secrecy_level,
             invite_id,
             admission_seq,
             admission_head_seq: admission_head.seq,
@@ -854,10 +865,11 @@ impl GroupRoomRuntime {
                 gate: AnpP9FloorGate::new(room_id),
                 engine,
                 identity,
-                secrecy_level: 1,
+                secrecy_level: bundle.secrecy_level,
                 semantic_read_seq: bundle.admission_seq,
                 mls_cursor_seq: bundle.admission_seq,
                 pending_semantic_seq: None,
+                waiting_material_seq: None,
                 own_published_seq: 0,
                 quarantined: Vec::new(),
                 is_owner: false,
@@ -1064,6 +1076,7 @@ impl GroupRoomRuntime {
                 room.engine.persist_to(store)?;
             }
             room.mls_cursor_seq = prepared.head_group_seq;
+            room.waiting_material_seq = prepared.waiting;
         }
         if let Some((seq, head)) = last_advance
             && let Some(mut state) = prepared.backend.state.get(&prepared.room_id)?
@@ -1380,6 +1393,7 @@ impl GroupRoomRuntime {
             own_published_group_seq: room.own_published_seq,
             quarantined: room.quarantined.clone(),
             pending_semantic_group_seq: room.pending_semantic_seq,
+            waiting_material_group_seq: room.waiting_material_seq,
             is_owner: room.is_owner,
             metadata_connected: self.backend.is_some(),
         })
@@ -1796,6 +1810,9 @@ struct RegistryEntry {
     /// 未消费的语义行（旧注册表缺省 None）。
     #[serde(default)]
     pending_semantic_group_seq: Option<u64>,
+    /// 缺原件停等的候选序号（旧注册表缺省 None）。
+    #[serde(default)]
+    waiting_material_group_seq: Option<u64>,
     /// 己方发布游标（旧注册表缺省 0）。
     #[serde(default)]
     own_published_group_seq: u64,

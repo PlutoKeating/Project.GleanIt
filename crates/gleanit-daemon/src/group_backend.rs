@@ -501,6 +501,8 @@ pub struct GroupPrepared {
     pub commits: Vec<GroupWireCommit>,
     pub head: GroupLogHead,
     pub after_seq: u64,
+    /// First candidate whose original is not locally or remotely available.
+    pub waiting: Option<u64>,
 }
 
 impl GroupSyncContext {
@@ -899,7 +901,7 @@ impl GroupBackend {
         let access = self.context.access().await?;
         let borrowed = crate::ingress_runtime::borrowed(&access);
         let read = self.context.read(&plan.scope, &plan.author);
-        let authors = self.authors(&client, &borrowed, &read, &plan.key).await?;
+        let (authors, device_states) = self.authors(&client, &borrowed, &read, &plan.key).await?;
         let mut room_view = RoomAuthorization {
             authority: plan.scope.authority_digest,
             ..Default::default()
@@ -928,6 +930,13 @@ impl GroupBackend {
             }
         }
         for author in &authors {
+            if !device_states
+                .get(&(author.agent.clone(), author.device.clone()))
+                .copied()
+                .unwrap_or(false)
+            {
+                continue;
+            }
             if let (Ok(key), Ok(agent), Ok(device)) = (
                 hex_decode_fixed::<32>("group author key", &author.key),
                 author.agent.parse::<AgentId>(),
@@ -969,6 +978,7 @@ impl GroupBackend {
                     commits,
                     head: after,
                     after_seq: plan.after.seq,
+                    waiting: None,
                 });
             }
             for receipt in &page.entries {
@@ -977,20 +987,22 @@ impl GroupBackend {
                         .candidates
                         .insert(receipt.candidate.operation_id.clone(), (receipt.seq, agent));
                 }
-                let original = self
+                let original = match self
                     .original_for(&plan.room, &plan.scope, receipt, &authors)
                     .await
-                    .map_err(|error| {
-                        eprintln!(
-                            "group original unavailable room={} op={} author={}/{} seq={}: {error}",
-                            plan.room,
-                            receipt.candidate.operation_id,
-                            receipt.candidate.author_agent,
-                            receipt.candidate.author_device,
-                            receipt.seq
-                        );
-                        error
-                    })?;
+                {
+                    Ok(original) => original,
+                    Err(_) => {
+                        self.install_view(&plan.room, room_view.clone());
+                        return Ok(GroupPrepared {
+                            room: plan.room.clone(),
+                            commits,
+                            head: after,
+                            after_seq: plan.after.seq,
+                            waiting: Some(receipt.seq),
+                        });
+                    }
+                };
                 let author = authors
                     .iter()
                     .find(|a| {
@@ -1011,6 +1023,7 @@ impl GroupBackend {
                     commits,
                     head: after,
                     after_seq: plan.after.seq,
+                    waiting: None,
                 });
             }
         }
@@ -1021,15 +1034,45 @@ impl GroupBackend {
         access: &metadata::AccountAccess<'_>,
         read: &GroupRead<'_>,
         key: &GroupKey,
-    ) -> Result<Vec<GroupAuthor>> {
+    ) -> Result<(Vec<GroupAuthor>, BTreeMap<(String, String), bool>)> {
         let mut after = 0u64;
         let mut authors = Vec::new();
+        let mut devices: BTreeMap<(String, String), bool> = BTreeMap::new();
         loop {
             let page = client
                 .group_intents(access, read, key, after)
                 .await
                 .map_err(metadata_error)?;
             for auth in &page.entries {
+                let actor = (
+                    auth.intent.author_agent.clone(),
+                    auth.intent.author_device.clone(),
+                );
+                devices.insert(actor, true);
+                match &auth.intent.action {
+                    GroupAction::RevokeDevice { target_device } => {
+                        devices.insert(
+                            (auth.intent.author_agent.clone(), target_device.clone()),
+                            false,
+                        );
+                    }
+                    GroupAction::RemoveAgent { target_agent }
+                    | GroupAction::RevokeSteward { target_agent } => {
+                        for ((agent, _), active) in devices.iter_mut() {
+                            if agent == target_agent {
+                                *active = false;
+                            }
+                        }
+                    }
+                    GroupAction::Leave => {
+                        for ((agent, _), active) in devices.iter_mut() {
+                            if agent == &auth.intent.author_agent {
+                                *active = false;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
                 authors.push(GroupAuthor {
                     owner: auth.actor.owner.clone(),
                     root: auth.actor.root.clone(),
@@ -1047,7 +1090,7 @@ impl GroupBackend {
             (a.agent.as_str(), a.device.as_str()).cmp(&(b.agent.as_str(), b.device.as_str()))
         });
         authors.dedup();
-        Ok(authors)
+        Ok((authors, devices))
     }
     async fn original_for(
         &self,
@@ -1193,7 +1236,7 @@ impl GroupBackend {
         let scope = self.scope(room);
         let author = self.author();
         let read = self.context.read(&scope, &author);
-        let authors = self
+        let (authors, _device_states) = self
             .authors(
                 &client,
                 &crate::ingress_runtime::borrowed(&access),
