@@ -20,14 +20,13 @@ use std::time::Duration;
 use gleanit_group::floor_control::Mention;
 use gleanit_harness::DiscoveryReport;
 use gleanit_spine::V1ImportReport;
-use gleanit_types::{AgentId, DeviceId, GleanItError, Result};
+use gleanit_types::{AgentId, GleanItError, Result};
 use serde::{Deserialize, Serialize};
 
 use gleanit_channels::{ChannelHealth, DeliveryReport};
-use gleanit_fabric::WebhookIngressStatus;
 
 use crate::daemon::{DaemonRuntimeInfo, DaemonStatus, DelegateRunRequest, DelegateRunResponse};
-use crate::fabric::{FabricLoginRequest, FabricLoginResult, FabricNodesReport, FabricRevokeResult};
+use crate::fabric::FabricNodesReport;
 use crate::group::{
     GroupInviteOutcome, GroupLeaveOutcome, GroupMemberView, GroupRevokeOutcome, GroupRoomSummary,
     GroupSendOutcome,
@@ -225,22 +224,8 @@ pub enum IpcRequest {
         soul_dir: PathBuf,
         db_paths: Vec<PathBuf>,
     },
-    /// `glit login`：对 Hub 执行 OPAQUE PIN 或 Bearer 令牌认证并持久化会话。
-    FabricLogin(FabricLoginRequest),
-    /// `glit pair join --code <pairing_id>.<short_code>`。
-    /// 新设备一侧：旧设备确认之后换回根密钥与纪元钥匙（还没确认时报错，稍后再试）。
-    FabricPairComplete {
-        pairing_id: String,
-        short_code: String,
-    },
     /// `glit nodes`：列出 fabric 对等节点、路径类型与当前 Router 租约持有者。
     FabricNodes,
-    /// `glit pair revoke --device <id>`：吊销已配对设备并前向轮换纪元密钥。
-    FabricRevokeDevice {
-        device_id: DeviceId,
-        #[serde(default)]
-        passphrase: Option<String>,
-    },
     /// `glit group create`：创建零知识群房间并构造本地 openmls 引擎。
     GroupCreate {
         room_id: String,
@@ -319,17 +304,6 @@ pub enum IpcRequest {
         channel: String,
         destination: Option<String>,
         text: String,
-    },
-    /// `glit webhook pull`：拉取、解封、落盘并确认 Hub 密封信封。
-    WebhookPull {
-        after: i64,
-        limit: u32,
-    },
-    /// `glit webhook status`：查看入站 key 登记与队列深度。
-    WebhookStatus,
-    /// `glit webhook register` / `glit webhook rotate`：显式登记或轮换本设备入站公钥。
-    WebhookRegisterKey {
-        rotate: bool,
     },
     /// `glit domain list`：列出已装载的五大首发领域包与当前活动包。
     DomainList,
@@ -419,13 +393,7 @@ pub enum IpcResponse {
         detail: String,
     },
     ImportV1(V1ImportReport),
-    FabricLogin(FabricLoginResult),
-    FabricPairComplete {
-        agent_id: gleanit_types::AgentId,
-        ready: bool,
-    },
     FabricNodes(Box<FabricNodesReport>),
-    FabricRevokeDevice(FabricRevokeResult),
     GroupRooms(Vec<GroupRoomSummary>),
     GroupRoom(GroupRoomSummary),
     GroupInvite(GroupInviteOutcome),
@@ -445,10 +413,6 @@ pub enum IpcResponse {
     ChannelUpdate(ChannelHealth),
     /// 单次通道出站投递回执。
     ChannelDelivery(DeliveryReport),
-    /// Webhook 拉取/解封/落盘/确认回执。
-    WebhookPull(crate::webhook::WebhookPullReport),
-    /// Webhook 入站 key 与队列状态。
-    WebhookQueueStatus(WebhookIngressStatus),
     /// 已装载领域包摘要列表（含当前活动标记与可能的审计修复说明）。
     DomainPacks {
         packs: Vec<crate::domains::DomainPackSummary>,

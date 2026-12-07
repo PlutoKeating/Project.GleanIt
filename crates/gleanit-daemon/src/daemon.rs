@@ -1795,42 +1795,9 @@ impl SharedDaemonCore {
         self.fabric.lock().ok().and_then(|g| g.clone())
     }
 
-    /// 通道长连接所有权锚点：有 fabric 时跟随 Hub `witness_epoch` 与 Router 持有者；
-    /// 无 fabric 时由本机守护进程独占。
-    /// 派生/加载本设备独立入站密钥并登记到 Hub（已登录时）。
-    fn register_channel_ingress_key(&self) -> Result<crate::ingress_key::ChannelIngressKey> {
-        let (epoch_key, device_id) = {
-            let guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-                detail: String::from("daemon lock poisoned"),
-            })?;
-            let epoch_key = guard
-                .kernel
-                .spine()
-                .epoch_ring()
-                .current_epoch_key()
-                .cloned()
-                .ok_or_else(|| GleanItError::PermissionDenied {
-                    detail: String::from("当前纪元缺少活跃对称密钥，无法派生通道入站密钥"),
-                })?;
-            (epoch_key, guard.kernel.spine().local_device().device_id())
-        };
-        let key = crate::ingress_key::ChannelIngressKey::load_or_derive(
-            &self.config.gleanit_home,
-            &epoch_key,
-            device_id,
-        )?;
-        if let Some(runtime) = self.fabric_runtime() {
-            runtime.register_channel_ingress_key(
-                self.runtime_info.agent_id,
-                key.public_key(),
-                key.key_id(),
-                &key.device_id().to_string(),
-            )?;
-        }
-        Ok(key)
-    }
-
-    /// 写良知时用的纪元：联网时是 Hub 见证的租约纪元，单机时为 1。
+    /// 通道长连接所有权锚点：联网时跟随 Registry `witness_epoch` 与 Router 持有者，
+    /// 单机时由本机守护进程独占。
+    /// 写良知时用的纪元：联网时是 Registry 见证的租约纪元，单机时为 1。
     /// 多设备下用它丢弃过期纪元写下的变更。
     pub(crate) fn sea_epoch(&self) -> Epoch {
         Epoch::new(self.channel_lease_anchor().0.max(1))
@@ -2678,48 +2645,6 @@ impl SharedDaemonCore {
                     ),
                 }
             }
-            IpcRequest::FabricLogin(req) => {
-                let Some(runtime) = self.fabric_runtime() else {
-                    return fabric_disabled_response();
-                };
-                match runtime.login(&self.config.gleanit_home, &req) {
-                    Ok(rep) => {
-                        let _ = self.register_channel_ingress_key();
-                        (IpcResponse::FabricLogin(rep), false)
-                    }
-                    Err(err) => (
-                        IpcResponse::Error {
-                            code: String::from(err.code().as_str()),
-                            detail: err.to_string(),
-                        },
-                        false,
-                    ),
-                }
-            }
-            IpcRequest::FabricPairComplete {
-                pairing_id,
-                short_code,
-            } => {
-                let Some(runtime) = self.fabric_runtime() else {
-                    return fabric_disabled_response();
-                };
-                match runtime.pair_complete(&self.config.gleanit_home, &pairing_id, &short_code) {
-                    Ok(adoption) => (
-                        IpcResponse::FabricPairComplete {
-                            agent_id: adoption.agent_id,
-                            ready: adoption.ready(),
-                        },
-                        false,
-                    ),
-                    Err(err) => (
-                        IpcResponse::Error {
-                            code: String::from(err.code().as_str()),
-                            detail: err.detail().map_or_else(|| err.to_string(), str::to_owned),
-                        },
-                        false,
-                    ),
-                }
-            }
             IpcRequest::FabricNodes => {
                 if self.config.witness_mode == crate::registry_lease::WitnessMode::Registry
                     || self.direct.get().is_some()
@@ -2745,28 +2670,6 @@ impl SharedDaemonCore {
                     IpcResponse::FabricNodes(Box::new(runtime.nodes_report())),
                     false,
                 )
-            }
-            IpcRequest::FabricRevokeDevice {
-                device_id,
-                passphrase,
-            } => {
-                let Some(runtime) = self.fabric_runtime() else {
-                    return fabric_disabled_response();
-                };
-                match runtime.revoke_device(
-                    &self.config.gleanit_home,
-                    device_id,
-                    passphrase.as_deref(),
-                ) {
-                    Ok(rep) => (IpcResponse::FabricRevokeDevice(rep), false),
-                    Err(err) => (
-                        IpcResponse::Error {
-                            code: String::from(err.code().as_str()),
-                            detail: err.to_string(),
-                        },
-                        false,
-                    ),
-                }
             }
             IpcRequest::GroupCreate {
                 room_id,
@@ -3162,104 +3065,6 @@ impl SharedDaemonCore {
                 let destination = destination.unwrap_or_default();
                 match guard.channels.deliver(&channel, &destination, &text) {
                     Ok(report) => (IpcResponse::ChannelDelivery(report), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::WebhookPull { after, limit } => {
-                let Some(runtime) = self.fabric_runtime() else {
-                    return ipc_error_response(GleanItError::PermissionDenied {
-                        detail: String::from("fabric 未启用，无法连接 Hub 拉取 Webhook"),
-                    });
-                };
-                let agent_id = self.runtime_info.agent_id;
-                let ingress_key = match self.register_channel_ingress_key() {
-                    Ok(key) => key,
-                    Err(err) => return ipc_error_response(err),
-                };
-                let batch = match runtime.pull_webhook_ingress(agent_id, after, limit.clamp(1, 500))
-                {
-                    Ok(batch) => batch,
-                    Err(err) => return ipc_error_response(err),
-                };
-                let (ack_keys, mut report) = {
-                    let Ok(mut guard) = self.state.lock() else {
-                        return ipc_error_response(GleanItError::StorageError {
-                            detail: String::from("daemon lock poisoned"),
-                        });
-                    };
-                    let DaemonMutableState {
-                        ref mut kernel,
-                        ref channels,
-                        ..
-                    } = *guard;
-                    crate::webhook::decrypt_and_persist(
-                        kernel.spine_mut(),
-                        &ingress_key,
-                        channels,
-                        &self.config.gleanit_home,
-                        &batch.events,
-                        now_unix_ms(),
-                    )
-                };
-                let acked = match runtime.ack_webhook_ingress(agent_id, &ack_keys) {
-                    Ok(deleted) => deleted,
-                    Err(err) => return ipc_error_response(err),
-                };
-                report.acked = acked;
-                // 游标只跨越连续 acked/dead-lettered 行；头部失败行必须保留在队首以便重试。
-                report.next_cursor = contiguous_ack_cursor(after, &batch.events, &ack_keys);
-                report.queue_depth = batch.queue_depth.saturating_sub(acked);
-                (IpcResponse::WebhookPull(report), false)
-            }
-            IpcRequest::WebhookRegisterKey { rotate } => {
-                let Some(runtime) = self.fabric_runtime() else {
-                    return ipc_error_response(GleanItError::PermissionDenied {
-                        detail: String::from("fabric 未启用，无法登记 Webhook 入站公钥"),
-                    });
-                };
-                let device_id = {
-                    let Ok(guard) = self.state.lock() else {
-                        return ipc_error_response(GleanItError::StorageError {
-                            detail: String::from("daemon lock poisoned"),
-                        });
-                    };
-                    guard.kernel.spine().local_device().device_id()
-                };
-                let key = if rotate {
-                    match crate::ingress_key::ChannelIngressKey::rotate(
-                        &self.config.gleanit_home,
-                        device_id,
-                    ) {
-                        Ok(key) => key,
-                        Err(err) => return ipc_error_response(err),
-                    }
-                } else {
-                    match self.register_channel_ingress_key() {
-                        Ok(key) => key,
-                        Err(err) => return ipc_error_response(err),
-                    }
-                };
-                if let Err(err) = runtime.register_channel_ingress_key(
-                    self.runtime_info.agent_id,
-                    key.public_key(),
-                    key.key_id(),
-                    &key.device_id().to_string(),
-                ) {
-                    return ipc_error_response(err);
-                }
-                match runtime.webhook_ingress_status(self.runtime_info.agent_id) {
-                    Ok(status) => (IpcResponse::WebhookQueueStatus(status), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::WebhookStatus => {
-                let Some(runtime) = self.fabric_runtime() else {
-                    return ipc_error_response(GleanItError::PermissionDenied {
-                        detail: String::from("fabric 未启用，无法查询 Hub Webhook 状态"),
-                    });
-                };
-                match runtime.webhook_ingress_status(self.runtime_info.agent_id) {
-                    Ok(status) => (IpcResponse::WebhookQueueStatus(status), false),
                     Err(err) => ipc_error_response(err),
                 }
             }
@@ -4007,7 +3812,6 @@ impl GleanItDaemon {
             )?);
         }
         // 已持久化 Hub 会话时，守护进程启动即自动登记本设备独立入站公钥。
-        let _ = shared_core.register_channel_ingress_key();
         // 挂上弱引用并启动心跳线程（仅当 fabric 已启用时需要）。
         // 注意：必须先释放 core_slot 锁再调用 tick_now，否则会与 `core()` 的同一把锁自锁。
         if let (Some(runtime), Some(slot)) = (&fabric_runtime, &fabric_core_slot) {
@@ -4138,24 +3942,6 @@ fn _discovery_reexport_guard() {
     let _ = discover_coding_agents;
 }
 
-/// 游标只能跨越连续已确认/已死信的信封；头部失败行必须留在下一轮队首。
-fn contiguous_ack_cursor(
-    after: i64,
-    events: &[gleanit_fabric::WebhookIngressEnvelope],
-    ack_keys: &[gleanit_fabric::WebhookIngressAckKey],
-) -> i64 {
-    let mut cursor = after;
-    for event in events {
-        let acked = ack_keys
-            .iter()
-            .any(|key| key.channel == event.channel && key.event_id == event.event_id);
-        if !acked {
-            break;
-        }
-        cursor = event.cursor;
-    }
-    cursor
-}
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
@@ -4182,58 +3968,6 @@ mod home_resolution_tests {
             )),
             PathBuf::from("/tmp/glit-explicit")
         );
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-mod webhook_cursor_tests {
-    use super::contiguous_ack_cursor;
-    use gleanit_fabric::{WebhookIngressAckKey, WebhookIngressEnvelope};
-
-    fn env(id: &str, cursor: i64) -> WebhookIngressEnvelope {
-        WebhookIngressEnvelope {
-            event_id: String::from(id),
-            cursor,
-            target_device_id: String::new(),
-            channel: String::from("webhook"),
-            received_at_ms: cursor,
-            enc_hex: String::new(),
-            ciphertext_hex: String::new(),
-            aad_json: String::new(),
-        }
-    }
-
-    #[test]
-    fn cursor_does_not_skip_unacked_head() {
-        let events = vec![env("a", 1), env("b", 2), env("c", 3)];
-        let acks = vec![
-            WebhookIngressAckKey {
-                channel: String::from("webhook"),
-                event_id: String::from("a"),
-            },
-            WebhookIngressAckKey {
-                channel: String::from("webhook"),
-                event_id: String::from("c"),
-            },
-        ];
-        assert_eq!(contiguous_ack_cursor(0, &events, &acks), 1);
-    }
-
-    #[test]
-    fn cursor_advances_over_contiguous_acked_rows() {
-        let events = vec![env("a", 5), env("b", 6)];
-        let acks = vec![
-            WebhookIngressAckKey {
-                channel: String::from("webhook"),
-                event_id: String::from("a"),
-            },
-            WebhookIngressAckKey {
-                channel: String::from("webhook"),
-                event_id: String::from("b"),
-            },
-        ];
-        assert_eq!(contiguous_ack_cursor(4, &events, &acks), 6);
     }
 }
 
