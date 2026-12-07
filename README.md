@@ -24,8 +24,9 @@ GleanIt 不是聊天应用，也不是又一个 agent 框架。它把一个 Agen
 [群与入站迁移状态](.opencode/plans/2026-12-08-group-migration-status.md)和
 [官方入口与 QAD 证据](docs/deploy/evidence/2026-12-08-official-oauth-login-and-api.md)。
 
-升级限制：2.1.9 旧 home 若没有 `fabric/membership_state.json`，2.2.0 会拒绝重新创世并启动失败；
-需要在旧 Hub 一次性迁移成员日志或显式重新配对，当前未自动完成，见 [发版手册](docs/RELEASE.md#220-默认直连群签名候选与原生入站)。
+2.2.0 面向全新安装：不提供 2.1.9 旧 Hub 的迁移路径，旧 Hub 服务与 `sync.quetzal` 入口已停用。
+维护者本机开发环境的历史数据由一次性手工操作保留，不属于产品安装或升级合同；详见
+[发版手册](docs/RELEASE.md#220-默认直连群签名候选与原生入站)。
 
 本分支固定使用带逐连接选路补丁的 iroh 1.5.0；来源、校验与退出条件见 [依赖补丁说明](vendor/README.md)。
 

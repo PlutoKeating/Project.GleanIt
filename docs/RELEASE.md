@@ -21,9 +21,8 @@
   QAD 服务端修复 3× 反放大预算丢弃 CRYPTO 且不重传的问题（保留 RFC 9000 限制，预算不足不推进
   偏移，按 ACK/PTO 重传）。官方 UDP 7842 已从两个外部网络取得 `global_v4`，证据见
   `docs/deploy/evidence/2026-12-08-official-oauth-login-and-api.md`。
-- 2.1.9 旧 home 升级：若只有 `identity/keys.json`/`sovereign_state.json`、没有本地签名成员日志
-  `fabric/membership_state.json`，2.2.0 会拒绝重新创世（避免丢失撤销历史）并在 `glit up` 时失败。
-  需要旧 Hub 一次性迁移成员日志，或显式重新创世并重新配对；当前未自动完成，不计作升级通过。
+- 2.2.0 面向全新安装，不提供 2.1.9 旧 Hub 的迁移或兼容路径；旧 Hub 服务与 `sync.quetzal`
+  入口已停用。维护者本机开发环境的历史数据通过一次性手工操作保留，不是产品支持的升级流程。
 - 发行文件为 `gleanit-2.2.0-linux-{x64,arm64}.tar.gz`；旧发行原件与 tag 不重标。
 - 验收证据与剩余项见 `.opencode/plans/2026-12-08-group-migration-status.md`。
 
