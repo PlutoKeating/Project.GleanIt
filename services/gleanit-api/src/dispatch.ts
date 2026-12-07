@@ -1,5 +1,6 @@
 import routes from "../route-candidate.json";
 import type { Env } from "./config";
+import { parseStrictJson } from './http';
 
 export type WorkerFetch = (request: Request, env: Env, ctx: ExecutionContext) => Promise<Response> | Response;
 const MAX_FALLBACK_BODY_BYTES = 65_536;
@@ -63,7 +64,7 @@ async function hasSensitiveFallbackData(request: Request, url: URL): Promise<boo
   const text = new TextDecoder().decode(bytes);
   if (contentType === "application/x-www-form-urlencoded") return [...new URLSearchParams(text).keys()].some(sensitiveKey);
   if (contentType === "application/json" || contentType?.endsWith("+json")) {
-    try { return jsonHasSensitiveKey(JSON.parse(text)); } catch { return true; }
+    try { return jsonHasSensitiveKey(parseStrictJson(text)); } catch { return true; }
   }
   if (contentType === "multipart/form-data") {
     try { return multipartHasSensitiveField(await request.clone().formData()); } catch { return true; }

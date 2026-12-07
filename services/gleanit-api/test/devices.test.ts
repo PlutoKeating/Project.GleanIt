@@ -7,7 +7,7 @@ import type { Env } from "../src/config";
 import { subHash } from "../src/causally";
 import { ensureAccount, registerDevice, type MetaDb } from "../src/db";
 import { MAX_DEVICE_BODY_BYTES } from "../src/devices";
-import { count, openEmptyD1, openMigratedD1, type SqliteD1 } from "./helpers/sqlite-d1";
+import { count, openEmptyD1, openMigratedD1, registryFor, type SqliteD1 } from "./helpers/sqlite-d1";
 import { startFakeIssuer, type FakeIssuer } from "./helpers/causally";
 import { keyFor } from "./helpers/keys";
 
@@ -29,7 +29,7 @@ describe("设备登记与 /api/me", () => {
       CAUSALLY_CLIENT_IDS: CLIENT_IDS.join(","),
       ALLOWED_HOSTS: "gleanit.plutokeating.beer",
       CORS_ORIGINS: "https://gleanit.plutokeating.beer",
-      APP_ENV: "production",
+      APP_ENV: "development", // Synthetic HTTP issuer is numeric loopback only.
     }) as unknown as Env;
 
   const callWith = async (
@@ -37,8 +37,9 @@ describe("设备登记与 /api/me", () => {
     token: string | null,
     path: string,
     init: CallInit = {},
-  ): Promise<Response> =>
-    makeApp(environment).request(
+  ): Promise<Response> => {
+    if (environment.DB) environment = { ...environment, DEVICE_REGISTRY: registryFor(sqlite, environment.DB) };
+    return makeApp(environment).request(
       `${ORIGIN}${path}`,
       {
         method: init.method ?? "GET",
@@ -54,6 +55,7 @@ describe("设备登记与 /api/me", () => {
       },
       environment,
     );
+  };
 
   const call = (token: string | null, path: string, init: CallInit = {}) => callWith(env(), token, path, init);
   const register = (token: string, body: Record<string, unknown>) => call(token, "/api/devices", { method: "POST", body });

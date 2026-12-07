@@ -91,6 +91,7 @@ describe("prebuilt Worker and built Pages request matrix", () => {
       ["json-token", JSON.stringify({ refresh_token: "body-canary" }), "application/json"],
       ["json-password", JSON.stringify({ password: "body-canary" }), "application/json"],
       ["json-secret", JSON.stringify({ client_secret: "body-canary" }), "application/json"],
+      ["json-duplicate-hidden-secret", '{"nested":{"client_secret":"body-canary"},"\\u006eested":1}', "application/json"],
       ["unsupported-sensitive", "client_secret=body-canary", "application/octet-stream"],
       ["oversized", `note=${"x".repeat(65537)}`, "application/x-www-form-urlencoded"],
     ] satisfies Array<[string, string, string]>)) {

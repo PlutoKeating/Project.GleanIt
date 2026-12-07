@@ -2,7 +2,7 @@
 // after a rotation/withdrawal, an old receipt can acknowledge an active slot,
 // but it can never create one. Only channels.json makes bytes public.
 import type { Env } from "./config";
-import { readCappedBody } from "./http";
+import { parseStrictJson, readCappedBody } from "./http";
 import { manifest, readIndex, signedInventory, tag, type Slot } from "./releases";
 
 const root = "writer/v1/";
@@ -71,7 +71,7 @@ async function receipt(b: R2Bucket, v: string) {
 async function begin(req: Request, b: R2Bucket, version: string, base: number, displaced: string|null) {
   const raw = await readCappedBody(req, 32768);
   need(raw, 400, "plan required (max 32 KiB)");
-  const plan = planOf(JSON.parse(raw), version);
+  const plan = planOf(parseStrictJson(raw) as Plan, version);
   const sums = req.headers.get("X-Release-Sums"), sig = req.headers.get("X-Release-Signature");
   need(sums && sums.length <= 21848 && sig && sig.length <= 128, 422, "signed inventory required");
   let bytes: ArrayBuffer;

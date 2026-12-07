@@ -1,72 +1,19 @@
-// node:sqlite 的 D1 门面，只给单测用；生产走真实 D1。
+// In-memory fixture using the production Node SQL adapter; Cloudflare uses real D1.
 // 直接执行 migrations/0000_meta.sql，而不是按语句打补丁，这样表结构、约束与索引都按真实 SQL 验证。
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { URL } from "node:url";
 
-type SqlValue = string | number | bigint | null | Uint8Array;
+import { SqliteDb as SqliteD1 } from '../../src/node/sqlite';
+import type { MetaStatement } from '../../src/platform';
+import type { MetaDb, RegistryBinding } from '../../src/platform';
+import { Registry } from '../../src/registry';
+import { SqliteStorage } from '../../src/node/storage';
+export { SqliteD1 };
 
-class SqliteStatement {
-  constructor(
-    private readonly db: DatabaseSync,
-    readonly sql: string,
-    readonly params: unknown[] = [],
-  ) {}
-
-  bind(...params: unknown[]) {
-    return new SqliteStatement(this.db, this.sql, params);
-  }
-
-  async first<T = Record<string, unknown>>(): Promise<T | null> {
-    const row = this.db.prepare(this.sql).get(...(this.params as SqlValue[]));
-    return (row as T | undefined) ?? null;
-  }
-
-  async all<T = Record<string, unknown>>() {
-    return {
-      results: this.db.prepare(this.sql).all(...(this.params as SqlValue[])) as T[],
-      success: true,
-      meta: {},
-    };
-  }
-
-  async run() {
-    const result = this.db.prepare(this.sql).run(...(this.params as SqlValue[]));
-    return { success: true, meta: { changes: Number(result.changes), last_row_id: Number(result.lastInsertRowid) } };
-  }
-
-  execute() {
-    if (/^\s*(select|with|pragma)\b/i.test(this.sql) || /\breturning\b/i.test(this.sql)) {
-      const results = this.db.prepare(this.sql).all(...(this.params as SqlValue[])) as Record<string, unknown>[];
-      return { results, success: true, meta: { changes: 0 } };
-    }
-    const result = this.db.prepare(this.sql).run(...(this.params as SqlValue[]));
-    return {
-      results: [] as Record<string, unknown>[],
-      success: true,
-      meta: { changes: Number(result.changes), last_row_id: Number(result.lastInsertRowid) },
-    };
-  }
-}
-
-export class SqliteD1 {
-  constructor(readonly sqlite: DatabaseSync) {}
-
-  prepare(sql: string) {
-    return new SqliteStatement(this.sqlite, sql);
-  }
-
-  async batch(statements: SqliteStatement[]) {
-    this.sqlite.exec("BEGIN");
-    try {
-      const results = statements.map((statement) => statement.execute());
-      this.sqlite.exec("COMMIT");
-      return results;
-    } catch (error) {
-      this.sqlite.exec("ROLLBACK");
-      throw error;
-    }
-  }
+export function registryFor(sqlite: DatabaseSync, db: MetaDb): RegistryBinding {
+  sqlite.exec('CREATE TABLE IF NOT EXISTS node_kv (owner TEXT,key TEXT,value TEXT,PRIMARY KEY(owner,key)); CREATE TABLE IF NOT EXISTS node_alarms (owner TEXT PRIMARY KEY,at INTEGER)');
+  return { fetch: (owner, request) => new Registry({ exclusive: fn => fn({ db, storage: new SqliteStorage(sqlite, owner) }) }).fetch(request) };
 }
 
 export const MIGRATIONS_DIR = new URL("../../migrations/", import.meta.url);
@@ -104,7 +51,7 @@ export function openEmptyD1(): { sqlite: DatabaseSync; d1: SqliteD1 } {
 export class FailingBatchD1 extends SqliteD1 {
   failNext = false;
 
-  override async batch(statements: SqliteStatement[]) {
+  override async batch(statements: MetaStatement[]) {
     if (this.failNext) {
       this.failNext = false;
       throw new Error("d1 unavailable");

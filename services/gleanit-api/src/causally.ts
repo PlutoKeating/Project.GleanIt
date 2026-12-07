@@ -3,9 +3,10 @@
 // - 访问令牌：issuer 由运行时配置，先读发现文档拿到 issuer 与 jwks_uri，再验签（RS256）。
 //   受众/客户端必须落在 CAUSALLY_CLIENT_IDS（gleanit-runtime、gleanit-web）；权限按 scope 判断。
 // - 账号删除：CausallyID 的 RISC 推送，请求体是 secevent+jwt。typ 必须是 secevent+jwt、算法 ES256，
-//   公钥固定在 <issuer>/security-events/jwks.json（与访问令牌的 JWKS 不同）。
+//   公钥默认在 <issuer>/security-events/jwks.json，可显式配置独立的公开 JWKS 地址。
 //   校验失败抛 TokenError，调用方必须返回 4xx 且不删除任何数据。
 import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify, type JWTPayload } from "jose";
+import type { MetaDb } from './platform';
 
 export const ACCOUNT_PURGED = "https://schemas.openid.net/secevent/risc/event-type/account-purged";
 export const ACCESS_TOKEN_ALG = "RS256";
@@ -21,25 +22,41 @@ export class TokenError extends Error {
 
 const trimSlash = (url: string) => url.replace(/\/+$/, "");
 
+/** Trust roots require authenticated transport. Development HTTP is numeric loopback only. */
+export function trustUrl(value: string, appEnv?: string): URL {
+  const url = new URL(value);
+  const localDevelopment = appEnv === 'development' && url.protocol === 'http:' &&
+    (url.hostname === '127.0.0.1' || url.hostname === '[::1]');
+  if ((url.protocol !== 'https:' && !localDevelopment) || url.username || url.password || url.hash) {
+    throw new TokenError('issuer/JWKS requires HTTPS (development HTTP requires numeric loopback)');
+  }
+  return url;
+}
+
 type Discovery = { issuer: string; jwksUri: string };
 const discoveryCache = new Map<string, Promise<Discovery>>();
 
-/** 读（并缓存）CausallyID 的发现文档。issuer 可带或不带结尾斜杠。 */
-export function discoveryFor(issuer: string): Promise<Discovery> {
+/** Discovery and tokens must preserve the configured issuer byte-for-byte. */
+export function discoveryFor(issuer: string, appEnv?: string): Promise<Discovery> {
+  trustUrl(issuer, appEnv);
   const base = trimSlash(issuer);
-  let pending = discoveryCache.get(base);
+  const cacheKey = `${appEnv === 'development' ? 'development' : 'production'}:${issuer}`;
+  let pending = discoveryCache.get(cacheKey);
   if (!pending) {
     pending = (async () => {
-      const res = await fetch(`${base}/.well-known/openid-configuration`, { headers: { accept: "application/json" } });
+      const res = await fetch(`${base}/.well-known/openid-configuration`, { headers: { accept: "application/json" }, redirect: 'manual' });
       if (!res.ok) throw new TokenError(`发现文档读取失败（${res.status}）`);
       const meta = (await res.json()) as { issuer?: unknown; jwks_uri?: unknown };
       if (typeof meta.issuer !== "string" || typeof meta.jwks_uri !== "string") {
         throw new TokenError("发现文档缺少 issuer 或 jwks_uri");
       }
+      trustUrl(meta.issuer, appEnv);
+      trustUrl(meta.jwks_uri, appEnv);
+      if (meta.issuer !== issuer) throw new TokenError('discovery issuer mismatch');
       return { issuer: meta.issuer, jwksUri: meta.jwks_uri };
     })();
-    discoveryCache.set(base, pending);
-    pending.catch(() => discoveryCache.delete(base)); // 网络错误不长期缓存
+    discoveryCache.set(cacheKey, pending);
+    pending.catch(() => discoveryCache.delete(cacheKey)); // 网络错误不长期缓存
   }
   return pending;
 }
@@ -63,6 +80,8 @@ export function grantedScopes(payload: JWTPayload): Set<string> {
 export interface AccessTokenOptions {
   issuer: string;
   clientIds: string[];
+  jwksUri?: string;
+  appEnv?: string;
 }
 
 /** 校验 CausallyID 访问令牌；失败抛 TokenError。返回声明（含 sub）。 */
@@ -70,8 +89,12 @@ export async function verifyAccessToken(token: string, options: AccessTokenOptio
   const allowed = new Set(options.clientIds);
   if (!options.issuer) throw new TokenError("未配置 CausallyID issuer");
   if (allowed.size === 0) throw new TokenError("未配置 CausallyID 客户端");
+  trustUrl(options.issuer, options.appEnv);
+  if (options.jwksUri) trustUrl(options.jwksUri, options.appEnv);
 
-  const { issuer, jwksUri } = await discoveryFor(options.issuer);
+  const { issuer, jwksUri } = options.jwksUri
+    ? { issuer: options.issuer, jwksUri: options.jwksUri }
+    : await discoveryFor(options.issuer, options.appEnv);
   let payload: JWTPayload;
   try {
     ({ payload } = await jwtVerify(token, jwksFor(jwksUri), {
@@ -99,6 +122,8 @@ export async function verifyAccessToken(token: string, options: AccessTokenOptio
 export interface DeletionEventOptions {
   issuer: string;
   clientIds: string[];
+  jwksUri?: string;
+  appEnv?: string;
   now?: number;
 }
 
@@ -114,6 +139,9 @@ export async function verifyDeletionEvent(
   const allowed = options.clientIds.filter(Boolean);
   if (!base) throw new TokenError("未配置 CausallyID issuer");
   if (allowed.length === 0) throw new TokenError("未配置 CausallyID 客户端");
+  trustUrl(base, options.appEnv);
+  const jwksUri = options.jwksUri ?? `${base}/security-events/jwks.json`;
+  trustUrl(jwksUri, options.appEnv);
   const now = options.now ?? Date.now();
 
   let typ: unknown;
@@ -124,12 +152,12 @@ export async function verifyDeletionEvent(
   }
   if (typ !== DELETION_EVENT_TYP) throw new TokenError("事件无效：typ 不是 secevent+jwt");
 
-  const jwks = jwksFor(`${base}/security-events/jwks.json`);
+  const jwks = jwksFor(jwksUri);
   let payload: JWTPayload;
   try {
     ({ payload } = await jwtVerify(token, jwks, {
       algorithms: [DELETION_EVENT_ALG],
-      issuer: [base, `${base}/`],
+      issuer: options.issuer,
       audience: allowed,
       currentDate: new Date(now),
     }));
@@ -149,7 +177,7 @@ export async function verifyDeletionEvent(
     !subject.sub ||
     subject.subject_type !== "iss-sub" ||
     typeof subject.iss !== "string" ||
-    trimSlash(subject.iss) !== base
+    subject.iss !== options.issuer
   ) {
     throw new TokenError("事件无效：缺少账号清除事件或主体不匹配");
   }
@@ -164,7 +192,7 @@ export async function subHash(sub: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export type DeletionDb = Pick<D1Database, "prepare">;
+export type DeletionDb = Pick<MetaDb, "prepare">;
 
 export async function isDeleted(db: DeletionDb, sub: string): Promise<boolean> {
   const row = await db

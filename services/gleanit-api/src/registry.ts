@@ -1,33 +1,20 @@
 import type { Context } from "hono";
 import type { AppEnv } from "./app";
 import { subHash } from "./causally";
-import { MAX_ACTIVE_DEVICES } from "./db";
 import { discovery, expireDiscovery } from "./discovery";
-import { readCappedBody } from "./http";
-import type { Env } from "./config";
-import { checkSignature, fields, hex, uint, uuid, verifyEntry, zero } from "./roster";
+import { parseStrictJson, readCappedBody } from "./http";
+import type { RegistryRuntime, RegistryScope } from './platform';
+import { checkSignature, fields, hex, uint, uuid, emptyHead, index, transition, type Head, type Member } from "./roster";
+import { enroll, pairings } from './onboarding';
+import { beginDeletion, DELETE_INTENT, resumeDeletion } from './deletion';
+import { accountMetadata } from './account-metadata';
+import { ingress, sealIngress, type IngressLease } from './ingress';
+import { groupsAccount, groupRoom } from './groups';
 
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const error = (detail: string, status: number) => json({ detail }, status);
-interface Head {
-  height: number;
-  tip: string;
-  epoch: number;
-  count: number;
-  root: string;
-}
-interface Member {
-  key: string;
-  xwing: string;
-  active: boolean;
-}
-interface Lease {
-  device_id: string;
-  witness_epoch: number;
-  expires_at: number;
-}
-const index = (n: number) => n.toString().padStart(16, "0");
+type Lease = IngressLease;
 
 export async function registryRoute(c: Context<AppEnv>) {
   const agent = c.req.param("agent");
@@ -41,45 +28,49 @@ export async function registryRoute(c: Context<AppEnv>) {
   // Construct an internal request; never forward caller-supplied headers or dispatch paths.
   const body = c.req.method === "POST" ? await readCappedBody(c.req.raw, 4096) : undefined;
   if (body === null) return error("request too large", 413);
-  return ns
-    .get(ns.idFromName(owner))
-    .fetch(`https://registry/${owner}/${agent}/${action}?after=${after}`, { method: c.req.method, body });
+  return ns.fetch(owner, new Request(`https://registry/${owner}/${agent}/${action}?after=${after}`, { method: c.req.method, body }));
 }
 
 /** One serialized metadata writer per account, separate immutable chain and fence per agent. */
-export class DeviceRegistry {
-  constructor(
-    private readonly state: DurableObjectState,
-    private readonly env: Env,
-  ) {}
+export class Registry {
+  constructor(private readonly runtime: RegistryRuntime) {}
 
-  fetch(req: Request): Promise<Response> {
-    return this.state.blockConcurrencyWhile(async () => {
-      try {
-        return await this.handle(req);
-      } catch {
-        return error("registry unavailable", 503);
-      }
-    });
+  async fetch(req: Request): Promise<Response> {
+    try {
+      return await this.runtime.exclusive(scope => this.handle(req, scope), true);
+    } catch {
+      // Individual writes/batches are atomic; earlier durable steps survive failure.
+      return error('registry unavailable', 503);
+    }
   }
 
   alarm(): Promise<void> {
-    return this.state.blockConcurrencyWhile(() => expireDiscovery(this.state.storage));
+    return this.runtime.exclusive(async scope => {
+      if (!await resumeDeletion(scope)) await expireDiscovery(scope.storage);
+    }, true);
   }
 
-  private async handle(req: Request): Promise<Response> {
-    const store = this.state.storage;
+  private async handle(req: Request, scope: RegistryScope): Promise<Response> {
+    const { db, storage: store } = scope;
     const url = new URL(req.url);
-    if (url.pathname === "/purge" && req.method === "DELETE") {
-      await store.deleteAlarm();
-      await store.deleteAll();
-      return new Response(null, { status: 204 });
-    }
-    const [, owner, agent, action] = url.pathname.split("/");
-    if (!hex(owner, 32) || !uuid(agent)) return error("invalid registry address", 400);
+    const [, owner, agent, action, pairing] = url.pathname.split("/");
+    if (owner === 'group') return groupRoom(req, scope);
+    if (!hex(owner, 32)) return error("invalid registry address", 400);
     // Must be INSIDE the same serialization gate as purge, including after eviction.
-    if (!this.env.DB) return error("deletion state unavailable", 503);
-    const pin = await this.env.DB.prepare(
+    if (!db) return error("deletion state unavailable", 503);
+    if (agent === 'delete' && req.method === 'DELETE') {
+      await beginDeletion(scope, owner, Date.now());
+      return json({ state: 'complete' });
+    }
+    if (await store.get(DELETE_INTENT) || await db.prepare('SELECT 1 FROM deleted_subs WHERE sub_hash=?').bind(owner).first()) return error('account deleted', 410);
+    if (agent === 'status') return json({ state: 'active' });
+    if (agent === 'metadata') return accountMetadata(req, owner, db);
+    const A = url.searchParams.get('authority');
+    if (agent === 'default') return hex(A, 32) ? enroll(req, scope, owner, A) : error('invalid authority', 400);
+    if (!uuid(agent)) return error('invalid registry address', 400);
+    const enrollment = await store.get<{ state: string }>('default');
+    if (enrollment?.state === 'pending') return error('enrollment_pending', 409);
+    const pin = await db.prepare(
       `SELECT root_key FROM registry_anchors WHERE sub_hash=? AND agent_id=?
       AND NOT EXISTS(SELECT 1 FROM deleted_subs WHERE sub_hash=?)`,
     )
@@ -88,14 +79,12 @@ export class DeviceRegistry {
     if (!pin) return error("independent anchor required", 403);
     const prefix = `${agent}:`;
     const headKey = prefix + "head";
-    const head = (await store.get<Head>(headKey)) ?? {
-      height: 0,
-      tip: zero,
-      epoch: 1,
-      count: 0,
-      root: pin.root_key,
-    };
+    const head = (await store.get<Head>(headKey)) ?? emptyHead(pin.root_key);
+    if (!hex(head.commitment, 32)) return error('invalid roster state', 409);
     if (head.root !== pin.root_key) return error("root mismatch", 409);
+    if (action === 'groups') return hex(A, 32) ? groupsAccount(req, scope, owner, agent, head, A) : error('invalid authority', 400);
+    if (action === 'pairings') return hex(A, 32) && pairing ? pairings(req, scope, owner, agent, pairing, A, head) : error('invalid authority', 400);
+    if (action === 'ingress') return hex(A, 32) && pairing ? ingress(req, store, owner, agent, pairing, A, head.tip) : error('invalid authority', 400);
     if (req.method === "GET" && action === "roster") {
       const after = Number(url.searchParams.get("after") ?? 0);
       const log = prefix + "log:";
@@ -112,44 +101,17 @@ export class DeviceRegistry {
     if (req.method !== "POST") return error("not found", 404);
     let body: unknown;
     try {
-      body = await req.json();
+      body = parseStrictJson(await req.text());
     } catch {
       return error("invalid JSON", 400);
     }
     if (action === "discovery" || action === "rendezvous")
       return discovery(store, owner, agent, head.tip, action, body);
     if (action === "roster") {
-      const e = verifyEntry(body, owner, agent, head.root);
-      if (!e) return error("invalid signed entry", 400);
-      if (e.height !== head.height + 1 || e.parent !== head.tip)
-        return error("stale or forked checkpoint", 409);
-      const memberKey = prefix + "member:" + e.device_id;
-      const member = await store.get<Member>(memberKey);
-      const add = e.op === "add_device";
-      if (e.epoch !== head.epoch + (add ? 0 : 1)) return error("invalid epoch", 409);
-      if (add && head.count >= MAX_ACTIVE_DEVICES) return error("device_limit_reached", 409);
-      const keyIndex = prefix + "key:" + e.key;
-      if (
-        add
-          ? member || (await store.get(keyIndex))
-          : !member?.active ||
-            member.key !== e.key ||
-            member.xwing !== e.xwing_pubkey_blake3 ||
-            head.count <= 1
-      )
-        return error("invalid member transition", 409);
-      await store.put({
-        [headKey]: {
-          root: head.root,
-          height: e.height,
-          epoch: e.epoch,
-          tip: e.tip,
-          count: head.count + (add ? 1 : -1),
-        },
-        [prefix + "log:" + index(e.height)]: body,
-        [memberKey]: { key: e.key, xwing: e.xwing_pubkey_blake3, active: add },
-        [keyIndex]: true,
-      });
+      const change = await transition(store, owner, agent, head, body);
+      if (change instanceof Response) return change;
+      const { e } = change;
+      await store.put(change.writes);
       return json({ height: e.height, tip: e.tip, freshness: "global_latest_unknown" });
     }
     if (action !== "lease") return error("not found", 404);
@@ -181,8 +143,10 @@ export class DeviceRegistry {
       return error("stale proof", 409);
     if (lease && lease.expires_at > now && (lease.device_id !== device_id || expires_at < lease.expires_at))
       return error("lease held", 409);
-    const next = { device_id, witness_epoch: expected_witness + 1, expires_at };
-    await store.put(leaseKey, next);
-    return json({ ...next, tip, witness_at: now, freshness: "witness_local_only" });
+    const continuing = lease && lease.device_id === device_id && lease.expires_at > now;
+    const next: Lease = { device_id, witness_epoch: expected_witness + 1, expires_at, run_id: continuing ? lease.run_id : expected_witness + 1 };
+    // A single durable boundary seals old ACK authority and all inherited floors.
+    await store.put({ [leaseKey]: next, ...(continuing ? {} : await sealIngress(store, agent)) });
+    return json({ device_id, witness_epoch: next.witness_epoch, expires_at, tip, witness_at: now, freshness: "witness_local_only" });
   }
 }

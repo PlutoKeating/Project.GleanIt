@@ -7,15 +7,18 @@ import type { JWTPayload } from "jose";
 import { authEvent } from "./auth-events";
 import {
   grantedScopes,
+  subHash,
   isDeleted,
   verifyAccessToken,
 } from "./causally";
 import { csv, DEFAULTS, type Env } from "./config";
-import { createDevice, getDevices, removeDevice, revoke } from "./devices";
-import { me } from "./me";
+import { accountMetadataRoute } from './account-metadata';
 import { releaseResponse } from "./releases";
 import { releaseWriter } from "./release-writer";
 import { registryRoute } from "./registry";
+import { onboardingRoute } from './onboarding';
+import { ingressRoute } from './ingress';
+import { groupsRoute } from './groups';
 
 export type AppEnv = {
   Bindings: Env;
@@ -63,7 +66,7 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
 
   let payload: JWTPayload;
   try {
-    payload = await verifyAccessToken(header.slice(7), { issuer, clientIds });
+    payload = await verifyAccessToken(header.slice(7), { issuer, clientIds, jwksUri: c.env.CAUSALLY_JWKS_URL, appEnv: c.env.APP_ENV });
   } catch {
     return c.json({ detail: "unauthorized" }, 401);
   }
@@ -73,6 +76,11 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!c.env.DB) return c.json({ detail: "deletion state unavailable" }, 503);
   try {
     if (await isDeleted(c.env.DB, sub)) return c.json({ detail: "account deleted" }, 410);
+    if (c.env.DEVICE_REGISTRY) {
+      const owner = await subHash(sub);
+      const gate = await c.env.DEVICE_REGISTRY.fetch(owner, new Request(`https://registry/${owner}/status`));
+      if (!gate.ok) return gate;
+    }
   } catch (err) {
     console.error("deleted_subs check failed", err);
     return c.json({ detail: "deletion state unavailable" }, 503);
@@ -114,16 +122,26 @@ export function makeApp(env: Env): Hono<AppEnv> {
   // A release-only deployment does not register any account or device handlers.
   if (env.DEVICE_METADATA_ENABLED === "1") {
     app.post("/api/auth/events", authEvent);
-    app.get("/api/me", requireAuth, me);
+    app.get("/api/me", requireAuth, accountMetadataRoute);
+    app.get('/api/agents/default', requireAuth, requireScope('gleanit.devices.read'), onboardingRoute);
+    app.post('/api/agents/default', requireAuth, requireScope('gleanit.devices.write'), onboardingRoute);
+    app.get('/api/agents/:agent/pairings/:pairing', requireAuth, requireScope('gleanit.devices.read'), onboardingRoute);
+    app.post('/api/agents/:agent/pairings/:pairing', requireAuth, requireScope('gleanit.devices.write'), onboardingRoute);
     app.get("/api/agents/:agent/roster", requireAuth, requireScope("gleanit.devices.read"), registryRoute);
     app.post("/api/agents/:agent/roster", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
     app.post("/api/agents/:agent/lease", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
+    app.get('/api/agents/:agent/ingress/:source', requireAuth, requireScope('gleanit.devices.read'), ingressRoute);
+    app.post('/api/agents/:agent/ingress/:source', requireAuth, requireScope('gleanit.devices.write'), ingressRoute);
+    for (const resource of ['key', 'members', 'intents', 'candidates', 'invitations/:invitation'])
+      app.get(`/api/agents/:agent/groups/:room/${resource}`, requireAuth, requireScope('gleanit.devices.read'), groupsRoute);
+    for (const resource of ['intents', 'candidates'])
+      app.post(`/api/agents/:agent/groups/:room/${resource}`, requireAuth, requireScope('gleanit.devices.write'), groupsRoute);
     app.post("/api/agents/:agent/discovery", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
     app.post("/api/agents/:agent/rendezvous", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
-    app.get("/api/devices", requireAuth, requireScope("gleanit.devices.read"), getDevices);
-    app.post("/api/devices", requireAuth, requireScope("gleanit.devices.write"), createDevice);
-    app.delete("/api/devices/:id", requireAuth, requireScope("gleanit.devices.write"), removeDevice);
-    app.post("/api/devices/:id/revoke", requireAuth, requireScope("gleanit.devices.write"), revoke);
+    app.get("/api/devices", requireAuth, requireScope("gleanit.devices.read"), accountMetadataRoute);
+    app.post("/api/devices", requireAuth, requireScope("gleanit.devices.write"), accountMetadataRoute);
+    app.delete("/api/devices/:id", requireAuth, requireScope("gleanit.devices.write"), accountMetadataRoute);
+    app.post("/api/devices/:id/revoke", requireAuth, requireScope("gleanit.devices.write"), accountMetadataRoute);
   }
 
   const release = (c: Context<AppEnv>) => releaseResponse(c.req.raw, c.env.RELEASES);

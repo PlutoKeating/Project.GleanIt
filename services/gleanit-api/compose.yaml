@@ -1,0 +1,23 @@
+services:
+  metadata:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      GLEANIT_HOME: /data
+      LISTEN_HOST: 0.0.0.0
+      PORT: "8787"
+      CAUSALLY_ISSUER: ${CAUSALLY_ISSUER:?configure your issuer}
+      CONTROL_ORIGIN: ${CONTROL_ORIGIN:?configure your canonical public HTTPS origin}
+      CAUSALLY_JWKS_URL: ${CAUSALLY_JWKS_URL:-}
+      CAUSALLY_EVENT_JWKS_URL: ${CAUSALLY_EVENT_JWKS_URL:-}
+      CAUSALLY_CLIENT_IDS: ${CAUSALLY_CLIENT_IDS:?configure your clients}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:?configure your metadata hostname}
+      CORS_ORIGINS: ${CORS_ORIGINS:?configure your governance origins}
+    volumes:
+      - metadata:/data
+    stop_grace_period: 30s
+volumes:
+  metadata:

@@ -74,6 +74,9 @@ for r in roles: (pathlib.Path(sys.argv[2])/('gleanit-'+sys.argv[3][1:]+'-'+r)).w
     expect((await post("begin",a,"")).status).toBe(401);
     expect((await A.begin(A.raw, {...A.headers,"X-Release-Signature":B.headers["X-Release-Signature"]})).status).toBe(422);
     expect((await A.begin(A.raw.replace("a".repeat(40),"f".repeat(40)))).status).toBe(422);
+    const hidden = A.raw.replace(/"name"\s*:/, '"name":{"private_seed":"synthetic-secret"},"\\u006eame":');
+    expect(JSON.parse(hidden)).toEqual(JSON.parse(A.raw));
+    expect((await A.begin(hidden)).status).toBe(400);
     expect((await A.begin()).status).toBe(200);
     const other = JSON.parse(A.raw);
     other.artifactId = "457";

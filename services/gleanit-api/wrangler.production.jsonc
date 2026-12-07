@@ -21,7 +21,8 @@
     "APP_VERSION": "0.1.0",
     "ALLOWED_HOSTS": "gleanit.plutokeating.beer",
     "CORS_ORIGINS": "https://gleanit.plutokeating.beer",
-    "CAUSALLY_ISSUER": "https://id.causally.xyz",
+    "CAUSALLY_ISSUER": "https://id.causally.xyz/",
+    "CONTROL_ORIGIN": "https://gleanit.plutokeating.beer",
     "CAUSALLY_CLIENT_IDS": "gleanit-runtime,gleanit-web"
   },
   "observability": { "enabled": true }
