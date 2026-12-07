@@ -22,6 +22,9 @@
 - 全量 `cargo test -p gleanit-daemon --tests --test-threads=1`：36 个测试二进制全部 `test result: ok`，无失败（证据 `/tmp/opencode/daemon-tests.log`）。
 - 版本已提升到 `2.2.0`；`Cargo.lock`、README 发行说明、`docs/RELEASE.md` 已同步。
 - 安装/验签脚本：`gen_sums.test.sh` 11/11、`install_verify_sig.test.sh` 148/148、`install_network.test.sh` 148/148（138 次连接全部 loopback）。
+- 独立 reviewer 第二轮确认：P0-1 原件先落盘、P0-4 按房间查设备、P0-5 仅 active owner 可接管、账号名册撤销逐 room 提交 `revoke_device` 均已修；剩余项为原件原子写/名册撤销覆盖/MLS leaf 轮换，均已记录。原子写已改为 `write_private_file_atomic`。
+- `glit --version` 报 `2.2.0`；桌面 Linux 测试中两处自相矛盾断言已修正，`gleanit-desktop --test dynamic_link_and_ui` 17/17。
+- 账号名册撤销 fanout 后 `account_controller` 仍 26/26。
 - 独立 reviewer 首轮 P0 已修：原件先落盘再发布候选；单候选缺原件只推进到等待位置并暴露；设备授权按房间、按当前 intent（含 revoke_device/remove_agent/leave/revoke_steward）收紧；入群安全等级随 Welcome 交接；`GroupSync` 错误不再吞掉；撤销后负例断言通过。
 - 旧 Hub CLI 启动参数已删；Hub Webhook 拉取/公钥登记 IPC、`webhook.rs`、`ingress_key.rs` 及对应测试已删；文档已改为 bootstrap relay/QAD/health + Registry 元数据 + DirectIp。
 
