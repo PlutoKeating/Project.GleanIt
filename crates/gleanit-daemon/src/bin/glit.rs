@@ -525,18 +525,21 @@ fn print_fabric_status_text(fabric: &gleanit_daemon::FabricStatus) {
         }
         return;
     }
-    let hub = fabric.hub_url.as_deref().unwrap_or("(unknown)");
-    let lease = match (fabric.lease.as_str(), fabric.witness_epoch) {
-        ("witnessed", Some(epoch)) => format!("Witnessed(epoch={epoch})"),
-        ("witnessed", None) => String::from("Witnessed"),
-        (other, _) => String::from(other),
-    };
     println!("fabric: enabled");
-    println!("fabric_hub: {hub}");
-    println!("fabric_logged_in: {}", fabric.logged_in);
+    if let Some(id) = &fabric.endpoint_id_hex {
+        println!("fabric_endpoint_id: {id}");
+    }
     println!("fabric_peers: {}", fabric.peer_count);
-    println!("fabric_lease: {lease}");
-    println!("fabric_last_sync_cursor: {}", fabric.last_sync_cursor);
+    println!("fabric_data_sync: {}", fabric.data_sync);
+    if let Some(ms) = fabric.last_direct_sync_ms {
+        println!("fabric_last_direct_sync_ms: {ms}");
+    }
+    if !fabric.lease.is_empty() {
+        println!("fabric_lease: {}", fabric.lease);
+    }
+    if let Some(epoch) = fabric.witness_epoch {
+        println!("fabric_witness_epoch: {epoch}");
+    }
 }
 
 fn parse_flag_value<'a>(args: &'a [String], idx: &mut usize, flag: &str) -> Result<&'a String> {
@@ -3446,7 +3449,7 @@ fn run_group(args: &[String]) -> Result<()> {
                 println!("{tree}");
             }
             if let Some(commit) = outcome.commit_b64 {
-                println!("Commit (publish via Hub):");
+                println!("Commit (metadata candidate):");
                 println!("{commit}");
             }
             println!("mls_epoch={}", outcome.mls_epoch);
