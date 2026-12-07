@@ -21,6 +21,8 @@
 - `services/gleanit-api` 测试 269/269；`cargo check --workspace --all-targets` 通过；`cargo deny check licenses bans sources` 通过；daemon 库 69/69，account_controller 26/26，fabric group_peer 3/3，group_metadata 10/10。
 - 全量 `cargo test -p gleanit-daemon --tests --test-threads=1`：36 个测试二进制全部 `test result: ok`，无失败（证据 `/tmp/opencode/daemon-tests.log`）。
 - 合并旧 Hub 运行时删除（GleanIt `2b1e0095`）后复跑：34 个测试二进制全部 ok（`/tmp/opencode/daemon-tests-hub-removal.log`）。
+- 群 Welcome 授权 DirectIp 已合并（GleanIt `f9522d4f`）：交接包只含邀请元数据/摘要/发起端公钥与地址；加入方凭一次性 permit 取回 Join 材料并验证签名回执；篡改 `candidate_digest` 被拒且不破坏 PendingJoin；群 E2E 4.7s 通过、`group_peer` 4/4。修复 `fetch_join` 在 current-thread runtime 造成 B 端 `Endpoint::close` 永久等待的问题，改用常驻单 worker 多线程 runtime。
+- 合并 Welcome 后最终 `cargo test -p gleanit-daemon --tests --test-threads=1`：34 个测试二进制全部 ok（`/tmp/opencode/daemon-tests-welcome.log`）。
 - 版本已提升到 `2.2.0`；`Cargo.lock`、README 发行说明、`docs/RELEASE.md` 已同步。
 - 安装/验签脚本：`gen_sums.test.sh` 11/11、`install_verify_sig.test.sh` 148/148、`install_network.test.sh` 148/148（138 次连接全部 loopback）。
 - 独立 reviewer 第二轮确认：P0-1 原件先落盘、P0-4 按房间查设备、P0-5 仅 active owner 可接管、账号名册撤销逐 room 提交 `revoke_device` 均已修；剩余项为原件原子写/名册撤销覆盖/MLS leaf 轮换，均已记录。原子写已改为 `write_private_file_atomic`。
