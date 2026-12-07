@@ -16,7 +16,9 @@
   - 发行顺序：原件先原子落盘，再发布候选摘要；单候选缺原件时只推进到等待位置并暴露 `waiting_material_group_seq`，不伪报成功。
   - 设备授权视图按房间、按当前 intent 状态（create/invite/activate/add_device/remove_agent/leave/revoke_device/revoke_steward）收紧。
 - 文档已按新架构重写：`README.md`、`docs/PROTOCOL.md`、`docs/SECURITY.md`、`docs/ARCHITECTURE.md`、`docs/USER_SCENARIOS.md`、`hub/deploy/README.md`、`hub/deploy/hub.env.example`、`website` 文档页。`bash scripts/tests/docs_links.test.sh` 6/6；`website npm test` 98/98。
-- `services/gleanit-api` 测试 269/269；`cargo check --workspace --all-targets` 通过；daemon 库 69/69，account_controller 26/26，fabric group_peer 3/3，group_metadata 10/10。
+- `services/gleanit-api` 测试 269/269；`cargo check --workspace --all-targets` 通过；`cargo deny check licenses bans sources` 通过；daemon 库 69/69，account_controller 26/26，fabric group_peer 3/3，group_metadata 10/10。
+- 独立 reviewer 首轮 P0 已修：原件先落盘再发布候选；单候选缺原件只推进到等待位置并暴露；设备授权按房间、按当前 intent（含 revoke_device/remove_agent/leave/revoke_steward）收紧；入群安全等级随 Welcome 交接；`GroupSync` 错误不再吞掉；撤销后负例断言通过。
+- 旧 Hub CLI 启动参数已删；Hub Webhook 拉取/公钥登记 IPC、`webhook.rs`、`ingress_key.rs` 及对应测试已删；文档已改为 bootstrap relay/QAD/health + Registry 元数据 + DirectIp。
 
 ## 最近提交
 
