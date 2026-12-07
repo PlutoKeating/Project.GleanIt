@@ -6,6 +6,7 @@
 //! 严格收敛于状态脊柱、权限隔离、事件路由与客观校验四项原语，对上层具体模型供应商、
 //! 外部通讯通道与业务工具实现保持完全盲视。
 
+mod commit_run;
 pub mod grant;
 pub mod heart;
 pub mod registry;
@@ -188,6 +189,15 @@ impl<S: MaterializedStore> BlindKernel<S> {
             Some(ws) => Some(compute_workspace_tree_blake3(ws)?),
             None => None,
         };
+        self.lock_spine_checkpoint_with_hash(run_id, ws_blake3, local_wall_ms)
+    }
+
+    fn lock_spine_checkpoint_with_hash(
+        &mut self,
+        run_id: RunId,
+        workspace_tree_blake3: Option<gleanit_types::ArtifactId>,
+        local_wall_ms: u64,
+    ) -> Result<CheckpointLock> {
         let _ = self.spine.seal_checkpoint(Some(run_id), local_wall_ms)?;
         let latest_cp =
             self.spine
@@ -199,7 +209,7 @@ impl<S: MaterializedStore> BlindKernel<S> {
         Ok(CheckpointLock {
             checkpoint_id: latest_cp.checkpoint_id,
             locked_hlc: latest_cp.hlc,
-            workspace_tree_blake3: ws_blake3,
+            workspace_tree_blake3,
         })
     }
 
@@ -269,22 +279,7 @@ impl<S: MaterializedStore> BlindKernel<S> {
         workspace_dir: Option<PathBuf>,
         local_wall_ms: u64,
     ) -> Result<RunRecord> {
-        let run_id = RunId::new_v4();
-        let cp_lock =
-            self.lock_spine_checkpoint_for_run(run_id, workspace_dir.as_ref(), local_wall_ms)?;
-        let initial = RunRecord {
-            run_id,
-            mode: RunMode::Commit,
-            status: RunStatus::Active,
-            title: title.into(),
-            workspace_dir,
-            checkpoint_lock: Some(cp_lock),
-            touched_sinks: BTreeSet::new(),
-            evolved_skills: Vec::new(),
-            verification_mark: None,
-            updated_hlc: cp_lock_hlc_fallback(&self.spine),
-        };
-        self.persist_run_record(initial, local_wall_ms)
+        self.ensure_commit_run(RunId::new_v4(), title, workspace_dir, local_wall_ms)
     }
 
     /// 正交状态切换：`Explore -> Commit`（认领现实机会或委托后立即锁定 `Checkpoint`）。

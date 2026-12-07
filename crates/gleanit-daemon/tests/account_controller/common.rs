@@ -1,0 +1,264 @@
+//! Shared Rust harness for the one existing HTTPS issuer / production Node adapter.
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    process::{Child, Command, Output, Stdio},
+    time::{Duration, Instant},
+};
+
+/// Fixed operation labels only; never include command arguments, identities or payloads.
+pub fn io_context<T>(operation: &'static str, result: std::io::Result<T>) -> std::io::Result<T> {
+    result.map_err(|error| {
+        std::io::Error::new(
+            error.kind(),
+            format!("harness operation={operation} kind={:?}", error.kind()),
+        )
+    })
+}
+
+pub struct Home(pub PathBuf);
+impl Home {
+    pub fn new() -> std::io::Result<Self> {
+        let path = PathBuf::from("/tmp/opencode")
+            .join(format!("account-controller-{}", uuid::Uuid::new_v4()));
+        io_context("home_create_dir", fs::create_dir(&path))?;
+        Ok(Self(path))
+    }
+    pub fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(
+            std::env::var_os("GLEANIT_ACCOUNT_TEST_GLIT")
+                .unwrap_or_else(|| env!("CARGO_BIN_EXE_glit").into()),
+        );
+        command
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .args(args)
+            .arg("--home")
+            .arg(&self.0)
+            .env("HOME", &self.0)
+            .env("XDG_CONFIG_HOME", self.0.join("config"))
+            .env("XDG_DATA_HOME", self.0.join("data"))
+            .env("GLEANIT_HOME", &self.0)
+            .env(
+                "GLEANIT_DAEMON_BIN",
+                std::env::var_os("GLEANIT_ACCOUNT_TEST_DAEMON")
+                    .unwrap_or_else(|| env!("CARGO_BIN_EXE_gleanitd").into()),
+            )
+            .env("GLEANIT_REFLECT", "0")
+            .env("GLEANIT_NOTIFY", "0")
+            .env_remove("GLEANIT_LEASE_WITNESS")
+            .env_remove("GLEANIT_FABRIC_HUB_URL");
+        command
+    }
+    pub fn cli(&self, args: &[&str]) -> std::io::Result<Output> {
+        io_context("home_cli_output", self.command(args).output())
+    }
+}
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = self.cli(&["down"]);
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub struct Fixture {
+    pub home: Home,
+    process: Child,
+    pub origin: String,
+    qad_port: String,
+}
+impl Fixture {
+    pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        Self::with_server(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/account_controller/fixture.mjs"),
+        )
+    }
+    pub fn with_server(server_script: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+        let home = Home::new()?;
+        let mut params = CertificateParams::new(vec!["fixture.invalid".into()])?;
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, "account fixture CA");
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let key = KeyPair::generate()?;
+        let ca = params.self_signed(&key)?;
+        let issuer = rcgen::Issuer::from_params(&params, &key);
+        let leaf_key = KeyPair::generate()?;
+        let leaf =
+            CertificateParams::new(vec!["127.0.0.1".into()])?.signed_by(&leaf_key, &issuer)?;
+        io_context(
+            "fixture_write_ca_der",
+            fs::write(home.0.join("ca.der"), ca.der()),
+        )?;
+        io_context(
+            "fixture_write_ca_pem",
+            fs::write(home.0.join("ca.pem"), ca.pem()),
+        )?;
+        io_context(
+            "fixture_write_cert",
+            fs::write(home.0.join("cert.pem"), leaf.pem()),
+        )?;
+        io_context(
+            "fixture_write_key",
+            fs::write(home.0.join("key.pem"), leaf_key.serialize_pem()),
+        )?;
+        let service = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../services/gleanit-api");
+        let build = io_context(
+            "fixture_build_node_spawn",
+            Command::new("npm")
+                .args(["run", "build:node"])
+                .current_dir(&service)
+                .env("HOME", &home.0)
+                .env("npm_config_cache", home.0.join("npm-cache"))
+                .output(),
+        )?;
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let scripts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/account_controller");
+        io_context("fixture_create_bin", fs::create_dir(home.0.join("bin")))?;
+        let opener = home.0.join("bin/xdg-open");
+        io_context(
+            "fixture_write_browser_wrapper",
+            fs::write(
+                &opener,
+                format!(
+                    "#!/bin/sh\nexec node '{}' \"$@\"\n",
+                    scripts.join("browser.mjs").display()
+                ),
+            ),
+        )?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            io_context(
+                "fixture_chmod_browser_wrapper",
+                fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)),
+            )?;
+        }
+        let mut process = io_context(
+            "fixture_node_spawn",
+            Command::new("node")
+                .arg(server_script)
+                .arg(service)
+                .arg(&home.0)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn(),
+        )?;
+        let stdout = process.stdout.take().ok_or("fixture stdout")?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let result = BufReader::new(stdout).read_line(&mut line);
+            let _ = tx.send((result, line));
+        });
+        let (result, line) = rx.recv_timeout(Duration::from_secs(15))?;
+        io_context("fixture_read_origin", result)?;
+        let origin = line.trim().to_string();
+        assert!(
+            origin.starts_with("https://127.0.0.1:"),
+            "fixture failed: {origin}"
+        );
+        let qad_port = io_context(
+            "fixture_read_qad_port",
+            fs::read_to_string(home.0.join("qad-port")),
+        )?;
+        Ok(Self {
+            home,
+            process,
+            origin,
+            qad_port,
+        })
+    }
+    pub fn login(&self, home: &Home) -> std::io::Result<Output> {
+        let mut child = io_context(
+            "fixture_login_spawn",
+            self.login_command(home)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn(),
+        )?;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while io_context("fixture_login_try_wait", child.try_wait())?.is_none() {
+            if Instant::now() > deadline {
+                io_context("fixture_login_kill", child.kill())?;
+                for file in ["browser-error.txt", "browser-hop.json", "counts.json"] {
+                    eprintln!(
+                        "{file}: {}",
+                        fs::read_to_string(self.home.0.join(file)).unwrap_or_default()
+                    );
+                }
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        io_context("fixture_login_wait_output", child.wait_with_output())
+    }
+    pub fn login_command(&self, home: &Home) -> Command {
+        let mut cmd = home.command(&[
+            "login",
+            "--json",
+            "--origin",
+            &self.origin,
+            "--issuer",
+            &self.origin,
+            "--client-id",
+            "gleanit-runtime",
+            "--bootstrap",
+            &self.origin,
+            "--qad",
+            &self.origin,
+            "--qad-port",
+            &self.qad_port,
+        ]);
+        cmd.arg("--ca-file")
+            .arg(self.home.0.join("ca.der"))
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    self.home.0.join("bin").display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
+            .env("ACCOUNT_FIXTURE", &self.home.0)
+            .env("DISPLAY", ":fixture")
+            .env_remove("GLIT_NO_BROWSER");
+        cmd
+    }
+    pub fn counts(&self) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        Ok(serde_json::from_slice(&io_context(
+            "fixture_read_counts",
+            fs::read(self.home.0.join("counts.json")),
+        )?)?)
+    }
+    pub fn settings(&self, value: serde_json::Value) -> std::io::Result<()> {
+        io_context(
+            "fixture_write_settings",
+            fs::write(self.home.0.join("settings.json"), value.to_string()),
+        )
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        drop(self.process.stdin.take());
+        let _ = self.process.wait();
+    }
+}
+pub fn successful(output: Output) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for bytes in [&output.stdout, &output.stderr] {
+        assert!(!String::from_utf8_lossy(bytes).contains("CANARY"));
+    }
+    Ok(serde_json::from_slice(&output.stdout)?)
+}

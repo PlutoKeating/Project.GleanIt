@@ -38,7 +38,7 @@ gleanit-channels.workspace = true
 gleanit-crypto.workspace = true
 gleanit-domains.workspace = true
 gleanit-ewave.workspace = true
-gleanit-fabric.workspace = true
+gleanit-fabric = { workspace = true, features = ["direct-objects"] }
 gleanit-group.workspace = true
 gleanit-harness.workspace = true
 gleanit-install.workspace = true
@@ -65,7 +65,6 @@ time = { workspace = true, features = ["local-offset"] }
 
 [dev-dependencies]
 hmac.workspace = true
-gleanit-fabric = { workspace = true, features = ["direct-objects"] }
 rustls.workspace = true
 iroh.workspace = true
 rcgen.workspace = true

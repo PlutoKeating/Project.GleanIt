@@ -206,10 +206,13 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(DaemonCli::Run(cfg)) => match GleanItDaemon::start(*cfg) {
-            Ok(mut handle) => {
-                handle.wait_until_stopped();
-                ExitCode::SUCCESS
-            }
+            Ok(mut handle) => match handle.wait_until_stopped() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("gleanitd shutdown error [{}]: {error}", error.code());
+                    ExitCode::from(1)
+                }
+            },
             Err(err) => {
                 eprintln!("gleanitd error [{}]: {err}", err.code());
                 ExitCode::from(1)

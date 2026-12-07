@@ -14,6 +14,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod ingress_admission;
+pub(crate) use ingress_admission::{AdmissionPhase, IngressTarget};
+
 use gleanit_channels::ChannelHealth;
 use gleanit_crypto::PackCompartment;
 use gleanit_crypto::{
@@ -46,7 +49,6 @@ use gleanit_spine::{
 };
 use gleanit_types::{AgentId, DeviceId, Epoch, GleanItError, HlcTimestamp, Result, RunId};
 use rand_core::{OsRng, RngCore};
-use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -248,44 +250,38 @@ pub struct DelegateRunResponse {
     pub approval_id: Option<String>,
 }
 
-/// 防坑规范 #13：跨进程内核级文件独占锁（`$GLEANIT_HOME/spine/daemon.lock`）。
-struct ExclusiveSpineLock {
-    _conn: Connection,
+/// One OS process lock for every writer and adoption stage. The fixed inode is
+/// outside both directories moved by adoption; never unlink it on shutdown.
+struct HomeLock {
+    _file: fs::File,
 }
 
-impl ExclusiveSpineLock {
+impl HomeLock {
     fn acquire(glit_home: &Path) -> Result<Self> {
-        let spine_dir = glit_home.join("spine");
-        fs::create_dir_all(&spine_dir).map_err(|e| GleanItError::StorageError {
-            detail: format!("创建 spine 目录失败 ({}): {e}", spine_dir.display()),
+        fs::create_dir_all(glit_home).map_err(|_| GleanItError::StorageError {
+            detail: "cannot create GLEANIT_HOME for daemon.lock".into(),
         })?;
-        let lock_path = spine_dir.join("daemon.lock");
-        let conn = Connection::open(&lock_path).map_err(|e| GleanItError::StorageError {
-            detail: format!("打开脊柱独占锁文件失败 ({}): {e}", lock_path.display()),
-        })?;
-        conn.busy_timeout(Duration::from_millis(0))
-            .map_err(|e| GleanItError::StorageError {
-                detail: format!("配置脊柱独占锁 busy_timeout=0 失败: {e}"),
-            })?;
-        conn.execute_batch(
-            "PRAGMA locking_mode = EXCLUSIVE;
-             BEGIN EXCLUSIVE;
-             CREATE TABLE IF NOT EXISTS spine_holder (pid INTEGER NOT NULL, acquired_ms INTEGER NOT NULL);
-             DELETE FROM spine_holder;",
-        )
-        .map_err(|e| GleanItError::StorageError {
-            detail: format!(
-                "获取 $GLEANIT_HOME/spine/daemon.lock 独占锁失败（疑似已有 gleanitd 实例在线）: {e}"
-            ),
-        })?;
-        let pid = i64::from(std::process::id());
-        #[allow(clippy::cast_possible_wrap)]
-        let ts = now_unix_ms() as i64;
-        let _ = conn.execute(
-            "INSERT INTO spine_holder (pid, acquired_ms) VALUES (?1, ?2);",
-            rusqlite::params![pid, ts],
-        );
-        Ok(Self { _conn: conn })
+        let path = glit_home.join("daemon.lock");
+        let denied = || GleanItError::StorageError {
+            detail: "cannot acquire GLEANIT_HOME/daemon.lock; another writer may own this home"
+                .into(),
+        };
+        if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file() || m.file_type().is_symlink()) {
+            return Err(denied());
+        }
+        let mut options = fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(path).map_err(|_| denied())?;
+        #[cfg(unix)]
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(|_| denied())?;
+        file.try_lock().map_err(|_| denied())?;
+        Ok(Self { _file: file })
     }
 }
 
@@ -299,7 +295,7 @@ pub(crate) struct PersistedSovereignState {
     pub(crate) root: RootAtRest,
     ed25519_seed_hex: String,
     xwing_seed_hex: String,
-    epoch1_key_hex: String,
+    epoch1_key_hex: Option<String>,
     graph_json_v2: String,
 }
 
@@ -339,7 +335,19 @@ const ROOT_KEY_PURPOSE: &str = "gleanit-root-key-v1";
 impl PersistedSovereignState {
     /// 取出根私钥。封存了的要口令；口令不对就失败。
     pub(crate) fn root_key(&self, passphrase: Option<&str>) -> Result<AccountRootKey> {
-        match &self.root {
+        self.root.key(passphrase)
+    }
+}
+
+impl RootAtRest {
+    fn public_key(&self) -> Result<[u8; 32]> {
+        match self {
+            Self::Plain(_) => self.key(None)?.verifying_key_bytes(),
+            Self::Sealed { pubkey, .. } => Ok(*pubkey),
+        }
+    }
+    pub(crate) fn key(&self, passphrase: Option<&str>) -> Result<AccountRootKey> {
+        match self {
             RootAtRest::Plain(hex) => Ok(AccountRootKey::from_bytes(hex_decode_fixed::<32>(
                 "root_key_hex",
                 hex,
@@ -371,13 +379,12 @@ impl PersistedSovereignState {
             }
         }
     }
+}
 
+impl PersistedSovereignState {
     /// 根公钥：不需要口令。
     pub(crate) fn root_pubkey(&self) -> Result<[u8; 32]> {
-        match &self.root {
-            RootAtRest::Plain(_) => self.root_key(None)?.verifying_key_bytes(),
-            RootAtRest::Sealed { pubkey, .. } => Ok(*pubkey),
-        }
+        self.root.public_key()
     }
 
     fn keys_file(&self) -> SovereignKeysFile {
@@ -465,7 +472,8 @@ struct SovereignKeysFile {
     root_pubkey_hex: Option<String>,
     ed25519_seed_hex: String,
     xwing_seed_hex: String,
-    epoch1_key_hex: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    epoch1_key_hex: Option<String>,
 }
 
 const SOVEREIGN_STATE_FILE: &str = "identity/sovereign_state.json";
@@ -710,7 +718,12 @@ fn load_or_init_sovereign_bundle(
 
     // 旧版快照里带着的整份良知：只在变更日志还是空的时候用来收编为基线。
     let mut legacy_conscience: Option<Conscience> = None;
-    let persisted = if state_path.is_file() {
+    let state_exists = state_path
+        .try_exists()
+        .map_err(|_| GleanItError::StorageError {
+            detail: "cannot inspect sovereign identity".into(),
+        })?;
+    let persisted = if state_exists {
         let state: SovereignStateFile = read_json_file(&state_path, "主权身份文件")?;
         let keys: SovereignKeysFile = if keys_path.is_file() {
             read_json_file(&keys_path, "密钥文件")?
@@ -725,7 +738,7 @@ fn load_or_init_sovereign_bundle(
                 root_pubkey_hex: None,
                 ed25519_seed_hex: state.ed25519_seed_hex.clone().ok_or_else(missing)?,
                 xwing_seed_hex: state.xwing_seed_hex.clone().ok_or_else(missing)?,
-                epoch1_key_hex: state.epoch1_key_hex.clone().ok_or_else(missing)?,
+                epoch1_key_hex: state.epoch1_key_hex.clone(),
             };
             write_json_private(&keys_path, &migrated, "密钥文件")?;
             migrated
@@ -741,6 +754,27 @@ fn load_or_init_sovereign_bundle(
             graph_json_v2: state.graph_json_v2,
         }
     } else {
+        // A partial existing home is not first initialization. In particular,
+        // never overwrite the real root/device/epoch1 keys after losing identity
+        // metadata, or hide missing revocation history behind a fresh genesis.
+        for relative in [
+            SOVEREIGN_KEYS_FILE,
+            "spine/spine.sqlite",
+            "fabric/membership_state.json",
+            "fabric/account.sqlite",
+        ] {
+            if glit_home
+                .join(relative)
+                .try_exists()
+                .map_err(|_| GleanItError::StorageError {
+                    detail: "cannot inspect sovereign initialization".into(),
+                })?
+            {
+                return Err(GleanItError::IntegrityViolation {
+                    detail: "existing sovereign material without identity; refusing first initialization".into(),
+                });
+            }
+        }
         let mut root_bytes = [0u8; 32];
         let mut ed_seed = [0u8; 32];
         let mut xw_seed = [0u8; 32];
@@ -756,14 +790,14 @@ fn load_or_init_sovereign_bundle(
             root: RootAtRest::Plain(hex_encode(&root_bytes)),
             ed25519_seed_hex: hex_encode(&ed_seed),
             xwing_seed_hex: hex_encode(&xw_seed),
-            epoch1_key_hex: hex_encode(&ep1_bytes),
+            epoch1_key_hex: Some(hex_encode(&ep1_bytes)),
             graph_json_v2: graph.to_json_v2()?,
         };
         write_json_private(&keys_path, &created.keys_file(), "密钥文件")?;
         created
     };
 
-    let (mut spine, root_key) = open_sovereign_spine(glit_home, &persisted, now_ms)?;
+    let (mut spine, root_key) = open_sovereign_spine(glit_home, &persisted, now_ms, !state_exists)?;
     // 只有第一次启动（还没有任何良知事件）与配对接管时要用根私钥签出厂良知；那时它还没封存。
     let seed_root = || {
         root_key.clone().ok_or_else(|| GleanItError::StorageError {
@@ -815,34 +849,49 @@ fn open_sovereign_spine(
     glit_home: &Path,
     persisted: &PersistedSovereignState,
     now_ms: u64,
+    first_init: bool,
 ) -> Result<(SpineEngine<RusqliteWalStore>, Option<AccountRootKey>)> {
     let sqlite_path = glit_home.join("spine/spine.sqlite");
     let ed_seed = hex_decode_fixed::<32>("ed25519_seed_hex", &persisted.ed25519_seed_hex)?;
     let xw_seed = hex_decode_fixed::<32>("xwing_seed_hex", &persisted.xwing_seed_hex)?;
-    let ep1_bytes = hex_decode_fixed::<32>("epoch1_key_hex", &persisted.epoch1_key_hex)?;
+    let epoch1 = persisted
+        .epoch1_key_hex
+        .as_deref()
+        .map(|hex| hex_decode_fixed::<32>("epoch1_key_hex", hex).map(EpochKey::from_bytes))
+        .transpose()?;
 
     let device = DeviceIdentity::from_seeds(persisted.device_id, ed_seed, xw_seed)?;
-    let (ring, root_key) = match &persisted.root {
-        RootAtRest::Plain(_) => {
-            let root_key = persisted.root_key(None)?;
-            let mut ring =
-                EpochKeyRing::new_genesis(persisted.agent_id, &root_key, device.public_record())?;
-            ring.insert_epoch_key(Epoch::new(1), EpochKey::from_bytes(ep1_bytes));
-            // Important #4：重放已持久化的新增设备与踢人后的新纪元密钥，保证重启后鉴权目录与本地成员一致。
-            crate::fabric::apply_persisted_membership(glit_home, &mut ring, &root_key)?;
-            (ring, Some(root_key))
-        }
-        RootAtRest::Sealed { pubkey, .. } => {
-            // 根私钥封存着：按根公钥核对签过名的成员变更日志，重放出设备环。
-            let ring = crate::fabric::restore_ring_from_log(
-                glit_home,
-                persisted.agent_id,
-                *pubkey,
-                device.public_record(),
-                EpochKey::from_bytes(ep1_bytes),
-            )?;
-            (ring, None)
-        }
+    let root_key = match &persisted.root {
+        RootAtRest::Plain(_) => Some(persisted.root_key(None)?),
+        RootAtRest::Sealed { .. } => None,
+    };
+    let ring = if first_init {
+        let root = root_key
+            .as_ref()
+            .ok_or_else(|| GleanItError::IntegrityViolation {
+                detail: "first initialization requires the locally generated root".into(),
+            })?;
+        let key = epoch1.ok_or_else(|| GleanItError::IntegrityViolation {
+            detail: "first initialization requires the locally generated epoch1".into(),
+        })?;
+        let mut ring = EpochKeyRing::new_genesis_with_key(
+            persisted.agent_id,
+            root,
+            device.public_record(),
+            key,
+        )?;
+        crate::fabric::apply_persisted_membership(glit_home, &mut ring, root)?;
+        ring
+    } else {
+        // Existing identities restore original signatures directly, including
+        // an adopted current epoch without epoch1. No temporary target genesis.
+        crate::fabric::restore_ring_from_log_optional(
+            glit_home,
+            persisted.agent_id,
+            persisted.root_pubkey()?,
+            device.public_record(),
+            epoch1,
+        )?
     };
 
     let store = RusqliteWalStore::open(&sqlite_path)?;
@@ -865,6 +914,211 @@ fn open_sovereign_spine(
     }
 
     Ok((spine, root_key))
+}
+
+/// Pure existing-identity read for the adoption journal, including its fixed
+/// source backup. Never initializes, opens SQLite or unlocks a sealed root.
+pub(crate) fn read_peer_identity(home: &Path) -> Result<(AgentId, DeviceIdentity, [u8; 32])> {
+    let state: SovereignStateFile =
+        read_json_file(&home.join(SOVEREIGN_STATE_FILE), "主权身份文件")?;
+    let keys: SovereignKeysFile = read_json_file(&home.join(SOVEREIGN_KEYS_FILE), "密钥文件")?;
+    let root = root_at_rest(&keys)?.public_key()?;
+    let device = DeviceIdentity::from_seeds(
+        state.device_id,
+        hex_decode_fixed::<32>("ed25519_seed_hex", &keys.ed25519_seed_hex)?,
+        hex_decode_fixed::<32>("xwing_seed_hex", &keys.xwing_seed_hex)?,
+    )?;
+    Ok((state.agent_id, device, root))
+}
+
+/// Journal-owned installation: validate before writing either existing identity
+/// file. No SQLite, genesis, baseline, account state or backup mutation here.
+pub(crate) fn write_peer_adopted_identity(
+    home: &Path,
+    root: &AccountRootKey,
+    device: &DeviceIdentity,
+    ring: &EpochKeyRing,
+) -> Result<()> {
+    if root.verifying_key_bytes()? != *ring.root_verifying_key()
+        || ring.active_devices().get(&device.device_id()) != Some(&device.public_record())
+        || ring.current_epoch_key().is_none()
+    {
+        return Err(GleanItError::IntegrityViolation {
+            detail: "adopted identity does not match the verified active ring".into(),
+        });
+    }
+    let graph_json_v2 = SerpentineGraph::new(Default::default())?.to_json_v2()?;
+    write_json_private(
+        &home.join(SOVEREIGN_KEYS_FILE),
+        &SovereignKeysFile {
+            root_key_hex: Some(hex_encode(root.as_bytes())),
+            root_key_sealed: None,
+            root_pubkey_hex: None,
+            ed25519_seed_hex: hex_encode(device.ed25519_seed()),
+            xwing_seed_hex: hex_encode(device.xwing_seed()),
+            epoch1_key_hex: ring
+                .epoch_key(Epoch::new(1))
+                .map(|key| hex_encode(key.as_bytes())),
+        },
+        "密钥文件",
+    )?;
+    write_json_private(
+        &home.join(SOVEREIGN_STATE_FILE),
+        &SovereignStateFile {
+            agent_id: ring.agent_id(),
+            device_id: device.device_id(),
+            graph_json_v2,
+            root_key_hex: None,
+            ed25519_seed_hex: None,
+            xwing_seed_hex: None,
+            epoch1_key_hex: None,
+            conscience: None,
+        },
+        "主权身份文件",
+    )?;
+    #[cfg(unix)]
+    for directory in [home.join("identity"), home.to_path_buf()] {
+        fs::File::open(directory)
+            .and_then(|file| file.sync_all())
+            .map_err(|_| GleanItError::StorageError {
+                detail: "cannot sync adopted identity directory".into(),
+            })?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod peer_identity_seam_tests {
+    use super::*;
+
+    struct Home(PathBuf);
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn shutdown_with_retained_core_keeps_home_owned_until_explicit_completion()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let home = Home(
+            PathBuf::from("/tmp/opencode").join(format!("retained-core-{}", uuid::Uuid::new_v4())),
+        );
+        let mut config = DaemonConfig::new_with_witness_mode(
+            home.0.clone(),
+            crate::registry_lease::WitnessMode::Disabled,
+        );
+        config.discovery_search_paths = Some(vec![]);
+        let mut handle = GleanItDaemon::start(config.clone())?;
+        let held = handle.core.as_ref().ok_or("core")?.clone();
+        assert!(
+            handle.shutdown().is_err(),
+            "shutdown cannot claim completion while another owner retains SQLite"
+        );
+        assert!(HomeLock::acquire(&home.0).is_err());
+        drop(held);
+        assert!(
+            HomeLock::acquire(&home.0).is_err(),
+            "fixed-path cleanup still belongs to the old handle"
+        );
+        handle.shutdown()?;
+        let mut successor = GleanItDaemon::start(config)?;
+        let info = fs::read(home.0.join("run/daemon.json"))?;
+        drop(handle);
+        assert_eq!(fs::read(home.0.join("run/daemon.json"))?, info);
+        successor.shutdown()?;
+        Ok(())
+    }
+
+    #[test]
+    fn cleanup_failure_is_reported_and_keeps_the_guard_for_retry()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let home = Home(
+            PathBuf::from("/tmp/opencode").join(format!("cleanup-retry-{}", uuid::Uuid::new_v4())),
+        );
+        let mut config = DaemonConfig::new_with_witness_mode(
+            home.0.clone(),
+            crate::registry_lease::WitnessMode::Disabled,
+        );
+        config.discovery_search_paths = Some(vec![]);
+        let mut handle = GleanItDaemon::start(config)?;
+        let token = home.0.join("run/daemon.token");
+        fs::remove_file(&token)?;
+        fs::create_dir(&token)?;
+        let failure = handle.shutdown().err().ok_or("cleanup failure hidden")?;
+        assert!(failure.to_string().contains("daemon.token"));
+        assert!(HomeLock::acquire(&home.0).is_err());
+        fs::remove_dir(token)?;
+        handle.shutdown()?;
+        let _successor_guard = HomeLock::acquire(&home.0)?;
+        fs::write(home.0.join("run/daemon.json"), "successor fixture")?;
+        drop(handle);
+        assert_eq!(
+            fs::read(home.0.join("run/daemon.json"))?,
+            b"successor fixture"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn identity_seams_validate_before_write_and_read_sealed_root_without_unlocking()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let home = Home(
+            PathBuf::from("/tmp/opencode")
+                .join(format!("peer-identity-seam-{}", uuid::Uuid::new_v4())),
+        );
+        fs::create_dir(&home.0)?;
+        assert!(read_peer_identity(&home.0).is_err());
+        assert_eq!(fs::read_dir(&home.0)?.count(), 0);
+        let _lock = HomeLock::acquire(&home.0)?;
+        let root = AccountRootKey::generate()?;
+        let wrong_root = AccountRootKey::generate()?;
+        let device = DeviceIdentity::generate(DeviceId::new_v4())?;
+        let replaced = DeviceIdentity::generate(device.device_id())?;
+        let agent = AgentId::new_v4();
+        let ring = EpochKeyRing::new_genesis_with_key(
+            agent,
+            &root,
+            device.public_record(),
+            EpochKey::generate()?,
+        )?;
+        let missing = EpochKeyRing::restore_verified(
+            agent,
+            root.verifying_key_bytes()?,
+            &[device.public_record()],
+            ring.membership_log().to_vec(),
+            BTreeMap::new(),
+        )?;
+        assert!(write_peer_adopted_identity(&home.0, &wrong_root, &device, &ring).is_err());
+        assert!(write_peer_adopted_identity(&home.0, &root, &replaced, &ring).is_err());
+        assert!(write_peer_adopted_identity(&home.0, &root, &device, &missing).is_err());
+        assert!(!home.0.join("identity").exists());
+        write_peer_adopted_identity(&home.0, &root, &device, &ring)?;
+        assert!(!home.0.join("spine").exists());
+        assert!(!home.0.join("fabric/account.sqlite").exists());
+        let (actual, restored, public) = read_peer_identity(&home.0)?;
+        assert_eq!(actual, agent);
+        assert_eq!(restored.ed25519_seed(), device.ed25519_seed());
+        assert_eq!(restored.xwing_seed(), device.xwing_seed());
+        assert_eq!(public, root.verifying_key_bytes()?);
+        let path = home.0.join(SOVEREIGN_KEYS_FILE);
+        let mut keys: SovereignKeysFile = read_json_file(&path, "fixture keys")?;
+        keys.root_key_hex = None;
+        keys.root_key_sealed = Some(gleanit_crypto::seal_with_passphrase(
+            "fixture-only",
+            ROOT_KEY_PURPOSE,
+            root.as_bytes(),
+        )?);
+        keys.root_pubkey_hex = Some(hex_encode(&public));
+        write_json_private(&path, &keys, "fixture keys")?;
+        let before = fs::read(&path)?;
+        let (_, restored, public_again) = read_peer_identity(&home.0)?;
+        assert_eq!(restored.public_record(), device.public_record());
+        assert_eq!(public_again, public);
+        assert_eq!(fs::read(&path)?, before);
+        assert!(!home.0.join("spine").exists());
+        Ok(())
+    }
 }
 
 /// 恢复时：按恢复包写出身份文件与密钥文件。
@@ -905,7 +1159,7 @@ pub(crate) fn write_adopted_identity(
     glit_home: &Path,
     adoption: &crate::pair_adopt::PairAdoption,
 ) -> Result<()> {
-    let epoch1 = adoption.epoch_keys.get(&1).cloned().unwrap_or_default();
+    let epoch1 = adoption.epoch_keys.get(&1).cloned();
     write_json_private(
         &glit_home.join(SOVEREIGN_KEYS_FILE),
         &SovereignKeysFile {
@@ -972,7 +1226,7 @@ pub(crate) fn open_restored_spine(
         epoch1_key_hex: keys.epoch1_key_hex,
         graph_json_v2: state.graph_json_v2,
     };
-    open_sovereign_spine(glit_home, &persisted, now_unix_ms())
+    open_sovereign_spine(glit_home, &persisted, now_unix_ms(), false)
 }
 
 /// 恢复包的明文：身份、种子、纪元钥匙、成员表、每个条目的钥匙与检索索引。
@@ -1198,7 +1452,8 @@ fn is_executable_regular_file(path: &Path) -> bool {
 }
 
 pub(crate) struct DaemonMutableState {
-    _spine_lock: ExclusiveSpineLock,
+    /// Fences ingress after an actual atomic-append unknown outcome until reopen.
+    ingress_recovery_required: bool,
     pub(crate) kernel: BlindKernel<RusqliteWalStore>,
     pub(crate) conscience: Conscience,
     pub(crate) graph: SerpentineGraph,
@@ -1256,10 +1511,199 @@ pub(crate) struct SharedDaemonCore {
     pub(crate) approvals: crate::approvals::ApprovalQueue,
     fabric: Mutex<Option<Arc<DaemonFabricRuntime>>>,
     registry: Option<crate::registry_lease::RegistryView>,
+    account: std::sync::OnceLock<crate::network_account::Controller>,
     direct: std::sync::OnceLock<Arc<crate::fabric::RegistryDirect>>,
+    // Last: a retained core must close its kernel/SQLite and all other fields
+    // before relinquishing its share of the home lifetime (including cleanup).
+    _lifetime: Arc<DaemonLifetime>,
 }
 
 impl SharedDaemonCore {
+    pub(crate) fn account_root(&self, passphrase: Option<&str>) -> Result<AccountRootKey> {
+        let root = self
+            .state
+            .lock()
+            .map_err(|_| crate::network_account::error("state unavailable"))?
+            .persisted
+            .root
+            .clone();
+        root.key(passphrase)
+    }
+    pub(crate) fn sign_account_add(
+        &self,
+        access: &crate::account_session::AccountAccess,
+        snapshot: &gleanit_fabric::registry_witness::RegistrySnapshot,
+        peer: &gleanit_crypto::DevicePublicRecord,
+        root: &AccountRootKey,
+    ) -> Result<gleanit_crypto::roster::RosterEntry> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| crate::network_account::error("state unavailable"))?;
+        let spine = state.kernel.spine();
+        if spine.epoch_ring().current_epoch() != snapshot.verified.epoch
+            || snapshot.membership != gleanit_fabric::registry_witness::LocalMembership::Active
+        {
+            return Err(crate::network_account::error("keys_pending"));
+        }
+        let key = spine
+            .epoch_ring()
+            .current_epoch_key()
+            .ok_or_else(|| crate::network_account::error("keys_pending"))?;
+        let change = root.sign_membership_change(
+            spine.agent_id(),
+            snapshot.verified.epoch,
+            gleanit_crypto::MemberOperation::AddDevice,
+            peer,
+        )?;
+        gleanit_crypto::roster::RosterEntry::sign(
+            root,
+            spine.local_device(),
+            key,
+            &access.subject_hash(),
+            &snapshot.verified.checkpoint,
+            change,
+        )
+    }
+    pub(crate) fn plan_account_revoke(
+        &self,
+        access: &crate::account_session::AccountAccess,
+        snapshot: &gleanit_fabric::registry_witness::RegistrySnapshot,
+        peer: DeviceId,
+        root: &AccountRootKey,
+    ) -> Result<(gleanit_crypto::roster::RosterEntry, EpochKey)> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| crate::network_account::error("state unavailable"))?;
+        let spine = state.kernel.spine();
+        if peer == spine.local_device().device_id()
+            || snapshot.membership != gleanit_fabric::registry_witness::LocalMembership::Active
+            || spine.epoch_ring().current_epoch() != snapshot.verified.epoch
+        {
+            return Err(crate::network_account::error(
+                "revoke requires another active device and current keys",
+            ));
+        }
+        let mut candidate = spine.epoch_ring().clone();
+        let (_, change) = candidate.revoke_device(root, peer)?;
+        let key = candidate
+            .current_epoch_key()
+            .ok_or_else(|| crate::network_account::error("revoke key unavailable"))?
+            .clone();
+        let entry = gleanit_crypto::roster::RosterEntry::sign(
+            root,
+            spine.local_device(),
+            &key,
+            &access.subject_hash(),
+            &snapshot.verified.checkpoint,
+            change,
+        )?;
+        Ok((entry, key))
+    }
+    pub(crate) fn install_account_roster(
+        &self,
+        access: &crate::account_session::AccountAccess,
+        snapshot: &gleanit_fabric::registry_witness::RegistrySnapshot,
+        extra: Option<&gleanit_crypto::DevicePublicRecord>,
+        candidate_key: Option<(Epoch, EpochKey)>,
+    ) -> Result<()> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| crate::network_account::error("state unavailable"))?;
+        let spine = state.kernel.spine_mut();
+        let bound = crate::fabric::peer_engine::BoundMaterial::from_spine(
+            spine,
+            gleanit_fabric::peer_keys::KeyScope {
+                authority: access.authority(),
+                subject: access.subject_hash(),
+                agent_id: spine.agent_id(),
+                checkpoint: snapshot.verified.checkpoint.clone(),
+            },
+            snapshot.entries.to_vec(),
+        )?;
+        let mut records = spine.epoch_ring().active_devices().clone();
+        if let Some(extra) = extra {
+            records.insert(extra.device_id, extra.clone());
+        }
+        records.retain(|id, _| snapshot.verified.active.contains_key(id));
+        let mut keys = std::collections::BTreeMap::new();
+        for entry in snapshot.entries.iter() {
+            if let Some(key) = spine.epoch_ring().epoch_key(entry.change.epoch) {
+                keys.insert(entry.change.epoch, key.clone());
+            }
+        }
+        if let Some((epoch, key)) = candidate_key {
+            keys.insert(epoch, key);
+        }
+        let ring = bound
+            .material()
+            .restore_candidate(&records.values().cloned().collect::<Vec<_>>(), keys)?;
+        crate::fabric::persist_membership(
+            &self.config.gleanit_home,
+            &ring,
+            spine.local_device().device_id(),
+        )?;
+        *spine.epoch_ring_mut() = ring;
+        Ok(())
+    }
+    pub(crate) fn set_account_direct(&self, direct: Arc<crate::fabric::RegistryDirect>) {
+        let _ = self.direct.set(direct);
+    }
+    pub(crate) fn account_enrollment(
+        &self,
+        access: &gleanit_fabric::metadata::AccountAccess<'_>,
+        passphrase: Option<&str>,
+    ) -> Result<Option<gleanit_fabric::metadata::EnrollmentRequest>> {
+        let (root, device, agent, epoch1) = {
+            let guard = self
+                .state
+                .lock()
+                .map_err(|_| crate::network_account::error("state unavailable"))?;
+            (
+                guard.persisted.root.clone(),
+                guard.kernel.spine().local_device().clone(),
+                guard.kernel.spine().agent_id(),
+                guard.persisted.epoch1_key_hex.clone(),
+            )
+        };
+        if matches!(root, RootAtRest::Sealed { .. }) && passphrase.is_none() {
+            return Ok(None);
+        }
+        let root = root.key(passphrase)?;
+        let key = EpochKey::from_bytes(hex_decode_fixed::<32>(
+            "epoch1",
+            epoch1.as_deref().ok_or_else(|| {
+                crate::network_account::error(
+                    "local epoch1 is unavailable; cannot create enrollment genesis",
+                )
+            })?,
+        )?);
+        let change = root.sign_membership_change(
+            agent,
+            Epoch::new(1),
+            gleanit_crypto::MemberOperation::AddDevice,
+            &device.public_record(),
+        )?;
+        let genesis = gleanit_crypto::roster::RosterEntry::sign(
+            &root,
+            &device,
+            &key,
+            &access.subject_hash(),
+            &gleanit_crypto::roster::Checkpoint::default(),
+            change,
+        )?;
+        gleanit_fabric::metadata::EnrollmentRequest::new(
+            access,
+            &device,
+            agent,
+            &root.verifying_key_bytes()?,
+            genesis,
+        )
+        .map(Some)
+        .map_err(|_| crate::network_account::error("enrollment integrity"))
+    }
     /// 三段式群同步：短锁取计划 → 零锁拉取 → 短锁应用，再以同样形状完成群主提案提交。
     /// Hub 网络 I/O 绝不在 `self.state` 锁内发生（保持 status/chat 亚秒响应）。
     fn sync_group_room_phased(&self, room_id: &str) -> Result<crate::group::GroupRoomSummary> {
@@ -1444,6 +1888,14 @@ impl SharedDaemonCore {
         self: &Arc<Self>,
         req: DelegateRunRequest,
     ) -> Result<DelegateRunResponse> {
+        self.execute_delegate_run(req, None)
+    }
+
+    fn execute_delegate_run(
+        self: &Arc<Self>,
+        req: DelegateRunRequest,
+        ingress: Option<(&str, RunId)>,
+    ) -> Result<DelegateRunResponse> {
         let now_ms = now_unix_ms();
         let bindings = default_authored_bindings();
 
@@ -1499,7 +1951,7 @@ impl SharedDaemonCore {
         let scratch_base = sandbox_scratch_root(self.runtime_info.agent_id);
         ensure_secure_private_dir(&scratch_base, Some(&self.config.gleanit_home))?;
         let wt_root = scratch_base.join("worktrees");
-        let worktree_seed_id = RunId::new_v4();
+        let worktree_seed_id = ingress.map_or_else(RunId::new_v4, |(_, id)| id);
         let wt_lease = WorktreeManager::create_detached(&target_repo, &wt_root, worktree_seed_id)?;
         let wt_dir = wt_lease.worktree_dir().to_path_buf();
 
@@ -1516,11 +1968,20 @@ impl SharedDaemonCore {
                 &CapabilityInvocation::new("router.delegate_worker", "{}"),
                 now_ms,
             )?;
-            let run = guard.kernel.spawn_commit_run(
-                format!("worker-code: {}", req.task),
-                Some(wt_dir.clone()),
-                now_ms,
-            )?;
+            let title = format!("worker-code: {}", req.task);
+            let run = match ingress {
+                Some((_, id)) => guard.kernel.ensure_commit_run(id, title, Some(wt_dir.clone()), now_ms)?,
+                None => guard.kernel.spawn_commit_run(title, Some(wt_dir.clone()), now_ms)?,
+            };
+            if ingress.is_some() {
+                if run.status != gleanit_kernel::RunStatus::Active {
+                    return Err(GleanItError::PermissionDenied { detail: "ingress run is already terminal".into() });
+                }
+                if run.checkpoint_lock.as_ref().and_then(|cp| cp.workspace_tree_blake3)
+                    != Some(gleanit_kernel::compute_workspace_tree_blake3(&wt_dir)?) {
+                    return Err(GleanItError::IntegrityViolation { detail: "ingress run workspace changed before dispatch".into() });
+                }
+            }
             let _ = guard.kernel.authorize_capability(
                 PrincipalRole::Worker,
                 Some(run.run_id),
@@ -1665,6 +2126,7 @@ impl SharedDaemonCore {
             mcp_endpoint_url: Some(mcp_server.endpoint_url().to_owned()),
         };
 
+        if let Some((business_id, id)) = ingress { self.ingress_dispatch_started(business_id, id)?; }
         let worker_outcome_res = if self.config.worker_binary_override.is_some() {
             AcpJsonRpcDriver::new(selected_kind).execute_turn(&launch_ctx, &req.task)
         } else {
@@ -1761,6 +2223,23 @@ impl SharedDaemonCore {
 
     fn dispatch_ipc(self: &Arc<Self>, req: IpcRequest) -> (IpcResponse, bool) {
         match req {
+            IpcRequest::Account(command) => {
+                let result = self
+                    .account
+                    .get()
+                    .ok_or_else(|| crate::network_account::error("controller unavailable"))
+                    .and_then(|account| account.call(command));
+                (
+                    match result {
+                        Ok(reply) => IpcResponse::Account(reply),
+                        Err(e) => IpcResponse::Error {
+                            code: e.code().as_str().into(),
+                            detail: e.to_string(),
+                        },
+                    },
+                    false,
+                )
+            }
             IpcRequest::Status => {
                 let disc = self
                     .harness_host
@@ -1808,6 +2287,7 @@ impl SharedDaemonCore {
                             let mut status = FabricStatus::disabled();
                             if self.config.witness_mode
                                 == crate::registry_lease::WitnessMode::Registry
+                                || self.direct.get().is_some()
                             {
                                 status.data_sync = "waiting_direct".into();
                                 if let Some(direct) = self.direct.get() {
@@ -2168,39 +2648,6 @@ impl SharedDaemonCore {
                     ),
                 }
             }
-            IpcRequest::FabricPairStart => {
-                let Some(runtime) = self.fabric_runtime() else {
-                    return fabric_disabled_response();
-                };
-                match runtime.pair_start(&self.config.gleanit_home) {
-                    Ok(rep) => (IpcResponse::FabricPairStart(Box::new(rep)), false),
-                    Err(err) => (
-                        IpcResponse::Error {
-                            code: String::from(err.code().as_str()),
-                            detail: err.to_string(),
-                        },
-                        false,
-                    ),
-                }
-            }
-            IpcRequest::FabricPairJoin {
-                pairing_id,
-                short_code,
-            } => {
-                let Some(runtime) = self.fabric_runtime() else {
-                    return fabric_disabled_response();
-                };
-                match runtime.pair_join(&self.config.gleanit_home, &pairing_id, &short_code) {
-                    Ok(rep) => (IpcResponse::FabricPairJoin(rep), false),
-                    Err(err) => (
-                        IpcResponse::Error {
-                            code: String::from(err.code().as_str()),
-                            detail: err.to_string(),
-                        },
-                        false,
-                    ),
-                }
-            }
             IpcRequest::FabricPairComplete {
                 pairing_id,
                 short_code,
@@ -2225,35 +2672,10 @@ impl SharedDaemonCore {
                     ),
                 }
             }
-            IpcRequest::FabricPairApprove {
-                pairing_id,
-                short_code,
-                passphrase,
-            } => {
-                let Some(runtime) = self.fabric_runtime() else {
-                    return fabric_disabled_response();
-                };
-                match runtime.pair_approve(
-                    &self.config.gleanit_home,
-                    &pairing_id,
-                    &short_code,
-                    passphrase.as_deref(),
-                ) {
-                    Ok(rep) => {
-                        let _ = self.register_channel_ingress_key();
-                        (IpcResponse::FabricPairApprove(Box::new(rep)), false)
-                    }
-                    Err(err) => (
-                        IpcResponse::Error {
-                            code: String::from(err.code().as_str()),
-                            detail: err.to_string(),
-                        },
-                        false,
-                    ),
-                }
-            }
             IpcRequest::FabricNodes => {
-                if self.config.witness_mode == crate::registry_lease::WitnessMode::Registry {
+                if self.config.witness_mode == crate::registry_lease::WitnessMode::Registry
+                    || self.direct.get().is_some()
+                {
                     let mut report = crate::fabric::FabricNodesReport::disabled();
                     report.local_device_id = Some(self.runtime_info.device_id);
                     if let Some(direct) = self.direct.get() {
@@ -3040,18 +3462,133 @@ fn absorb_imported_sea(
     absorb_v1_identity(conscience, spine, now_ms);
 }
 
+/// Cleanup and the OS lock have one lifetime, independent of the mutable spine.
+/// The handle and every live core retain it. Its final owner cleans fixed paths
+/// while still locked; the lock field is dropped only after that cleanup.
+struct DaemonLifetime {
+    home: PathBuf,
+    scratch: PathBuf,
+    cleanup_pending: bool,
+    _home_lock: HomeLock,
+}
+impl DaemonLifetime {
+    fn cleanup(&mut self) -> Result<()> {
+        if !self.cleanup_pending {
+            return Ok(());
+        }
+        for relative in ["run/daemon.json", "run/daemon.token", "run/daemon.sock"] {
+            match fs::remove_file(self.home.join(relative)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(GleanItError::StorageError {
+                        detail: format!("daemon cleanup {relative}: {e}"),
+                    });
+                }
+            }
+        }
+        match fs::symlink_metadata(&self.scratch) {
+            Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+                fs::remove_dir_all(&self.scratch).map_err(|e| GleanItError::StorageError {
+                    detail: format!("daemon scratch cleanup: {e}"),
+                })?;
+            }
+            Ok(_) => {
+                return Err(GleanItError::StorageError {
+                    detail: "daemon scratch cleanup refused a non-directory or symlink".into(),
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(GleanItError::StorageError {
+                    detail: format!("daemon scratch metadata: {e}"),
+                });
+            }
+        }
+        self.cleanup_pending = false;
+        Ok(())
+    }
+}
+impl Drop for DaemonLifetime {
+    fn drop(&mut self) {
+        if let Err(error) = self.cleanup() {
+            eprintln!("gleanitd lifecycle cleanup: {error}");
+        }
+    }
+}
+
+/// Interruptible periodic waits; shutdown joins the actual work, not a guessed
+/// sleep interval. In-flight work retains its core and therefore the home guard.
+struct PeriodicTask {
+    stop: Option<std::sync::mpsc::Sender<()>>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+impl PeriodicTask {
+    fn start(
+        name: &str,
+        interval: Duration,
+        core: &Arc<SharedDaemonCore>,
+        action: fn(&Arc<SharedDaemonCore>),
+    ) -> Result<Self> {
+        let weak = Arc::downgrade(core);
+        let (stop, receiver) = std::sync::mpsc::channel();
+        let thread = thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                while matches!(
+                    receiver.recv_timeout(interval),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    let Some(core) = weak.upgrade() else { break };
+                    action(&core);
+                }
+            })
+            .map_err(|e| GleanItError::StorageError {
+                detail: format!("cannot start daemon background worker: {e}"),
+            })?;
+        Ok(Self {
+            stop: Some(stop),
+            thread: Some(thread),
+        })
+    }
+    fn stop(&mut self) {
+        drop(self.stop.take());
+    }
+    fn join(&mut self) -> Result<()> {
+        self.stop();
+        if let Some(thread) = self.thread.take() {
+            thread.join().map_err(|_| GleanItError::StorageError {
+                detail: "daemon background worker panicked".into(),
+            })?;
+        }
+        Ok(())
+    }
+}
+impl Drop for PeriodicTask {
+    fn drop(&mut self) {
+        if let Err(error) = self.join() {
+            eprintln!("gleanitd background shutdown: {error}");
+        }
+    }
+}
+
 pub struct DaemonHandle {
-    direct_runtime: Option<tokio::runtime::Runtime>,
-    registry: Option<crate::registry_lease::RegistryLease>,
-    glit_home: PathBuf,
+    account_runtime: Option<crate::network_account::Runtime>,
     pub(crate) runtime_info: DaemonRuntimeInfo,
     ipc_token: String,
-    gateway_handle: GatewayServerHandle,
-    ipc_handle: LocalIpcServerHandle,
+    gateway_handle: Option<GatewayServerHandle>,
+    ipc_handle: Option<LocalIpcServerHandle>,
+    background: Vec<PeriodicTask>,
     core: Option<Arc<SharedDaemonCore>>,
+    lifetime: Option<Arc<DaemonLifetime>>,
 }
 
 impl DaemonHandle {
+    /// Test owners must release this real core before shutdown can finish.
+    #[cfg(test)]
+    pub(crate) fn test_core(&self) -> Option<Arc<SharedDaemonCore>> {
+        self.core.clone()
+    }
     #[must_use]
     pub const fn runtime_info(&self) -> &DaemonRuntimeInfo {
         &self.runtime_info
@@ -3062,43 +3599,95 @@ impl DaemonHandle {
         &self.ipc_token
     }
 
-    pub fn wait_until_stopped(&mut self) {
-        while !self.ipc_handle.is_stopped() {
+    pub fn wait_until_stopped(&mut self) -> Result<()> {
+        while self
+            .ipc_handle
+            .as_ref()
+            .is_some_and(|ipc| !ipc.is_stopped())
+        {
             thread::sleep(Duration::from_millis(25));
         }
-        let _ = self.shutdown();
+        self.shutdown()
     }
 
     pub fn shutdown(&mut self) -> Result<()> {
-        drop(self.direct_runtime.take());
-        drop(self.registry.take());
-        self.ipc_handle.join_all();
-        self.gateway_handle.shutdown();
+        if self.lifetime.is_none() {
+            return Ok(());
+        }
+        let mut errors = Vec::new();
+        let total = std::time::Instant::now();
+        for task in &mut self.background {
+            task.stop();
+        }
+        if let Some(mut account) = self.account_runtime.take()
+            && let Err(error) = account.stop()
+        {
+            errors.push(error.to_string());
+        }
+        let stage = std::time::Instant::now();
+        if let Some(mut ipc) = self.ipc_handle.take()
+            && let Err(error) = ipc.join_all()
+        {
+            errors.push(error.to_string());
+        }
+        crate::network_account::shutdown_elapsed("ipc_join", stage);
+        let stage = std::time::Instant::now();
+        if let Some(mut gateway) = self.gateway_handle.take()
+            && let Err(error) = gateway.try_shutdown()
+        {
+            errors.push(error.to_string());
+        }
+        crate::network_account::shutdown_elapsed("gateway_join", stage);
+        let stage = std::time::Instant::now();
+        for task in &mut self.background {
+            if let Err(error) = task.join() {
+                errors.push(error.to_string());
+            }
+        }
+        self.background.clear();
+        crate::network_account::shutdown_elapsed("periodic_workers_join", stage);
+        let stage = std::time::Instant::now();
         if let Some(core) = self.core.take() {
             // fabric 必须在脊柱锁释放前完成 `<100ms` 租约释放与节点关闭。
             if let Some(runtime) = core.fabric_runtime() {
                 runtime.shutdown();
             }
         }
-        let _ = fs::remove_file(self.glit_home.join("run/daemon.json"));
-        let _ = fs::remove_file(self.glit_home.join("run/daemon.token"));
-        let scratch_dir = sandbox_scratch_root(self.runtime_info.agent_id);
-        if fs::symlink_metadata(&scratch_dir)
-            .is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
-        {
-            let _ = fs::remove_dir_all(&scratch_dir);
+        crate::network_account::shutdown_elapsed("core_sqlite_drop", stage);
+        let stage = std::time::Instant::now();
+        if let Some(lifetime) = self.lifetime.take() {
+            match Arc::try_unwrap(lifetime) {
+                Ok(mut lifetime) => {
+                    if let Err(error) = lifetime.cleanup() {
+                        errors.push(error.to_string());
+                        self.lifetime = Some(Arc::new(lifetime));
+                    }
+                    // Success drops the sole guard AFTER all SQLite/resource
+                    // destruction and fixed-path cleanup. Later calls are no-ops.
+                }
+                Err(lifetime) => {
+                    self.lifetime = Some(lifetime);
+                    errors.push("daemon core still in use; home lifecycle guard retained".into());
+                }
+            }
         }
-        if let Some(sock) = &self.runtime_info.unix_socket_path {
-            let _ = fs::remove_file(sock);
+        crate::network_account::shutdown_elapsed("fixed_cleanup_home_release", stage);
+        crate::network_account::shutdown_elapsed("daemon_total", total);
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(GleanItError::StorageError {
+                detail: errors.join("; "),
+            })
         }
-        self.core = None;
-        Ok(())
     }
 }
 
 impl Drop for DaemonHandle {
     fn drop(&mut self) {
-        let _ = self.shutdown();
+        if let Err(error) = self.shutdown() {
+            eprintln!("gleanitd shutdown: {error}");
+        }
     }
 }
 
@@ -3110,8 +3699,18 @@ impl GleanItDaemon {
         if config.witness_mode != crate::registry_lease::WitnessMode::LegacyHub {
             config.fabric = None;
         }
-        // 1. 首先获取 $GLEANIT_HOME/spine/daemon.lock 内核级独占锁（防坑规范 #13）
-        let spine_lock = ExclusiveSpineLock::acquire(&config.gleanit_home)?;
+        // One fixed home lock covers recovery and the complete daemon lifetime.
+        let home_lock = HomeLock::acquire(&config.gleanit_home)?;
+        let resumed = crate::pair_adopt::resume_adoption(&config.gleanit_home)?;
+        let adoption = crate::pair_adopt::adoption_gate(&config.gleanit_home)?;
+        if resumed.is_some() && matches!(adoption, crate::pair_adopt::AdoptionGate::NoAdoption) {
+            return Err(GleanItError::IntegrityViolation {
+                detail: "adoption journal disappeared during startup".into(),
+            });
+        }
+        if !adoption.permits_normal_network() {
+            config.fabric = None;
+        }
 
         // 2. 加载或初始化主权身份、RusqliteWalStore、Conscience 与 SerpentineGraph
         let (spine, conscience, graph, persisted) =
@@ -3119,24 +3718,16 @@ impl GleanItDaemon {
         let agent_id = spine.agent_id();
         let device_id = spine.local_device().device_id();
 
-        let registry = if config.witness_mode == crate::registry_lease::WitnessMode::Registry {
-            match crate::registry_lease::RegistryLease::start(
-                &config.gleanit_home,
-                agent_id,
-                spine.local_device().clone(),
-                spine.epoch_ring(),
-            ) {
-                Ok(client) => Some(client),
-                Err(_) => {
-                    eprintln!(
-                        "gleanitd: registry witness disabled; check independently confirmed pin and authorization"
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        };
+        // Declared before every runtime/resource: startup failures also drain
+        // their owners before this final cleanup guard can release the OS lock.
+        let lifetime = Arc::new(DaemonLifetime {
+            home: config.gleanit_home.clone(),
+            scratch: sandbox_scratch_root(agent_id),
+            cleanup_pending: true,
+            _home_lock: home_lock,
+        });
+
+        let registry = crate::registry_lease::RegistryView::default();
 
         let kernel_sandbox = SandboxManager::new(SandboxConfig::new(&config.gleanit_home));
         let worker_sandbox = Arc::new(SandboxManager::new(SandboxConfig::new(
@@ -3317,6 +3908,8 @@ impl GleanItDaemon {
         if let Some(report) = domain_runtime.repair_report() {
             eprintln!("gleanitd: 领域包审计已按脊柱签名事件重建: {report}");
         }
+        let registry_view = (config.witness_mode != crate::registry_lease::WitnessMode::LegacyHub)
+            .then(|| registry.clone());
         let shared_core = Arc::new(SharedDaemonCore {
             config,
             runtime_info: runtime_info.clone(),
@@ -3324,7 +3917,7 @@ impl GleanItDaemon {
             harness_host,
             gateway_base_url,
             state: Mutex::new(DaemonMutableState {
-                _spine_lock: spine_lock,
+                ingress_recovery_required: false,
                 kernel,
                 conscience,
                 graph,
@@ -3340,68 +3933,61 @@ impl GleanItDaemon {
             product_operations: std::array::from_fn(|_| Mutex::new(())),
             jellit: Mutex::default(),
             fabric: Mutex::new(fabric_runtime.clone()),
-            registry: registry.as_ref().map(|lease| lease.view()),
+            registry: registry_view,
+            account: Default::default(),
             direct: Default::default(),
+            _lifetime: lifetime.clone(),
         });
 
-        let direct_runtime = registry
-            .as_ref()
-            .filter(|_| gleanit_fabric::FabricNode::direct_objects_configured())
-            .and_then(|lease| {
-                match crate::fabric::RegistryDirect::start(&shared_core, Arc::clone(&lease.client))
-                {
-                    Ok((direct, runtime)) => {
-                        let _ = shared_core.direct.set(direct);
-                        Some(runtime)
-                    }
-                    Err(error) => {
-                        eprintln!("gleanitd: registry direct endpoint unavailable: {error}");
-                        None
-                    }
-                }
-            });
+        let (account, account_runtime) =
+            crate::network_account::start(&shared_core, registry, adoption)?;
+        let _ = shared_core.account.set(account);
 
         if let Ok(mut guard) = core_holder.lock() {
             *guard = Some(Arc::clone(&shared_core));
         }
+        // From here every fallible startup action is covered by the same real
+        // shutdown path; no detached writer is left after publication failure.
+        let mut handle = DaemonHandle {
+            account_runtime: Some(account_runtime),
+            runtime_info,
+            ipc_token,
+            gateway_handle: Some(gateway_handle),
+            ipc_handle: Some(ipc_handle),
+            background: Vec::new(),
+            core: Some(shared_core.clone()),
+            lifetime: Some(lifetime.clone()),
+        };
         // 他闲下来时的回想：定时看一眼，用户不在场、离上次够久、有新的相处时才进行。
         // 设 GLEANIT_REFLECT=0 关闭。
         if std::env::var("GLEANIT_REFLECT").map_or(true, |v| v.trim() != "0") {
-            let weak = Arc::downgrade(&shared_core);
             let tick = Duration::from_millis(
                 std::env::var("GLEANIT_REFLECT_TICK_MS")
                     .ok()
                     .and_then(|v| v.trim().parse().ok())
                     .unwrap_or(10 * 60 * 1_000),
             );
-            let _ = std::thread::Builder::new()
-                .name(String::from("gleanit-reflection"))
-                .spawn(move || {
-                    loop {
-                        std::thread::sleep(tick);
-                        let Some(core) = weak.upgrade() else {
-                            break;
-                        };
-                        let _ = core.reflect_if_due(false);
-                        let _ = core.explore_if_due(false);
-                    }
-                });
+            handle.background.push(PeriodicTask::start(
+                "gleanit-reflection",
+                tick,
+                &shared_core,
+                |core| {
+                    let _ = core.reflect_if_due(false);
+                    let _ = core.explore_if_due(false);
+                },
+            )?);
         }
         // SayIt 自动流入与登记的笔记目录：每隔五分钟各看一次。
         {
-            let weak = Arc::downgrade(&shared_core);
-            let _ = std::thread::Builder::new()
-                .name(String::from("gleanit-sayit"))
-                .spawn(move || {
-                    loop {
-                        std::thread::sleep(Duration::from_secs(300));
-                        let Some(core) = weak.upgrade() else {
-                            break;
-                        };
-                        let _ = core.pull_sayit();
-                        let _ = core.sync_watched_notes();
-                    }
-                });
+            handle.background.push(PeriodicTask::start(
+                "gleanit-sayit",
+                Duration::from_secs(300),
+                &shared_core,
+                |core| {
+                    let _ = core.pull_sayit();
+                    let _ = core.sync_watched_notes();
+                },
+            )?);
         }
         // 已持久化 Hub 会话时，守护进程启动即自动登记本设备独立入站公钥。
         let _ = shared_core.register_channel_ingress_key();
@@ -3416,24 +4002,15 @@ impl GleanItDaemon {
             runtime.tick_and_record();
         }
 
-        write_private_file(&run_dir.join("daemon.token"), ipc_token.as_bytes())?;
-        let info_bytes = serde_json::to_vec_pretty(&runtime_info).map_err(|e| {
+        write_private_file(&run_dir.join("daemon.token"), handle.ipc_token.as_bytes())?;
+        let info_bytes = serde_json::to_vec_pretty(&handle.runtime_info).map_err(|e| {
             GleanItError::SerializationError {
                 detail: format!("序列化 daemon.json 失败: {e}"),
             }
         })?;
         write_private_file(&run_dir.join("daemon.json"), &info_bytes)?;
 
-        Ok(DaemonHandle {
-            direct_runtime,
-            registry,
-            glit_home,
-            runtime_info,
-            ipc_token,
-            gateway_handle,
-            ipc_handle,
-            core: Some(shared_core),
-        })
+        Ok(handle)
     }
 }
 
@@ -3464,7 +4041,8 @@ pub fn export_offline_or_via_ipc(
         }
     }
 
-    let _lock = ExclusiveSpineLock::acquire(glit_home)?;
+    let _lock = HomeLock::acquire(glit_home)?;
+    crate::pair_adopt::resume_adoption(glit_home)?;
     let (spine, conscience, graph, persisted) = load_or_init_sovereign_bundle(glit_home)?;
     let recoverable = export_sea(
         glit_home,
@@ -3489,7 +4067,8 @@ pub fn restore_offline(
             ),
         });
     }
-    let _lock = ExclusiveSpineLock::acquire(glit_home)?;
+    let _lock = HomeLock::acquire(glit_home)?;
+    crate::pair_adopt::resume_adoption(glit_home)?;
     crate::sea_archive::restore_from_archive(glit_home, zip_path, passphrase)
 }
 
@@ -3516,7 +4095,8 @@ pub fn import_v1_offline_or_via_ipc(
         }
     }
 
-    let _lock = ExclusiveSpineLock::acquire(glit_home)?;
+    let _lock = HomeLock::acquire(glit_home)?;
+    crate::pair_adopt::resume_adoption(glit_home)?;
     let now_ms = now_unix_ms();
     let (mut spine, mut conscience, mut graph, mut persisted) =
         load_or_init_sovereign_bundle(glit_home)?;
@@ -3707,7 +4287,7 @@ mod product_token_recovery_boundary_tests {
     }
 
     #[test]
-    fn recoverable_export_and_bootstrap_collector_exclude_product_vault_rows() -> TestResult {
+    fn recoverable_export_and_entry_key_collector_exclude_product_vault_rows() -> TestResult {
         let home = TempHome::new()?;
         let zip_path = home.0.join("sea.zip");
         let mut daemon = GleanItDaemon::start(DaemonConfig::new(home.0.clone()))?;
@@ -3818,14 +4398,13 @@ mod product_token_recovery_boundary_tests {
             );
         }
 
-        let bootstrap = crate::sea_archive::collect_device_bootstrap_secrets(
+        let entry_keys = crate::sea_archive::collect_entry_keys(
             state.kernel.spine().store(),
             &state.conscience,
-            state.kernel.spine().epoch_ring(),
         )?;
-        let bootstrap_json = serde_json::to_vec(&bootstrap)?;
+        let entry_keys_json = serde_json::to_vec(&entry_keys)?;
         for needle in &forbidden {
-            assert!(!contains(&bootstrap_json, needle));
+            assert!(!contains(&entry_keys_json, needle));
         }
 
         let payload = recovery_payload(

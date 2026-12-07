@@ -21,15 +21,15 @@ use std::pin::Pin;
 
 use gleanit_crypto::{
     AccountRootKey, DeviceIdentity, DevicePublicRecord, EpochKey, EpochKeyRing, SealedPackfile,
-    XWING_PK_LEN, hex_decode, hex_decode_fixed, hex_encode, seal_for_device,
+    XWING_PK_LEN, hex_decode_fixed, hex_encode,
 };
 use gleanit_fabric::{
     FabricNode, FabricNodeConfig, FabricRelaySettings, FabricRpcHandler, FabricRpcRequest,
     FabricRpcResponse, FencedLeaseCoordinator, HubClient, HubClientConfig, LeaseCoordinatorConfig,
     LeaseWitnessBackend, LeaseWitnessRecord, NodeCapabilityAnnouncement, NodeCapabilitySpec,
-    OutboxReconcileOutcome, OutboxReconcilePlan, PairHpkeBundle, PeerPathKind, PeerSyncPlan,
-    RemoteWorkerPool, RouterLeaseState, SpineSyncActor, StdMonotonicClock, WebhookIngressBatch,
-    WebhookIngressStatus, enforce_remote_worker_lease_fence, execute_remote_worker_task_locally,
+    OutboxReconcileOutcome, OutboxReconcilePlan, PeerPathKind, PeerSyncPlan, RemoteWorkerPool,
+    RouterLeaseState, SpineSyncActor, StdMonotonicClock, WebhookIngressBatch, WebhookIngressStatus,
+    enforce_remote_worker_lease_fence, execute_remote_worker_task_locally,
     parse_ca_certs_pem_or_der,
 };
 use gleanit_kernel::{LeasePosture, OutboxItem};
@@ -37,14 +37,14 @@ use gleanit_spine::MaterializedStore;
 use gleanit_types::{AgentId, ArtifactId, DeviceId, Epoch, GleanItError, Result};
 use serde::{Deserialize, Serialize};
 
+pub mod peer_engine;
+
 use crate::daemon::{SharedDaemonCore, now_unix_ms, write_private_file};
 
 const FABRIC_SESSION_REL_PATH: &str = "fabric/hub_session.json";
 const FABRIC_JOINER_REL_PATH: &str = "fabric/pending_joiner.json";
 const FABRIC_HUB_CALL_TIMEOUT: Duration = Duration::from_secs(3);
 const DEFAULT_QAD_PORT: u16 = 7842;
-const FABRIC_PAIRINGS_REL_PATH: &str = "fabric/pairing_sessions.json";
-const MAX_TRACKED_PAIRINGS: usize = 16;
 
 pub(crate) type SharedCoreSlot = Arc<Mutex<Option<Weak<SharedDaemonCore>>>>;
 
@@ -177,6 +177,9 @@ fn save_persisted_session(glit_home: &Path, session: &PersistedFabricSession) ->
 
 #[derive(Default, Serialize, Deserialize)]
 struct PersistedMembershipState {
+    /// May be learned after adoption; an older epoch is never required for readiness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    epoch1_key: Option<String>,
     #[serde(default)]
     extra_epoch_keys: Vec<(u64, String)>,
     #[serde(default)]
@@ -186,126 +189,147 @@ struct PersistedMembershipState {
     membership_log: Vec<gleanit_crypto::SignedMembershipChange>,
 }
 
-/// 根私钥封存着时：只凭根公钥，核对签名后重放成员变更日志，恢复设备环。
-pub(crate) fn restore_ring_from_log(
+impl PersistedMembershipState {
+    fn restore(
+        self,
+        agent_id: AgentId,
+        root_pubkey: [u8; 32],
+        mut records: Vec<DevicePublicRecord>,
+        epoch1: Option<EpochKey>,
+    ) -> Result<EpochKeyRing> {
+        if self.membership_log.is_empty() {
+            return Err(GleanItError::IntegrityViolation {
+                detail: String::from("持久成员状态缺少签名日志，拒绝恢复为创世纪元"),
+            });
+        }
+        let mut keys = BTreeMap::new();
+        if let Some(key) = epoch1 {
+            keys.insert(Epoch::new(1), key);
+        }
+        if let Some(encoded) = self.epoch1_key {
+            let key = EpochKey::from_bytes(hex_decode_fixed::<32>("membership.epoch1", &encoded)?);
+            if keys
+                .get(&Epoch::new(1))
+                .is_some_and(|existing| existing.as_bytes() != key.as_bytes())
+            {
+                return Err(GleanItError::IntegrityViolation {
+                    detail: "persisted epoch1 conflict".into(),
+                });
+            }
+            keys.insert(Epoch::new(1), key);
+        }
+        for (epoch, key_hex) in self.extra_epoch_keys {
+            if epoch <= 1 || keys.contains_key(&Epoch::new(epoch)) {
+                return Err(GleanItError::IntegrityViolation {
+                    detail: String::from("持久成员状态含重复或非法的额外纪元钥匙槽"),
+                });
+            }
+            keys.insert(
+                Epoch::new(epoch),
+                EpochKey::from_bytes(hex_decode_fixed::<32>(
+                    "membership.extra_epoch_key",
+                    &key_hex,
+                )?),
+            );
+        }
+        records.extend(self.peer_devices);
+        EpochKeyRing::restore_verified(agent_id, root_pubkey, &records, self.membership_log, keys)
+    }
+}
+
+/// Restore the original signed membership; an unavailable historical epoch1 is
+/// not replaced or required. The current authorized key determines readiness.
+pub(crate) fn restore_ring_from_log_optional(
     glit_home: &Path,
     agent_id: AgentId,
     root_pubkey: [u8; 32],
     local: DevicePublicRecord,
-    epoch1: EpochKey,
+    epoch1: Option<EpochKey>,
 ) -> Result<EpochKeyRing> {
-    let state = decode_membership_state(glit_home).ok_or_else(|| GleanItError::StorageError {
+    let state = decode_membership_state(glit_home)?.ok_or_else(|| GleanItError::StorageError {
         detail: String::from("根密钥封存着，但找不到成员变更日志：无法恢复设备环"),
     })?;
-    if state.membership_log.is_empty() {
-        return Err(GleanItError::StorageError {
-            detail: String::from("根密钥封存着，但成员变更日志是空的：无法恢复设备环"),
-        });
-    }
-    let mut keys = std::collections::BTreeMap::new();
-    keys.insert(Epoch::new(1), epoch1);
-    for (epoch, key_hex) in &state.extra_epoch_keys {
-        if *epoch > 1 {
-            keys.insert(
-                Epoch::new(*epoch),
-                EpochKey::from_bytes(hex_decode_fixed::<32>(
-                    "membership.extra_epoch_key",
-                    key_hex,
-                )?),
-            );
-        }
-    }
-    let mut records = state.peer_devices.clone();
-    records.push(local);
-    EpochKeyRing::restore_verified(agent_id, root_pubkey, &records, state.membership_log, keys)
+    state.restore(agent_id, root_pubkey, vec![local], epoch1)
 }
 
 const FABRIC_MEMBERSHIP_REL_PATH: &str = "fabric/membership_state.json";
 
-/// 把损坏/被篡改的成员状态文件移出原路径并留下 `<file>.corrupt-<unix_ms>` 隔离副本。
-/// 仅记录路径与原因分类，绝不打印文件内容（其中可能含纪元密钥）。
-fn quarantine_membership_state(glit_home: &Path, reason: &str) {
-    let source = glit_home.join(FABRIC_MEMBERSHIP_REL_PATH);
-    let dest = glit_home.join(format!(
-        "{FABRIC_MEMBERSHIP_REL_PATH}.corrupt-{}",
-        now_unix_ms()
-    ));
-    match fs::rename(&source, &dest) {
-        Ok(()) => eprintln!(
-            "gleanitd WARN fabric_membership_quarantined path={} reason={reason}",
-            dest.display()
-        ),
-        Err(e) => eprintln!(
-            "gleanitd WARN fabric_membership_quarantine_failed path={} reason={reason} io={e}",
-            source.display()
-        ),
-    }
-}
-
-fn decode_membership_state(glit_home: &Path) -> Option<PersistedMembershipState> {
+/// 损坏文件保留原位并报错，后续启动仍失败关闭，不把移走文件后的 home 当作全新安装。
+fn decode_membership_state(glit_home: &Path) -> Result<Option<PersistedMembershipState>> {
     let path = glit_home.join(FABRIC_MEMBERSHIP_REL_PATH);
     let raw = match fs::read(&path) {
         Ok(raw) => raw,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(_) => {
-            quarantine_membership_state(glit_home, "unreadable");
-            return None;
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(GleanItError::StorageError {
+                detail: format!("读取持久成员状态失败: {e}"),
+            });
         }
     };
-    match serde_json::from_slice::<PersistedMembershipState>(&raw) {
-        Ok(state) => Some(state),
-        Err(_) => {
-            quarantine_membership_state(glit_home, "decode_error");
-            None
-        }
-    }
+    serde_json::from_slice(&raw)
+        .map(Some)
+        .map_err(|_| GleanItError::IntegrityViolation {
+            detail: String::from("持久成员状态格式损坏，拒绝恢复为创世纪元"),
+        })
 }
 
-/// 启动时把已持久化的成员变更（新增设备 + 踢人后的新纪元密钥）重放进本地 `EpochKeyRing`。
-/// 每次重放都会用根密钥重新签发成员变更审计记录，因此无需持久化易失效的旧签名。
-///
-/// 安全失败语义（Fix Round 2 / Item 4）：文件损坏或被篡改时隔离该文件并以"无额外成员"安全回退，
-/// 绝不让伪造/半损坏的成员状态阻断守护进程启动；所有条目先整体校验再应用，避免半途污染。
+/// 启动时验证并重放原始成员签名日志；完整恢复成功后一次替换环，不重新签发或部分发布。
 pub(crate) fn apply_persisted_membership(
     glit_home: &Path,
     ring: &mut EpochKeyRing,
     root_key: &AccountRootKey,
 ) -> Result<()> {
-    let Some(state) = decode_membership_state(glit_home) else {
-        return Ok(());
-    };
-
-    let mut epoch_keys = Vec::new();
-    for (epoch, key_hex) in &state.extra_epoch_keys {
-        if *epoch <= 1 {
-            continue;
-        }
-        match hex_decode_fixed::<32>("membership.extra_epoch_key", key_hex) {
-            Ok(bytes) => epoch_keys.push((*epoch, EpochKey::from_bytes(bytes))),
-            Err(_) => {
-                quarantine_membership_state(glit_home, "invalid_epoch_key");
-                return Ok(());
+    let root_pubkey = root_key.verifying_key_bytes()?;
+    if &root_pubkey != ring.root_verifying_key() {
+        return Err(GleanItError::IntegrityViolation {
+            detail: String::from("恢复成员状态的根公钥与本机密钥环不一致"),
+        });
+    }
+    let Some(state) = decode_membership_state(glit_home)? else {
+        // These independently persisted files are written by the sovereign startup
+        // path. Missing membership must not reset an already initialized identity
+        // or spine, even when the lost file contained the only revocation log.
+        for relative in ["identity/sovereign_state.json", "spine/spine.sqlite"] {
+            if glit_home
+                .join(relative)
+                .try_exists()
+                .map_err(|e| GleanItError::StorageError {
+                    detail: format!("核对主权初始化状态失败: {e}"),
+                })?
+            {
+                return Err(GleanItError::IntegrityViolation {
+                    detail: String::from("已有主权身份或脊柱却缺少成员历史，拒绝重新创世"),
+                });
             }
         }
-    }
-    let mut peer_devices = Vec::new();
-    for record in &state.peer_devices {
-        if record.xwing_pubkey.len() != XWING_PK_LEN {
-            quarantine_membership_state(glit_home, "invalid_device_record");
-            return Ok(());
+        let [genesis] = ring.membership_log() else {
+            return Err(GleanItError::IntegrityViolation {
+                detail: String::from("首次初始化必须持有唯一签名创世记录"),
+            });
+        };
+        if ring.current_epoch() != Epoch::new(1)
+            || genesis.op != gleanit_crypto::MemberOperation::AddDevice
+            || genesis.epoch != Epoch::new(1)
+        {
+            return Err(GleanItError::IntegrityViolation {
+                detail: String::from("首次初始化成员记录不是创世加入"),
+            });
         }
-        peer_devices.push(record.clone());
-    }
-
-    for (epoch, key) in epoch_keys {
-        ring.insert_epoch_key(Epoch::new(epoch), key);
-    }
-    for record in peer_devices {
-        if !ring.is_device_active(record.device_id) && ring.add_device(root_key, record).is_err() {
-            quarantine_membership_state(glit_home, "apply_failed");
-            return Ok(());
-        }
-    }
+        return persist_membership(glit_home, ring, genesis.device_id);
+    };
+    let epoch1 = ring
+        .epoch_key(Epoch::new(1))
+        .ok_or_else(|| GleanItError::IntegrityViolation {
+            detail: String::from("本机缺少原始创世纪元钥匙"),
+        })?
+        .clone();
+    let restored = state.restore(
+        ring.agent_id(),
+        root_pubkey,
+        ring.active_devices().values().cloned().collect(),
+        Some(epoch1),
+    )?;
+    *ring = restored;
     Ok(())
 }
 
@@ -328,6 +352,9 @@ pub(crate) fn persist_membership(
         .map(|(_, rec)| rec.clone())
         .collect();
     let state = PersistedMembershipState {
+        epoch1_key: ring
+            .epoch_key(Epoch::new(1))
+            .map(|key| hex_encode(key.as_bytes())),
         extra_epoch_keys,
         peer_devices,
         membership_log: ring.membership_log().to_vec(),
@@ -336,7 +363,12 @@ pub(crate) fn persist_membership(
         serde_json::to_vec_pretty(&state).map_err(|e| GleanItError::SerializationError {
             detail: format!("编码 fabric 成员状态失败: {e}"),
         })?;
-    write_private_file(&glit_home.join(FABRIC_MEMBERSHIP_REL_PATH), &bytes)
+    crate::daemon::write_private_file_atomic(&glit_home.join(FABRIC_MEMBERSHIP_REL_PATH), &bytes)?;
+    fs::File::open(glit_home.join("fabric"))
+        .and_then(|directory| directory.sync_all())
+        .map_err(|_| GleanItError::StorageError {
+            detail: "sync membership directory failed".into(),
+        })
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -345,32 +377,6 @@ struct PersistedJoinerIdentity {
     device_id: DeviceId,
     ed25519_seed_hex: String,
     xwing_seed_hex: String,
-}
-
-fn load_or_create_joiner_identity(glit_home: &Path, agent_id: AgentId) -> Result<DeviceIdentity> {
-    let path = glit_home.join(FABRIC_JOINER_REL_PATH);
-    if let Some(p) = load_json_private::<PersistedJoinerIdentity>(&path) {
-        let ed = hex_decode_fixed::<32>("joiner.ed25519_seed_hex", &p.ed25519_seed_hex)?;
-        let xw = hex_decode_fixed::<32>("joiner.xwing_seed_hex", &p.xwing_seed_hex)?;
-        return DeviceIdentity::from_seeds(p.device_id, ed, xw);
-    }
-    let identity = DeviceIdentity::generate(DeviceId::new_v4())?;
-    let persisted = PersistedJoinerIdentity {
-        agent_id,
-        device_id: identity.device_id(),
-        ed25519_seed_hex: hex_encode(identity.ed25519_seed()),
-        xwing_seed_hex: hex_encode(identity.xwing_seed()),
-    };
-    let bytes =
-        serde_json::to_vec_pretty(&persisted).map_err(|e| GleanItError::SerializationError {
-            detail: format!("编码待配对设备身份失败: {e}"),
-        })?;
-    write_private_file(&path, &bytes)?;
-    DeviceIdentity::from_seeds(
-        identity.device_id(),
-        *identity.ed25519_seed(),
-        *identity.xwing_seed(),
-    )
 }
 
 /// `glit login` 请求载荷。
@@ -436,19 +442,6 @@ pub struct FabricPairApproveResult {
 pub struct FabricRevokeResult {
     pub device_id: DeviceId,
     pub new_epoch: u64,
-}
-
-impl From<PairHpkeBundle> for FabricPairApproveResult {
-    fn from(b: PairHpkeBundle) -> Self {
-        Self {
-            pairing_id: b.pairing_id,
-            joiner_device_id: b.joiner_device_id,
-            slot2_aad_utf8: b.slot2_aad_utf8,
-            slot2_nonce_hex: b.slot2_nonce_hex,
-            slot2_ciphertext_hex: b.slot2_ciphertext_hex,
-            slot2_hpke_enc_hex: b.slot2_hpke_enc_hex,
-        }
-    }
 }
 
 /// `glit status` 中的 fabric 段落。
@@ -677,57 +670,6 @@ impl Drop for TickInflightGuard<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
     }
-}
-
-/// 本机发起的配对会话（仅存短码用于本地二次校验，绝不含根密钥材料）。
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct PersistedPairingSession {
-    pairing_id: String,
-    short_code: String,
-    expires_at_ms: i64,
-}
-
-fn load_tracked_pairings(glit_home: &Path) -> Vec<PersistedPairingSession> {
-    load_json_private::<Vec<PersistedPairingSession>>(&glit_home.join(FABRIC_PAIRINGS_REL_PATH))
-        .unwrap_or_default()
-}
-
-fn track_pairing(glit_home: &Path, new_session: &PersistedPairingSession) -> Result<()> {
-    let mut sessions = load_tracked_pairings(glit_home);
-    sessions.retain(|s| s.pairing_id != new_session.pairing_id);
-    sessions.push(new_session.clone());
-    if sessions.len() > MAX_TRACKED_PAIRINGS {
-        let excess = sessions.len() - MAX_TRACKED_PAIRINGS;
-        sessions.drain(0..excess);
-    }
-    let bytes =
-        serde_json::to_vec_pretty(&sessions).map_err(|e| GleanItError::SerializationError {
-            detail: format!("编码本机配对会话索引失败: {e}"),
-        })?;
-    write_private_file(&glit_home.join(FABRIC_PAIRINGS_REL_PATH), &bytes)
-}
-
-fn validate_pair_code_locally(glit_home: &Path, pairing_id: &str, short_code: &str) -> Result<()> {
-    let Some(tracked) = load_tracked_pairings(glit_home)
-        .into_iter()
-        .find(|s| s.pairing_id == pairing_id)
-    else {
-        return Ok(());
-    };
-    if tracked.short_code != short_code {
-        return Err(GleanItError::CredentialRejected {
-            detail: String::from("配对短码与本机发起记录不匹配"),
-        });
-    }
-    let now_ms = now_unix_ms();
-    #[allow(clippy::cast_possible_wrap)]
-    let now_i64 = now_ms as i64;
-    if tracked.expires_at_ms <= now_i64 {
-        return Err(GleanItError::CredentialRejected {
-            detail: String::from("配对会话已过期，请重新执行 `glit pair start`"),
-        });
-    }
-    Ok(())
 }
 
 /// 守护进程独占的 fabric 运行时（自有 `tokio` 运行时 + `iroh` 节点 + 围栏租约 + 同步器 + 能力池）。
@@ -1653,145 +1595,6 @@ impl DaemonFabricRuntime {
         })
     }
 
-    pub(crate) fn pair_start(&self, glit_home: &Path) -> Result<FabricPairStartResult> {
-        let session = self.require_session()?;
-        let client = self.hub_client(Some(&session.session_token))?;
-        let init = self.rt.block_on(client.pair_initiate(session.agent_id))?;
-        track_pairing(
-            glit_home,
-            &PersistedPairingSession {
-                pairing_id: init.pairing_id.clone(),
-                short_code: init.short_code.clone(),
-                expires_at_ms: init.expires_at_ms,
-            },
-        )?;
-        let core = self.core().ok_or_else(|| GleanItError::StorageError {
-            detail: String::from("fabric 运行时尚未绑定守护进程内核"),
-        })?;
-        let xwing_pk = {
-            let guard = lock_or_storage(&core.state)?;
-            hex_encode(guard.kernel.spine().local_device().xwing_public_key())
-        };
-        Ok(FabricPairStartResult {
-            hub_url: session.hub_url,
-            agent_id: session.agent_id,
-            pair_code: format!("{}.{}", init.pairing_id, init.short_code),
-            pairing_id: init.pairing_id,
-            short_code: init.short_code,
-            expires_at_ms: init.expires_at_ms,
-            xwing_recipient_public_key_hex: xwing_pk,
-        })
-    }
-
-    pub(crate) fn pair_join(
-        &self,
-        glit_home: &Path,
-        pairing_id: &str,
-        short_code: &str,
-    ) -> Result<FabricPairJoinResult> {
-        validate_pair_code_locally(glit_home, pairing_id, short_code)?;
-        let session = self.require_session().ok();
-        let agent_id = if let Some(s) = &session {
-            s.agent_id
-        } else {
-            self.local_identity()?.0
-        };
-        let joiner = load_or_create_joiner_identity(glit_home, agent_id)?;
-        let client = self.hub_client(None)?;
-        self.rt
-            .block_on(client.pair_join(pairing_id, short_code, &joiner))?;
-        Ok(FabricPairJoinResult {
-            pairing_id: String::from(pairing_id),
-            joiner_device_id: joiner.device_id(),
-            hub_url: self.config_snapshot().hub_url,
-        })
-    }
-
-    pub(crate) fn pair_approve(
-        &self,
-        glit_home: &Path,
-        pairing_id: &str,
-        short_code: &str,
-        passphrase: Option<&str>,
-    ) -> Result<FabricPairApproveResult> {
-        let session = self.require_session()?;
-        if short_code.trim().is_empty() {
-            return Err(GleanItError::CredentialRejected {
-                detail: String::from("glit pair approve 需要配对短码"),
-            });
-        }
-        validate_pair_code_locally(glit_home, pairing_id, short_code)?;
-        let (_, _, _, epoch) = self.local_identity()?;
-        let root_key = self.local_root(passphrase)?;
-        let client = self.hub_client(Some(&session.session_token))?;
-        let status = self.rt.block_on(client.pair_get(pairing_id))?;
-        if status.agent_id != session.agent_id {
-            return Err(GleanItError::PermissionDenied {
-                detail: String::from("配对会话不属于本地主权 Agent"),
-            });
-        }
-        let bundle = self.rt.block_on(client.pair_approve_with_hpke_bundle(
-            pairing_id,
-            session.agent_id,
-            epoch,
-            &root_key,
-            &status,
-        ))?;
-
-        // Important #4：批准后必须把新设备真实写入本地 EpochKeyRing（含绑定纪元密钥）并让
-        // `SovereignAuthHook` 立即放行该 EndpointId，同时 `0600` 持久化以便重启后续用。
-        let joiner_record = DevicePublicRecord {
-            device_id: bundle.joiner_device_id,
-            ed25519_pubkey: hex_decode_fixed::<32>(
-                "new_device_ed25519_hex",
-                &status.new_device_ed25519_hex,
-            )?,
-            xwing_pubkey: hex_decode("new_device_xwing_pk_hex", &status.new_device_xwing_pk_hex)?,
-        };
-        let (ring_snapshot, local_device, bootstrap_secrets) = {
-            let core = self.core().ok_or_else(|| GleanItError::StorageError {
-                detail: String::from("fabric 运行时尚未绑定守护进程内核"),
-            })?;
-            let mut state = lock_or_storage(&core.state)?;
-            let local_device = state.kernel.spine().local_device().device_id();
-            {
-                let ring = state.kernel.spine_mut().epoch_ring_mut();
-                if !ring.is_device_active(joiner_record.device_id) {
-                    ring.add_device(&root_key, joiner_record.clone())?;
-                }
-            }
-            state
-                .kernel
-                .spine_mut()
-                .store_mut()
-                .register_device_pubkey(joiner_record.device_id, &joiner_record.ed25519_pubkey)?;
-            let ring_snapshot = state.kernel.spine().epoch_ring().clone();
-            let bootstrap_secrets = crate::sea_archive::collect_device_bootstrap_secrets(
-                state.kernel.spine().store(),
-                &state.conscience,
-                &ring_snapshot,
-            )?;
-            (ring_snapshot, local_device, bootstrap_secrets)
-        };
-        persist_membership(glit_home, &ring_snapshot, local_device)?;
-        self.node.sync_membership(&ring_snapshot);
-        for (name, secret_hex) in bootstrap_secrets {
-            let sealed = seal_for_device(
-                session.agent_id,
-                &joiner_record,
-                &name,
-                secret_hex.as_bytes(),
-            )?;
-            self.rt.block_on(client.put_sealed_key(
-                session.agent_id,
-                joiner_record.device_id,
-                &name,
-                &sealed,
-            ))?;
-        }
-        Ok(bundle.into())
-    }
-
     /// 吊销一台已配对设备：先在本地轮换 `EpochKey[e+1]` 并写回成员状态，再同步鉴权目录并主动断开在线连接。
     pub(crate) fn revoke_device(
         &self,
@@ -1817,7 +1620,7 @@ impl DaemonFabricRuntime {
                 .epoch_ring_mut()
                 .revoke_device(&root, device_id)?;
             let ring_snapshot = state.kernel.spine().epoch_ring().clone();
-            self.node.sync_membership(&ring_snapshot);
+            self.node.sync_membership(&ring_snapshot)?;
             (new_epoch, ring_snapshot, local_device)
         };
         self.rt
@@ -2073,7 +1876,7 @@ impl FabricRpcHandler for DaemonFabricRpcHandler {
         let core = self
             .core()
             .ok_or_else(|| history_error("daemon unavailable"))?;
-        let seen = {
+        let (seen, agent_id) = {
             let mut state = lock_or_storage(&core.state)?;
             let spine = state.kernel.spine_mut();
             let local = spine
@@ -2089,9 +1892,12 @@ impl FabricRpcHandler for DaemonFabricRpcHandler {
             {
                 spine.seal_checkpoint(None, now_unix_ms())?;
             }
-            spine.store().device_chain_head(sender)?.map_or(0, |v| v.0)
+            (
+                spine.store().device_chain_head(sender)?.map_or(0, |v| v.0),
+                spine.agent_id(),
+            )
         };
-        let packs = history_page_from_store(&core.config.gleanit_home, heads)?;
+        let packs = history_page_from_store(&core.config.gleanit_home, heads, agent_id)?;
         Ok((packs, seen))
     }
     fn receive_notice(&self, peer: DeviceId, frame: &[u8; 72]) -> bool {
@@ -2349,6 +2155,7 @@ fn history_error(detail: &str) -> GleanItError {
 fn history_page_from_store(
     home: &Path,
     heads: Vec<(DeviceId, u64)>,
+    agent_id: AgentId,
 ) -> Result<Vec<SealedPackfile>> {
     let db_err = |_: rusqlite::Error| history_error("history page unavailable");
     let mut db = rusqlite::Connection::open_with_flags(
@@ -2396,6 +2203,9 @@ fn history_page_from_store(
             .map_err(db_err)?;
         let pack: SealedPackfile =
             serde_json::from_str(&raw).map_err(|_| history_error("invalid stored pack"))?;
+        if pack.aad.agent_id != agent_id {
+            return Err(history_error("stored replica belongs to another Agent"));
+        }
         bytes = bytes.saturating_add(pack.ciphertext.len());
         if bytes > 63 << 20 {
             return Err(history_error("overlapping pack group exceeds page limit"));
@@ -2407,25 +2217,19 @@ fn history_page_from_store(
 
 /// Registry data plane has no Hub config, session, client, or lease coordinator.
 pub(crate) struct RegistryDirect {
-    node: FabricNode,
-    cloud_discovery: bool,
+    pub(crate) node: FabricNode,
     expected_peers: AtomicUsize,
     last_ok: AtomicU64,
     complete: AtomicBool,
 }
 
 impl RegistryDirect {
-    pub(crate) fn start(
+    pub(crate) async fn bind(
         core: &Arc<SharedDaemonCore>,
-        registry: Arc<gleanit_fabric::registry_witness::RegistryWitness>,
-    ) -> Result<(Arc<Self>, tokio::runtime::Runtime)> {
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|e| GleanItError::StorageError {
-                detail: e.to_string(),
-            })?;
+        registry: Option<&Arc<gleanit_fabric::registry_witness::RegistryWitness>>,
+        deployment: &gleanit_fabric::ControlPlaneConfig,
+        ca: Option<&[u8]>,
+    ) -> Result<Arc<Self>> {
         let config = {
             let state = lock_or_storage(&core.state)?;
             let spine = state.kernel.spine();
@@ -2436,7 +2240,12 @@ impl RegistryDirect {
                 bind_ipv4: None,
                 enable_mdns: true,
                 discover_overlay_interfaces: true,
-                relay: None,
+                relay: Some(gleanit_fabric::FabricRelaySettings {
+                    relay_url: deployment.bootstrap_url().into(),
+                    qad_port: deployment.qad_port(),
+                    auth_token: None,
+                    custom_ca_certs_der: ca.map(|bytes| vec![bytes.to_vec()]).unwrap_or_default(),
+                }),
                 local_capabilities: None,
             }
         };
@@ -2447,177 +2256,35 @@ impl RegistryDirect {
             core_slot: Arc::new(Mutex::new(Some(weak.clone()))),
             wake: Some(wake.clone()),
         });
-        let node = rt
-            .block_on(async {
-                tokio::time::timeout(
-                    Duration::from_secs(2),
-                    FabricNode::bind_with_membership(
-                        config,
-                        Some(handler),
-                        Some(registry.verified_peers()),
-                    ),
-                )
-                .await
-            })
-            .map_err(|_| GleanItError::StorageError {
-                detail: "direct endpoint bind timeout".into(),
-            })??;
-        let cloud_discovery =
-            std::env::var("GLEANIT_REGISTRY_DISCOVERY").as_deref() == Ok("local-acceptance");
-        if cloud_discovery {
-            rt.spawn(node.clone().coordinate_direct(registry));
-        }
+        let node = tokio::time::timeout(
+            Duration::from_secs(3),
+            FabricNode::bind_with_membership(
+                config,
+                registry.map(|_| handler as Arc<dyn FabricRpcHandler>),
+                registry.map(|r| r.verified_peers()),
+            ),
+        )
+        .await
+        .map_err(|_| GleanItError::StorageError {
+            detail: "direct endpoint bind timeout".into(),
+        })??;
+        node.configure_data_qad(deployment.qad_url(), deployment.qad_port())
+            .await?;
         let direct = Arc::new(Self {
             node,
-            cloud_discovery,
             expected_peers: AtomicUsize::new(expected_peers),
             last_ok: AtomicU64::new(0),
             complete: AtomicBool::new(false),
         });
-        let worker = Arc::clone(&direct);
-        let notifier = Arc::clone(&direct);
-        let observer = weak.clone();
-        rt.spawn(async move {
-            let mut sent = BTreeMap::new();
-            loop {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                let Some(core) = observer.upgrade() else {
-                    break;
-                };
-                let hint = {
-                    let Ok(state) = core.state.try_lock() else {
-                        continue;
-                    };
-                    let spine = state.kernel.spine();
-                    let Some((head, _)) = spine
-                        .store()
-                        .device_chain_head(spine.local_device().device_id())
-                        .ok()
-                        .flatten()
-                    else {
-                        continue;
-                    };
-                    (spine.epoch_ring().current_epoch(), head)
-                };
-                let peers = notifier.node.peer_endpoint_addrs();
-                sent.retain(|id, _| peers.iter().any(|addr| addr.id == *id));
-                for addr in peers {
-                    if sent.get(&addr.id) == Some(&hint) {
-                        continue;
-                    }
-                    let frame = {
-                        let Ok(state) = core.state.try_lock() else {
-                            continue;
-                        };
-                        let spine = state.kernel.spine();
-                        if spine.epoch_ring().current_epoch() != hint.0 {
-                            continue;
-                        }
-                        let Ok(frame) = gleanit_fabric::notify::encode(
-                            spine.epoch_ring(),
-                            spine.local_device(),
-                            hint.1,
-                        ) else {
-                            continue;
-                        };
-                        frame
-                    };
-                    if matches!(
-                        tokio::time::timeout(
-                            Duration::from_secs(2),
-                            notifier.node.send_notice(addr.id, &frame)
-                        )
-                        .await,
-                        Ok(Ok(()))
-                    ) {
-                        sent.insert(addr.id, hint);
-                    }
-                }
-            }
-        });
-        rt.spawn(async move {
-            loop {
-                if let Some(core) = weak.upgrade() {
-                    let complete = worker.exchange(&core).await.unwrap_or(false);
-                    if complete {
-                        worker.last_ok.store(now_unix_ms(), Ordering::SeqCst);
-                    }
-                    worker.complete.store(complete, Ordering::SeqCst);
-                } else {
-                    break;
-                }
-                tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_secs(5)) => (),
-                    _ = wake.signal.notified() => tokio::time::sleep(Duration::from_millis(250)).await,
-                }
-            }
-        });
-        Ok((direct, rt))
+        Ok(direct)
     }
 
-    async fn exchange(&self, core: &SharedDaemonCore) -> Result<bool> {
-        if !self.node.direct_objects_enabled() {
-            return Ok(false);
-        }
-        let expected = {
-            let state = lock_or_storage(&core.state)?;
-            let ring = state.kernel.spine().epoch_ring();
-            self.node.sync_membership(ring);
-            ring.active_devices().len().saturating_sub(1)
-        };
+    pub(crate) fn record_sync(&self, expected: usize, complete: bool) {
         self.expected_peers.store(expected, Ordering::SeqCst);
-        // A cloud round only attempts a handshake. Never bypass its wait/backoff by
-        // asking the payload actor to dial unresolved hints on its own.
-        let targets = if self.cloud_discovery {
-            self.node.peer_endpoint_addrs()
-        } else {
-            self.node.mesh_targets(&[])?
-        };
-        if targets.is_empty() {
-            return Ok(false);
+        self.complete.store(complete, Ordering::SeqCst);
+        if complete {
+            self.last_ok.store(now_unix_ms(), Ordering::SeqCst);
         }
-        let mut complete = targets.len() == expected;
-        for addr in targets {
-            let mut caught_up = false;
-            for _ in 0..8 {
-                let heads = {
-                    let state = lock_or_storage(&core.state)?;
-                    let store = state.kernel.spine().store();
-                    store
-                        .list_device_pubkeys()?
-                        .into_iter()
-                        .map(|(id, _)| Ok((id, store.device_chain_head(id)?.map_or(0, |v| v.0))))
-                        .collect::<Result<Vec<_>>>()?
-                };
-                let Ok(Ok((packs, seen))) = tokio::time::timeout(
-                    Duration::from_secs(60),
-                    self.node.pull_history_page(addr.clone(), heads),
-                )
-                .await
-                else {
-                    break;
-                };
-                let mut state = lock_or_storage(&core.state)?;
-                if packs.is_empty() {
-                    caught_up = state
-                        .kernel
-                        .spine()
-                        .store()
-                        .device_chain_head(self.node.device_id())?
-                        .map_or(0, |v| v.0)
-                        == seen;
-                    break;
-                }
-                SpineSyncActor::ingest_packfiles_and_rehydrate(
-                    &mut state.kernel,
-                    &packs,
-                    now_unix_ms(),
-                )?;
-            }
-            complete &= caught_up;
-        }
-        core.resync_sea_from_spine()?;
-        Ok(complete)
     }
 
     pub(crate) fn fill_nodes(&self, report: &mut FabricNodesReport) {
@@ -2708,4 +2375,310 @@ pub(crate) fn start_runtime(
         });
     }
     Ok(runtime)
+}
+
+#[cfg(test)]
+mod membership_restore_tests {
+    use super::*;
+    use crate::{DaemonConfig, GleanItDaemon, IpcClient, IpcRequest, IpcResponse};
+    use gleanit_spine::{RusqliteWalStore, SpineEngine};
+    use std::error::Error;
+
+    type TestResult = std::result::Result<(), Box<dyn Error>>;
+
+    struct Home(PathBuf);
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn offline_config(home: &Path) -> DaemonConfig {
+        let mut config = DaemonConfig::new_with_witness_mode(
+            home.to_path_buf(),
+            crate::registry_lease::WitnessMode::Disabled,
+        );
+        config.fabric = None;
+        config.discovery_search_paths = Some(Vec::new());
+        config
+    }
+
+    fn genesis()
+    -> std::result::Result<(Home, SpineEngine<RusqliteWalStore>, AccountRootKey), Box<dyn Error>>
+    {
+        let home = Home(std::env::temp_dir().join(format!("mr-{}", AgentId::new_v4())));
+        let mut daemon = GleanItDaemon::start(offline_config(&home.0))?;
+        daemon.shutdown()?;
+        let (spine, root) = crate::daemon::open_restored_spine(&home.0)?;
+        Ok((home, spine, root.ok_or("missing synthetic root")?))
+    }
+
+    #[test]
+    fn daemon_restart_preserves_epoch_two_keys_and_original_signed_history() -> TestResult {
+        let (home, mut spine, root) = genesis()?;
+        let local = spine.local_device().clone();
+        let b = DeviceIdentity::from_seeds(DeviceId::new_v4(), [21; 32], [22; 32])?;
+        let c = DeviceIdentity::from_seeds(DeviceId::new_v4(), [23; 32], [24; 32])?;
+        let ring = spine.epoch_ring_mut();
+        ring.add_device(&root, b.public_record())?;
+        ring.revoke_device(&root, b.device_id())?;
+        ring.add_device(&root, c.public_record())?;
+        persist_membership(&home.0, ring, local.device_id())?;
+        let expected = ring.clone();
+        let persisted = fs::read(home.0.join(FABRIC_MEMBERSHIP_REL_PATH))?;
+        drop(spine);
+
+        let mut daemon = GleanItDaemon::start(offline_config(&home.0))?;
+        let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().into());
+        assert!(matches!(
+            client.call(&IpcRequest::SeaFocusSet { self_weight: 0.43 })?,
+            IpcResponse::SeaFocusSet(_)
+        ));
+        daemon.shutdown()?;
+        assert_eq!(
+            fs::read(home.0.join(FABRIC_MEMBERSHIP_REL_PATH))?,
+            persisted
+        );
+
+        let (restored, _) = crate::daemon::open_restored_spine(&home.0)?;
+        let ring = restored.epoch_ring();
+        assert_eq!(ring.current_epoch(), Epoch::new(2));
+        assert_eq!(ring.membership_log(), expected.membership_log());
+        assert_eq!(ring.active_devices(), expected.active_devices());
+        assert!(!ring.is_device_active(b.device_id()));
+        for epoch in [Epoch::new(1), Epoch::new(2)] {
+            assert!(ring.epoch_key(epoch) == expected.epoch_key(epoch));
+        }
+        for device in [&local, &c] {
+            let wrapper = ring
+                .wrapped_entry_for(Epoch::new(2), device.device_id())
+                .ok_or("missing restored wrapper")?;
+            assert!(
+                Some(&EpochKeyRing::unwrap_for_device(device, wrapper)?)
+                    == ring.current_epoch_key()
+            );
+        }
+        let events = restored.store().list_device_events(local.device_id())?;
+        assert_eq!(events.last().ok_or("missing daemon write")?.header.epoch, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn registry_history_serves_verified_same_agent_replicas_without_changing_authors() -> TestResult
+    {
+        let (home, mut a, root) = genesis()?;
+        let bd = DeviceIdentity::generate(DeviceId::new_v4())?;
+        a.epoch_ring_mut().add_device(&root, bd.public_record())?;
+        let mut b = SpineEngine::new(
+            a.agent_id(),
+            bd.clone(),
+            a.epoch_ring().clone(),
+            gleanit_types::HlcTimestamp::from_parts(
+                now_unix_ms(),
+                0,
+                bd.device_id().hlc_node_tag(),
+            ),
+            RusqliteWalStore::open(&home.0.join("peer.sqlite"))?,
+        )?;
+        b.append_event(
+            gleanit_crypto::PackCompartment::Core,
+            r#"{"kind":"synthetic-peer-history"}"#,
+            now_unix_ms(),
+        )?;
+        b.seal_checkpoint(None, now_unix_ms())?;
+        let packs = b.store().list_packfiles()?;
+        let key = a.epoch_ring().current_epoch_key().ok_or("key")?.clone();
+        a.ingest_remote_packfiles(&packs, &key, bd.ed25519_public_key(), now_unix_ms())?;
+        a.seal_checkpoint(None, now_unix_ms())?;
+        assert!(
+            a.store()
+                .list_packfiles()?
+                .iter()
+                .any(|p| p.aad.device_id == bd.device_id())
+        );
+        let local = a.local_device().device_id();
+        let seen = a.store().device_chain_head(local)?.ok_or("local head")?.0;
+        let page = history_page_from_store(&home.0, vec![(local, seen)], a.agent_id())?;
+        assert!(!page.is_empty());
+        assert!(page.iter().all(|p| p.aad.device_id == bd.device_id()));
+        assert_eq!(page, packs);
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_persisted_membership_never_publishes_partial_state() -> TestResult {
+        let (home, spine, root) = genesis()?;
+        let local = spine.local_device().clone();
+        let original = spine.epoch_ring().clone();
+        let mut with_peer = original.clone();
+        let b = DeviceIdentity::from_seeds(DeviceId::new_v4(), [25; 32], [26; 32])?;
+        with_peer.add_device(&root, b.public_record())?;
+        persist_membership(&home.0, &with_peer, local.device_id())?;
+        let path = home.0.join(FABRIC_MEMBERSHIP_REL_PATH);
+        let valid = fs::read(&path)?;
+        drop(spine);
+
+        for case in [
+            "missing_log",
+            "tampered_log",
+            "future_key",
+            "invalid_key",
+            "invalid_peer",
+            "duplicate_epoch",
+            "replace_genesis",
+        ] {
+            let mut state: PersistedMembershipState = serde_json::from_slice(&valid)?;
+            match case {
+                "missing_log" => state.membership_log.clear(),
+                "tampered_log" => state
+                    .membership_log
+                    .first_mut()
+                    .ok_or("missing log")?
+                    .root_signature
+                    .clear(),
+                "future_key" => state.extra_epoch_keys.push((2, hex_encode(&[27; 32]))),
+                "invalid_key" => state.extra_epoch_keys.push((2, "invalid-hex".into())),
+                "invalid_peer" => state
+                    .peer_devices
+                    .first_mut()
+                    .ok_or("missing peer")?
+                    .xwing_pubkey
+                    .clear(),
+                "duplicate_epoch" => state
+                    .extra_epoch_keys
+                    .extend([(2, hex_encode(&[27; 32])), (2, hex_encode(&[28; 32]))]),
+                "replace_genesis" => state.extra_epoch_keys.push((1, hex_encode(&[27; 32]))),
+                _ => return Err("unknown test case".into()),
+            }
+            let invalid = serde_json::to_vec(&state)?;
+            fs::write(&path, &invalid)?;
+            let mut target = original.clone();
+            assert!(
+                apply_persisted_membership(&home.0, &mut target, &root).is_err(),
+                "{case}"
+            );
+            assert_eq!(target.current_epoch(), original.current_epoch(), "{case}");
+            assert_eq!(target.membership_log(), original.membership_log(), "{case}");
+            assert_eq!(target.active_devices(), original.active_devices(), "{case}");
+            assert!(
+                target.current_epoch_key() == original.current_epoch_key(),
+                "{case}"
+            );
+            assert_eq!(
+                target.wrapped_entry_for(Epoch::new(1), local.device_id()),
+                original.wrapped_entry_for(Epoch::new(1), local.device_id()),
+                "{case}"
+            );
+            assert!(target.epoch_key(Epoch::new(2)).is_none(), "{case}");
+            for _ in 0..2 {
+                assert!(
+                    GleanItDaemon::start(offline_config(&home.0)).is_err(),
+                    "{case}"
+                );
+                assert_eq!(
+                    fs::read(&path)?,
+                    invalid,
+                    "failed startup must preserve evidence: {case}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn restoring_with_a_different_root_rejects_without_mutation() -> TestResult {
+        let (home, spine, root) = genesis()?;
+        let original = spine.epoch_ring().clone();
+        persist_membership(&home.0, &original, spine.local_device().device_id())?;
+        let mut target = original.clone();
+        assert!(
+            apply_persisted_membership(&home.0, &mut target, &AccountRootKey::from_bytes([29; 32]))
+                .is_err()
+        );
+        assert_eq!(target.membership_log(), original.membership_log());
+        assert!(target.current_epoch_key() == original.current_epoch_key());
+        apply_persisted_membership(&home.0, &mut target, &root)?;
+        assert_eq!(target.membership_log(), original.membership_log());
+        Ok(())
+    }
+
+    #[test]
+    fn missing_entire_membership_file_cannot_reset_epoch_after_restart() -> TestResult {
+        let (home, mut spine, root) = genesis()?;
+        let local_id = spine.local_device().device_id();
+        let b = DeviceIdentity::from_seeds(DeviceId::new_v4(), [31; 32], [32; 32])?;
+        spine
+            .epoch_ring_mut()
+            .add_device(&root, b.public_record())?;
+        spine.epoch_ring_mut().revoke_device(&root, b.device_id())?;
+        persist_membership(&home.0, spine.epoch_ring(), local_id)?;
+        drop(spine);
+        let mut daemon = GleanItDaemon::start(offline_config(&home.0))?;
+        let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().into());
+        assert!(matches!(
+            client.call(&IpcRequest::SeaFocusSet { self_weight: 0.43 })?,
+            IpcResponse::SeaFocusSet(_)
+        ));
+        daemon.shutdown()?;
+        fs::remove_file(home.0.join(FABRIC_MEMBERSHIP_REL_PATH))?;
+        for _ in 0..2 {
+            assert!(
+                GleanItDaemon::start(offline_config(&home.0)).is_err(),
+                "missing history must never be replaced by epoch-one genesis"
+            );
+            assert!(!home.0.join(FABRIC_MEMBERSHIP_REL_PATH).exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn persisted_old_add_replay_cannot_revive_revoked_peer() -> TestResult {
+        let (home, mut spine, root) = genesis()?;
+        let local_id = spine.local_device().device_id();
+        let b = DeviceIdentity::from_seeds(DeviceId::new_v4(), [33; 32], [34; 32])?;
+        let old_add = spine
+            .epoch_ring_mut()
+            .add_device(&root, b.public_record())?;
+        spine.epoch_ring_mut().revoke_device(&root, b.device_id())?;
+        persist_membership(&home.0, spine.epoch_ring(), local_id)?;
+        let path = home.0.join(FABRIC_MEMBERSHIP_REL_PATH);
+        let mut state: PersistedMembershipState = serde_json::from_slice(&fs::read(&path)?)?;
+        state.membership_log.push(old_add);
+        state.peer_devices.push(b.public_record());
+        fs::write(&path, serde_json::to_vec(&state)?)?;
+        drop(spine);
+        for _ in 0..2 {
+            assert!(
+                GleanItDaemon::start(offline_config(&home.0)).is_err(),
+                "signed stale Add must not revive the revoked peer"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn first_initialization_persists_signed_genesis_and_single_node_restarts() -> TestResult {
+        let (home, spine, _) = genesis()?;
+        let expected = spine.epoch_ring().membership_log().to_vec();
+        let key = spine
+            .epoch_ring()
+            .current_epoch_key()
+            .ok_or("missing genesis key")?
+            .clone();
+        let path = home.0.join(FABRIC_MEMBERSHIP_REL_PATH);
+        let original = fs::read(&path)?;
+        let state: PersistedMembershipState = serde_json::from_slice(&original)?;
+        assert_eq!(state.membership_log, expected);
+        drop(spine);
+        for _ in 0..2 {
+            let mut daemon = GleanItDaemon::start(offline_config(&home.0))?;
+            daemon.shutdown()?;
+            let (spine, _) = crate::daemon::open_restored_spine(&home.0)?;
+            assert_eq!(spine.epoch_ring().current_epoch(), Epoch::new(1));
+            assert_eq!(spine.epoch_ring().membership_log(), expected);
+            assert!(spine.epoch_ring().current_epoch_key() == Some(&key));
+            assert_eq!(fs::read(&path)?, original);
+        }
+        Ok(())
+    }
 }

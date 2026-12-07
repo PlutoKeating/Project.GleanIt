@@ -2,13 +2,16 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
 //! Task 2.3 守护进程与 `glit` CLI 的 fabric 接入回归测试：
-//! 1. 默认关闭时行为与既有守护进程完全一致（不建节点、不写 `fabric/`、状态明确显示 disabled）；
+//! 1. 未配置账号时不建网络节点、不写账号/Hub会话；本地签名成员历史持久化后可重启；
 //! 2. 对接真实 Go `gleanit-hub` 子进程，验证 `glit login` / `glit pair start|join|approve` / `glit nodes` / `glit status`；
 //! 3. 错误 PIN 与非法配对短码必须返回类型化错误码，绝不出现 `Ack: ...` 伪装。
 
+#[path = "account_controller/common.rs"]
+mod account_fixture;
 mod common;
+#[path = "account_controller/public_pair.rs"]
+mod public_pair;
 
-use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -180,7 +183,6 @@ fn reserve_free_udp_port() -> Result<u16, Box<dyn Error + Send + Sync>> {
 struct RunningGoHub {
     _tmp: TempDirGuard,
     https_url: String,
-    https_port: u16,
     qad_port: u16,
     ca_cert_der: Vec<u8>,
     ca_cert_pem: String,
@@ -303,7 +305,6 @@ impl RunningGoHub {
         Ok(Self {
             _tmp: tmp,
             https_url,
-            https_port,
             qad_port,
             ca_cert_der: pki.ca_cert_der,
             ca_cert_pem: pki.ca_cert_pem,
@@ -460,7 +461,7 @@ fn fabric_disabled_config(glit_home: &Path) -> DaemonConfig {
 }
 
 #[test]
-fn fabric_disabled_by_default_keeps_daemon_behavior_and_home_untouched() -> TestResult {
+fn default_offline_start_preserves_membership_without_creating_network_sessions() -> TestResult {
     let _serial = hub_serial();
     // 1. 空环境变量绝不激活 fabric；显式覆盖项按契约解析。
     assert!(DaemonFabricConfig::from_env_pairs(&[]).is_none());
@@ -500,19 +501,21 @@ fn fabric_disabled_by_default_keeps_daemon_behavior_and_home_untouched() -> Test
         other => return Err(format!("expected status, got {other:?}").into()),
     }
 
-    // 3. fabric 专属命令全部返回类型化 PERMISSION_DENIED，绝不伪装成功。
+    // 3. 未配置账号的公开配对与离线节点查询必须明确拒绝。
     for req in [
-        IpcRequest::FabricPairStart,
+        IpcRequest::Account(gleanit_daemon::network_account::Command::Pair(
+            gleanit_daemon::network_account::PairCommand::Start,
+        )),
         IpcRequest::FabricNodes,
-        IpcRequest::FabricPairJoin {
-            pairing_id: String::from("deadbeef"),
-            short_code: String::from("AAAA-BBBB"),
-        },
-        IpcRequest::FabricPairApprove {
-            pairing_id: String::from("deadbeef"),
-            short_code: String::from("AAAA-BBBB"),
-            passphrase: None,
-        },
+        IpcRequest::Account(gleanit_daemon::network_account::Command::Pair(
+            gleanit_daemon::network_account::PairCommand::Resume { passphrase: None },
+        )),
+        IpcRequest::Account(gleanit_daemon::network_account::Command::Pair(
+            gleanit_daemon::network_account::PairCommand::Approve {
+                fingerprint: "0".repeat(64),
+                passphrase: None,
+            },
+        )),
     ] {
         match client.call(&req)? {
             IpcResponse::Error { code, detail } => {
@@ -523,11 +526,37 @@ fn fabric_disabled_by_default_keeps_daemon_behavior_and_home_untouched() -> Test
         }
     }
 
-    // 4. 默认关闭时绝不创建 fabric 目录、绝不写会话文件。
-    assert!(
-        !glit_home.join("fabric").exists(),
-        "fabric disabled 时不得创建 $GLEANIT_HOME/fabric"
+    for method in [
+        "fabric_pair_start",
+        "fabric_pair_join",
+        "fabric_pair_approve",
+    ] {
+        let old = serde_json::json!({"method":method,"params":{"pairing_id":"fixture","short_code":"AAAA-BBBB"}});
+        assert!(
+            serde_json::from_value::<IpcRequest>(old).is_err(),
+            "removed short-code IPC must not remain a compatibility path"
+        );
+    }
+
+    // 4. 本地签名成员历史不依赖联网；未登录不能隐式创建账号或旧Hub会话。
+    let membership_path = glit_home.join("fabric/membership_state.json");
+    let original_membership = fs::read(&membership_path)?;
+    let membership: serde_json::Value = serde_json::from_slice(&original_membership)?;
+    assert_eq!(
+        membership["membership_log"].as_array().map(Vec::len),
+        Some(1)
     );
+    assert!(!glit_home.join("fabric/account.sqlite").exists());
+    assert!(!glit_home.join("fabric/hub_session.json").exists());
+    match client.call(&IpcRequest::Account(
+        gleanit_daemon::network_account::Command::Status,
+    ))? {
+        IpcResponse::Account(gleanit_daemon::network_account::Reply::Status(status)) => {
+            assert_eq!(status.state, "auth_required");
+            assert!(!status.configured);
+        }
+        other => return Err(format!("expected account status, got {other:?}").into()),
+    }
 
     // 5. 既有 glit status 仍以 0 退出并报告 disabled。
     let status = run_glit(&glit_home, &["status", "--json"])?;
@@ -549,382 +578,91 @@ fn fabric_disabled_by_default_keeps_daemon_behavior_and_home_untouched() -> Test
     );
     assert!(!nodes.stderr.contains("Ack"));
 
+    let original_agent = daemon.runtime_info().agent_id;
     daemon.shutdown()?;
+    drop(daemon);
+    let mut restarted = GleanItDaemon::start(fabric_disabled_config(&glit_home))?;
+    assert_eq!(restarted.runtime_info().agent_id, original_agent);
+    assert_eq!(fs::read(&membership_path)?, original_membership);
+    assert!(!glit_home.join("fabric/account.sqlite").exists());
+    assert!(!glit_home.join("fabric/hub_session.json").exists());
+    restarted.shutdown()?;
     Ok(())
 }
 
 #[test]
-fn glit_login_pair_nodes_and_status_against_live_go_hub_through_daemon_ipc() -> TestResult {
-    let _serial = hub_serial();
-    let hub = RunningGoHub::spawn()?;
-    let tmp = TempDirGuard::new("glit_daemon_fabric_live")?;
-    let glit_home = tmp.path().join("home");
-    fs::create_dir_all(&glit_home)?;
-    let ca_pem_path = tmp.path().join("hub_ca.pem");
-    fs::write(&ca_pem_path, &hub.ca_cert_pem)?;
-    assert!(hub.https_port > 0);
-
-    // 1. 先用 disabled daemon 生成主权身份，再把同一 Agent/设备/根密钥注册到真实 Go Hub。
-    {
-        let mut genesis = GleanItDaemon::start(fabric_disabled_config(&glit_home))?;
-        genesis.shutdown()?;
+fn glit_login_pair_nodes_and_status_via_public_registry() -> TestResult {
+    let fixture = account_fixture::Fixture::new().map_err(|e| e.to_string())?;
+    fixture.settings(serde_json::json!({}))?;
+    let a = account_fixture::Home::new()?;
+    let b = account_fixture::Home::new()?;
+    for (index, home) in [&a, &b].iter().enumerate() {
+        assert!(home.cli(&["up"])?.status.success());
+        assert_eq!(
+            public_pair::json(fixture.login(home)?)?["state"],
+            if index == 0 {
+                "registry_active"
+            } else {
+                "pairing_required"
+            }
+        );
     }
-    let (agent_id, device, root_key) = read_sovereign_identity(&glit_home)?;
-    let hub_token = register_daemon_agent_on_hub(&hub, agent_id, &device, &root_key)?;
-
-    // 2. 以显式 fabric 配置重启守护进程（真实 iroh 节点 + 自建 Hub relay/QAD）。
-    let mut cfg = DaemonConfig::new(glit_home.clone());
-    cfg.witness_mode = gleanit_daemon::registry_lease::WitnessMode::LegacyHub;
-    cfg.fabric = Some(DaemonFabricConfig {
-        hub_url: hub.https_url.clone(),
-        hub_ca_file: Some(ca_pem_path.clone()),
-        relay_url: hub.https_url.clone(),
-        qad_port: hub.qad_port,
-        enable_mdns: false,
-        enable_direct_objects: false,
-        tick_interval_ms: 500,
-    });
-    cfg.discovery_search_paths = Some(Vec::new());
-    let mut daemon = GleanItDaemon::start(cfg)?;
-    let runtime_info = daemon.runtime_info().clone();
-
-    // 3a. `glit login --token` 令牌模式直连既有 Hub 会话（同样只落到 0600 会话文件）。
-    let token_login = run_glit(
-        &glit_home,
-        &[
-            "login",
-            "--hub",
-            &hub.https_url,
-            "--token",
-            &hub_token,
-            "--json",
-        ],
-    )?;
-    assert!(
-        token_login.success,
-        "glit login --token 失败: stdout={} stderr={}",
-        token_login.stdout, token_login.stderr
-    );
-    let token_login_json: serde_json::Value = serde_json::from_str(&token_login.stdout)?;
-    assert_eq!(token_login_json["auth_mode"], "token");
-    assert_eq!(token_login_json["lease"], "witnessed");
-    assert!(!token_login.stdout.contains(&hub_token));
-
-    // 3b. `glit login --pin` 走 OPAQUE 零知识 3DH 并恢复根密钥校验，随后拿到 witness_epoch。
-    let login = run_glit(
-        &glit_home,
-        &[
-            "login",
-            "--hub",
-            &hub.https_url,
-            "--ca-file",
-            &ca_pem_path.to_string_lossy(),
-            "--pin",
-            "842619",
-            "--json",
-        ],
-    )?;
-    assert!(
-        login.success,
-        "glit login --pin 失败: stdout={} stderr={}",
-        login.stdout, login.stderr
-    );
-    let login_json: serde_json::Value = serde_json::from_str(&login.stdout)?;
-    assert_eq!(login_json["auth_mode"], "opaque_pin");
-    assert_eq!(login_json["agent_id"], agent_id.to_string());
-    assert_eq!(login_json["device_id"], device.device_id().to_string());
-    assert_eq!(login_json["lease"], "witnessed");
-    assert!(login_json["witness_epoch"].as_u64().unwrap_or(0) >= 1);
-    assert!(!login.stdout.contains("session_token"));
-
-    // 4. `glit status` 的 fabric 段落必须报告 Witnessed。
-    let status = run_glit(&glit_home, &["status", "--json"])?;
-    assert!(status.success, "{}", status.stderr);
-    let status_json: serde_json::Value = serde_json::from_str(&status.stdout)?;
-    assert_eq!(status_json["fabric"]["enabled"], true);
-    assert_eq!(status_json["fabric"]["logged_in"], true);
-    assert_eq!(status_json["fabric"]["data_sync"], "waiting_direct");
+    let before = public_pair::json(a.cli(&["status", "--json"])?)?;
+    assert_eq!(before["fabric"]["enabled"], true);
+    assert_eq!(before["fabric"]["data_sync"], "waiting_direct");
     assert_eq!(
-        status_json["fabric"].get("last_direct_sync_ms"),
-        Some(&serde_json::Value::Null)
+        before["fabric"]["last_direct_sync_ms"],
+        serde_json::Value::Null
     );
-    assert_eq!(status_json["fabric"]["lease"], "witnessed");
-    assert!(status_json["fabric"]["witness_epoch"].as_u64().unwrap_or(0) >= 1);
-    assert_eq!(status_json["fabric"]["hub_url"], hub.https_url);
-    assert!(!status.stdout.contains("session_token"));
-
-    let status_text = run_glit(&glit_home, &["status"])?;
-    assert!(status_text.success);
-    assert!(status_text.stdout.contains("fabric: enabled"));
-    assert!(status_text.stdout.contains("Witnessed(epoch="));
-
-    // 5. `glit nodes` 必须列出本机能力标签、路径类型与 Router 持有者。
-    let nodes = run_glit(&glit_home, &["nodes", "--json"])?;
-    assert!(nodes.success, "{}", nodes.stderr);
-    let nodes_json: serde_json::Value = serde_json::from_str(&nodes.stdout)?;
-    assert_eq!(nodes_json["enabled"], true);
-    assert_eq!(
-        nodes_json["local_device_id"],
-        device.device_id().to_string()
-    );
-    assert_eq!(
-        nodes_json["router_holder"],
-        device.device_id().to_string(),
-        "本机应持有 Router 租约"
-    );
-    assert!(nodes_json["witness_epoch"].as_u64().unwrap_or(0) >= 1);
-    let rows = nodes_json["peers"]
-        .as_array()
-        .ok_or("peers must be array")?;
-    let self_row = rows
-        .iter()
-        .find(|r| r["role"] == "self")
-        .ok_or("missing self row")?;
-    assert_eq!(self_row["path_kind"], "self");
-    let tags: BTreeSet<String> = self_row["capability_tags"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
-    assert!(tags.contains("gleanit"), "tags={tags:?}");
-    assert!(self_row["max_workers"].as_u64().unwrap_or(0) >= 1);
-
-    let nodes_text = run_glit(&glit_home, &["nodes"])?;
-    assert!(nodes_text.success);
-    assert!(nodes_text.stdout.contains("router_holder:"));
-    assert!(nodes_text.stdout.contains("[self]"));
-
-    // 6. 重启续用：在授权离线新设备前验证持久化会话能立即恢复 witness_epoch。
-    // 授权但尚未上线的设备会让直连历史不完整，此时按围栏语义必须保持 PartitionLocal。
-    daemon.shutdown()?;
-    drop(daemon);
-    let restarted_cfg = DaemonConfig::new_with_witness_mode(
-        glit_home.clone(),
-        gleanit_daemon::registry_lease::WitnessMode::LegacyHub,
-    );
-    let restarted_fabric = restarted_cfg
-        .fabric
-        .clone()
-        .ok_or("重启后必须从持久化会话自动启用 fabric")?;
-    assert_eq!(restarted_fabric.hub_url, hub.https_url);
-    let mut daemon = GleanItDaemon::start(restarted_cfg)?;
-    let restarted_status = run_glit(&glit_home, &["status", "--json"])?;
-    assert!(
-        restarted_status.success,
-        "重启后 glit status 失败: {}",
-        restarted_status.stderr
-    );
-    let restarted_json: serde_json::Value = serde_json::from_str(&restarted_status.stdout)?;
-    assert_eq!(
-        restarted_json["fabric"]["logged_in"], true,
-        "unexpected restarted status: {}",
-        restarted_status.stdout
-    );
-    assert_eq!(
-        restarted_json["fabric"]["lease"], "witnessed",
-        "unexpected restarted status: {}",
-        restarted_status.stdout
-    );
-    assert!(
-        restarted_json["fabric"]["witness_epoch"]
-            .as_u64()
-            .unwrap_or(0)
-            >= 1
-    );
-    let restarted_nodes = run_glit(&glit_home, &["nodes", "--json"])?;
-    assert!(restarted_nodes.success, "{}", restarted_nodes.stderr);
-
-    // 7. `glit pair start` 打印短码与 X-Wing HPKE 收件人公钥 bundle。
-    let start = run_glit(
-        &glit_home,
-        &["pair", "start", "--hub", &hub.https_url, "--json"],
-    )?;
-    assert!(
-        start.success,
-        "glit pair start 失败: stdout={} stderr={}",
-        start.stdout, start.stderr
-    );
-    let start_json: serde_json::Value = serde_json::from_str(&start.stdout)?;
-    let pairing_id = start_json["pairing_id"]
-        .as_str()
-        .ok_or("pairing_id")?
-        .to_owned();
-    let short_code = start_json["short_code"]
-        .as_str()
-        .ok_or("short_code")?
-        .to_owned();
-    let pair_code = start_json["pair_code"]
-        .as_str()
-        .ok_or("pair_code")?
-        .to_owned();
-    assert_eq!(pair_code, format!("{pairing_id}.{short_code}"));
-    assert!(short_code.contains('-'));
-    assert_eq!(
-        start_json["xwing_recipient_public_key_hex"]
-            .as_str()
-            .map(str::len)
-            .unwrap_or(0),
-        1216 * 2,
-        "X-Wing 收件人公钥必须为 1216 字节"
-    );
-    let start_text = run_glit(&glit_home, &["pair", "start"])?;
-    assert!(start_text.success, "{}", start_text.stderr);
-    assert!(start_text.stdout.contains("short_code:"));
-    assert!(start_text.stdout.contains("xwing_hpke_recipient_bundle:"));
-
-    // 8. 错误短码必须类型化失败且不污染会话（随后正确短码仍可加入）。
-    let mut bad_code_chars: Vec<char> = short_code.chars().collect();
-    if let Some(last) = bad_code_chars.last_mut() {
-        *last = if *last == 'Z' { 'Y' } else { 'Z' };
-    }
-    let bad_code = format!("{pairing_id}.{}", bad_code_chars.iter().collect::<String>());
-    let bad_join = run_glit(
-        &glit_home,
-        &["pair", "join", "--hub", &hub.https_url, "--code", &bad_code],
-    )?;
-    assert!(!bad_join.success, "错误配对短码必须失败");
-    assert!(
-        bad_join.stderr.contains("CREDENTIAL_REJECTED"),
-        "错误短码必须返回 CREDENTIAL_REJECTED: {}",
-        bad_join.stderr
-    );
-    assert!(!bad_join.stderr.contains("Ack"));
-
-    let bad_approve = run_glit(
-        &glit_home,
-        &[
-            "pair",
-            "approve",
-            "--hub",
-            &hub.https_url,
-            "--code",
-            &bad_code,
-        ],
-    )?;
-    assert!(!bad_approve.success, "错误配对短码审批必须失败");
-    assert!(
-        bad_approve.stderr.contains("CREDENTIAL_REJECTED"),
-        "错误短码审批必须返回 CREDENTIAL_REJECTED: {}",
-        bad_approve.stderr
-    );
-
-    // 9. `glit pair join` 生成/复用待配对设备身份并完成 Hub 侧加入。
-    let join = run_glit(
-        &glit_home,
-        &[
-            "pair",
-            "join",
-            "--hub",
-            &hub.https_url,
-            "--code",
-            &pair_code,
-            "--json",
-        ],
-    )?;
-    assert!(
-        join.success,
-        "glit pair join 失败: stdout={} stderr={}",
-        join.stdout, join.stderr
-    );
-    let join_json: serde_json::Value = serde_json::from_str(&join.stdout)?;
-    let joiner_device = join_json["joiner_device_id"]
-        .as_str()
-        .ok_or("joiner_device_id")?
-        .to_owned();
-    assert_ne!(joiner_device, device.device_id().to_string());
-    assert!(
-        glit_home.join("fabric/pending_joiner.json").is_file(),
-        "join 必须安全落盘待配对设备身份"
-    );
-
-    // 10. `glit pair approve` 在已授权设备上完成根签名 + Slot 2 X-Wing HPKE 封装。
-    let approve = run_glit(
-        &glit_home,
-        &[
-            "pair",
-            "approve",
-            "--hub",
-            &hub.https_url,
-            "--code",
-            &pair_code,
-            "--json",
-        ],
-    )?;
-    assert!(
-        approve.success,
-        "glit pair approve 失败: stdout={} stderr={}",
-        approve.stdout, approve.stderr
-    );
-    let approve_json: serde_json::Value = serde_json::from_str(&approve.stdout)?;
-    assert_eq!(approve_json["pairing_id"], pairing_id);
-    assert_eq!(approve_json["joiner_device_id"], joiner_device);
-    assert_eq!(
-        approve_json["slot2_hpke_enc_hex"]
-            .as_str()
-            .map(str::len)
-            .unwrap_or(0),
-        1120 * 2,
-        "Slot 2 HPKE enc 必须为 1120 字节"
-    );
-    assert_eq!(
-        approve_json["slot2_ciphertext_hex"]
-            .as_str()
-            .map(str::len)
-            .unwrap_or(0),
-        48 * 2,
-        "Slot 2 密文必须为 48 字节"
-    );
-    assert!(
-        approve_json["slot2_aad_utf8"]
-            .as_str()
-            .unwrap_or("")
-            .contains("qr_pairing_hpke")
-    );
-
-    // 11. 完成轮询由 CLI 控制；单次 IPC 不得把 30 秒客户端读超时耗尽。
-    let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
-    let complete_started = Instant::now();
-    match client.call(&IpcRequest::FabricPairComplete {
-        pairing_id: pairing_id.clone(),
-        short_code: short_code.clone(),
-    })? {
-        IpcResponse::FabricPairComplete { ready, .. } => {
-            assert!(ready, "旧设备批准后必须已交付接管所需的纪元钥匙");
+    assert!(a.cli(&["down"])?.status.success());
+    assert!(a.cli(&["up"])?.status.success());
+    let reopened = public_pair::json(a.cli(&["login", "--refresh", "--json"])?)?;
+    assert_eq!(reopened["state"], "registry_active");
+    assert_eq!(reopened["origin"], fixture.origin);
+    assert_eq!(fixture.counts().map_err(|e| e.to_string())?["token"], 2);
+    public_pair::complete(&a, &b)?;
+    let a_id = public_pair::json(a.cli(&["status", "--json"])?)?["device_id"].clone();
+    let b_id = public_pair::json(b.cli(&["status", "--json"])?)?["device_id"].clone();
+    assert!(a_id != b_id);
+    for (home, local, remote) in [(&a, &a_id, &b_id), (&b, &b_id, &a_id)] {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let state = public_pair::json(home.cli(&["login", "--status", "--json"])?)?;
+            if state["network"]["state"] == "synced" {
+                break;
+            }
+            assert!(Instant::now() < deadline, "public peer did not sync");
+            std::thread::sleep(Duration::from_millis(100));
         }
-        other => return Err(format!("unexpected pair complete response: {other:?}").into()),
+        let nodes = public_pair::json(home.cli(&["nodes", "--json"])?)?;
+        assert_eq!(nodes["enabled"], true);
+        assert_eq!(&nodes["local_device_id"], local);
+        assert!(nodes["peers"].as_array().is_some_and(|peers| {
+            peers
+                .iter()
+                .any(|peer| &peer["device_id"] == remote && peer["path_kind"] == "direct")
+        }));
+        assert!(home.cli(&["nodes"])?.status.success());
+        assert!(home.cli(&["status"])?.status.success());
+        let probe = Instant::now();
+        assert_eq!(
+            public_pair::json(home.cli(&["pair", "status", "--json"])?)?["agent_id"],
+            reopened["agent_id"]
+        );
+        assert!(
+            probe.elapsed() < Duration::from_secs(5),
+            "status must not wait on the peer"
+        );
+        assert!(
+            gleanit_daemon::load_persisted_session(&home.0).is_none(),
+            "public account must not create a Hub token session"
+        );
     }
-    assert!(
-        complete_started.elapsed() < Duration::from_secs(5),
-        "单次配对完成探测必须快速返回，由 CLI 决定何时重试"
+    assert_eq!(fixture.counts().map_err(|e| e.to_string())?["enroll"], 1);
+    assert_eq!(
+        fixture.counts().map_err(|e| e.to_string())?["appendPosts"],
+        1
     );
-
-    // 12. 错误 PIN 必须类型化拒绝（放在最后，避免 Hub 侧尝试次数锁定影响上面正常流程）。
-    let wrong_pin = run_glit(
-        &glit_home,
-        &["login", "--hub", &hub.https_url, "--pin", "000000"],
-    )?;
-    assert!(!wrong_pin.success, "错误 PIN 必须失败");
-    assert!(
-        wrong_pin.stderr.contains("CREDENTIAL_REJECTED"),
-        "错误 PIN 必须返回 CREDENTIAL_REJECTED: {}",
-        wrong_pin.stderr
-    );
-    assert!(!wrong_pin.stderr.contains("Ack"));
-
-    // 13. 会话令牌绝不能出现在任何 CLI 输出中。
-    let token = gleanit_daemon::load_persisted_session(&glit_home)
-        .ok_or("登录后必须持久化 Hub 会话")?
-        .session_token;
-    for outp in [&login.stdout, &status.stdout, &nodes.stdout, &start.stdout] {
-        assert!(!outp.contains(&token), "CLI 输出泄漏了 Hub 会话令牌");
-    }
-
-    let _ = runtime_info;
-    daemon.shutdown()?;
-
     Ok(())
 }
 
@@ -937,6 +675,99 @@ fn group_json(output: &GlitOutput) -> Result<serde_json::Value, Box<dyn Error + 
         .into());
     }
     Ok(serde_json::from_str(&output.stdout)?)
+}
+
+// Keep the not-yet-replaced capability/lease runtime assertions independent of
+// public account pairing. This uses its existing IPC fixture, never revives the
+// removed PIN/token CLI or short-code pairing entry.
+#[test]
+fn legacy_runtime_node_capabilities_and_persisted_lease_are_preserved() -> TestResult {
+    let _serial = hub_serial();
+    let hub = RunningGoHub::spawn()?;
+    let tmp = TempDirGuard::new("legacy_node_capabilities")?;
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home)?;
+    let ca = tmp.path().join("ca.pem");
+    fs::write(&ca, &hub.ca_cert_pem)?;
+    let mut initial = GleanItDaemon::start(fabric_disabled_config(&home))?;
+    initial.shutdown()?;
+    drop(initial);
+    let (agent, device, root) = read_sovereign_identity(&home)?;
+    let token = register_daemon_agent_on_hub(&hub, agent, &device, &root)?;
+    let mut daemon = GleanItDaemon::start(group_fabric_config(&home, &hub, &ca))?;
+    let client = IpcClient::connect_from_home(&home)?.ok_or("legacy fixture daemon")?;
+    match client.call(&IpcRequest::FabricLogin(
+        gleanit_daemon::FabricLoginRequest {
+            hub_url: hub.https_url.clone(),
+            token: Some(token.clone()),
+            ca_file: Some(ca),
+            pin: None,
+            agent_id: None,
+            device_id: None,
+            passphrase: None,
+        },
+    ))? {
+        IpcResponse::FabricLogin(reply) => {
+            assert_eq!(reply.auth_mode, "token");
+            assert_eq!(reply.lease, "witnessed");
+        }
+        _ => return Err("legacy runtime fixture login failed".into()),
+    }
+    for round in 0..2 {
+        let status = run_glit(&home, &["status", "--json"])?;
+        let status_json = group_json(&status)?;
+        assert_eq!(status_json["fabric"]["logged_in"], true);
+        assert_eq!(status_json["fabric"]["lease"], "witnessed");
+        assert!(
+            status_json["fabric"]["witness_epoch"]
+                .as_u64()
+                .is_some_and(|n| n > 0)
+        );
+        assert!(!status.stdout.contains(&token));
+        let nodes = run_glit(&home, &["nodes", "--json"])?;
+        let view = group_json(&nodes)?;
+        assert_eq!(view["local_device_id"], device.device_id().to_string());
+        assert_eq!(view["router_holder"], device.device_id().to_string());
+        let row = view["peers"]
+            .as_array()
+            .ok_or("nodes")?
+            .iter()
+            .find(|p| p["role"] == "self")
+            .ok_or("self capability row")?;
+        assert_eq!(row["path_kind"], "self");
+        assert!(
+            row["capability_tags"]
+                .as_array()
+                .is_some_and(|tags| tags.iter().any(|tag| tag == "gleanit"))
+        );
+        assert!(row["max_workers"].as_u64().is_some_and(|n| n >= 1));
+        assert!(!nodes.stdout.contains(&token));
+        let text = run_glit(&home, &["nodes"])?;
+        assert!(
+            text.success
+                && text.stdout.contains("router_holder:")
+                && text.stdout.contains("[self]")
+        );
+        if round == 0 {
+            daemon.shutdown()?;
+            drop(daemon);
+            let config = DaemonConfig::new_with_witness_mode(
+                home.clone(),
+                gleanit_daemon::registry_lease::WitnessMode::LegacyHub,
+            );
+            assert_eq!(
+                config
+                    .fabric
+                    .as_ref()
+                    .ok_or("persistent legacy session")?
+                    .hub_url,
+                hub.https_url
+            );
+            daemon = GleanItDaemon::start(config)?;
+        }
+    }
+    daemon.shutdown()?;
+    Ok(())
 }
 
 fn group_data(

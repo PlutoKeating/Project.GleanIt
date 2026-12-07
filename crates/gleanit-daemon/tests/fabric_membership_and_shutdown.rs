@@ -6,7 +6,11 @@
 //! - Important #4：`glit pair approve` 后新设备真实加入本地 `EpochKeyRing` 并可握手，`glit pair revoke` 后立即被拒；
 //! - Important #5：优雅退出时把 `witness_epoch` 主动移交给在线对等节点。
 
+#[path = "account_controller/common.rs"]
+mod account_fixture;
 mod common;
+#[path = "account_controller/public_pair.rs"]
+mod public_pair;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -32,7 +36,7 @@ use gleanit_fabric::{
 use gleanit_kernel::{BlindKernel, HeartScheduler, LeasePosture, SleepPhase};
 use gleanit_sandbox::{SandboxConfig, SandboxManager};
 use gleanit_spine::{MaterializedStore, RusqliteWalStore, SpineEngine};
-use gleanit_types::{AgentId, DeviceId, Epoch, HlcTimestamp};
+use gleanit_types::{AgentId, DeviceId, HlcTimestamp};
 use iroh::EndpointAddr;
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
@@ -480,12 +484,12 @@ fn membership_ring(
     identity: &SovereignIdentity,
     extra_device: &DevicePublicRecord,
 ) -> Result<EpochKeyRing, BoxError> {
-    let mut ring = EpochKeyRing::new_genesis(
+    let mut ring = EpochKeyRing::new_genesis_with_key(
         identity.agent_id,
         &identity.root_key,
         identity.device.public_record(),
+        EpochKey::from_bytes(identity.epoch1_key),
     )?;
-    ring.insert_epoch_key(Epoch::new(1), EpochKey::from_bytes(identity.epoch1_key));
     let _ = ring.add_device(&identity.root_key, extra_device.clone())?;
     Ok(ring)
 }
@@ -1093,55 +1097,45 @@ fn unreachable_hub_keeps_daemon_status_responsive_while_tick_is_in_flight() -> T
 
 #[test]
 fn paired_device_is_authorized_locally_and_revocation_refuses_it_at_runtime() -> TestResult {
-    let _serial = hub_serial();
-    let hub = RunningGoHub::spawn()?;
-    let tmp = TempDirGuard::new("glit_daemon_membership")?;
-    let glit_home = tmp.path().join("home");
-    fs::create_dir_all(&glit_home)?;
-    let ca_pem = tmp.path().join("hub_ca.pem");
-    fs::write(&ca_pem, &hub.ca_cert_pem)?;
-
-    let identity = bootstrap_identity(&glit_home, &hub)?;
-    let mut daemon = GleanItDaemon::start(fabric_config(&glit_home, &hub, &ca_pem))?;
-    let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
-    login_with_pin(&glit_home, &hub)?;
-
-    // 1. 完成配对 start → join → approve。
-    let start = run_json(
-        &["pair", "start", "--hub", &hub.https_url, "--json"],
-        &glit_home,
-    )?;
-    let pair_code = start["pair_code"].as_str().ok_or("pair_code")?.to_owned();
-    let _ = run_json(
-        &[
-            "pair",
-            "join",
-            "--hub",
-            &hub.https_url,
-            "--code",
-            &pair_code,
-            "--json",
-        ],
-        &glit_home,
-    )?;
-    let approve = run_json(
-        &[
-            "pair",
-            "approve",
-            "--hub",
-            &hub.https_url,
-            "--code",
-            &pair_code,
-            "--json",
-        ],
-        &glit_home,
-    )?;
-    let joiner_device_id = approve["joiner_device_id"]
-        .as_str()
-        .ok_or("joiner_device_id")?
-        .to_owned();
-    let joiner = read_pending_joiner(&glit_home)?;
-    assert_eq!(joiner.device_id().to_string(), joiner_device_id);
+    let fixture = account_fixture::Fixture::new().map_err(|e| e.to_string())?;
+    let a = account_fixture::Home::new()?;
+    let b = account_fixture::Home::new()?;
+    for home in [&a, &b] {
+        assert!(home.cli(&["up"])?.status.success());
+        public_pair::json(fixture.login(home)?)?;
+    }
+    public_pair::complete(&a, &b)?;
+    let glit_home = a.0.clone();
+    let identity = read_sovereign_identity(&a.0)?;
+    let joined = read_sovereign_identity(&b.0)?;
+    let joiner = joined.device;
+    let joiner_device_id = joiner.device_id().to_string();
+    let client = IpcClient::connect_from_home(&a.0)?.ok_or("source daemon")?;
+    let status = public_pair::json(b.cli(&["login", "--status", "--json"])?)?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut state = status;
+    let direct_addr = loop {
+        if let Some(peers) = state["network"]["peers"].as_array()
+            && let Some(peer) = peers.iter().find(|p| {
+                p["device_id"] == identity.device.device_id().to_string()
+                    && p["path"]["kind"] == "direct_ip"
+            })
+        {
+            break peer["path"]["addr"]
+                .as_str()
+                .ok_or("direct address")?
+                .parse::<SocketAddr>()?;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "public pairing did not establish DirectIp"
+        );
+        thread::sleep(Duration::from_millis(100));
+        state = public_pair::json(b.cli(&["login", "--status", "--json"])?)?;
+    };
+    // The CLI-created receiver releases its writer/node before this transport
+    // probe reuses that same actual device. No replacement identity is generated.
+    assert!(b.cli(&["down"])?.status.success());
 
     // 2. 新设备必须被本地 EpochKeyRing 接受：真实 iroh 握手 Ping 成功。
     let ring = membership_ring(&identity, &joiner.public_record())?;
@@ -1154,16 +1148,17 @@ fn paired_device_is_authorized_locally_and_revocation_refuses_it_at_runtime() ->
             agent_id: identity.agent_id,
             device: joiner.clone(),
             epoch_ring: ring,
-            bind_ipv4: Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
+            bind_ipv4: None,
             enable_mdns: false,
             discover_overlay_interfaces: false,
-            relay: Some(relay_settings(&hub)),
+            relay: None,
             local_capabilities: None,
         },
         None,
     ))?;
     let daemon_ep = daemon_endpoint_id_hex(&client)?;
-    let daemon_addr = relay_addr(&daemon_ep, &hub)?;
+    let daemon_addr =
+        EndpointAddr::new(iroh::EndpointId::from_str(&daemon_ep)?).with_ip_addr(direct_addr);
     joiner_node.register_peer_addr(daemon_addr.clone());
     let mut pong = None;
     let mut last_err = None;
@@ -1201,16 +1196,16 @@ fn paired_device_is_authorized_locally_and_revocation_refuses_it_at_runtime() ->
     );
 
     // 3. 踢人：本地轮换纪元并持久化，随后运行时必须拒斥该设备。
-    match client.call(&IpcRequest::FabricRevokeDevice {
-        device_id: joiner.device_id(),
-        passphrase: None,
-    })? {
-        IpcResponse::FabricRevokeDevice(res) => {
-            assert_eq!(res.device_id, joiner.device_id());
-            assert!(res.new_epoch >= 2, "踢人必须前向轮换纪元密钥");
-        }
-        other => return Err(format!("unexpected revoke response: {other:?}").into()),
-    }
+    assert_eq!(
+        public_pair::json(a.cli(&["pair", "revoke", "--device", &joiner_device_id, "--json"])?)?["state"],
+        "revoked"
+    );
+    assert!(
+        public_pair::json(a.cli(&["status", "--json"])?)?["epoch"]
+            .as_u64()
+            .is_some_and(|epoch| epoch >= 2),
+        "revoke must rotate epoch"
+    );
     let membership: serde_json::Value =
         serde_json::from_slice(&fs::read(glit_home.join("fabric/membership_state.json"))?)?;
     assert!(
@@ -1249,7 +1244,7 @@ fn paired_device_is_authorized_locally_and_revocation_refuses_it_at_runtime() ->
     };
     assert!(rejected_ok, "吊销设备重连必须被拒绝，实际: {rejected:?}");
 
-    let nodes = run_json(&["nodes", "--json"], &glit_home)?;
+    let nodes = public_pair::json(a.cli(&["nodes", "--json"])?)?;
     let peers = nodes["peers"].as_array().ok_or("peers")?;
     assert!(
         !peers
@@ -1259,7 +1254,7 @@ fn paired_device_is_authorized_locally_and_revocation_refuses_it_at_runtime() ->
     );
 
     rt.block_on(joiner_node.shutdown());
-    daemon.shutdown()?;
+    assert!(a.cli(&["down"])?.status.success());
     Ok(())
 }
 
@@ -1447,34 +1442,34 @@ fn graceful_shutdown_hands_lease_off_to_online_peer() -> TestResult {
 
 #[test]
 fn revoke_of_unknown_device_is_a_typed_error_not_a_silent_ack() -> TestResult {
-    let _serial = hub_serial();
-    let hub = RunningGoHub::spawn()?;
-    let tmp = TempDirGuard::new("glit_daemon_revoke_unknown")?;
-    let glit_home = tmp.path().join("home");
-    fs::create_dir_all(&glit_home)?;
-    let ca_pem = tmp.path().join("hub_ca.pem");
-    fs::write(&ca_pem, &hub.ca_cert_pem)?;
-    let _ = bootstrap_identity(&glit_home, &hub)?;
-    let mut daemon = GleanItDaemon::start(fabric_config(&glit_home, &hub, &ca_pem))?;
-    let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
-    login_with_pin(&glit_home, &hub)?;
-
-    match client.call(&IpcRequest::FabricRevokeDevice {
-        device_id: DeviceId::new_v4(),
-        passphrase: None,
-    })? {
-        IpcResponse::Error { code, detail } => {
-            assert_eq!(code, "INTEGRITY_VIOLATION");
-            assert!(!detail.starts_with("Ack"));
-        }
-        other => return Err(format!("未知设备吊销必须类型化失败: {other:?}").into()),
-    }
-    daemon.shutdown()?;
+    let fixture = account_fixture::Fixture::new().map_err(|e| e.to_string())?;
+    let home = account_fixture::Home::new()?;
+    assert!(home.cli(&["up"])?.status.success());
+    public_pair::json(fixture.login(&home)?)?;
+    let membership = fs::read(home.0.join("fabric/membership_state.json"))?;
+    let failed = home.cli(&[
+        "pair",
+        "revoke",
+        "--device",
+        &DeviceId::new_v4().to_string(),
+        "--json",
+    ])?;
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("[PERMISSION_DENIED]"));
+    assert!(
+        failed.stdout.is_empty(),
+        "unknown device must not receive an ACK"
+    );
+    assert!(fs::read(home.0.join("fabric/membership_state.json"))? == membership);
+    assert_eq!(
+        fixture.counts().map_err(|e| e.to_string())?["appendPosts"],
+        0
+    );
     Ok(())
 }
 
 #[test]
-fn corrupt_or_tampered_membership_state_is_quarantined_and_daemon_still_starts() -> TestResult {
+fn corrupt_or_unsigned_membership_state_blocks_every_daemon_restart() -> TestResult {
     let _serial = hub_serial();
     let tmp = TempDirGuard::new("glit_membership_corrupt")?;
     let glit_home = tmp.path().join("home");
@@ -1489,51 +1484,21 @@ fn corrupt_or_tampered_membership_state_is_quarantined_and_daemon_still_starts()
     fs::create_dir_all(&fabric_dir)?;
     let membership_path = fabric_dir.join("membership_state.json");
 
-    // 1. 完全损坏的 JSON：必须隔离并安全回退，而不是让守护进程启动失败。
-    fs::write(&membership_path, b"{ this is not json")?;
-    {
-        let mut daemon = GleanItDaemon::start(disabled_config(&glit_home))?;
-        let client =
-            IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
-        assert!(matches!(
-            client.call(&IpcRequest::Status)?,
-            IpcResponse::Status(_)
-        ));
-        daemon.shutdown()?;
+    for invalid in [
+        "{ this is not json",
+        r#"{"extra_epoch_keys":[[7,"not-a-hex-key"]],"peer_devices":[]}"#,
+        r#"{"extra_epoch_keys":[],"peer_devices":[]}"#,
+        r#"{"extra_epoch_keys":[],"peer_devices":[],"membership_log":[]}"#,
+    ] {
+        fs::write(&membership_path, invalid)?;
+        for _ in 0..2 {
+            let error = GleanItDaemon::start(disabled_config(&glit_home))
+                .err()
+                .ok_or("损坏或缺签名的成员状态不能回退为 genesis")?;
+            assert_eq!(error.code().as_str(), "INTEGRITY_VIOLATION");
+            assert_eq!(fs::read_to_string(&membership_path)?, invalid);
+        }
     }
-    assert!(!membership_path.exists(), "损坏的成员状态必须被移出原路径");
-    let quarantined: Vec<PathBuf> = fs::read_dir(&fabric_dir)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("membership_state.json.corrupt-"))
-        })
-        .collect();
-    assert_eq!(quarantined.len(), 1, "必须留下 .corrupt-<ts> 隔离副本");
-
-    // 2. 结构合法但内容被篡改（非法十六进制纪元密钥）：同样隔离并回退。
-    fs::write(
-        &membership_path,
-        br#"{"extra_epoch_keys":[[7,"not-a-hex-key"]],"peer_devices":[]}"#,
-    )?;
-    {
-        let mut daemon = GleanItDaemon::start(disabled_config(&glit_home))?;
-        daemon.shutdown()?;
-    }
-    assert!(!membership_path.exists(), "被篡改的成员状态同样必须被隔离");
-    let quarantined_total = fs::read_dir(&fabric_dir)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("membership_state.json.corrupt-"))
-        })
-        .count();
-    assert!(
-        quarantined_total >= 2,
-        "两类损坏都必须各自留下隔离副本，实际 {quarantined_total}"
-    );
 
     Ok(())
 }
@@ -1617,10 +1582,9 @@ fn two_idle_daemons_dial_via_hub_discovery_and_converge_peer_only_after_hub_loss
         home_b.join("identity/keys.json"),
         serde_json::to_vec_pretty(&keys_a)?,
     )?;
-    let membership_b = serde_json::json!({
-        "extra_epoch_keys": [],
-        "peer_devices": [identity_a.device.public_record()],
-    });
+    let mut membership_b: serde_json::Value =
+        serde_json::from_slice(&fs::read(home_a.join("fabric/membership_state.json"))?)?;
+    membership_b["peer_devices"] = serde_json::json!([identity_a.device.public_record()]);
     fs::write(
         home_b.join("fabric/membership_state.json"),
         serde_json::to_vec_pretty(&membership_b)?,
@@ -2002,59 +1966,26 @@ fn memories_of(glit_home: &Path) -> Result<Vec<serde_json::Value>, BoxError> {
 
 #[test]
 fn a_paired_device_becomes_the_same_agent_and_an_erase_reaches_it() -> TestResult {
-    let _serial = hub_serial();
-    let hub = RunningGoHub::spawn()?;
-    let tmp = TempDirGuard::new("glit_two_dev")?;
-    let home_a = tmp.path().join("a");
-    let home_b = tmp.path().join("b");
-    let ca_pem = tmp.path().join("ca.pem");
-    fs::write(&ca_pem, &hub.ca_cert_pem)?;
-    struct Down<'a>(Vec<&'a Path>);
-    impl Drop for Down<'_> {
-        fn drop(&mut self) {
-            for home in &self.0 {
-                let _ = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_glit")))
-                    .env("GLEANIT_HOME", home)
-                    .arg("down")
-                    .output();
+    let fixture = account_fixture::Fixture::new().map_err(|e| e.to_string())?;
+    fixture.settings(serde_json::json!({}))?;
+    let a = account_fixture::Home::new()?;
+    let b = account_fixture::Home::new()?;
+    let home_a = a.0.clone();
+    let home_b = b.0.clone();
+    for (index, home) in [&a, &b].iter().enumerate() {
+        assert!(home.cli(&["up"])?.status.success());
+        assert_eq!(
+            public_pair::json(fixture.login(home)?)?["state"],
+            if index == 0 {
+                "registry_active"
+            } else {
+                "pairing_required"
             }
-        }
+        );
     }
-    let _down = Down(vec![home_a.as_path(), home_b.as_path()]);
-
-    // A：起来、登录（第一次登录即注册）、带进一片海。
-    let up = glit_env(&["up"], &home_a, &hub, &ca_pem)?;
-    assert!(
-        up.status.success(),
-        "{}",
-        String::from_utf8_lossy(&up.stderr)
-    );
-    let mut login = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_glit")))
-        .env("GLEANIT_HOME", &home_a)
-        .env("GLEANIT_HUB_URL", &hub.https_url)
-        .args(["login", "--pin-stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    if let Some(mut stdin) = login.stdin.take() {
-        use std::io::Write as _;
-        stdin.write_all(b"two-device-pin-1\n")?;
-    }
-    let login = login.wait_with_output()?;
-    assert!(
-        login.status.success(),
-        "{}",
-        String::from_utf8_lossy(&login.stderr)
-    );
     let soul = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../gleanit-spine/tests/fixtures/v1_soul_v14");
-    let import = glit_env(
-        &["import-v1", "--soul-dir", &soul.to_string_lossy()],
-        &home_a,
-        &hub,
-        &ca_pem,
-    )?;
+    let import = a.cli(&["import-v1", "--soul-dir", &soul.to_string_lossy()])?;
     assert!(
         import.status.success(),
         "{}",
@@ -2063,62 +1994,12 @@ fn a_paired_device_becomes_the_same_agent_and_an_erase_reaches_it() -> TestResul
     let a_memories = memories_of(&home_a)?;
     assert!(a_memories.len() >= 5);
 
-    // A 发起配对；B 一条命令加入并一直等到接管完成；A 确认。
-    let start = glit_env(&["pair", "start", "--json"], &home_a, &hub, &ca_pem)?;
-    let start: serde_json::Value = serde_json::from_slice(&start.stdout)?;
-    let code = start["pair_code"].as_str().ok_or("pair_code")?.to_owned();
-    let up_b = glit_env(&["up"], &home_b, &hub, &ca_pem)?;
-    assert!(
-        up_b.status.success(),
-        "{}",
-        String::from_utf8_lossy(&up_b.stderr)
+    public_pair::complete(&a, &b)?;
+    assert_eq!(
+        public_pair::json(a.cli(&["status", "--json"])?)?["agent_id"],
+        public_pair::json(b.cli(&["status", "--json"])?)?["agent_id"]
     );
-    let join_home = home_b.clone();
-    let join_ca = ca_pem.clone();
-    let join_code = code.clone();
-    let hub_url = hub.https_url.clone();
-    let qad = hub.qad_port;
-    let joiner = thread::spawn(move || {
-        Command::new(PathBuf::from(env!("CARGO_BIN_EXE_glit")))
-            .env("GLEANIT_HOME", &join_home)
-            .env("GLEANIT_DAEMON_BIN", env!("CARGO_BIN_EXE_gleanitd"))
-            .env("GLEANIT_LEASE_WITNESS", "legacy-hub")
-            .env("GLEANIT_FABRIC_HUB_URL", &hub_url)
-            .env("GLEANIT_FABRIC_HUB_CA_FILE", &join_ca)
-            .env("GLEANIT_FABRIC_QAD_PORT", qad.to_string())
-            .env("GLEANIT_FABRIC_MDNS", "0")
-            .env("GLEANIT_DIRECT_OBJECTS", "local-acceptance")
-            .env("GLEANIT_FABRIC_TICK_MS", "400")
-            .env("GLEANIT_REFLECT", "0")
-            .args(["pair", "join", "--code", &join_code])
-            .output()
-    });
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let approve = glit_env(
-            &["pair", "approve", "--code", &code],
-            &home_a,
-            &hub,
-            &ca_pem,
-        )?;
-        if approve.status.success() {
-            break;
-        }
-        if Instant::now() > deadline {
-            return Err(
-                format!("approve 失败: {}", String::from_utf8_lossy(&approve.stderr)).into(),
-            );
-        }
-        thread::sleep(Duration::from_millis(500));
-    }
-    let joined = joiner.join().map_err(|_| "join 线程崩溃")??;
-    assert!(
-        joined.status.success(),
-        "pair join 失败: {}\n{}",
-        String::from_utf8_lossy(&joined.stdout),
-        String::from_utf8_lossy(&joined.stderr)
-    );
-    assert!(String::from_utf8_lossy(&joined.stdout).contains("同一个他"));
+    assert_eq!(fixture.counts().map_err(|e| e.to_string())?["enroll"], 1);
 
     // B 上出现同一片海：同步下密文包，条目钥匙随后到达，重放。
     let a_texts: Vec<String> = a_memories
@@ -2163,36 +2044,27 @@ fn a_paired_device_becomes_the_same_agent_and_an_erase_reaches_it() -> TestResul
         thread::sleep(Duration::from_millis(500));
     }
 
-    // A 吊销 B：之后 B 记下的东西不能再经 Hub 流到 A（Hub 拒收被吊销设备的数据包）。
-    let b_status = glit_env(&["status", "--json"], &home_b, &hub, &ca_pem)?;
+    // A 吊销 B：当前名册拒绝后，B 的新正文不得经 DirectIp 流入 A。
+    let b_status = b.cli(&["status", "--json"])?;
     let b_status: serde_json::Value = serde_json::from_slice(&b_status.stdout)?;
     let b_device = b_status["device_id"]
         .as_str()
         .ok_or("B device_id")?
         .to_owned();
-    let revoke = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_glit")))
-        .env("GLEANIT_HOME", &home_a)
-        .args(["pair", "revoke", "--device", &b_device])
-        .stdin(Stdio::null())
-        .output()?;
+    let revoke = a.cli(&["pair", "revoke", "--device", &b_device])?;
     assert!(
         revoke.status.success(),
         "吊销失败: {}",
         String::from_utf8_lossy(&revoke.stderr)
     );
-    let note_dir = tmp.path().join("notes-after-revoke");
+    let note_dir = b.0.join("notes-after-revoke");
     fs::create_dir_all(&note_dir)?;
     let after_text = "被吊销之后才写下的一句话：这台设备已经不该再写进来。";
     fs::write(
         note_dir.join("after.md"),
         format!("# 吊销之后\n\n{after_text}\n"),
     )?;
-    let bring = glit_env(
-        &["bring", &note_dir.to_string_lossy()],
-        &home_b,
-        &hub,
-        &ca_pem,
-    )?;
+    let bring = b.command(&["bring"]).arg(&note_dir).output()?;
     assert!(
         bring.status.success(),
         "{}",
@@ -2208,7 +2080,7 @@ fn a_paired_device_becomes_the_same_agent_and_an_erase_reaches_it() -> TestResul
     assert!(!leaked, "被吊销的 B 写下的东西仍然流到了 A");
 
     // 真删：B 停下后，它的家目录里任何文件都找不到那段文字。
-    let down = glit_env(&["down"], &home_b, &hub, &ca_pem)?;
+    let down = b.cli(&["down"])?;
     assert!(down.status.success());
     fn contains(dir: &Path, needle: &[u8]) -> Option<PathBuf> {
         for entry in fs::read_dir(dir).ok()?.flatten() {

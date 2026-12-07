@@ -6,7 +6,7 @@
 use std::fs;
 use std::hint::black_box;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
@@ -27,10 +27,7 @@ use gleanit_channels::{ChannelHealth, DeliveryReport};
 use gleanit_fabric::WebhookIngressStatus;
 
 use crate::daemon::{DaemonRuntimeInfo, DaemonStatus, DelegateRunRequest, DelegateRunResponse};
-use crate::fabric::{
-    FabricLoginRequest, FabricLoginResult, FabricNodesReport, FabricPairApproveResult,
-    FabricPairJoinResult, FabricPairStartResult, FabricRevokeResult,
-};
+use crate::fabric::{FabricLoginRequest, FabricLoginResult, FabricNodesReport, FabricRevokeResult};
 use crate::group::{
     GroupInviteOutcome, GroupLeaveOutcome, GroupMemberView, GroupRevokeOutcome, GroupRoomSummary,
     GroupSendOutcome,
@@ -82,6 +79,8 @@ pub(crate) fn decode_hex_32_constant(s: &str) -> ([u8; 32], bool) {
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
 pub enum IpcRequest {
     Status,
+    /// Master IPC only: never exposed in Web or host tool allowlists.
+    Account(crate::network_account::Command),
     Agents,
     /// 委派一次受管运行（宿主在隔离 worktree 里完成任务并经洁净室验收）。
     DelegateRun(DelegateRunRequest),
@@ -230,25 +229,11 @@ pub enum IpcRequest {
     },
     /// `glit login`：对 Hub 执行 OPAQUE PIN 或 Bearer 令牌认证并持久化会话。
     FabricLogin(FabricLoginRequest),
-    /// `glit pair start`：发起抗量子 X-Wing 设备配对。
-    FabricPairStart,
     /// `glit pair join --code <pairing_id>.<short_code>`。
     /// 新设备一侧：旧设备确认之后换回根密钥与纪元钥匙（还没确认时报错，稍后再试）。
     FabricPairComplete {
         pairing_id: String,
         short_code: String,
-    },
-    FabricPairJoin {
-        pairing_id: String,
-        short_code: String,
-    },
-    /// `glit pair approve --code <pairing_id>.<short_code>`。
-    FabricPairApprove {
-        pairing_id: String,
-        short_code: String,
-        /// 根密钥用口令封存后，批准新设备要用它解开。
-        #[serde(default)]
-        passphrase: Option<String>,
     },
     /// `glit nodes`：列出 fabric 对等节点、路径类型与当前 Router 租约持有者。
     FabricNodes,
@@ -393,6 +378,7 @@ pub enum GroupSenderWire {
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum IpcResponse {
     Status(Box<DaemonStatus>),
+    Account(crate::network_account::Reply),
     Agents(DiscoveryReport),
     DelegateRun(Box<DelegateRunResponse>),
     /// 要送进宿主会话的文字；为空串表示这一次什么都不带。
@@ -441,13 +427,10 @@ pub enum IpcResponse {
     },
     ImportV1(V1ImportReport),
     FabricLogin(FabricLoginResult),
-    FabricPairStart(Box<FabricPairStartResult>),
-    FabricPairJoin(FabricPairJoinResult),
     FabricPairComplete {
         agent_id: gleanit_types::AgentId,
         ready: bool,
     },
-    FabricPairApprove(Box<FabricPairApproveResult>),
     FabricNodes(Box<FabricNodesReport>),
     FabricRevokeDevice(FabricRevokeResult),
     GroupRooms(Vec<GroupRoomSummary>),
@@ -570,9 +553,89 @@ pub(crate) struct LocalIpcServerHandle {
     pub http_addr: SocketAddr,
     pub unix_socket_path: Option<PathBuf>,
     stop: Arc<AtomicBool>,
-    tcp_join: Option<JoinHandle<()>>,
+    tcp_join: Option<JoinHandle<Result<()>>>,
     #[cfg(unix)]
-    uds_join: Option<JoinHandle<()>>,
+    uds_join: Option<JoinHandle<Result<()>>>,
+}
+
+enum IpcSocket {
+    Tcp(TcpStream),
+    #[cfg(unix)]
+    Unix(UnixStream),
+}
+impl IpcSocket {
+    fn stop(&self) -> Result<()> {
+        let result = match self {
+            Self::Tcp(socket) => socket.shutdown(Shutdown::Both),
+            #[cfg(unix)]
+            Self::Unix(socket) => socket.shutdown(Shutdown::Both),
+        };
+        match result {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotConnected => Ok(()),
+            Err(e) => Err(GleanItError::StorageError {
+                detail: format!("IPC connection shutdown: {e}"),
+            }),
+        }
+    }
+}
+struct IpcWorker {
+    socket: IpcSocket,
+    thread: Option<JoinHandle<()>>,
+}
+impl IpcWorker {
+    fn finish(&mut self) -> Result<()> {
+        let Some(thread) = self.thread.take() else {
+            return Ok(());
+        };
+        let stopped = self.socket.stop();
+        let joined = thread.join().map_err(|_| GleanItError::StorageError {
+            detail: "IPC connection worker panicked".into(),
+        });
+        stopped.and(joined)
+    }
+}
+impl Drop for IpcWorker {
+    fn drop(&mut self) {
+        if let Err(error) = self.finish() {
+            eprintln!("gleanitd IPC shutdown: {error}");
+        }
+    }
+}
+fn reap_ipc_workers(workers: &mut Vec<IpcWorker>, errors: &mut Vec<String>) {
+    let mut i = 0;
+    while i < workers.len() {
+        if workers[i]
+            .thread
+            .as_ref()
+            .is_none_or(JoinHandle::is_finished)
+        {
+            if let Err(error) = workers.swap_remove(i).finish() {
+                errors.push(error.to_string());
+            }
+        } else {
+            i += 1;
+        }
+    }
+}
+fn drain_ipc_workers(mut workers: Vec<IpcWorker>, mut errors: Vec<String>) -> Result<()> {
+    for worker in &workers {
+        if let Err(error) = worker.socket.stop() {
+            errors.push(error.to_string());
+        }
+    }
+    for worker in &mut workers {
+        if let Err(error) = worker.finish() {
+            errors.push(error.to_string());
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(GleanItError::StorageError {
+            detail: errors.join("; "),
+        })
+    }
 }
 
 impl LocalIpcServerHandle {
@@ -589,17 +652,45 @@ impl LocalIpcServerHandle {
         self.stop.load(Ordering::Relaxed)
     }
 
-    pub fn join_all(&mut self) {
+    pub fn join_all(&mut self) -> Result<()> {
+        let active = self.tcp_join.is_some();
+        #[cfg(unix)]
+        let active = active || self.uds_join.is_some();
+        if !active {
+            return Ok(());
+        }
         self.signal_stop();
+        let mut errors = Vec::new();
         if let Some(h) = self.tcp_join.take() {
-            let _ = h.join();
+            match h.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => errors.push(error.to_string()),
+                Err(_) => errors.push("IPC TCP acceptor panicked".into()),
+            }
         }
         #[cfg(unix)]
         if let Some(u) = self.uds_join.take() {
-            let _ = u.join();
+            match u.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => errors.push(error.to_string()),
+                Err(_) => errors.push("IPC Unix acceptor panicked".into()),
+            }
         }
-        if let Some(sock) = &self.unix_socket_path {
-            let _ = fs::remove_file(sock);
+        // Fixed paths belong to the daemon's home lifetime, not to reusable
+        // IPC handle Drop/join calls that could otherwise delete a successor.
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(GleanItError::StorageError {
+                detail: errors.join("; "),
+            })
+        }
+    }
+}
+impl Drop for LocalIpcServerHandle {
+    fn drop(&mut self) {
+        if let Err(error) = self.join_all() {
+            eprintln!("gleanitd IPC shutdown: {error}");
         }
     }
 }
@@ -637,7 +728,10 @@ pub(crate) fn start_local_ipc_server<H: IpcHandler>(
     let handler_tcp = Arc::clone(&handler);
     let web_tcp = Arc::clone(&web_console);
     let tcp_join = thread::spawn(move || {
+        let mut workers = Vec::new();
+        let mut errors = Vec::new();
         while !stop_tcp.load(Ordering::Relaxed) {
+            reap_ipc_workers(&mut workers, &mut errors);
             match tcp_listener.accept() {
                 Ok((mut stream, peer)) => {
                     if !peer.ip().is_loopback() {
@@ -649,7 +743,14 @@ pub(crate) fn start_local_ipc_server<H: IpcHandler>(
                     let h = Arc::clone(&handler_tcp);
                     let stop_conn = Arc::clone(&stop_tcp);
                     let web_conn = Arc::clone(&web_tcp);
-                    thread::spawn(move || {
+                    let socket = match stream.try_clone() {
+                        Ok(socket) => socket,
+                        Err(e) => {
+                            errors.push(format!("IPC socket tracking: {e}"));
+                            continue;
+                        }
+                    };
+                    let worker = thread::spawn(move || {
                         let should_shutdown = serve_single_ipc_stream(
                             &mut stream,
                             &ipc_token_bytes,
@@ -659,6 +760,13 @@ pub(crate) fn start_local_ipc_server<H: IpcHandler>(
                         if should_shutdown {
                             stop_conn.store(true, Ordering::Relaxed);
                         }
+                        // The tracker has a cloned descriptor. Send EOF now,
+                        // rather than leaving normal clients waiting for reap.
+                        let _ = stream.shutdown(Shutdown::Both);
+                    });
+                    workers.push(IpcWorker {
+                        socket: IpcSocket::Tcp(socket),
+                        thread: Some(worker),
                     });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -669,7 +777,18 @@ pub(crate) fn start_local_ipc_server<H: IpcHandler>(
                 }
             }
         }
+        drain_ipc_workers(workers, errors)
     });
+
+    // Own the first acceptor before any subsequent fallible Unix setup.
+    let mut handle = LocalIpcServerHandle {
+        http_addr: actual_http_addr,
+        unix_socket_path: None,
+        stop: stop.clone(),
+        tcp_join: Some(tcp_join),
+        #[cfg(unix)]
+        uds_join: None,
+    };
 
     #[cfg(unix)]
     let (bound_uds_path, uds_join) = if let Some(sock_path) = unix_socket_path {
@@ -704,9 +823,11 @@ pub(crate) fn start_local_ipc_server<H: IpcHandler>(
         let stop_uds = Arc::clone(&stop);
         let handler_uds = Arc::clone(&handler);
         let web_uds = Arc::clone(&web_console);
-        let cleanup_sock = sock_path.clone();
         let join = thread::spawn(move || {
+            let mut workers = Vec::new();
+            let mut errors = Vec::new();
             while !stop_uds.load(Ordering::Relaxed) {
+                reap_ipc_workers(&mut workers, &mut errors);
                 match uds_listener.accept() {
                     Ok((mut stream, _)) => {
                         let _ = stream.set_nonblocking(false);
@@ -715,7 +836,14 @@ pub(crate) fn start_local_ipc_server<H: IpcHandler>(
                         let h = Arc::clone(&handler_uds);
                         let stop_conn = Arc::clone(&stop_uds);
                         let web_conn = Arc::clone(&web_uds);
-                        thread::spawn(move || {
+                        let socket = match stream.try_clone() {
+                            Ok(socket) => socket,
+                            Err(e) => {
+                                errors.push(format!("IPC socket tracking: {e}"));
+                                continue;
+                            }
+                        };
+                        let worker = thread::spawn(move || {
                             let should_shutdown = serve_single_ipc_stream(
                                 &mut stream,
                                 &ipc_token_bytes,
@@ -725,6 +853,11 @@ pub(crate) fn start_local_ipc_server<H: IpcHandler>(
                             if should_shutdown {
                                 stop_conn.store(true, Ordering::Relaxed);
                             }
+                            let _ = stream.shutdown(Shutdown::Both);
+                        });
+                        workers.push(IpcWorker {
+                            socket: IpcSocket::Unix(socket),
+                            thread: Some(worker),
                         });
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -735,7 +868,7 @@ pub(crate) fn start_local_ipc_server<H: IpcHandler>(
                     }
                 }
             }
-            let _ = fs::remove_file(&cleanup_sock);
+            drain_ipc_workers(workers, errors)
         });
         (Some(sock_path), Some(join))
     } else {
@@ -748,14 +881,12 @@ pub(crate) fn start_local_ipc_server<H: IpcHandler>(
         None
     };
 
-    Ok(LocalIpcServerHandle {
-        http_addr: actual_http_addr,
-        unix_socket_path: bound_uds_path,
-        stop,
-        tcp_join: Some(tcp_join),
-        #[cfg(unix)]
-        uds_join,
-    })
+    handle.unix_socket_path = bound_uds_path;
+    #[cfg(unix)]
+    {
+        handle.uds_join = uds_join;
+    }
+    Ok(handle)
 }
 
 fn serve_single_ipc_stream<S: Read + Write, H: IpcHandler + ?Sized>(
@@ -1043,6 +1174,16 @@ impl IpcClient {
     }
 
     pub fn call(&self, req: &IpcRequest) -> Result<IpcResponse> {
+        self.call_with_timeout(req, self.timeout)
+    }
+
+    /// A short control/status probe must not inherit a long network-operation wait.
+    pub(crate) fn call_with_timeout(
+        &self,
+        req: &IpcRequest,
+        timeout: Duration,
+    ) -> Result<IpcResponse> {
+        let timeout = self.timeout.min(timeout);
         if matches!(
             req,
             IpcRequest::JellitBehavior { .. } | IpcRequest::ProductConnection { .. }
@@ -1062,18 +1203,18 @@ impl IpcClient {
         if let Some(sock) = &self.unix_socket
             && let Ok(mut ustream) = UnixStream::connect(sock)
         {
-            let _ = ustream.set_read_timeout(Some(self.timeout));
-            let _ = ustream.set_write_timeout(Some(self.timeout));
+            let _ = ustream.set_read_timeout(Some(timeout));
+            let _ = ustream.set_write_timeout(Some(timeout));
             return self.roundtrip_over_stream(&mut ustream, "127.0.0.1", &body);
         }
 
         let mut tcp =
-            TcpStream::connect_timeout(&self.http_addr, self.timeout.min(Duration::from_secs(3)))
+            TcpStream::connect_timeout(&self.http_addr, timeout.min(Duration::from_secs(3)))
                 .map_err(|e| GleanItError::StorageError {
-                detail: format!("连接本机 gleanitd IPC ({}) 失败: {e}", self.http_addr),
-            })?;
-        let _ = tcp.set_read_timeout(Some(self.timeout));
-        let _ = tcp.set_write_timeout(Some(self.timeout));
+                    detail: format!("连接本机 gleanitd IPC ({}) 失败: {e}", self.http_addr),
+                })?;
+        let _ = tcp.set_read_timeout(Some(timeout));
+        let _ = tcp.set_write_timeout(Some(timeout));
         let host_hdr = self.http_addr.to_string();
         self.roundtrip_over_stream(&mut tcp, &host_hdr, &body)
     }

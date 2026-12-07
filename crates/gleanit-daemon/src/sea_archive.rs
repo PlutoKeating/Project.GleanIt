@@ -13,13 +13,12 @@ use std::fs;
 use std::path::Path;
 
 use gleanit_crypto::{
-    EpochKeyRing, PassphraseSealed, SealedPackfile, hex_encode, open_with_passphrase,
-    seal_with_passphrase,
+    PassphraseSealed, SealedPackfile, open_with_passphrase, seal_with_passphrase,
 };
 use gleanit_ewave::journal::{self, SeaLayer, entry_key_blob_name};
 use gleanit_ewave::{Authority, Conscience};
 use gleanit_spine::{MaterializedStore, read_archive_entry};
-use gleanit_types::{AgentId, DeviceId, Epoch, GleanItError, Result};
+use gleanit_types::{AgentId, DeviceId, GleanItError, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::host_sessions::agent_name_of;
@@ -39,7 +38,8 @@ pub(crate) struct RecoveryPayload {
     pub root_key_hex: String,
     pub ed25519_seed_hex: String,
     pub xwing_seed_hex: String,
-    pub epoch1_key_hex: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch1_key_hex: Option<String>,
     /// 组网的成员表（新增设备与轮换后的纪元密钥）；单机时为空。
     pub membership_state_json: Option<String>,
     /// 每个条目的钥匙：私有状态块的名字与内容。
@@ -150,25 +150,6 @@ pub(crate) fn collect_entry_keys<S: MaterializedStore>(
         }
     }
     Ok(keys)
-}
-
-/// 新设备批准后实际进入封存钥匙通道的输入：当前海的条目钥匙与全部纪元钥匙。
-/// `private_blobs` 不做通用枚举，因此 Product token 等本机私有命名空间不会进入这条路径。
-pub(crate) fn collect_device_bootstrap_secrets<S: MaterializedStore>(
-    store: &S,
-    conscience: &Conscience,
-    ring: &EpochKeyRing,
-) -> Result<Vec<(String, String)>> {
-    let mut secrets = collect_entry_keys(store, conscience)?;
-    secrets.extend((1..=ring.current_epoch().get()).filter_map(|epoch| {
-        ring.epoch_key(Epoch::new(epoch)).map(|key| {
-            (
-                format!("{}{}", crate::sea_sync::EPOCH_KEY_PREFIX, epoch),
-                hex_encode(key.as_bytes()),
-            )
-        })
-    }));
-    Ok(secrets)
 }
 
 fn day(ms: u64) -> String {
