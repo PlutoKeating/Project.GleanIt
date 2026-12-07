@@ -177,6 +177,30 @@ impl GroupCandidates {
 }
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(remote = "Self", deny_unknown_fields)]
+pub struct GroupPresences {
+    pub entries: Vec<GroupPresence>,
+    #[serde(deserialize_with = "required_option")]
+    pub next: Option<u64>,
+}
+impl GroupPresences {
+    /// HTTPS provenance only; each entry's device signature must be checked by the
+    /// caller against a device key it independently derived from group intents.
+    pub(super) fn validate(&self) -> R<()> {
+        if self.entries.len() > 64 || self.next.is_some() {
+            return Err(E::Integrity);
+        }
+        for e in &self.entries {
+            uuid(&e.agent)?;
+            uuid(&e.device)?;
+            uuid(&e.nonce)?;
+            uint(e.issued_at)?;
+            super::super::dto::candidates(&e.candidates)?;
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct GroupInvitation {
     pub invitation: GroupAuthorization,
     pub entries: Vec<GroupReceipt>,
@@ -236,6 +260,7 @@ canonical_wire!(
     GroupMembers,
     GroupIntents,
     GroupCandidates,
+    GroupPresences,
     GroupInvitation
 );
 redacted!(
@@ -244,5 +269,6 @@ redacted!(
     GroupMembers,
     GroupIntents,
     GroupCandidates,
+    GroupPresences,
     GroupInvitation
 );

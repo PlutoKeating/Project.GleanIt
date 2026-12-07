@@ -3,7 +3,8 @@ import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import type { RegistryScope } from '../platform';
 import type { GroupCall } from '../groups';
 import { index, uint, zero } from '../roster';
-import { authorizationProjection, candidateProjection, digest, encode, error, json, receiptProjection, type Actor, type Authorization, type Candidate, type Intent, type Receipt, type Target } from './contract';
+import { socket } from '../discovery';
+import { authorizationProjection, candidateProjection, digest, encode, error, json, receiptProjection, type Actor, type Authorization, type Candidate, type Intent, type Presence, type Receipt, type Target } from './contract';
 
 interface State { authority: string; room: string; version: number; seq: number; head: string; closed: boolean; count: number }
 export interface GroupMember { agent: string; owner: string; root: string; role: 'owner' | 'steward' | 'member'; active: boolean; authorization_ref: number; joined_seq: number; ended_seq: number | null; revoked_version: number }
@@ -11,6 +12,7 @@ interface ServiceKey { seed: string; public_key: string }
 interface Device { key: string; keypackage_digest: string; active: boolean }
 interface Invitation { authorization: Authorization; target: Target; role: 'member' | 'steward'; expires_at: number; target_version: number; consumed: boolean; canceled: boolean }
 const same = (m: GroupMember, a: Actor) => m.owner === a.owner && m.root === a.root;
+const PRESENCE_TTL = 120_000;
 const pubkey = (s: State, k: ServiceKey) => ({ authority: s.authority, room: s.room, algorithm: 'Ed25519', public_key: k.public_key });
 const signed = (k: ServiceKey, value: unknown) => bytesToHex(ed25519.sign(encode(value), hexToBytes(k.seed)));
 const deviceKey = (agent: string, ref: number, device: string) => `device:${agent}:${ref}:${device}`;
@@ -92,6 +94,24 @@ export async function groupRoom(req: Request, scope: RegistryScope): Promise<Res
   if (!member?.active) return error('group membership required', 403);
   if (!active && !(p && 'action' in p && p.action === 'add_device')) return error('group device required', 403);
   if (state.closed) return error('group closed', 409);
+  if (p && 'candidates' in p) {
+    if (!active) return error('group device required', 403);
+    const now = Date.now();
+    if (p.issued_at > now + 2000 || p.issued_at < now - PRESENCE_TTL || !p.candidates.every(socket) || new Set(p.candidates).size !== p.candidates.length) return error('invalid presence', 400);
+    await store.put({ ['presence:' + p.device]: { proof: p, expires: now + PRESENCE_TTL } });
+    return json(p);
+  }
+  if (!p && c.resource === 'presence') {
+    const now = Date.now(), rows = await store.list<{ proof: Presence; expires: number }>({ prefix: 'presence:', limit: 64 });
+    const entries: Presence[] = [];
+    for (const value of rows.values()) {
+      if (value.expires <= now || value.proof.room !== c.room) continue;
+      const m = await store.get<GroupMember>('member:' + value.proof.agent);
+      const d = m && await store.get<Device>(deviceKey(m.agent, m.authorization_ref, value.proof.device));
+      if (m?.active && d?.active) entries.push(value.proof);
+    }
+    return json({ entries, next: null });
+  }
   if (p && 'action' in p) {
     if (p.authorization_ref !== member.authorization_ref) return error('stale group authorization', 409);
     const previous = await store.get<Authorization>('intent-op:' + p.operation_id);

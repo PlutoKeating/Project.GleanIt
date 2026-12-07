@@ -503,6 +503,87 @@ impl GroupReceipt {
         }
     }
 }
+/// A device's short-lived direct-address advertisement. It contains no payload and
+/// is reused only by currently active devices of an active member.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub struct GroupPresence {
+    pub room: String,
+    pub agent: String,
+    pub device: String,
+    pub candidates: Vec<String>,
+    pub issued_at: u64,
+    pub nonce: String,
+    pub signature: String,
+}
+#[derive(Clone, PartialEq, Eq)]
+pub struct GroupPresenceInput {
+    pub issued_at: u64,
+    pub nonce: String,
+}
+impl GroupPresence {
+    pub fn sign(
+        scope: &GroupScope,
+        author: &GroupAuthor,
+        device: &DeviceIdentity,
+        input: GroupPresenceInput,
+        candidates: Vec<String>,
+    ) -> R<Self> {
+        author.device(device)?;
+        let mut p = Self {
+            room: scope.room.clone(),
+            agent: author.agent.clone(),
+            device: author.device.clone(),
+            candidates,
+            issued_at: input.issued_at,
+            nonce: input.nonce,
+            signature: String::new(),
+        };
+        p.validate(scope, author)?;
+        super::super::dto::candidates(&p.candidates)?;
+        p.signature = sign(device, p.projection(scope, author))?;
+        Ok(p)
+    }
+    fn validate(&self, scope: &GroupScope, author: &GroupAuthor) -> R<()> {
+        scope.validate()?;
+        author.validate()?;
+        uint(self.issued_at)?;
+        uuid(&self.nonce)?;
+        if self.room != scope.room
+            || self.agent != author.agent
+            || self.device != author.device
+        {
+            return Err(E::Integrity);
+        }
+        super::super::dto::candidates(&self.candidates)
+    }
+    fn projection(&self, scope: &GroupScope, _author: &GroupAuthor) -> Value {
+        json!([
+            "gleanit/group-presence/v1",
+            hex_encode(&scope.authority_digest),
+            self.room,
+            self.agent,
+            self.device,
+            self.candidates,
+            self.issued_at,
+            self.nonce
+        ])
+    }
+    pub fn verify(&self, scope: &GroupScope, author: &GroupAuthor) -> R<()> {
+        self.validate(scope, author)?;
+        verify(
+            &author.key,
+            &self.signature,
+            self.projection(scope, author),
+        )
+    }
+    pub fn to_bytes(&self) -> R<Vec<u8>> {
+        encode(self)
+    }
+    pub fn from_bytes(bytes: &[u8]) -> R<Self> {
+        decode(bytes)
+    }
+}
 /// A create response cannot authenticate its own service key. Keep it separate
 /// until group_key() returns through configured HTTPS and caller confirms its pin.
 pub struct UnverifiedGroupCreate(pub(super) GroupAuthorization);
@@ -521,7 +602,8 @@ canonical_wire!(
     GroupCandidate,
     GroupActorProjection,
     GroupAuthorization,
-    GroupReceipt
+    GroupReceipt,
+    GroupPresence
 );
 redacted!(
     GroupTarget,
@@ -535,5 +617,52 @@ redacted!(
     GroupActorProjection,
     GroupAuthorization,
     GroupReceipt,
+    GroupPresence,
+    GroupPresenceInput,
     UnverifiedGroupCreate
 );
+
+#[cfg(test)]
+mod presence_tests {
+    use super::*;
+    use gleanit_types::DeviceId;
+
+    #[test]
+    fn presence_signature_binds_candidates_and_rejects_tampering() -> R<()> {
+        let device = DeviceIdentity::generate(DeviceId::new_v4())
+            .map_err(|_| E::InvalidConfiguration)?;
+        let record = device.public_record();
+        let scope = GroupScope {
+            authority_digest: [1; 32],
+            room: "11111111-1111-4111-8111-111111111111".into(),
+        };
+        let author = GroupAuthor {
+            owner: hex_encode(&[2; 32]),
+            root: hex_encode(&[3; 32]),
+            agent: "22222222-2222-4222-8222-222222222222".into(),
+            device: record.device_id.to_string(),
+            key: hex_encode(&record.ed25519_pubkey),
+        };
+        let signed = GroupPresence::sign(
+            &scope,
+            &author,
+            &device,
+            GroupPresenceInput {
+                issued_at: 1_700_000_000_000,
+                nonce: "33333333-3333-4333-8333-333333333333".into(),
+            },
+            vec!["203.0.113.5:5000".into()],
+        )?;
+        signed.verify(&scope, &author)?;
+        let mut changed = signed.clone();
+        changed.candidates = vec!["203.0.113.6:5000".into()];
+        if changed.verify(&scope, &author).is_ok() {
+            return Err(E::Integrity);
+        }
+        let bytes = signed.to_bytes()?;
+        if GroupPresence::from_bytes(&bytes)? != signed {
+            return Err(E::Integrity);
+        }
+        Ok(())
+    }
+}

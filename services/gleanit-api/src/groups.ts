@@ -5,12 +5,12 @@ import { parseStrictJson, readCappedBody } from './http';
 import { authorityBinding } from './onboarding';
 import type { RegistryScope } from './platform';
 import { checkSignature, hex, uuid, uint, type Head, type Member } from './roster';
-import { candidateProjection, encode, error, intentProjection, parseCandidate, parseIntent, type Actor, type Candidate, type Intent } from './groups/contract';
+import { candidateProjection, encode, error, intentProjection, parseCandidate, parseIntent, parsePresence, presenceProjection, type Actor, type Candidate, type Intent, type Presence } from './groups/contract';
 export { groupRoom } from './groups/room';
 
-export interface GroupCall { actor: Actor; room: string; resource: string; query: string; body: Intent | Candidate | null }
+export interface GroupCall { actor: Actor; room: string; resource: string; query: string; body: Intent | Candidate | Presence | null }
 function queryFor(resource: string, params: URLSearchParams, method: string): string | null {
-  const allowed = method === 'POST' ? [] : resource === 'candidates' ? ['after', 'authorization_ref', 'device', 'operation_id'] : resource === 'members' || resource === 'intents' || resource.startsWith('invitations/') ? ['after'] : [];
+  const allowed = method === 'POST' ? [] : resource === 'candidates' ? ['after', 'authorization_ref', 'device', 'operation_id'] : resource === 'members' || resource === 'intents' || resource === 'presence' || resource.startsWith('invitations/') ? ['after'] : [];
   for (const [k, v] of params) {
     if (!allowed.includes(k) || params.getAll(k).length !== 1) return null;
     if (k === 'device' || k === 'operation_id' || (resource === 'members' && k === 'after')) { if (!uuid(v)) return null; }
@@ -23,7 +23,7 @@ function queryFor(resource: string, params: URLSearchParams, method: string): st
 export async function groupsRoute(c: Context<AppEnv>) {
   const agent = c.req.param('agent'), room = c.req.param('room');
   const resource = new URL(c.req.url).pathname.split('/').slice(6).join('/');
-  if (!uuid(agent) || !uuid(room) || !['key', 'members', 'intents', 'candidates'].includes(resource) && !(resource.startsWith('invitations/') && uuid(resource.slice(12)))) return error('invalid group address', 400);
+  if (!uuid(agent) || !uuid(room) || !['key', 'members', 'intents', 'candidates', 'presence'].includes(resource) && !(resource.startsWith('invitations/') && uuid(resource.slice(12)))) return error('invalid group address', 400);
   const query = queryFor(resource, new URL(c.req.url).searchParams, c.req.method);
   if (query === null) return error('invalid group query', 400);
   const { sub, payload } = c.get('auth');
@@ -47,16 +47,17 @@ export async function groupsAccount(req: Request, scope: RegistryScope, owner: s
   url.searchParams.delete('authority');
   const query = queryFor(resource, url.searchParams, req.method);
   if (query === null) return error('invalid group query', 400);
-  let body: Intent | Candidate | null = null, device: string, signature: string, readAt = 0;
+  let body: Intent | Candidate | Presence | null = null, device: string, signature: string, readAt = 0;
   if (req.method === 'POST') {
     const text = await readCappedBody(req, 4096);
     if (text === null) return error('request too large', 413);
     let raw: unknown;
     try { raw = parseStrictJson(text); } catch { return error('invalid JSON', 400); }
-    body = resource === 'intents' ? parseIntent(raw) : resource === 'candidates' ? parseCandidate(raw) : null;
+    body = resource === 'intents' ? parseIntent(raw) : resource === 'candidates' ? parseCandidate(raw) : resource === 'presence' ? parsePresence(raw) : null;
     if (!body) return error('invalid group proof', 400);
-    if (body.room !== room || body.author_agent !== agent) return error('group binding mismatch', 403);
-    device = body.author_device; signature = body.signature;
+    const bound = 'action' in body || 'author_agent' in body ? body.room === room && body.author_agent === agent : body.room === room && body.agent === agent;
+    if (!bound) return error('group binding mismatch', 403);
+    device = 'author_device' in body ? body.author_device : body.device; signature = body.signature;
   } else {
     device = req.headers.get('X-GleanIt-Device') ?? ''; signature = req.headers.get('X-GleanIt-Signature') ?? '';
     const time = req.headers.get('X-GleanIt-Issued-At') ?? '';
@@ -67,7 +68,7 @@ export async function groupsAccount(req: Request, scope: RegistryScope, owner: s
   const member = await scope.storage.get<Member>(`${agent}:member:${device}`);
   if (!member?.active || await scope.db!.prepare('SELECT 1 FROM revoked_device_keys WHERE sub_hash=? AND key_fingerprint=?').bind(owner, member.key).first()) return error('active device proof required', 403);
   const actor: Actor = { authority, owner, agent, root: head.root, device, key: member.key, roster_tip: head.tip };
-  const projection = body ? ('action' in body ? intentProjection(actor, body) : candidateProjection(actor, body)) : ['gleanit/group-read/v1', authority, owner, agent, room, device, resource, query, readAt];
+  const projection = body ? ('action' in body ? intentProjection(actor, body) : 'author_agent' in body ? candidateProjection(actor, body) : presenceProjection(actor, body)) : ['gleanit/group-read/v1', authority, owner, agent, room, device, resource, query, readAt];
   if (!checkSignature(signature, encode(projection), member.key)) return error('active device proof required', 403);
   if (body && 'action' in body && body.action === 'revoke_device') {
     const target = await scope.storage.get<Member>(`${agent}:member:${body.target_device}`);

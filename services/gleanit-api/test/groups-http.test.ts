@@ -10,7 +10,7 @@ import { startFakeIssuer, type FakeIssuer } from './helpers/causally';
 import { httpFetch } from './helpers/http';
 import { authorityBinding } from '../src/onboarding';
 import { checkSignature } from '../src/roster';
-import { J, user, intent, candidate, resign, target, readHeaders, id, zero, type User } from './helpers/groups';
+import { J, user, intent, candidate, resign, target, presence, readHeaders, id, zero, type User } from './helpers/groups';
 import { tipOf } from './helpers/roster';
 import type { Receipt, Authorization } from '../src/groups/contract';
 
@@ -345,5 +345,25 @@ describe.each(['node', 'workerd'] as const)('%s group public contract', adapter 
     const history = await get(guest, room, 'candidates', 'after=1');
     expect(history.status).toBe(200); expect(await history.json()).toMatchObject({ entries: [{ seq: 2 }] });
     expect((await get(guest, room, 'candidates', 'after=0')).status).toBe(403);
+  });
+  it('shares signed direct addresses only among active member devices', async () => {
+    const u = await setup('presence'), guest = await setup('presence-guest'), { room } = await create(u);
+    const ownerPresence = presence(u, room, ['203.0.113.5:5000']);
+    const pres = await post(u, room, 'presence', ownerPresence);
+    expect(pres.status, await pres.clone().text()).toBe(200);
+    expect(await (await get(u, room, 'presence')).json()).toEqual({ entries: [ownerPresence], next: null });
+    expect((await post(u, room, 'presence', presence(u, room, ['0.0.0.0:5000']))).status).toBe(400);
+    expect((await post(u, room, 'presence', presence(u, room, ['203.0.113.5:5000', '203.0.113.5:5000']))).status).toBe(400);
+    expect((await post(guest, room, 'presence', presence(guest, room, ['203.0.113.6:6000']))).status).toBe(403);
+    expect((await get(guest, room, 'presence')).status).toBe(403);
+    await admit(u, guest, room);
+    const guestPresence = presence(guest, room, ['203.0.113.6:6000']);
+    expect((await post(guest, room, 'presence', guestPresence)).status).toBe(200);
+    const entries = (await (await get(u, room, 'presence')).json() as { entries: { agent: string; device: string; candidates: string[] }[] }).entries;
+    expect(entries.map(e => [e.agent, e.candidates])).toEqual(expect.arrayContaining([[u.agent, ['203.0.113.5:5000']], [guest.agent, ['203.0.113.6:6000']]]));
+    // Removed members stop being advertised; no presence payload is retained on the service.
+    expect((await post(u, room, 'intents', intent(u, room, 'remove_agent', 1, { target_agent: guest.agent }))).status).toBe(200);
+    const after = (await (await get(u, room, 'presence')).json() as { entries: { device: string }[] }).entries;
+    expect(after.map(e => e.device)).not.toContain(guest.device.id);
   });
 });
