@@ -40,12 +40,11 @@
 - 安全组：`sg-wz9f0h7du7njemworeyx` 增加入方向 `自定义 UDP 7842/7842，0.0.0.0/0，优先级 1，描述 GleanIt QAD`（2026-12-08 05:49:22）。
 - 放行前：本机 `openssl s_client -quic` 对 `47.115.33.61:7842` 无响应；对 `1.1.1.1:443` 正常。
 - 放行后：同一命令完成 QUIC/TLS 握手，证书 `CN=gleanit-qad.plutokeating.beer`（Let's Encrypt，ISRG Root X1 链），ALPN `/iroh-qad/0` 通过。
-- 未完成：`cargo run -p gleanit-fabric --example check_qad -- https://gleanit-qad.plutokeating.beer` 在本机仍报 `udp_v4=false/global_v4=None`。
-  - 从 Azure `20.200.216.6` 执行同一 release 探针（真实公网 DNS）同样超时。
-  - 在源站本机把 `gleanit-qad.plutokeating.beer` 临时指向 `127.0.0.1` 后仍超时，排除公网路径与安全组。
-  - 本机 `openssl s_client -quic` 对同一地址握手成功，证书链 `leaf ← Let's Encrypt YR1 ← ISRG Root YR ← ISRG Root X1`；说明 UDP/TLS 可达，失败在 iroh QAD 客户端与已部署 Go QAD 服务的应用层握手/观测帧。
-  - 本地 Go hub 的 `data_qad_discovers_its_own_socket_without_relay_transport` 1/1 通过，说明当前客户端与当前源码的 Go QAD 可互操作；已部署的 `gleanit-bootstrap` 镜像（`src-308aa76de2e2`，2026-12-06）与官方三证书 RSA 链组合仍需修复或重建。
-  - 下一步：在隔离端口用单证书/新构建的 `gleanit-bootstrap` 复现，确认是证书链长度/Handshake 分片还是镜像版本；修复后再从 Azure 与源站各拿一次 `global_v4`。
+- 未完成（且现有探针不足以下结论）：`cargo run -p gleanit-fabric --example check_qad -- https://gleanit-qad.plutokeating.beer` 在本机、Azure `20.200.216.6`、源站回环三条路径都报 `udp_v4=false/global_v4=None`。
+  - 本机 `openssl s_client -quic` 对同一地址握手成功，证书链 `leaf ← Let's Encrypt YR1 ← ISRG Root YR ← ISRG Root X1`；UDP/TLS 公网可达已确认。
+  - 该 `check_qad` 例子的裸 `Endpoint::insert_relay` 探针 **对本地完整 `gleanit-hub` 与自签证书同样超时**，而仓库的 `FabricNode` 数据面探针 `data_qad_discovers_its_own_socket_without_relay_transport` 1/1 通过。因此裸探针失败不能证明官方 QAD 服务故障，不能据此改服务器。
+  - 有效验收应使用生产同路径：`FabricNode::bind` + `configure_data_qad` + `wait_for_data_qad_global_v4`，从外部网络取得 `global_v4`。该探针尚未执行，故 QAD observed-address 仍为未验证项。
+  - 下一步：把 `data_qad_config` 的 FabricNode 探针参数化为官方 `https://gleanit-qad.plutokeating.beer:7842`，在 Azure 跑一次；拿到 `global_v4` 后再决定是否需要重建 bootstrap 镜像或修证书链。
 
 ## 复验命令
 
