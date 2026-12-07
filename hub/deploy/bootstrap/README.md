@@ -33,7 +33,7 @@ BOOTSTRAP_TCP_PUBLISH=443 \
 docker compose -f compose.yaml -f compose.tls.yaml up -d --build
 ```
 
-证书通过只读 secrets 输入，仍没有数据卷。域名须仅 DNS 解析至源站公网 IP；放行 TCP 443 与 UDP 7842。现有 iroh 客户端按 relay 域名寻找 QAD，不能随意把 UDP 换到另一个域名或端口。证书 SAN、信任链、有效期在启动时验证，证书对不完整或无可信证书时启动失败；不会生成自签名证书或降级为不校验 TLS。
+证书通过只读 secrets 输入，仍没有数据卷。域名须仅 DNS 解析至源站公网 IP；放行 TCP 443 与 UDP 7842。QAD 主机由客户端单独配置（`--qad`/`qad_url`），relay 与 QAD 可以是不同域名；不要假设 relay 域名指向 QAD 源站，也不要把 UDP 换到客户端没有配置的端口。证书 SAN、信任链、有效期在启动时验证，证书对不完整或无可信证书时启动失败；不会生成自签名证书或降级为不校验 TLS。
 
 证书只在启动时加载，续期后重启服务。`TLS_CA_FILE` 可用于私有 PKI，且每个客户端必须信任同一 CA；这不表示默认公网客户端会信任它。不得用跳过验证的方式使检查变绿。
 
@@ -55,7 +55,7 @@ docker compose -f compose.yaml -f compose.tls.yaml up -d --build
 | `QUEUE_DEPTH` | `64` | 每连接 relay 队列深度 |
 | `ESTABLISH_TIMEOUT` | `10s` | relay 认证超时 |
 
-QAD 沿用现有协议实现的最多 4096 会话与 15 秒空闲清理。连接数、队列与超时配置必须为正值，格式错误直接失败。
+QAD 沿用现有协议实现的最多 4096 会话与 15 秒空闲清理。连接数、队列与超时配置必须为正值，格式错误直接失败。QAD 保留 RFC 9000 的 3× 反放大限制：客户端地址验证前不超发；预算不足时保留未发送的握手 CRYPTO，验证后按实际接收字节继续发送，并按 ACK/PTO 重传（每空间最多 6 次）。这保证大证书链或小 ClientHello 不会被静默截断。回归用例在 `hub/internal/relay/qad_amplification_test.go`，覆盖大链 + 单 Initial 与首个 Handshake 包丢失。
 
 `gleanit-bootstrap healthcheck` 校验本机 `/healthz` 的 HTTP 200、服务名和状态，失败退出 1，参数错误退出 2。HTTPS 检查校验信任链与 SAN，不使用 insecure。响应中的 `qad=disabled/listening` 仅表示配置与本地监听，不声称公网可达，也不验证完整设备同步。容器健康检查用同一命令。
 

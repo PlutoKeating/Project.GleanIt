@@ -142,7 +142,10 @@ QAD 为 `https://gleanit-qad.plutokeating.beer`。`gleanit-api` 的写实现在
 - **延迟探针**：`GET /ping`、`GET /generate_204`（免认证、无正文）。
 - **QAD**：UDP `:7842`（`GLEANIT_BOOTSTRAP_QAD_ADDR` 可覆写），ALPN `/iroh-qad/0`。
   `iroh 1.x` 已移除 STUN，公网反射地址发现完全依赖该响应器；HTTP 隧道与反向代理转发不了 UDP，
-  因此 QAD 端口必须直连公网。
+  因此 QAD 端口必须直连公网。QAD 主机与 relay 主机可以分开（客户端用独立的 `--qad`/`qad_url`），
+  不能假设 relay 域名指向 QAD 源站。服务端保留 RFC 9000 的 3× 反放大限制：地址验证前不超发，
+  预算不足时保留未发送的 CRYPTO、地址验证后继续发送，并按 ACK/PTO 重传；大证书链和小
+  ClientHello 也不应被静默截断。
 - **数据面**：bootstrap 只帮助设备建立连接。设备数据经 DirectIp 直连同步，relay 只在中继兜底时转发；
   不提供对象存储或云端 Packfile 上传。
 

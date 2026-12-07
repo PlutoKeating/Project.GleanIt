@@ -86,7 +86,9 @@ flowchart LR
 
 - **bootstrap**（`gleanit-hub`）：只提供 `/healthz`、`/ping`、`/generate_204`、`/relay` 与
   UDP `7842` QAD。没有数据库、账户、Packfile、租约、群或 Webhook 队列；旧 `/v1/*` 业务
-  返回 `404`。relay 只转发密文帧，QAD 只回报公网地址。
+  返回 `404`。relay 只转发密文帧，QAD 只回报公网地址。QAD 保留 RFC 9000 的 3× 反放大限制，
+  地址验证前不超发；预算不足时保留 CRYPTO、验证后续发并按 ACK/PTO 重传，避免大证书链被
+  静默截断（2026-12-08 修复，`hub/internal/relay/qad_udp.go`）。
 - **账号与名册**：`services/gleanit-api` 用 CausallyID OAuth 会话与设备签名鉴权，保存账号、
   设备登记、名册与删除规则。身份与 `agent_id` / `device_id` 必须一致。
 - **群**：只保存签名授权、候选顺序、head 与摘要、短期签名地址 presence；正文、原件、

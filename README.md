@@ -15,11 +15,17 @@ GleanIt 不是聊天应用，也不是又一个 agent 框架。它把一个 Agen
 
 - 当前工作区版本：`2.2.0`（本轮仅发行 Linux x64 / arm64）
 
-`2.2.0` 完成默认账号 OAuth + Registry DirectIp 同步、群签名元数据候选 + 成员 DirectIp 原件交付、
-以及 Telegram bot / 飞书企业自建 / 钉钉 Stream 三类原生入站；旧 Hub 账号、Pack、群定序、
-云恢复与 Webhook 拉取不再默认启用。当前状态与剩余项见
+`2.2.0` 完成默认账号 OAuth + Registry DirectIp 同步、群签名元数据候选 + 成员 DirectIp 原件交付
+（含 Welcome/ratchet 的授权 DirectIp 取回），以及 Telegram bot / 飞书企业自建 / 钉钉 Stream
+三类原生入站；旧 Hub 账号、Pack、群定序、云恢复与 Webhook 拉取不再默认启用。
+官方 `gleanit-runtime` 回环回调、`gleanit-api` onboarding 路由与 UDP 7842 QAD 已真实验证，
+其中 QAD 服务端修复了反放大预算丢弃 CRYPTO 且不重传的问题。发行见
+[GitHub v2.2.0](https://github.com/PlutoKeating/Project.GleanIt/releases/tag/v2.2.0)；当前状态与剩余项见
 [群与入站迁移状态](.opencode/plans/2026-12-08-group-migration-status.md)和
-[官方入口证据](docs/deploy/evidence/2026-12-07-official-bootstrap.md)。
+[官方入口与 QAD 证据](docs/deploy/evidence/2026-12-08-official-oauth-login-and-api.md)。
+
+升级限制：2.1.9 旧 home 若没有 `fabric/membership_state.json`，2.2.0 会拒绝重新创世并启动失败；
+需要在旧 Hub 一次性迁移成员日志或显式重新配对，当前未自动完成，见 [发版手册](docs/RELEASE.md#220-默认直连群签名候选与原生入站)。
 
 本分支固定使用带逐连接选路补丁的 iroh 1.5.0；来源、校验与退出条件见 [依赖补丁说明](vendor/README.md)。
 

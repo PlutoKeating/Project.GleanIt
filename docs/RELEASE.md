@@ -12,9 +12,18 @@
 - 默认路径改为账号 OAuth + Registry DirectIp；旧 Hub 账号/Pack/群定序/云恢复/Webhook 拉取
   不再默认启用，`glit up`/`gleanitd` 不再接受 `--fabric-hub` 等旧参数。
 - 群只把签名授权、候选顺序、head/摘要与短期签名地址 presence 交给元数据服务；正文与原件
-  经授权成员 DirectIp 交付，云端不仲裁 MLS epoch。Welcome 目前仍由本地 CLI 交接。
+  经授权成员 DirectIp 交付，云端不仲裁 MLS epoch。手工交接只含邀请元数据/摘要/发起端公钥与地址；
+  Welcome/ratchet 由加入方凭一次性 permit 经 DirectIp 向发起端取回。作者离线后，已持久化原件的
+  其他授权成员可补拉。
 - 入站支持 Telegram bot poll、飞书企业自建长连接、钉钉 Stream；通用 push Webhook/企微 XML/IMAP
   不在本版联网入站范围。
+- 官方侧：`gleanit-runtime` 登记 RFC 8252 回环回调；`gleanit-api` 补齐 onboarding/名册路由；
+  QAD 服务端修复 3× 反放大预算丢弃 CRYPTO 且不重传的问题（保留 RFC 9000 限制，预算不足不推进
+  偏移，按 ACK/PTO 重传）。官方 UDP 7842 已从两个外部网络取得 `global_v4`，证据见
+  `docs/deploy/evidence/2026-12-08-official-oauth-login-and-api.md`。
+- 2.1.9 旧 home 升级：若只有 `identity/keys.json`/`sovereign_state.json`、没有本地签名成员日志
+  `fabric/membership_state.json`，2.2.0 会拒绝重新创世（避免丢失撤销历史）并在 `glit up` 时失败。
+  需要旧 Hub 一次性迁移成员日志，或显式重新创世并重新配对；当前未自动完成，不计作升级通过。
 - 发行文件为 `gleanit-2.2.0-linux-{x64,arm64}.tar.gz`；旧发行原件与 tag 不重标。
 - 验收证据与剩余项见 `.opencode/plans/2026-12-08-group-migration-status.md`。
 

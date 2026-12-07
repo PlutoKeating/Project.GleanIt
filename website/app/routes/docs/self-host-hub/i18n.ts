@@ -21,7 +21,7 @@ export const messages: Messages = {
           head: ["入口", "用途", "要求"],
           rows: [
             ["443 / TCP", "中继密文转发与健康检查", "可以放在隧道或反向代理后面"],
-            ["7842 / UDP", "帮设备发现彼此之间直连的公网地址", "必须直连公网；不开时仍能经中继连接，只是全走中继"],
+            ["7842 / UDP", "帮设备发现彼此之间直连的公网地址", "必须直连公网，可以是独立域名；不可达时设备等待 DirectIp，中继不承载正文"],
           ],
         },
         { kind: "h2", id: "check", step: 3, text: "启动并自检" },
@@ -51,7 +51,7 @@ export const messages: Messages = {
           head: ["Entrance", "Purpose", "Requirement"],
           rows: [
             ["443 / TCP", "relaying ciphertext and health checks", "may sit behind a tunnel or a reverse proxy"],
-            ["7842 / UDP", "helps devices discover each other's public addresses", "must be reachable directly; without it devices still connect, but only through the relay"],
+            ["7842 / UDP", "helps devices discover each other's public addresses", "must be reachable directly and may use its own host; without it devices wait for DirectIp, and the relay does not carry payload"],
           ],
         },
         { kind: "h2", id: "check", step: 3, text: "Start it and check" },
