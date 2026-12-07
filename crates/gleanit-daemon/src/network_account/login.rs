@@ -11,6 +11,10 @@ use std::{
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const READ_POLL: Duration = Duration::from_millis(100);
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(150);
+/// Chromium opens a speculative connection to the callback origin before the
+/// cross-site redirect commits. Leave it no response and drop it; responding
+/// 400 makes the browser adopt that empty response for the real navigation.
+const SPECULATIVE_PROBE_TIMEOUT: Duration = Duration::from_millis(300);
 
 pub fn call(client: &IpcClient, command: Command) -> Result<Reply> {
     match client.call(&IpcRequest::Account(command))? {
@@ -65,6 +69,16 @@ pub fn authorize(
             };
             if !peer.ip().is_loopback() {
                 continue;
+            }
+            // A speculative browser connection must not receive a response,
+            // otherwise the later navigation may display that empty 4xx body.
+            stream
+                .set_read_timeout(Some(SPECULATIVE_PROBE_TIMEOUT))
+                .map_err(|_| error("callback IO"))?;
+            let mut first = [0u8; 1];
+            match stream.peek(&mut first) {
+                Ok(n) if n > 0 => {}
+                _ => continue,
             }
             stream
                 .set_write_timeout(Some(READ_POLL))
