@@ -649,6 +649,7 @@ impl GroupBackend {
         let read = self.context.read(&scope, &author);
         let mut after: Option<String> = None;
         let mut owner = false;
+        let mut active = 0usize;
         loop {
             let members = client
                 .group_members(
@@ -659,6 +660,9 @@ impl GroupBackend {
                 .await
                 .map_err(metadata_error)?;
             for member in &members.entries {
+                if member.active {
+                    active += 1;
+                }
                 if member.agent == self.context.agent.to_string()
                     && member.active
                     && matches!(member.role, metadata::groups::GroupRole::Owner)
@@ -674,6 +678,11 @@ impl GroupBackend {
         if !owner {
             return Err(GleanItError::PermissionDenied {
                 detail: "group owner required to adopt existing room".into(),
+            });
+        }
+        if active > 1 {
+            return Err(GleanItError::DeliveryRefused {
+                detail: "existing room already has other members; local MLS state is lost".into(),
             });
         }
         self.ensure_state(room).await
