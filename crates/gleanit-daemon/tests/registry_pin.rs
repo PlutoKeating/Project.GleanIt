@@ -78,32 +78,37 @@ fn legacy_mode_is_disabled() {
 }
 
 #[test]
-fn persisted_hub_session_is_not_a_registry_fallback() -> Result<(), Box<dyn std::error::Error>> {
-    use gleanit_daemon::{DaemonConfig, PersistedFabricSession};
-    use gleanit_types::DeviceId;
+fn persisted_legacy_hub_session_is_ignored() -> Result<(), Box<dyn std::error::Error>> {
+    use gleanit_daemon::{DaemonConfig, GleanItDaemon, IpcClient, IpcRequest, IpcResponse};
     let agent = AgentId::new_v4();
-    let home = std::env::temp_dir().join(format!("registry-modes-{agent}"));
+    let home = std::env::temp_dir().join(format!("registry-legacy-{agent}"));
     std::fs::create_dir_all(home.join("fabric"))?;
     std::fs::write(
         home.join("fabric/hub_session.json"),
-        serde_json::to_vec(&PersistedFabricSession {
-            hub_url: "https://legacy.invalid".into(),
-            hub_ca_file: None,
-            relay_url: "https://legacy.invalid".into(),
-            qad_port: 7842,
-            session_token: "test-only".into(),
-            account_id: "test-only".into(),
-            agent_id: agent,
-            device_id: DeviceId::new_v4(),
-        })?,
+        br#"{
+            "hub_url": "https://legacy.invalid",
+            "hub_ca_file": null,
+            "relay_url": "https://legacy.invalid",
+            "qad_port": 7842,
+            "session_token": "test-only",
+            "account_id": "test-only",
+            "agent_id": "00000000-0000-4000-8000-000000000001",
+            "device_id": "00000000-0000-4000-8000-000000000002"
+        }"#,
     )?;
-    for mode in [WitnessMode::Disabled, WitnessMode::Registry] {
-        assert!(
-            DaemonConfig::new_with_witness_mode(home.clone(), mode)
-                .fabric
-                .is_none()
-        );
+    let mut daemon = GleanItDaemon::start(DaemonConfig::new_with_witness_mode(
+        home.clone(),
+        WitnessMode::Disabled,
+    ))?;
+    let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
+    match client.call(&IpcRequest::Status)? {
+        IpcResponse::Status(status) => {
+            assert!(!status.fabric.enabled);
+            assert_eq!(status.fabric.lease, "disabled");
+        }
+        other => return Err(format!("expected status, got {other:?}").into()),
     }
+    daemon.shutdown()?;
     std::fs::remove_dir_all(home)?;
     Ok(())
 }

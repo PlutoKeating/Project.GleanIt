@@ -253,7 +253,6 @@ pub fn start(
     server: &Server,
 ) -> Result<(DaemonHandle, IpcClient), Box<dyn std::error::Error>> {
     let mut config = DaemonConfig::new(home.to_owned());
-    config.fabric = None;
     config.product_test_origin = Some(server.addr);
     let daemon = GleanItDaemon::start(config)?;
     let client = IpcClient::connect_from_home(home)?.ok_or("missing IPC")?;

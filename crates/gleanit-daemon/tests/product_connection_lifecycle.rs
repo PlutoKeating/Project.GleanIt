@@ -25,8 +25,7 @@ fn request(params: Value) -> IpcRequest {
 #[test]
 fn master_product_status_requires_the_current_agents_unique_owner_pin() {
     let home = Home::new();
-    let mut config = DaemonConfig::new(home.0.clone());
-    config.fabric = None;
+    let config = DaemonConfig::new(home.0.clone());
     let mut daemon = GleanItDaemon::start(config).unwrap();
     let client = IpcClient::connect_from_home(&home.0).unwrap().unwrap();
     let response = client
@@ -334,7 +333,6 @@ mod lifecycle {
     }
     fn start(home: &Home, server: &Server) -> (DaemonHandle, IpcClient) {
         let mut config = DaemonConfig::new(home.0.clone());
-        config.fabric = None;
         config.product_test_origin = Some(server.addr);
         let daemon = GleanItDaemon::start(config).unwrap();
         let client = IpcClient::connect_from_home(&home.0).unwrap().unwrap();
@@ -1168,7 +1166,6 @@ print('CLI deny/accept/status: hidden callback, fixed scope, output canaries abs
         };
         let home = Home(PathBuf::from(path));
         let mut config = DaemonConfig::new(home.0.clone());
-        config.fabric = None;
         config.product_test_origin = Some(
             std::env::var("PRODUCT_CHILD_ORIGIN")
                 .unwrap()
