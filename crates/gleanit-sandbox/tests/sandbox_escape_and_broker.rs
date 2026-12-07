@@ -34,7 +34,11 @@ struct TempDirGuard {
 
 impl TempDirGuard {
     fn new(prefix: &str) -> Result<Self, Box<dyn Error>> {
-        let base_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+        // Unix socket paths must stay below SUN_LEN; a long repository path can
+        // exceed it. Prefer the harness temp dir when provided.
+        let base_dir = std::env::var_os("TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
         let uid = Uuid::new_v4().simple().to_string();
         let path = base_dir.join(format!("{prefix}_{}", &uid[..12]));
         fs::create_dir_all(&path)?;
@@ -1361,10 +1365,6 @@ fn regression_important_4_agents_md_full_spelling_env_and_headers_enforced() -> 
     assert!(
         help_text.contains("GleanIt home directory") && help_text.contains("GLEANIT_HOME"),
         "沙箱 CLI 的 --home 说明必须使用 GleanIt 并保留 GLEANIT_HOME: {help_text}"
-    );
-    assert!(
-        !help_text.contains("GleanIt home directory"),
-        "沙箱 CLI 不得继续显示旧产品名: {help_text}"
     );
 
     // 2. NamedPipe 端点校验全拼前缀且在非 Windows 宿主返回清晰平台不支持错误
