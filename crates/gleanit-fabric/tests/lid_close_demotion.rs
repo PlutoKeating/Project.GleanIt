@@ -51,8 +51,12 @@ fn build_kernel(home: &Path, posture: LeasePosture) -> Result<Kernel, BoxError> 
     let device = DeviceIdentity::generate(DeviceId::new_v4())?;
     let store = RusqliteWalStore::open(&home.join("spine.sqlite"))?;
     let hlc = HlcTimestamp::from_parts(1_795_400_000_000, 0, device.device_id().hlc_node_tag());
-    let mut ring = EpochKeyRing::new_genesis(agent_id, &root, device.public_record())?;
-    ring.insert_epoch_key(Epoch::new(1), EpochKey::generate()?);
+    let ring = EpochKeyRing::new_genesis_with_key(
+        agent_id,
+        &root,
+        device.public_record(),
+        EpochKey::generate()?,
+    )?;
     let spine = SpineEngine::new(agent_id, device, ring, hlc, store)?;
     let sandbox = SandboxManager::new(SandboxConfig::new(home));
     Ok(BlindKernel::new(

@@ -9,6 +9,7 @@ async fn signed_heartbeat_moves_and_only_verified_peer_hints_leave_client() -> R
     let root = AccountRootKey::generate()?;
     let vk = root.verifying_key_bytes()?;
     let sub = [17; 32];
+    let key = EpochKey::generate()?;
     let mut entries = Vec::new();
     let mut cp = Checkpoint::default();
     for member in [&device, &peer] {
@@ -18,12 +19,13 @@ async fn signed_heartbeat_moves_and_only_verified_peer_hints_leave_client() -> R
             MemberOperation::AddDevice,
             &member.public_record(),
         )?;
-        entries.push(RosterEntry::sign(&root, &sub, &cp, change)?);
+        entries.push(RosterEntry::sign(&root, &device, &key, &sub, &cp, change)?);
         cp = verify_prefix(&sub, agent, &vk, &cp, &entries)?.checkpoint;
     }
     let roster = verify_prefix(&sub, agent, &vk, &cp, &entries)?;
     let pk = *device.ed25519_public_key();
     let mut witness = RegistryWitness::new(
+        &ControlPlaneConfig::official(),
         sub,
         agent,
         device,

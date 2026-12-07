@@ -608,6 +608,8 @@ impl AuthorizedPeerDirectory {
 struct SovereignAuthHook {
     alpn: &'static [u8],
     objects: bool,
+    keys: Option<crate::peer_keys::KeyService>,
+    ingress: Option<crate::ingress_peer::IngressService>,
     peers: Arc<RwLock<AuthorizedPeerDirectory>>,
     weak_conns: Arc<Mutex<BTreeMap<EndpointId, Vec<WeakConnectionHandle>>>>,
 }
@@ -624,6 +626,28 @@ impl EndpointHooks for SovereignAuthHook {
         remote_addr: &'a EndpointAddr,
         alpn: &'a [u8],
     ) -> BeforeConnectOutcome {
+        if alpn == crate::ingress_peer::INGRESS_ALPN {
+            return if self
+                .ingress
+                .as_ref()
+                .is_some_and(|s| s.allowed(remote_addr.id.as_bytes()))
+            {
+                BeforeConnectOutcome::Accept
+            } else {
+                BeforeConnectOutcome::Reject
+            };
+        }
+        if alpn == crate::peer_keys::KEYS_ALPN {
+            return if self
+                .keys
+                .as_ref()
+                .is_some_and(|keys| keys.allowed(remote_addr.id.as_bytes()))
+            {
+                BeforeConnectOutcome::Accept
+            } else {
+                BeforeConnectOutcome::Reject
+            };
+        }
         if alpn != self.alpn && !(self.objects && alpn == pack_store::ALPN) {
             return BeforeConnectOutcome::Reject;
         }
@@ -640,6 +664,42 @@ impl EndpointHooks for SovereignAuthHook {
     }
 
     async fn after_handshake<'a>(&'a self, conn: &'a Connection) -> AfterHandshakeOutcome {
+        if conn.alpn() == crate::ingress_peer::INGRESS_ALPN {
+            if let Some(ingress) = &self.ingress
+                && ingress.track(conn).is_ok()
+                && let Ok(mut conns) = self.weak_conns.lock()
+            {
+                let list = conns.entry(conn.remote_id()).or_default();
+                list.retain(|w| w.upgrade().is_some());
+                list.push(conn.weak_handle());
+                return AfterHandshakeOutcome::Accept;
+            }
+            return AfterHandshakeOutcome::Reject {
+                error_code: 403u32.into(),
+                reason: b"ingress authorization unavailable".to_vec(),
+            };
+        }
+        if conn.alpn() == crate::peer_keys::KEYS_ALPN {
+            if let Some(keys) = &self.keys
+                && keys.track(conn).is_ok()
+                && let Ok(mut conns) = self.weak_conns.lock()
+            {
+                let list = conns.entry(conn.remote_id()).or_default();
+                list.retain(|w| w.upgrade().is_some());
+                keys.observe_handshake(
+                    conn,
+                    list,
+                    Arc::downgrade(&self.weak_conns),
+                    BOOTSTRAP_ALPN,
+                );
+                list.push(conn.weak_handle());
+                return AfterHandshakeOutcome::Accept;
+            }
+            return AfterHandshakeOutcome::Reject {
+                error_code: 403u32.into(),
+                reason: b"key authorization unavailable".to_vec(),
+            };
+        }
         if conn.alpn() != self.alpn && !(self.objects && conn.alpn() == pack_store::ALPN) {
             return AfterHandshakeOutcome::Reject {
                 error_code: 400u32.into(),
@@ -737,8 +797,11 @@ fn waiting_direct() -> GleanItError {
     }
 }
 
-fn require_direct(conn: &Connection) -> Result<()> {
-    if (conn.alpn() == FABRIC_ALPN || conn.alpn() == pack_store::ALPN)
+pub(crate) fn require_direct(conn: &Connection) -> Result<()> {
+    if (conn.alpn() == FABRIC_ALPN
+        || conn.alpn() == pack_store::ALPN
+        || conn.alpn() == crate::peer_keys::KEYS_ALPN
+        || conn.alpn() == crate::ingress_peer::INGRESS_ALPN)
         && conn.close_reason().is_none()
         && matches!(
             inspect_connection_best_path(conn),
@@ -751,12 +814,254 @@ fn require_direct(conn: &Connection) -> Result<()> {
     }
 }
 
+#[cfg(test)]
+#[path = "ingress_peer/endpoint_tests.rs"]
+mod ingress_endpoint_tests;
+
+#[cfg(test)]
+mod peer_key_bootstrap_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn membership_lock_errors_are_returned_without_partial_directory_update()
+    -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let agent_id = AgentId::new_v4();
+        let root = gleanit_crypto::AccountRootKey::generate()?;
+        let device = DeviceIdentity::generate(DeviceId::new_v4())?;
+        let peer = DeviceIdentity::generate(DeviceId::new_v4())?;
+        let ring = EpochKeyRing::new_genesis(agent_id, &root, device.public_record())?;
+        let config = || FabricNodeConfig {
+            agent_id,
+            device: device.clone(),
+            epoch_ring: ring.clone(),
+            bind_ipv4: Some(([127, 0, 0, 1], 0).into()),
+            enable_mdns: false,
+            discover_overlay_interfaces: false,
+            relay: None,
+            local_capabilities: None,
+        };
+        let node = FabricNode::bind(config(), None).await?;
+        let directory = node.peers.clone();
+        assert!(
+            std::thread::spawn(move || {
+                if let Ok(_guard) = directory.write() {
+                    std::panic::resume_unwind(Box::new("synthetic directory poison"));
+                }
+            })
+            .join()
+            .is_err()
+        );
+        assert!(node.sync_membership(&ring).is_err());
+        node.shutdown().await;
+        let node = FabricNode::bind(config(), None).await?;
+        let connections = node.weak_conns.clone();
+        assert!(
+            std::thread::spawn(move || {
+                if let Ok(_guard) = connections.lock() {
+                    std::panic::resume_unwind(Box::new("synthetic connection tracking poison"));
+                }
+            })
+            .join()
+            .is_err()
+        );
+        let mut added = ring.clone();
+        added.add_device(&root, peer.public_record())?;
+        assert!(node.sync_membership(&added).is_err());
+        assert!(
+            node.peers
+                .read()
+                .is_ok_and(|dir| dir.pubkey_to_device.is_empty()),
+            "failed update must not publish a partially changed directory"
+        );
+        node.shutdown().await;
+        Ok(())
+    }
+
+    struct NoMaterial;
+    impl crate::peer_keys::PeerKeyHandler for NoMaterial {
+        fn revalidate_cached_page(
+            &self,
+            _: &crate::peer_keys::PeerKeyContext,
+            _: &crate::peer_keys::KeyRequest,
+            _: &crate::peer_keys::KeyPage,
+        ) -> Result<()> {
+            Err(crate::peer_keys::snapshot_expired())
+        }
+        fn page(
+            &self,
+            _: &crate::peer_keys::PeerKeyContext,
+            _: &crate::peer_keys::KeyRequest,
+        ) -> Result<crate::peer_keys::KeyPage> {
+            Err(waiting_direct())
+        }
+        fn pair_ack(
+            &self,
+            _: &crate::peer_keys::PeerKeyContext,
+            _: &crate::peer_keys::PairAck,
+        ) -> Result<()> {
+            Err(waiting_direct())
+        }
+    }
+
+    #[tokio::test]
+    async fn independent_agent_pairing_does_not_authorize_data_or_scoped_objects()
+    -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let agent_a = AgentId::new_v4();
+        let agent_b = AgentId::new_v4();
+        let a = DeviceIdentity::generate(DeviceId::new_v4())?;
+        let b = DeviceIdentity::generate(DeviceId::new_v4())?;
+        let root_a = gleanit_crypto::AccountRootKey::generate()?;
+        let root_b = gleanit_crypto::AccountRootKey::generate()?;
+        let config = |agent_id, device: DeviceIdentity, epoch_ring| FabricNodeConfig {
+            agent_id,
+            device,
+            epoch_ring,
+            bind_ipv4: Some(([127, 0, 0, 1], 0).into()),
+            enable_mdns: false,
+            discover_overlay_interfaces: false,
+            relay: None,
+            local_capabilities: None,
+        };
+        let na = FabricNode::bind_with_direct_objects(
+            config(
+                agent_a,
+                a.clone(),
+                EpochKeyRing::new_genesis(agent_a, &root_a, a.public_record())?,
+            ),
+            None,
+            true,
+        )
+        .await?;
+        let nb = FabricNode::bind_with_direct_objects(
+            config(
+                agent_b,
+                b.clone(),
+                EpochKeyRing::new_genesis(agent_b, &root_b, b.public_record())?,
+            ),
+            None,
+            true,
+        )
+        .await?;
+        let scope = crate::peer_keys::KeyScope {
+            authority: [1; 32],
+            subject: [2; 32],
+            agent_id: agent_a,
+            checkpoint: gleanit_crypto::roster::Checkpoint::default(),
+        };
+        for (node, peer) in [(&na, b.public_record()), (&nb, a.public_record())] {
+            node.install_peer_key_handler(scope.clone(), Arc::new(NoMaterial))?;
+            node.install_pairing_permit(crate::peer_keys::PairingPermit::new(
+                "ab".repeat(32),
+                agent_a,
+                peer,
+                Instant::now() + Duration::from_secs(30),
+            )?)?;
+        }
+        let _ab = na.open_peer_keys(nb.endpoint_addr()?).await?;
+        let _ba = nb.open_peer_keys(na.endpoint_addr()?).await?;
+        for (from, to) in [(&na, &nb), (&nb, &na)] {
+            assert_eq!(
+                from.direct_objects_enabled(),
+                cfg!(feature = "direct-objects")
+            );
+            for alpn in [FABRIC_ALPN, pack_store::ALPN] {
+                assert!(
+                    from.endpoint
+                        .connect(to.endpoint_addr()?, alpn)
+                        .await
+                        .is_err()
+                );
+            }
+        }
+        na.shutdown().await;
+        nb.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn keys_alpn_is_rejected_by_bootstrap_even_with_relay_only_candidates()
+    -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let agent_id = AgentId::new_v4();
+        let root = gleanit_crypto::AccountRootKey::generate()?;
+        let a = DeviceIdentity::generate(DeviceId::new_v4())?;
+        let b = DeviceIdentity::generate(DeviceId::new_v4())?;
+        let mut ring = EpochKeyRing::new_genesis(agent_id, &root, a.public_record())?;
+        ring.add_device(&root, b.public_record())?;
+        let config = |device: DeviceIdentity| FabricNodeConfig {
+            agent_id,
+            device,
+            epoch_ring: ring.clone(),
+            bind_ipv4: Some(([127, 0, 0, 1], 0).into()),
+            enable_mdns: false,
+            discover_overlay_interfaces: false,
+            relay: None,
+            local_capabilities: None,
+        };
+        let na = FabricNode::bind(config(a.clone()), None).await?;
+        let nb = FabricNode::bind(config(b.clone()), None).await?;
+        let scope = crate::peer_keys::KeyScope {
+            authority: [1; 32],
+            subject: [2; 32],
+            agent_id,
+            checkpoint: gleanit_crypto::roster::Checkpoint::default(),
+        };
+        for (node, peer) in [(&na, b.public_record()), (&nb, a.public_record())] {
+            node.install_peer_key_handler(scope.clone(), Arc::new(NoMaterial))?;
+            node.install_pairing_permit(crate::peer_keys::PairingPermit::new(
+                "ab".repeat(32),
+                agent_id,
+                peer,
+                Instant::now() + Duration::from_secs(30),
+            )?)?;
+        }
+        let relay_only =
+            EndpointAddr::new(nb.bootstrap.id()).with_relay_url("https://localhost:1".parse()?);
+        assert!(
+            na.bootstrap
+                .connect(relay_only.clone(), crate::peer_keys::KEYS_ALPN)
+                .await
+                .is_err()
+        );
+        assert!(na.open_peer_keys(relay_only).await.is_err());
+        // Exercise real QUIC TLS against the bootstrap socket without a client
+        // hook: it does not advertise keys, even for an otherwise active member.
+        let raw = Endpoint::builder(presets::Minimal)
+            .secret_key(SecretKey::from_bytes(a.ed25519_seed()))
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await?;
+        assert!(
+            raw.connect(nb.bootstrap.addr(), crate::peer_keys::KEYS_ALPN)
+                .await
+                .is_err()
+        );
+        raw.close().await;
+        na.shutdown().await;
+        nb.shutdown().await;
+        Ok(())
+    }
+}
+
+// The future owns only the task handles, endpoints and connection pool, never
+// FabricNode or this state Arc. Await it by mutable reference so cancellation of
+// a caller preserves both unfinished joins and iroh's non-restartable close.
+type NodeCloseFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+#[derive(Default)]
+struct NodeShutdown {
+    pending: Option<NodeCloseFuture>,
+    finished: bool,
+}
+
 /// 真实 `iroh 1.5.0` P2P 加密平面节点。
 #[derive(Clone)]
 pub struct FabricNode {
     agent_id: AgentId,
+    root_verifying_key: [u8; 32],
     device_id: DeviceId,
     endpoint: Endpoint,
+    keys: crate::peer_keys::KeyService,
+    ingress: crate::ingress_peer::IngressService,
     objects: ObjectPlane,
     bootstrap: Endpoint,
     mem_lookup: MemoryLookup,
@@ -766,6 +1071,7 @@ pub struct FabricNode {
     overlay_addrs: Vec<SocketAddr>,
     bootstrap_task: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
     accept_task: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
+    shutdown: Arc<tokio::sync::Mutex<NodeShutdown>>,
 }
 
 impl FabricNode {
@@ -805,6 +1111,17 @@ impl FabricNode {
         }
         let local_dev_id = config.device.device_id();
         let secret_key = SecretKey::from_bytes(config.device.ed25519_seed());
+        let keys = crate::peer_keys::KeyService::new(
+            config.agent_id,
+            config.device.clone(),
+            registry.clone(),
+        );
+        let ingress = crate::ingress_peer::IngressService::new(
+            config.agent_id,
+            *config.epoch_ring.root_verifying_key(),
+            &config.device,
+            registry.clone(),
+        );
         let mut directory = AuthorizedPeerDirectory::from_ring(&config.epoch_ring, local_dev_id);
         directory.registry = registry;
         let peers = Arc::new(RwLock::new(directory));
@@ -815,6 +1132,8 @@ impl FabricNode {
         let auth_hook = SovereignAuthHook {
             alpn: FABRIC_ALPN,
             objects: objects_enabled,
+            keys: Some(keys.clone()),
+            ingress: Some(ingress.clone()),
             peers: Arc::clone(&peers),
             weak_conns: Arc::clone(&weak_conns),
         };
@@ -827,15 +1146,39 @@ impl FabricNode {
         let mut builder = Endpoint::builder(presets::Minimal)
             .secret_key(secret_key.clone())
             .alpns(if auth_hook.objects {
-                vec![FABRIC_ALPN.to_vec(), pack_store::ALPN.to_vec()]
+                vec![
+                    FABRIC_ALPN.to_vec(),
+                    pack_store::ALPN.to_vec(),
+                    crate::peer_keys::KEYS_ALPN.to_vec(),
+                    crate::ingress_peer::INGRESS_ALPN.to_vec(),
+                ]
             } else {
-                vec![FABRIC_ALPN.to_vec()]
+                vec![
+                    FABRIC_ALPN.to_vec(),
+                    crate::peer_keys::KEYS_ALPN.to_vec(),
+                    crate::ingress_peer::INGRESS_ALPN.to_vec(),
+                ]
             })
             .portmapper_config(PortmapperConfig::Disabled)
-            .net_report_config(net_rep_cfg.clone())
+            .net_report_config(NetReportConfig::minimal())
             .relay_mode(RelayMode::Disabled)
             .hooks(auth_hook.clone())
             .address_lookup(mem_lookup.clone());
+
+        // QAD uses the data socket's TLS client, independently of bootstrap.
+        // Trust the configured CA bundle with normal chain/name verification;
+        // without an explicit bundle retain iroh's default embedded roots so
+        // direct-only bind does not require an operating-system CA store.
+        if let Some(relay) = &config.relay
+            && !relay.custom_ca_certs_der.is_empty()
+        {
+            let data_roots = relay
+                .custom_ca_certs_der
+                .iter()
+                .cloned()
+                .map(CertificateDer::from);
+            builder = builder.ca_tls_config(CaTlsConfig::custom_roots(data_roots));
+        }
 
         if let Some(bind_addr) = config.bind_ipv4 {
             builder = builder
@@ -858,6 +1201,8 @@ impl FabricNode {
             .hooks(SovereignAuthHook {
                 alpn: BOOTSTRAP_ALPN,
                 objects: false,
+                keys: None,
+                ingress: None,
                 ..auth_hook
             });
         if let Some(bind_addr) = config.bind_ipv4 {
@@ -953,6 +1298,8 @@ impl FabricNode {
         let peers_accept = Arc::clone(&peers);
         let weak_accept = Arc::clone(&weak_conns);
         let agent_id = config.agent_id;
+        let keys_accept = keys.clone();
+        let ingress_accept = ingress.clone();
 
         let accept_join = tokio::spawn(async move {
             while let Some(incoming) = ep_accept.accept().await {
@@ -964,11 +1311,21 @@ impl FabricNode {
                 let handler_conn = rpc_handler.clone();
                 let objects = accept_objects.clone();
                 let local_cap_clone = local_cap_ann.clone();
+                let keys_conn = keys_accept.clone();
+                let ingress_conn = ingress_accept.clone();
 
                 tokio::spawn(async move {
                     let Ok(conn) = accepting.await else {
                         return;
                     };
+                    if conn.alpn() == crate::ingress_peer::INGRESS_ALPN {
+                        ingress_conn.serve(conn).await;
+                        return;
+                    }
+                    if conn.alpn() == crate::peer_keys::KEYS_ALPN {
+                        keys_conn.serve(conn).await;
+                        return;
+                    }
                     let remote_id = conn.remote_id();
                     let auth_dev = peers_conn
                         .read()
@@ -1170,8 +1527,11 @@ impl FabricNode {
 
         Ok(Self {
             agent_id: config.agent_id,
+            root_verifying_key: *config.epoch_ring.root_verifying_key(),
             device_id: local_dev_id,
             endpoint,
+            keys,
+            ingress,
             objects,
             bootstrap,
             mem_lookup,
@@ -1181,6 +1541,7 @@ impl FabricNode {
             overlay_addrs,
             bootstrap_task: Arc::new(Mutex::new(Some(bootstrap_task))),
             accept_task: Arc::new(Mutex::new(Some(accept_join))),
+            shutdown: Arc::new(tokio::sync::Mutex::new(NodeShutdown::default())),
         })
     }
 
@@ -1188,8 +1549,120 @@ impl FabricNode {
         Ok(self.endpoint.id())
     }
 
+    /// Caller supplies the already verified account A/U for this node's Registry.
+    /// Actual node Agent/root must match; A/U cannot be repinned on this node.
+    /// Handler borrows the existing Inbox, never opens a competing writer.
+    pub fn install_ingress_handler(
+        &self,
+        scope: crate::ingress_peer::IngressScope,
+        handler: Arc<dyn crate::ingress_peer::IngressHandler>,
+    ) -> crate::ingress_peer::IngressResult<()> {
+        self.ingress.install(scope, handler)
+    }
+
+    /// Immediately closes all Inbox exchanges, retaining the fixed account binding.
+    pub fn remove_ingress_handler(&self) -> crate::ingress_peer::IngressResult<()> {
+        self.ingress.remove()
+    }
+
+    /// Direct data candidates only. No bootstrap dial or relay fallback.
+    pub async fn open_ingress(
+        &self,
+        peer_addr: EndpointAddr,
+    ) -> crate::ingress_peer::IngressResult<crate::ingress_peer::IngressChannel> {
+        self.ingress.open(&self.endpoint, peer_addr).await
+    }
+
+    /// Install the restricted key handler. Scope must come from the same pinned
+    /// deployment/account as this node's Registry view. Replacement revokes all
+    /// existing key sessions and permits; ordinary RPC authorization is unchanged.
+    /// Without Registry, the keys scope may target another Agent for pairing;
+    /// the node's original data Agent/root remains fixed until close and rebind.
+    pub fn install_peer_key_handler(
+        &self,
+        scope: crate::peer_keys::KeyScope,
+        handler: Arc<dyn crate::peer_keys::PeerKeyHandler>,
+    ) -> Result<()> {
+        self.keys.install(scope, handler)
+    }
+
+    /// Only after verified invitation/join and independent full fingerprint approval.
+    pub fn install_pairing_permit(&self, permit: crate::peer_keys::PairingPermit) -> Result<()> {
+        self.keys.permit(permit)
+    }
+
+    /// Replay complete v2 history against the independent Start/local root pin
+    /// and retained checkpoint. This only supplies Members/Epoch content checks
+    /// for this pairing; it never authorizes ordinary RPC or replaces live Registry.
+    pub fn install_pairing_checkpoint(
+        &self,
+        pairing_id: &str,
+        pinned_root: [u8; 32],
+        retained_checkpoint: &gleanit_crypto::roster::Checkpoint,
+        roster_entries: &[gleanit_crypto::roster::RosterEntry],
+    ) -> Result<()> {
+        self.keys
+            .install_checkpoint(pairing_id, pinned_root, retained_checkpoint, roster_entries)
+    }
+
+    /// Immediately closes key connections for the permit's pinned Ed25519 key.
+    pub fn revoke_pairing_permit(&self, pairing_id: &str) -> Result<()> {
+        self.keys.revoke_permit(pairing_id)
+    }
+
+    pub async fn open_peer_keys(
+        &self,
+        peer_addr: EndpointAddr,
+    ) -> Result<crate::peer_keys::PeerKeyChannel> {
+        self.keys.open(&self.endpoint, peer_addr).await
+    }
+
     pub fn endpoint_addr(&self) -> Result<EndpointAddr> {
         Ok(self.endpoint.addr())
+    }
+
+    /// Configure QAD on the already-bound, relay-disabled data socket.
+    ///
+    /// In iroh 1.5, `insert_relay` updates the net-report map without creating a
+    /// relay transport. Keep `RelayMode::Disabled` at bind time: even an empty
+    /// `Custom` map would create a transport capable of carrying payloads.
+    /// This schedules discovery; it does not imply a successful probe or dial.
+    pub async fn configure_data_qad(&self, url: &str, port: u16) -> Result<()> {
+        let invalid = || GleanItError::StorageError {
+            detail: String::from("数据 QAD 要求 HTTPS URL、无用户信息/查询/片段及非零端口"),
+        };
+        let parsed = reqwest::Url::parse(url).map_err(|_| invalid())?;
+        // The URL parser normalizes empty userinfo away, so also check authority.
+        let authority = url
+            .split_once("://")
+            .and_then(|(_, rest)| rest.split(['/', '?', '#']).next())
+            .ok_or_else(invalid)?;
+        if parsed.scheme() != "https"
+            || parsed.host_str().is_none()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || authority.is_empty()
+            || authority
+                .chars()
+                .any(|c| c == '@' || c == '\\' || c.is_ascii_whitespace())
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+            || parsed.port() == Some(0)
+            || port == 0
+        {
+            return Err(invalid());
+        }
+        if self.endpoint.is_closed() {
+            return Err(GleanItError::StorageError {
+                detail: String::from("数据 QAD endpoint 已关闭"),
+            });
+        }
+        let relay_url = RelayUrl::from(parsed);
+        let config = RelayConfig::new(relay_url.clone(), Some(RelayQuicConfig::new(port)));
+        self.endpoint
+            .insert_relay(relay_url, Arc::new(config))
+            .await;
+        Ok(())
     }
 
     pub fn direct_objects_enabled(&self) -> bool {
@@ -1222,25 +1695,42 @@ impl FabricNode {
         self.mem_lookup.add_endpoint_info(EndpointInfo::from(data));
     }
 
-    pub fn sync_membership(&self, epoch_ring: &EpochKeyRing) {
-        if let Ok(mut guard) = self.peers.write() {
-            let rotated = epoch_ring.current_epoch().get() != guard.epoch;
-            guard.sync_from_ring(epoch_ring, self.device_id);
-            if let Ok(mut tracked) = self.weak_conns.lock() {
-                tracked.retain(|peer, handles| {
-                    if !rotated && guard.authorized(peer.as_bytes()).is_some() {
-                        return true;
-                    }
-                    for conn in handles.iter().filter_map(|h| h.upgrade()) {
-                        conn.close(403u32.into(), b"membership changed");
-                    }
-                    false
-                });
-            }
+    /// Update membership only within this node's original Agent/root. Adoption
+    /// must shut this node down and bind a new node; keys scope is not data scope.
+    pub fn sync_membership(&self, epoch_ring: &EpochKeyRing) -> Result<()> {
+        if epoch_ring.agent_id() != self.agent_id
+            || epoch_ring.root_verifying_key() != &self.root_verifying_key
+        {
+            return Err(GleanItError::PermissionDenied {
+                detail: "membership Agent/root changed; close and rebind after adoption".into(),
+            });
         }
+        let mut guard = self.peers.write().map_err(|_| GleanItError::StorageError {
+            detail: "membership directory unavailable".into(),
+        })?;
+        let mut tracked = self
+            .weak_conns
+            .lock()
+            .map_err(|_| GleanItError::StorageError {
+                detail: "membership connection tracking unavailable".into(),
+            })?;
+        let rotated = epoch_ring.current_epoch().get() != guard.epoch;
+        guard.sync_from_ring(epoch_ring, self.device_id);
+        tracked.retain(|peer, handles| {
+            if !rotated && guard.authorized(peer.as_bytes()).is_some() {
+                return true;
+            }
+            for conn in handles.iter().filter_map(|h| h.upgrade()) {
+                conn.close(403u32.into(), b"membership changed");
+            }
+            false
+        });
+        Ok(())
     }
 
     pub async fn revoke_peer_and_disconnect(&self, revoked_device_id: DeviceId) {
+        self.ingress.revoke(revoked_device_id);
+        self.keys.revoke_device(revoked_device_id);
         let maybe_pk = if let Ok(mut guard) = self.peers.write() {
             let pk = guard.device_to_pubkey.remove(&revoked_device_id);
             if let Some(p) = pk {
@@ -1280,8 +1770,26 @@ impl FabricNode {
             })
     }
 
+    /// Wait for the bootstrap socket's QAD report (not the data socket).
     pub async fn wait_for_qad_global_v4(&self, timeout: Duration) -> Result<QadReportSnapshot> {
-        let mut watcher = self.bootstrap.net_report();
+        Self::wait_for_endpoint_qad_global_v4(&self.bootstrap, timeout, "bootstrap").await
+    }
+
+    /// Wait for the data socket's QAD report after `configure_data_qad`.
+    /// `preferred_relay` is net-report metadata, never a payload transport.
+    pub async fn wait_for_data_qad_global_v4(
+        &self,
+        timeout: Duration,
+    ) -> Result<QadReportSnapshot> {
+        Self::wait_for_endpoint_qad_global_v4(&self.endpoint, timeout, "data").await
+    }
+
+    async fn wait_for_endpoint_qad_global_v4(
+        endpoint: &Endpoint,
+        timeout: Duration,
+        plane: &str,
+    ) -> Result<QadReportSnapshot> {
+        let mut watcher = endpoint.net_report();
         let deadline = Instant::now() + timeout;
         loop {
             if let Some(rep) = watcher.get()
@@ -1297,7 +1805,7 @@ impl FabricNode {
             let now = Instant::now();
             if now >= deadline {
                 return Err(GleanItError::StorageError {
-                    detail: format!("等待 Go Hub `/iroh-qad/0` 探测 global_v4 超时 ({timeout:?})"),
+                    detail: format!("等待 {plane} `/iroh-qad/0` 探测 global_v4 超时 ({timeout:?})"),
                 });
             }
             let rem = deadline.saturating_duration_since(now);
@@ -1650,23 +2158,425 @@ impl FabricNode {
         out
     }
 
+    /// Join this node's accept loops and gracefully close both QUIC endpoints.
+    /// Outstanding QAD/peer connections retain their protocol close/drain budget;
+    /// this is not a sub-second cancellation API. Drop all node/endpoint clones
+    /// afterwards to release the underlying UDP sockets.
+    /// Concurrent callers share completion; cancelling a waiter preserves the
+    /// unfinished shutdown so another caller can resume it without skipping work.
     pub async fn shutdown(&self) {
-        if let Ok(mut guard) = self.bootstrap_task.lock()
-            && let Some(h) = guard.take()
-        {
-            h.abort();
+        let mut state = self.shutdown.lock().await;
+        if state.finished {
+            return;
         }
-        if let Ok(mut guard) = self.accept_task.lock()
-            && let Some(h) = guard.take()
-        {
-            h.abort();
+        let pending = state.pending.get_or_insert_with(|| {
+            let tasks = [&self.bootstrap_task, &self.accept_task]
+                .into_iter()
+                .filter_map(|slot| {
+                    // Even a poisoned slot still owns its join obligation.
+                    slot.lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .take()
+                })
+                .collect::<Vec<_>>();
+            for task in &tasks {
+                task.abort();
+            }
+            let data = self.endpoint.clone();
+            let bootstrap = self.bootstrap.clone();
+            let pool = self.pooled_conns.clone();
+            Box::pin(async move {
+                for task in tasks {
+                    match task.await {
+                        Ok(()) => (),
+                        Err(error) if error.is_cancelled() => (), // requested above
+                        Err(error) => std::panic::resume_unwind(error.into_panic()),
+                    }
+                }
+                {
+                    let mut pool = pool
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    for (_, conn) in std::mem::take(&mut *pool) {
+                        conn.close(0u32.into(), b"shutdown");
+                    }
+                }
+                tokio::join!(data.close(), bootstrap.close());
+            })
+        });
+        pending.as_mut().await;
+        state.pending = None;
+        state.finished = true;
+    }
+}
+
+#[cfg(test)]
+mod node_shutdown_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    type TestResult = std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>;
+
+    fn config() -> Result<FabricNodeConfig> {
+        let agent_id = AgentId::new_v4();
+        let device = DeviceIdentity::generate(DeviceId::new_v4())?;
+        let root = AccountRootKey::generate()?;
+        Ok(FabricNodeConfig {
+            agent_id,
+            epoch_ring: EpochKeyRing::new_genesis(agent_id, &root, device.public_record())?,
+            device,
+            // Same default-node flags as RegistryDirect::bind; all service addresses
+            // below are fixture-owned loopback sockets, never production/home data.
+            bind_ipv4: None,
+            enable_mdns: true,
+            discover_overlay_interfaces: true,
+            relay: None,
+            local_capabilities: None,
+        })
+    }
+
+    fn take_tasks(node: &FabricNode) -> Vec<tokio::task::JoinHandle<()>> {
+        [&node.bootstrap_task, &node.accept_task]
+            .into_iter()
+            .filter_map(|slot| slot.lock().ok()?.take())
+            .collect()
+    }
+
+    /// Diagnostic matrix, deliberately not a <1s acceptance assertion. QAD uses
+    /// the dependency's unchanged 999ms close timer. Observe actual UDP probes
+    /// before timing close; no sleep-based assumption that QAD has started.
+    #[tokio::test]
+    async fn node_shutdown_qad_segments() -> TestResult {
+        for (label, bootstrap_qad, data_qad, join_tasks) in [
+            ("no_qad_abort", false, false, false),
+            ("bootstrap_qad_abort", true, false, false),
+            ("data_qad_abort", false, true, false),
+            ("default_both_abort", true, true, false),
+            ("default_both_join", true, true, true),
+            ("default_public_shutdown", true, true, true),
+        ] {
+            // Hold both ports open without replying, like the account fixture's
+            // non-answering QAD socket. This avoids ICMP errors shortening QUIC.
+            let qad = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+            let https = std::net::TcpListener::bind("127.0.0.1:0")?;
+            let url = format!("https://127.0.0.1:{}", https.local_addr()?.port());
+            let port = qad.local_addr()?.port();
+            let mut cfg = config()?;
+            if bootstrap_qad {
+                cfg.relay = Some(FabricRelaySettings {
+                    relay_url: url.clone(),
+                    qad_port: port,
+                    auth_token: None,
+                    custom_ca_certs_der: vec![],
+                });
+            }
+            let node = FabricNode::bind(cfg, None).await?;
+            if data_qad {
+                node.configure_data_qad(&url, port).await?;
+            }
+            let mut data_seen = !data_qad;
+            let mut bootstrap_seen = !bootstrap_qad;
+            tokio::time::timeout(Duration::from_secs(5), async {
+                let mut bytes = [0; 2048];
+                while !data_seen || !bootstrap_seen {
+                    let (_, source) = qad.recv_from(&mut bytes).await?;
+                    data_seen |= node
+                        .endpoint
+                        .bound_sockets()
+                        .iter()
+                        .any(|s| s.port() == source.port());
+                    bootstrap_seen |= node
+                        .bootstrap
+                        .bound_sockets()
+                        .iter()
+                        .any(|s| s.port() == source.port());
+                }
+                Ok::<_, std::io::Error>(())
+            })
+            .await??;
+            let started = Instant::now();
+            if label == "default_public_shutdown" {
+                tokio::time::timeout(Duration::from_secs(6), node.shutdown()).await?;
+                eprintln!(
+                    "node-close case={label} total_us={}",
+                    started.elapsed().as_micros()
+                );
+                assert!(node.endpoint.is_closed() && node.bootstrap.is_closed());
+                drop(node);
+                continue;
+            }
+            let tasks = take_tasks(&node);
+            for task in &tasks {
+                task.abort();
+            }
+            let finished_at_abort = tasks.iter().filter(|t| t.is_finished()).count();
+            let mut tasks = Some(tasks);
+            if join_tasks {
+                for task in tasks.take().into_iter().flatten() {
+                    let _ = task.await;
+                }
+            }
+            let abort_join = started.elapsed();
+            let (data, bootstrap) = tokio::time::timeout(Duration::from_secs(6), async {
+                tokio::join!(
+                    async {
+                        let t = Instant::now();
+                        node.endpoint.close().await;
+                        t.elapsed()
+                    },
+                    async {
+                        let t = Instant::now();
+                        node.bootstrap.close().await;
+                        t.elapsed()
+                    },
+                )
+            })
+            .await?;
+            let total = started.elapsed();
+            let finished_after_close = tasks
+                .as_ref()
+                .map(|ts| ts.iter().filter(|t| t.is_finished()).count());
+            // Also join the diagnostic abort-only handles; the test leaves no tasks.
+            for task in tasks.into_iter().flatten() {
+                let _ = task.await;
+            }
+            assert!(node.endpoint.is_closed() && node.bootstrap.is_closed());
+            eprintln!(
+                "node-close case={label} abort_join_us={} data_us={} bootstrap_us={} total_us={} tasks_finished_at_abort={finished_at_abort} tasks_finished_after_close={finished_after_close:?}",
+                abort_join.as_micros(),
+                data.as_micros(),
+                bootstrap.as_micros(),
+                total.as_micros()
+            );
+            drop(node);
         }
-        if let Ok(mut pool) = self.pooled_conns.lock() {
-            for (_, conn) in std::mem::take(&mut *pool) {
-                conn.close(0u32.into(), b"shutdown");
+        Ok(())
+    }
+
+    struct DropBarrier {
+        entered: Arc<tokio::sync::Notify>,
+        gate: Arc<(Mutex<bool>, std::sync::Condvar)>,
+        finished: Arc<AtomicBool>,
+    }
+    impl Drop for DropBarrier {
+        fn drop(&mut self) {
+            self.entered.notify_one();
+            if let Ok(guard) = self.gate.0.lock() {
+                let _ = self
+                    .gate
+                    .1
+                    .wait_timeout_while(guard, Duration::from_secs(3), |released| !*released);
+            }
+            self.finished.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Task cancellation is asynchronous. Shutdown must not report completion
+    /// before destructors release the accept loop's owned resources/clones.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+    async fn node_shutdown_joins_aborted_accept_task_before_returning() -> TestResult {
+        let mut cfg = config()?;
+        cfg.enable_mdns = false;
+        cfg.discover_overlay_interfaces = false;
+        let node = FabricNode::bind(cfg, None).await?;
+        for task in take_tasks(&node) {
+            task.abort();
+            let _ = task.await;
+        }
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let finished = Arc::new(AtomicBool::new(false));
+        let barrier = DropBarrier {
+            entered: entered.clone(),
+            gate: gate.clone(),
+            finished: finished.clone(),
+        };
+        let (ready, started) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let _guard = barrier;
+            let _ = ready.send(());
+            std::future::pending::<()>().await;
+        });
+        started.await?;
+        *node.accept_task.lock().map_err(|_| "accept task lock")? = Some(task);
+        let closing = node.clone();
+        let mut shutdown = tokio::spawn(async move {
+            closing.shutdown().await;
+        });
+        tokio::time::timeout(Duration::from_secs(2), entered.notified()).await?;
+        let returned_before_release =
+            tokio::time::timeout(Duration::from_millis(100), &mut shutdown)
+                .await
+                .is_ok();
+        *gate.0.lock().map_err(|_| "drop gate")? = true;
+        gate.1.notify_all();
+        if !returned_before_release {
+            tokio::time::timeout(Duration::from_secs(2), shutdown).await??;
+        }
+        assert!(
+            !returned_before_release,
+            "shutdown returned before an aborted accept task released its resources"
+        );
+        assert!(finished.load(Ordering::SeqCst));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn node_shutdown_closes_endpoints_but_udp_release_requires_last_clone_drop() -> TestResult
+    {
+        let mut cfg = config()?;
+        cfg.bind_ipv4 = Some(([127, 0, 0, 1], 0).into());
+        cfg.enable_mdns = false;
+        cfg.discover_overlay_interfaces = false;
+        let node = FabricNode::bind(cfg, None).await?;
+        let retained = node.clone();
+        let sockets: Vec<_> = node
+            .endpoint
+            .bound_sockets()
+            .into_iter()
+            .chain(node.bootstrap.bound_sockets())
+            .collect();
+        assert_eq!(sockets.len(), 2);
+        node.shutdown().await;
+        assert!(node.endpoint.is_closed() && node.bootstrap.is_closed());
+        assert!(
+            sockets
+                .iter()
+                .all(|s| std::net::UdpSocket::bind(s).is_err())
+        );
+        drop(node);
+        assert!(
+            sockets
+                .iter()
+                .all(|s| std::net::UdpSocket::bind(s).is_err())
+        );
+        drop(retained);
+        // Assert real socket release, not merely is_closed or a detached close task.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if sockets.iter().all(|s| std::net::UdpSocket::bind(s).is_ok()) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await?;
+        Ok(())
+    }
+
+    struct BlockingHandler {
+        _drop_barrier: DropBarrier,
+    }
+    impl FabricRpcHandler for BlockingHandler {
+        fn handle_rpc(&self, _: DeviceId, _: FabricRpcRequest) -> FabricRpcResponse {
+            FabricRpcResponse::Error {
+                code: "FIXTURE_UNUSED".into(),
+                detail: "shutdown fixture never handles RPC".into(),
             }
         }
-        tokio::join!(self.endpoint.close(), self.bootstrap.close());
+    }
+
+    // Public API reproduction: the real accept loop owns the sole handler Arc.
+    // No task handle replacement or simulated endpoint close is involved.
+    async fn shutdown_waiters_share_handler_drain(cancel_first: bool) -> TestResult {
+        let mut cfg = config()?;
+        cfg.enable_mdns = false;
+        cfg.discover_overlay_interfaces = false;
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let finished = Arc::new(AtomicBool::new(false));
+        let node = FabricNode::bind(
+            cfg,
+            Some(Arc::new(BlockingHandler {
+                _drop_barrier: DropBarrier {
+                    entered: entered.clone(),
+                    gate: gate.clone(),
+                    finished: finished.clone(),
+                },
+            })),
+        )
+        .await?;
+        let closing = node.clone();
+        let mut first = tokio::spawn(async move {
+            closing.shutdown().await;
+        });
+        tokio::time::timeout(Duration::from_secs(2), entered.notified()).await?;
+        if cancel_first {
+            first.abort();
+            assert!(
+                tokio::time::timeout(Duration::from_secs(2), &mut first)
+                    .await?
+                    .is_err_and(|e| e.is_cancelled())
+            );
+        }
+        let closing = node.clone();
+        let mut second = tokio::spawn(async move {
+            closing.shutdown().await;
+        });
+        let second_returned = tokio::time::timeout(Duration::from_millis(100), &mut second)
+            .await
+            .is_ok();
+        let drop_finished_at_return = finished.load(Ordering::SeqCst);
+        // Always release and join before asserting, including on the RED path.
+        *gate.0.lock().map_err(|_| "drop gate")? = true;
+        gate.1.notify_all();
+        if !cancel_first {
+            tokio::time::timeout(Duration::from_secs(2), first).await??;
+        }
+        if !second_returned {
+            tokio::time::timeout(Duration::from_secs(2), second).await??;
+        }
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !finished.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        assert!(
+            !second_returned,
+            "second shutdown returned before handler destruction; cancel_first={cancel_first} handler_drop_finished={drop_finished_at_return}"
+        );
+        assert!(node.endpoint.is_closed() && node.bootstrap.is_closed());
+        node.shutdown().await; // completed state is reusable, not a consumed future
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn node_shutdown_concurrent_second_waits_for_handler_drop() -> TestResult {
+        shutdown_waiters_share_handler_drain(false).await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn node_shutdown_cancel_first_then_retry_waits_for_handler_drop() -> TestResult {
+        shutdown_waiters_share_handler_drain(true).await
+    }
+
+    #[tokio::test]
+    async fn node_shutdown_cancel_during_qad_close_resumes_actual_close() -> TestResult {
+        let qad = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+        let https = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("https://127.0.0.1:{}", https.local_addr()?.port());
+        let mut cfg = config()?;
+        cfg.enable_mdns = false;
+        cfg.discover_overlay_interfaces = false;
+        let node = FabricNode::bind(cfg, None).await?;
+        node.configure_data_qad(&url, qad.local_addr()?.port())
+            .await?;
+        tokio::time::timeout(Duration::from_secs(5), qad.recv_from(&mut [0; 2048])).await??;
+        // iroh's closed notification signals at_close_start, before its drain.
+        let close_started = node.endpoint.closed();
+        let closing = node.clone();
+        let first = tokio::spawn(async move {
+            closing.shutdown().await;
+        });
+        tokio::time::timeout(Duration::from_secs(2), close_started).await?;
+        assert!(!node.endpoint.is_closed());
+        first.abort();
+        assert!(first.await.is_err_and(|e| e.is_cancelled()));
+        tokio::time::timeout(Duration::from_secs(5), node.shutdown()).await?;
+        assert!(node.endpoint.is_closed() && node.bootstrap.is_closed());
+        node.shutdown().await;
+        Ok(())
     }
 }
 

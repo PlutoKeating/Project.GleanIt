@@ -734,6 +734,32 @@ pub fn entry_history<S: MaterializedStore>(
     Ok(versions)
 }
 
+/// 从已验签名历史列出有效条目的钥匙引用，按层与编号排序去重。
+/// 不读取正文或私有存储；尚未收到正文钥匙的条目仍可请求，永久墓碑始终优先。
+pub fn entry_key_references<S: MaterializedStore>(
+    spine: &SpineEngine<S>,
+) -> Result<Vec<(SeaLayer, String)>> {
+    let sources = replay_sources(spine)?;
+    let mut entries = BTreeSet::new();
+    for (event, _) in spine.store().list_all_events()? {
+        let Some(change) = parse_change(&event.payload_utf8)? else {
+            continue;
+        };
+        for (index, delta) in change.deltas.into_iter().enumerate() {
+            if !sources.applies_delta(event.event_blake3, index) {
+                continue;
+            }
+            if let SeaDelta::EntryPut { layer, id, .. } = delta {
+                let entry = EntryRef { layer, id };
+                if !sources.tombstones.contains(&entry) {
+                    entries.insert((entry.layer, entry.id));
+                }
+            }
+        }
+    }
+    Ok(entries.into_iter().collect())
+}
+
 /// 变更日志里被抹除过的全部条目（层与编号）。收到别的设备的抹除后，本机据此销毁对应的钥匙。
 pub fn erased_entries<S: MaterializedStore>(
     spine: &SpineEngine<S>,

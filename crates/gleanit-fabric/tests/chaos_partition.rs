@@ -21,7 +21,7 @@ use gleanit_kernel::{
 };
 use gleanit_sandbox::{SandboxConfig, SandboxManager};
 use gleanit_spine::{MaterializedStore, RusqliteWalStore, SpineEngine};
-use gleanit_types::{AgentId, ArtifactId, DeviceId, Epoch, GleanItError, HlcTimestamp, Result};
+use gleanit_types::{AgentId, ArtifactId, DeviceId, GleanItError, HlcTimestamp, Result};
 use uuid::Uuid;
 
 type TestResult = std::result::Result<(), Box<dyn Error + Send + Sync>>;
@@ -448,8 +448,8 @@ async fn deterministic_100_seeds_chaos_partition_clock_jump_zero_double_send_and
         let dev2 = DeviceIdentity::generate(DeviceId::new_v4())?;
         let ep1 = EpochKey::generate()?;
 
-        let mut base_ring = EpochKeyRing::new_genesis(agent_id, &root_key, dev0.public_record())?;
-        base_ring.insert_epoch_key(Epoch::new(1), ep1);
+        let mut base_ring =
+            EpochKeyRing::new_genesis_with_key(agent_id, &root_key, dev0.public_record(), ep1)?;
         let _ = base_ring.add_device(&root_key, dev1.public_record())?;
         let _ = base_ring.add_device(&root_key, dev2.public_record())?;
 

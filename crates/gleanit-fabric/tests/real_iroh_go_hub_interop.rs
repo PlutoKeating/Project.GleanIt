@@ -37,6 +37,199 @@ use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
 
+fn data_qad_config(
+    relay: Option<FabricRelaySettings>,
+    port: u16,
+) -> Result<FabricNodeConfig, Box<dyn Error + Send + Sync>> {
+    let agent_id = AgentId::new_v4();
+    let device = DeviceIdentity::generate(DeviceId::new_v4())?;
+    let root = AccountRootKey::generate()?;
+    let epoch_ring = EpochKeyRing::new_genesis(agent_id, &root, device.public_record())?;
+    Ok(FabricNodeConfig {
+        agent_id,
+        device,
+        epoch_ring,
+        bind_ipv4: Some((Ipv4Addr::LOCALHOST, port).into()),
+        enable_mdns: false,
+        discover_overlay_interfaces: false,
+        local_capabilities: None,
+        relay,
+    })
+}
+
+fn qad_relay(hub: &RunningGoHub) -> FabricRelaySettings {
+    FabricRelaySettings {
+        relay_url: hub.https_url.clone(),
+        qad_port: hub.qad_port,
+        auth_token: None,
+        custom_ca_certs_der: vec![hub.ca_cert_der.clone()],
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn data_qad_discovers_its_own_socket_without_relay_transport() -> TestResult {
+    let hub = RunningGoHub::spawn().await?;
+    let data_port = reserve_free_udp_port()?;
+    let node = FabricNode::bind(data_qad_config(Some(qad_relay(&hub)), data_port)?, None).await?;
+    let bootstrap = node.wait_for_qad_global_v4(Duration::from_secs(8)).await?;
+    let bootstrap_addr = bootstrap.global_v4.ok_or("missing bootstrap observation")?;
+    assert_ne!(bootstrap_addr.port(), data_port);
+    assert!(
+        node.wait_for_data_qad_global_v4(Duration::from_millis(300))
+            .await
+            .is_err(),
+        "bootstrap discovery must not masquerade as data-socket discovery"
+    );
+
+    node.configure_data_qad(&hub.https_url, hub.qad_port)
+        .await?;
+    let report = node
+        .wait_for_data_qad_global_v4(Duration::from_secs(8))
+        .await?;
+    assert!(report.udp_v4);
+    let observed = report.global_v4.ok_or("missing data observation")?;
+    assert_eq!(*observed.ip(), Ipv4Addr::LOCALHOST);
+    assert_eq!(
+        observed.port(),
+        data_port,
+        "QAD must use the data UDP socket"
+    );
+    assert_ne!(observed, bootstrap_addr);
+    // net_report and watch_addr are distinct asynchronous publications.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let addr = node.endpoint_addr()?;
+            assert_eq!(addr.relay_urls().count(), 0);
+            if addr.ip_addrs().any(|ip| *ip == SocketAddr::V4(observed)) {
+                return Ok::<_, Box<dyn Error + Send + Sync>>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    node.shutdown().await;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn direct_only_bind_without_native_ca_roots() -> TestResult {
+    const CHILD: &str = "GLEANIT_TEST_EMPTY_NATIVE_ROOTS_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        assert_eq!(std::env::var("SSL_CERT_FILE")?, "/dev/null");
+        assert_eq!(std::env::var("SSL_CERT_DIR")?, "/dev/null");
+        assert!(rustls_native_certs::load_native_certs().certs.is_empty());
+        // No relay and no configure_data_qad call: direct networking must not
+        // require operating-system CA roots just to bind the data socket.
+        let node = FabricNode::bind(data_qad_config(None, 0)?, None).await?;
+        assert_eq!(node.endpoint_addr()?.relay_urls().count(), 0);
+        node.shutdown().await;
+        return Ok(());
+    }
+    let output = Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "direct_only_bind_without_native_ca_roots",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env("SSL_CERT_FILE", "/dev/null")
+        .env("SSL_CERT_DIR", "/dev/null")
+        .output()?;
+    assert!(
+        output.status.success(),
+        "empty-roots child failed ({}):\n{}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn data_qad_failure_does_not_borrow_bootstrap_observation() -> TestResult {
+    let hub = RunningGoHub::spawn().await?;
+    let node = FabricNode::bind(data_qad_config(Some(qad_relay(&hub)), 0)?, None).await?;
+    node.wait_for_qad_global_v4(Duration::from_secs(8)).await?;
+    // Keep an unresponsive local UDP port reserved for the whole probe.
+    let blackhole = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
+    node.configure_data_qad(&hub.https_url, blackhole.local_addr()?.port())
+        .await?;
+    assert!(
+        node.wait_for_data_qad_global_v4(Duration::from_secs(5))
+            .await
+            .is_err()
+    );
+    assert_eq!(node.endpoint_addr()?.relay_urls().count(), 0);
+    assert!(
+        node.endpoint_addr()?
+            .ip_addrs()
+            .all(|ip| ip.ip().is_loopback())
+    );
+    node.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn data_qad_rejects_untrusted_certificate() -> TestResult {
+    let hub = RunningGoHub::spawn().await?;
+    let mut wrong_ca = qad_relay(&hub);
+    wrong_ca.custom_ca_certs_der = vec![generate_test_ca_and_hub_cert()?.ca_cert_der];
+    // Both an unrelated synthetic root and the default roots must reject the hub.
+    for relay in [Some(wrong_ca), None] {
+        let node = FabricNode::bind(data_qad_config(relay, 0)?, None).await?;
+        node.configure_data_qad(&hub.https_url, hub.qad_port)
+            .await?;
+        assert!(
+            node.wait_for_data_qad_global_v4(Duration::from_secs(5))
+                .await
+                .is_err()
+        );
+        assert_eq!(node.endpoint_addr()?.relay_urls().count(), 0);
+        assert!(
+            node.endpoint_addr()?
+                .ip_addrs()
+                .all(|ip| ip.ip().is_loopback())
+        );
+        node.shutdown().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn data_qad_configuration_rejects_invalid_urls_and_ports() -> TestResult {
+    let node = FabricNode::bind(data_qad_config(None, 0)?, None).await?;
+    for (url, port) in [
+        ("http://127.0.0.1", 7842),
+        ("https://user@127.0.0.1", 7842),
+        ("https://user:secret@127.0.0.1", 7842),
+        ("https://@127.0.0.1", 7842),
+        ("https:///@127.0.0.1", 7842),
+        ("https://127.0.0.1?query", 7842),
+        ("https://127.0.0.1?", 7842),
+        ("https://127.0.0.1#fragment", 7842),
+        ("https://127.0.0.1#", 7842),
+        ("https://127.0.0.1:0", 7842),
+        ("https://127.0.0.1:65536", 7842),
+        ("not a url", 7842),
+        ("https://127.0.0.1", 0),
+    ] {
+        assert!(
+            node.configure_data_qad(url, port).await.is_err(),
+            "{url}:{port}"
+        );
+    }
+    assert_eq!(node.endpoint_addr()?.relay_urls().count(), 0);
+    node.shutdown().await;
+    assert!(
+        node.configure_data_qad("https://127.0.0.1", 7842)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
 /// Authorized test peer has *only* a relay transport. It offers the data ALPN as
 /// a trap: any data dial over relay is a failure, even before a byte is sent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -49,9 +242,13 @@ async fn available_bootstrap_relay_cannot_carry_data_rpc() -> TestResult {
     let a = DeviceIdentity::generate(DeviceId::new_v4())?;
     let b = DeviceIdentity::generate(DeviceId::new_v4())?;
     let root = AccountRootKey::generate()?;
-    let mut ring = EpochKeyRing::new_genesis(agent_id, &root, a.public_record())?;
+    let mut ring = EpochKeyRing::new_genesis_with_key(
+        agent_id,
+        &root,
+        a.public_record(),
+        EpochKey::generate()?,
+    )?;
     ring.add_device(&root, b.public_record())?;
-    ring.insert_epoch_key(Epoch::new(1), EpochKey::generate()?);
     let tmp = TempDirGuard::new("direct_only")?;
     let now = now_wall_ms();
     let mut kernel = build_test_kernel(tmp.path(), agent_id, a.clone(), ring.clone(), now)?;
@@ -82,6 +279,10 @@ async fn available_bootstrap_relay_cannot_carry_data_rpc() -> TestResult {
         true,
     )
     .await?;
+    node.configure_data_qad(&hub.https_url, hub.qad_port)
+        .await?;
+    node.wait_for_data_qad_global_v4(Duration::from_secs(8))
+        .await?;
     let relay: iroh::RelayUrl = hub.https_url.parse()?;
     let trap = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
         .clear_ip_transports()
@@ -748,8 +949,12 @@ async fn assert_real_iroh_go_hub_feature_contract() -> TestResult {
     let pair_status = hub_a.pair_get(&pair_init.pairing_id).await?;
     assert_eq!(pair_status.new_device_id, device_b.device_id().to_string());
 
-    let mut ring_a = EpochKeyRing::new_genesis(agent_id, &root_key, device_a.public_record())?;
-    ring_a.insert_epoch_key(Epoch::new(1), epoch1_key.clone());
+    let mut ring_a = EpochKeyRing::new_genesis_with_key(
+        agent_id,
+        &root_key,
+        device_a.public_record(),
+        epoch1_key.clone(),
+    )?;
     let _signed_add_b = ring_a.add_device(&root_key, device_b.public_record())?;
 
     hub_a
@@ -775,9 +980,12 @@ async fn assert_real_iroh_go_hub_feature_contract() -> TestResult {
     );
     let hub_b = anon_hub.with_session_token(auth_b.session_token.clone());
 
-    let mut ring_b =
-        EpochKeyRing::new_genesis(agent_id, &unwrapped_root_b, device_a.public_record())?;
-    ring_b.insert_epoch_key(Epoch::new(1), epoch1_key.clone());
+    let mut ring_b = EpochKeyRing::new_genesis_with_key(
+        agent_id,
+        &unwrapped_root_b,
+        device_a.public_record(),
+        epoch1_key.clone(),
+    )?;
     let _ = ring_b.add_device(&unwrapped_root_b, device_b.public_record())?;
 
     // 3. 构建两台真实 iroh 1.5.0 FabricNode（完全禁用 n0 官方中继，且关闭 mDNS 强制经过自建 Go Hub /relay + :qad_port 打洞！）
@@ -1273,7 +1481,7 @@ async fn assert_real_iroh_go_hub_feature_contract() -> TestResult {
 
     // 10. 验证动态设备吊销后立即踢断已有 iroh 连接并拒收后续重连！
     let (_ep2, _revoke_change) = ring_a.revoke_device(&root_key, device_b.device_id())?;
-    node_a.sync_membership(&ring_a);
+    node_a.sync_membership(&ring_a)?;
     node_a
         .revoke_peer_and_disconnect(device_b.device_id())
         .await;
@@ -1305,8 +1513,12 @@ async fn real_iroh_lan_mdns_peer_discovery_without_hub() -> TestResult {
     let device_b = DeviceIdentity::generate(DeviceId::new_v4())?;
     let epoch1_key = EpochKey::generate()?;
 
-    let mut ring = EpochKeyRing::new_genesis(agent_id, &root_key, device_a.public_record())?;
-    ring.insert_epoch_key(Epoch::new(1), epoch1_key);
+    let mut ring = EpochKeyRing::new_genesis_with_key(
+        agent_id,
+        &root_key,
+        device_a.public_record(),
+        epoch1_key,
+    )?;
     let _ = ring.add_device(&root_key, device_b.public_record())?;
 
     let node_a = FabricNode::bind(

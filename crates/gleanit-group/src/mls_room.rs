@@ -23,6 +23,11 @@ use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+mod checked;
+mod pending_join;
+pub use checked::{AddedMember, CheckedCommitError, CommitChanges, MemberLeaf, UpdatedMember};
+pub use pending_join::{JoinAcceptance, PrivateJoinState};
+
 /// 入站 MLS 消息的类别（仅解析，不做任何状态变更）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IncomingMlsKind {
@@ -273,6 +278,7 @@ pub struct PendingJoin {
     identity: MlsIdentity,
     provider: RoomProvider,
     key_package_bytes: Vec<u8>,
+    accepted: Option<pending_join::AcceptedWelcome>,
 }
 
 impl PendingJoin {
@@ -345,6 +351,10 @@ enum CommitAction {
         identity: String,
         handoff: RemovalHandoff,
     },
+    RemoveLeaves {
+        indices: Vec<u32>,
+        handoff: RemovalHandoff,
+    },
     Proposals {
         commit: Vec<u8>,
     },
@@ -355,6 +365,7 @@ impl CommitPublication {
         match &self.action {
             CommitAction::Add { handoff, .. } => &handoff.commit,
             CommitAction::Remove { handoff, .. } => &handoff.commit,
+            CommitAction::RemoveLeaves { handoff, .. } => &handoff.commit,
             CommitAction::Proposals { commit } => commit,
         }
     }
@@ -421,6 +432,7 @@ impl GroupRoomEngine {
 
     /// 阶段一：生成本成员一次性 KeyPackage（邀请交接给群主）。
     pub fn prepare_join(room_id: &str, identity: &MlsIdentity) -> Result<PendingJoin> {
+        pending_join::validate_room_id(room_id)?;
         let provider = RoomProvider::default();
         let signer = RoomSigner {
             key: identity.signing_key().clone(),
@@ -442,6 +454,7 @@ impl GroupRoomEngine {
             identity: identity.clone(),
             provider,
             key_package_bytes,
+            accepted: None,
         })
     }
 
@@ -823,24 +836,28 @@ impl GroupRoomEngine {
             return Ok(handoff.clone());
         }
         let target = member_identity.as_bytes();
-        let index = self
+        let indices: Vec<_> = self
             .group
             .members()
-            .find(|member| {
+            .filter(|member| {
                 BasicCredential::try_from(member.credential.clone())
                     .ok()
                     .is_some_and(|basic| basic.identity() == target)
             })
             .map(|member| member.index)
-            .ok_or_else(|| GleanItError::PermissionDenied {
+            .collect();
+        if indices.is_empty() {
+            return Err(GleanItError::PermissionDenied {
                 detail: format!(
                     "目标成员 {member_identity} 不在群 {room}",
                     room = self.room_id
                 ),
-            })?;
+            });
+        }
+        self.validate_removal_indices(&indices)?;
         let (commit, _welcome, _group_info) = self
             .group
-            .remove_members(&self.provider, &self.signer, &[index])
+            .remove_members(&self.provider, &self.signer, &indices)
             .map_err(|err| mls_error("移除群成员失败", err))?;
         let handoff = RemovalHandoff {
             commit: serialize_message(&commit)?,

@@ -11,7 +11,6 @@ const HEADER_BYTES: usize = 64 << 10;
 
 pub(super) fn enabled() -> bool {
     cfg!(feature = "direct-objects")
-        && std::env::var("GLEANIT_DIRECT_OBJECTS").as_deref() == Ok("local-acceptance")
 }
 
 fn refused() -> GleanItError {
