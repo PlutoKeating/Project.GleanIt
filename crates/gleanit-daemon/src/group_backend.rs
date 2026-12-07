@@ -283,9 +283,9 @@ impl GroupMaterialHandler {
     }
     fn check(&self, ctx: &GroupPeerContext, req: &GroupPeerRequest) -> GroupPeerResult<()> {
         let view = self.view.read().map_err(|_| GroupPeerError::Unauthorized)?;
-        let (room, agent, device) = view
-            .device(ctx.peer_public_key())
-            .ok_or(GroupPeerError::Unauthorized)?;
+        let Some((room, agent, device)) = view.device(ctx.peer_public_key()) else {
+            return Err(GroupPeerError::Unauthorized);
+        };
         if room != req.scope.room
             || req.scope.requester_agent != agent
             || req.scope.requester_device != device
@@ -301,12 +301,14 @@ impl GroupMaterialHandler {
             return Err(GroupPeerError::Unauthorized);
         }
         if let GroupPeerPart::Original { operation_id, .. } = &req.part {
-            let seq = view
+            let Some(seq) = view
                 .rooms
                 .get(room)
                 .and_then(|r| r.candidates.get(operation_id))
                 .map(|(seq, _)| *seq)
-                .ok_or(GroupPeerError::MaterialUnavailable)?;
+            else {
+                return Err(GroupPeerError::MaterialUnavailable);
+            };
             let author = view
                 .candidate_author(room, operation_id)
                 .ok_or(GroupPeerError::MaterialUnavailable)?;
@@ -337,11 +339,13 @@ impl GroupPeerHandler for GroupMaterialHandler {
                 operation_id,
                 original_digest,
             } => {
-                let bytes = self
+                let stored = self
                     .material
                     .original(&request.scope.room, operation_id)
-                    .map_err(|_| GroupPeerError::MaterialUnavailable)?
-                    .ok_or(GroupPeerError::MaterialUnavailable)?;
+                    .map_err(|_| GroupPeerError::MaterialUnavailable)?;
+                let Some(bytes) = stored else {
+                    return Err(GroupPeerError::MaterialUnavailable);
+                };
                 if sha256_hex(&bytes) != *original_digest {
                     return Err(GroupPeerError::MaterialUnavailable);
                 }
@@ -796,6 +800,18 @@ impl GroupBackend {
                 detail: e.to_string(),
             })?,
         )?;
+        if let Ok(mut view) = self.context.view.write() {
+            let room_view =
+                view.rooms
+                    .entry(plan.room.clone())
+                    .or_insert_with(|| RoomAuthorization {
+                        authority: plan.scope.authority_digest,
+                        ..Default::default()
+                    });
+            room_view
+                .candidates
+                .insert(operation_id.to_owned(), (receipt.seq, self.context.agent));
+        }
         Ok(receipt)
     }
     /// History is read from already verified, locally durable originals. Peer
@@ -853,7 +869,17 @@ impl GroupBackend {
 
     fn install_view(&self, room: &str, room_view: RoomAuthorization) {
         if let Ok(mut view) = self.context.view.write() {
-            view.rooms.insert(room.to_owned(), room_view);
+            let entry = view
+                .rooms
+                .entry(room.to_owned())
+                .or_insert_with(|| RoomAuthorization {
+                    authority: room_view.authority,
+                    ..Default::default()
+                });
+            entry.authority = room_view.authority;
+            entry.agents = room_view.agents;
+            entry.devices = room_view.devices;
+            entry.candidates.extend(room_view.candidates);
         }
     }
     pub async fn fetch(&self, plan: &GroupPlan) -> Result<GroupPrepared> {
@@ -908,7 +934,7 @@ impl GroupBackend {
                     detail: "group candidate page limit".into(),
                 });
             }
-            let page: GroupCandidates = client
+            let page: GroupCandidates = match client
                 .group_candidates(
                     &borrowed,
                     &read,
@@ -918,7 +944,12 @@ impl GroupBackend {
                     &authors,
                 )
                 .await
-                .map_err(metadata_error)?;
+            {
+                Ok(page) => page,
+                Err(e) => {
+                    return Err(metadata_error(e));
+                }
+            };
             if page.entries.is_empty() {
                 self.install_view(&plan.room, room_view.clone());
                 return Ok(GroupPrepared {
@@ -1027,7 +1058,10 @@ impl GroupBackend {
         })?;
         let client = self.context.client()?;
         let access = self.context.access().await?;
-        let read = self.context.read(scope, author);
+        // Presence is a member-wide read; the proof must be the caller's own device,
+        // not the peer author whose material we are looking for.
+        let self_author = self.author();
+        let read = self.context.read(scope, &self_author);
         let presences = client
             .group_presence(&crate::ingress_runtime::borrowed(&access), &read)
             .await
@@ -1059,12 +1093,20 @@ impl GroupBackend {
                     addr = addr.with_ip_addr(socket);
                 }
             }
-            let Ok(mut channel) = self.context.node.node.open_group(addr).await else {
-                continue;
+            let mut channel = match self.context.node.node.open_group(addr).await {
+                Ok(channel) => channel,
+                Err(_) => {
+                    continue;
+                }
             };
-            let Ok(GroupPeerReply::Original { bytes }) = channel.request(requested.clone()).await
-            else {
-                continue;
+            let bytes = match channel.request(requested.clone()).await {
+                Ok(GroupPeerReply::Original { bytes }) => bytes,
+                Ok(_) => {
+                    continue;
+                }
+                Err(_) => {
+                    continue;
+                }
             };
             if sha256_hex(&bytes) == receipt.candidate.original_digest {
                 let _ = self.context.material.put_original(

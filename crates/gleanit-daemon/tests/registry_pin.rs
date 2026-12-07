@@ -64,7 +64,7 @@ fn sqlite_height_boundary_rejects_overflow_and_negative_rows()
 }
 
 #[test]
-fn legacy_requires_a_separate_explicit_mode() {
+fn legacy_mode_is_disabled() {
     assert_eq!(WitnessMode::parse(None), WitnessMode::Disabled);
     assert_eq!(
         WitnessMode::parse(Some("registry+legacy-hub")),
@@ -73,7 +73,7 @@ fn legacy_requires_a_separate_explicit_mode() {
     assert_eq!(WitnessMode::parse(Some("registry")), WitnessMode::Registry);
     assert_eq!(
         WitnessMode::parse(Some("legacy-hub")),
-        WitnessMode::LegacyHub
+        WitnessMode::Disabled
     );
 }
 
@@ -104,11 +104,6 @@ fn persisted_hub_session_is_not_a_registry_fallback() -> Result<(), Box<dyn std:
                 .is_none()
         );
     }
-    assert!(
-        DaemonConfig::new_with_witness_mode(home.clone(), WitnessMode::LegacyHub)
-            .fabric
-            .is_some()
-    );
     std::fs::remove_dir_all(home)?;
     Ok(())
 }

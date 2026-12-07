@@ -313,15 +313,23 @@ impl Actor {
     }
     async fn sync_groups(&mut self, only: Option<&str>) -> Result<()> {
         let core = self.core.upgrade().ok_or_else(|| error("stopped"))?;
-        for room in core.group_room_ids()? {
+        let rooms = core.group_room_ids()?;
+        for room in rooms {
             if only.is_some_and(|wanted| wanted != room) {
                 continue;
             }
             let Some(plan) = core.group_sync_plan(&room)? else {
                 continue;
             };
-            let Ok(fetched) = plan.backend.fetch(&plan.plan).await else {
-                continue;
+            if let Ok(addr) = plan.backend.context.node.node.endpoint_addr() {
+                let candidates: Vec<String> = addr.ip_addrs().map(ToString::to_string).collect();
+                let _ = plan.backend.publish_presence(&room, candidates).await;
+            }
+            let fetched = match plan.backend.fetch(&plan.plan).await {
+                Ok(fetched) => fetched,
+                Err(_) => {
+                    continue;
+                }
             };
             let prepared = crate::group::PreparedSync {
                 room_id: plan.room_id.clone(),

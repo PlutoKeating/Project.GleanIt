@@ -447,7 +447,7 @@ fn disabled_config(glit_home: &Path) -> DaemonConfig {
 
 fn fabric_config(glit_home: &Path, hub: &RunningGoHub, ca_pem: &Path) -> DaemonConfig {
     let mut cfg = DaemonConfig::new(glit_home.to_path_buf());
-    cfg.witness_mode = gleanit_daemon::registry_lease::WitnessMode::LegacyHub;
+    cfg.witness_mode = gleanit_daemon::registry_lease::WitnessMode::Disabled;
     cfg.fabric = Some(DaemonFabricConfig {
         hub_url: hub.https_url.clone(),
         hub_ca_file: Some(ca_pem.to_path_buf()),
@@ -1045,7 +1045,7 @@ fn unreachable_hub_keeps_daemon_status_responsive_while_tick_is_in_flight() -> T
     )?;
 
     let mut cfg = DaemonConfig::new(glit_home.clone());
-    cfg.witness_mode = gleanit_daemon::registry_lease::WitnessMode::LegacyHub;
+    cfg.witness_mode = gleanit_daemon::registry_lease::WitnessMode::Disabled;
     cfg.fabric = Some(DaemonFabricConfig {
         hub_url: blackhole_url.clone(),
         hub_ca_file: None,
@@ -1838,7 +1838,7 @@ fn channel_send_under_partition_local_queues_outbox_and_refuses_public_send() ->
     )?;
 
     let mut cfg = DaemonConfig::new(glit_home.clone());
-    cfg.witness_mode = gleanit_daemon::registry_lease::WitnessMode::LegacyHub;
+    cfg.witness_mode = gleanit_daemon::registry_lease::WitnessMode::Disabled;
     cfg.fabric = Some(DaemonFabricConfig {
         hub_url: blackhole_url.clone(),
         hub_ca_file: None,

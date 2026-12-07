@@ -753,7 +753,7 @@ fn legacy_runtime_node_capabilities_and_persisted_lease_are_preserved() -> TestR
             drop(daemon);
             let config = DaemonConfig::new_with_witness_mode(
                 home.clone(),
-                gleanit_daemon::registry_lease::WitnessMode::LegacyHub,
+                gleanit_daemon::registry_lease::WitnessMode::Disabled,
             );
             assert_eq!(
                 config
@@ -780,7 +780,7 @@ fn group_data(
 
 fn group_fabric_config(glit_home: &Path, hub: &RunningGoHub, ca_pem: &Path) -> DaemonConfig {
     let mut cfg = DaemonConfig::new(glit_home.to_path_buf());
-    cfg.witness_mode = gleanit_daemon::registry_lease::WitnessMode::LegacyHub;
+    cfg.witness_mode = gleanit_daemon::registry_lease::WitnessMode::Disabled;
     cfg.fabric = Some(DaemonFabricConfig {
         hub_url: hub.https_url.clone(),
         hub_ca_file: Some(ca_pem.to_path_buf()),

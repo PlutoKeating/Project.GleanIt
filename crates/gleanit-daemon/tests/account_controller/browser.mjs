@@ -10,6 +10,11 @@ if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.pathname !==
 writeFileSync(home + '/opener.json', JSON.stringify(process.argv.slice(2)));
 let next = start;
 for (let i = 0; i < 4; i++) {
+  if (process.env.ACCOUNT_LOGIN_SUB && next.includes('/authorize')) {
+    const hinted = new URL(next);
+    hinted.searchParams.set('login_hint', process.env.ACCOUNT_LOGIN_SUB);
+    next = hinted.href;
+  }
   const result = await new Promise((resolve, reject) => {
     const request = (next.startsWith('https:') ? https : http).get(next, { ca: readFileSync(home + '/ca.pem') }, res => { res.resume(); res.on('end', () => resolve({ status: res.statusCode, location: res.headers.location })); });
     request.on('error', reject);
