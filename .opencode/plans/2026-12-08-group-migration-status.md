@@ -13,7 +13,7 @@
   - 建群、邀请为 member/steward、入群、发送、历史、解密、协管撤销在真实 Node 元数据服务 + 两个不同账号上通过：`cargo test -p gleanit-daemon --test group_metadata_e2e`。
   - 撤销后被撤成员无法读取新候选（测试内断言）。
   - 离群 proposal 在成员刚离群、presence 已隐藏时仍可被授权成员补取；群主自动 Remove 使成员数与 epoch 推进。
-  - 发行顺序：`submit_original` 先落盘原件，再发布候选摘要；单候选缺原件时只推进到等待位置并暴露 `waiting_material_group_seq`，不伪报成功。
+  - 发行顺序：`submit_original` 先原子落盘原件，再发布候选摘要；单候选缺原件时只推进到等待位置并暴露 `waiting_material_group_seq`，不伪报成功。
   - 设备授权视图按 `req.scope.room` 查设备，并按当前 intent 状态（create/invite/activate/add_device/remove_agent/leave/revoke_device/revoke_steward）只保留 active 设备。
   - 建群冲突重试只在当前 Agent 是 active owner 时接管；普通成员不能靠重试自封群主。
   - 账号名册撤销会 best-effort 向每个已加入群提交 `revoke_device` intent，封住该设备的 DirectIp 取件；MLS leaf 移除/epoch 轮换仍待联动。
@@ -41,7 +41,7 @@
 1. 群 Welcome 仍由本地 CLI 交接（`glit group invite` 输出、`glit group join --welcome` 读入）。正文/原件已 DirectIp；Welcome 与 KeyPackage 的授权 DirectIp 交付未实现，文档已如实标注。
 2. 旧 `fabric.rs` 的 `DaemonFabricRuntime`/`start_runtime`/`HubClient` 模块仍在，且 `DaemonConfig.fabric` 仍可被测试设置；用户 CLI 已无 `--fabric-hub`，默认路径不启用。需在后续一次性删除并迁移 `FabricNodes`/`SharedCoreSlot`/`RegistryDirect` 共用部分。
 3. `create`/`add_member`/`join`/`leave`/`revoke_steward` 仍在守护进程 `state` 锁内做 HTTP；网络黑洞会拖慢 status/chat。发送路径已三段式，其余入口需同样改造。
-4. 账号名册撤销已逐 room 提交 `revoke_device` intent，但尚未联动 MLS leaf 移除与 epoch 轮换；被撤设备仍可能持有当前 epoch 密钥，需剩余 leaf 执行 Remove。
+4. 账号名册撤销已逐 room 提交 `revoke_device` intent，但尚未联动 MLS leaf 移除与 epoch 轮换；被撤设备仍可能持有当前 epoch 密钥，需剩余 leaf 执行 Remove。fanout 只覆盖撤销设备本机已加入的房间，且为 best-effort。
 5. 缺原件补拉仍只问候选作者；作者永久离线且其他授权成员持有原件时不会去问。已批准设计的"向授权副本补拉"需扩展为按 operation 尝试所有当前成员。
 6. 全量 `cargo test --workspace`（含 `xvfb-run`）仍在最终代码上跑；`cargo deny`、`cargo fmt --check` 已通过；安装/验签脚本已通过，真实 2.1.9 升级到 2.2.0 与签名发行包仍需最终演练。
 7. 官方生产阻塞：`gleanit-runtime` OAuth literal-loopback 回调登记、公网 UDP 7842 QAD 实际可达性仍需真实权限验证。
