@@ -505,7 +505,6 @@ fn desktop_entry_icon_and_readme_install_rules_are_present() {
     let svg = fs::read_to_string(&icon).expect("缺少图标占位");
     assert!(svg.contains("<svg"));
     assert!(svg.contains("aria-label=\"GleanIt"));
-    assert!(!svg.contains("GleanIt"));
 
     let readme = fs::read_to_string(manifest_dir().join("README.md")).expect("缺少 README");
     for required in [
@@ -538,7 +537,6 @@ fn desktop_help_uses_gleanit_home_and_keeps_the_env_var() {
     assert!(ok, "desktop --help 失败:\n{help}");
     assert!(help.contains("GleanIt home directory"), "{help}");
     assert!(help.contains("GLEANIT_HOME"), "{help}");
-    assert!(!help.contains("GleanIt home directory"), "{help}");
 }
 
 /// 公开界面统一显示 GleanIt；构建目标、环境变量与命名空间等内部标识保持原样。
