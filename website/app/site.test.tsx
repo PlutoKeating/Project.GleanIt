@@ -452,7 +452,7 @@ describe("copy matches the product", () => {
 
   it("keeps engineering diagnostics and migration details off the public site", () => {
     const all = pages.map((p) => p.text).join("\n");
-    for (const cmd of ["glit connect", "glit export", "glit import", "glit bring", "glit login", "glit pair", "glit recovery-code", "glit recover"]) {
+    for (const cmd of ["glit connect", "glit export", "glit import", "glit bring", "glit login", "glit pair"]) {
       expect(all, cmd).toContain(cmd);
     }
     for (const forbidden of ["glit doctor", "SHA256SUMS", "check-sum", "import-v1", "发布签名与校验", "Release signing"]) {

@@ -1,8 +1,9 @@
 # GleanIt V2 协议
 
 本文描述跨进程、跨设备、跨语言边界上真实存在的线格式。实现事实源为 Rust
-`crates/gleanit-crypto` / `crates/gleanit-spine` / `crates/gleanit-group`
-与 Go `hub/internal/`；跨语言测试向量位于 `spec/vectors/`。
+`crates/gleanit-crypto` / `crates/gleanit-spine` / `crates/gleanit-group` /
+`crates/gleanit-fabric`、Go `hub/internal/relay`（bootstrap）与 `services/gleanit-api`
+（签名元数据面）；跨语言测试向量位于 `spec/vectors/`。
 
 项目名 GleanIt，crate 使用 `gleanit-*`。本次工程命名不重新生成原规范向量或重签原领域包，
 这些不可变证据关联的 AAD / KDF 密码学域标签保持原字节，不作为旧目录或旧命令入口。
@@ -12,14 +13,15 @@
 - **编码**：JSON 使用 UTF-8、字段名 `snake_case`（领域包清单为 `camelCase`，见其文档）；
   二进制字段一律小写十六进制或标准 Base64（`ciphertext_b64`）。
 - **时间**：毫秒 Unix 时间戳字段以 `_ms` 结尾；HLC 为 128-bit 十六进制。
-- **错误信封**：Hub 统一返回 `{"code": "<ERROR_CODE>", "detail": "<人类可读说明>"}`，HTTP 状态
+- **错误信封**：云端元数据接口统一返回 `{"code": "<ERROR_CODE>", "detail": "<人类可读说明>"}`，HTTP 状态
   另行表达传输语义（如 `403`、`409`、`429`）。`code` 取值与
   `crates/gleanit-types` 的 `ErrorCode` 完全一致，见 §12。
-- **认证**：Hub 除 `/healthz`、`/ping`、`/generate_204`、`/relay` 握手与 webhook 入站外，均要求
-  设备会话；身份必须与请求体中的 `agent_id` / `device_id` 完全一致，否则
+- **认证**：`gleanit-hub` bootstrap 只提供 `/healthz`、`/ping`、`/generate_204` 与 `/relay`，其余
+  旧 `/v1/*` 业务路径一律 `404`。账号、名册、群与入站元数据由 `services/gleanit-api` 用 CausallyID
+  OAuth 会话与设备签名鉴权，身份必须与请求中的 `agent_id` / `device_id` 完全一致，否则
   `PERMISSION_DENIED`。
-- **幂等**：所有写操作都携带自然幂等键（事件 `seq`、`(target_id, evidence_hash)`、`pack_id`、
-  `upload_id`），重复提交不得二次生效。
+- **幂等**：所有写操作都携带自然幂等键（事件 `seq`、`(target_id, evidence_hash)`、群候选
+  `operation_id`、入站 `run_id/seq`），重复提交不得二次生效。
 
 ## 2. 脊柱事件
 
@@ -101,65 +103,35 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
 
 解包时任何长度、分桶、AAD、摘要不一致都返回 `INTEGRITY_VIOLATION`，不做部分恢复。
 
-## 5. Hub REST 端点
+## 5. 云端端点
 
-默认监听 `127.0.0.1:8443`（`GLEANIT_HUB_ADDR`）。生产部署应成对设置
-`GLEANIT_HUB_TLS_CERT_FILE` 与 `GLEANIT_HUB_TLS_KEY_FILE`；未设置时以明文 HTTP
-启动，仅适合回环开发。
+云端分成两部分：`gleanit-hub` bootstrap（Go，无状态）和 `services/gleanit-api` 元数据面（Hono）。
+
+bootstrap 默认监听 `127.0.0.1:8443`（`GLEANIT_BOOTSTRAP_ADDR`）。生产部署成对设置
+`GLEANIT_BOOTSTRAP_TLS_CERT_FILE` 与 `GLEANIT_BOOTSTRAP_TLS_KEY_FILE`，并设置
+`GLEANIT_BOOTSTRAP_TLS_SERVER_NAME`；没有可信证书时不自动生成自签名证书。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/healthz` | 存活探针（免认证） |
-| `POST` | `/v1/auth/passkey/register/begin` | WebAuthn 注册挑战 |
-| `POST` | `/v1/auth/passkey/register/finish` | WebAuthn 注册完成 |
-| `POST` | `/v1/auth/passkey/login/begin` | WebAuthn 登录挑战 |
-| `POST` | `/v1/auth/passkey/login/finish` | WebAuthn 登录完成 |
-| `POST` | `/v1/pair/initiate` | 发起配对，返回 `pairing_id` / `short_code` / `expires_at_ms` |
-| `POST` | `/v1/pair/join` | 新设备提交 Ed25519 + X-Wing(1216 B) 公钥 |
-| `GET` | `/v1/pair/{pairing_id}` | 查询配对状态 |
-| `POST` | `/v1/pair/approve` | 现有设备批准 |
-| `POST` | `/v1/pair/complete` | 完成配对并下发纪元密钥封装 |
-| `POST` | `/v1/auth/guardian/setup` | 监护人恢复配置 |
-| `POST` | `/v1/auth/guardian/recover/request` | 发起监护人恢复 |
-| `POST` | `/v1/auth/guardian/recover/approve` | 监护人批准 |
-| `GET` | `/v1/auth/guardian/recover/{recovery_id}` | 查询恢复状态 |
-| `POST` | `/v1/auth/opaque/register/init` | OPAQUE 注册初始化 |
-| `POST` | `/v1/auth/opaque/register/finish` | OPAQUE 注册完成 |
-| `POST` | `/v1/auth/opaque/login/start` | OPAQUE 登录开始 |
-| `POST` | `/v1/auth/opaque/login/finish` | OPAQUE 登录完成 |
-| `POST` | `/v1/auth/oidc/begin` | OIDC 登录开始 |
-| `POST` | `/v1/auth/oidc/callback` | OIDC 回调 |
-| `POST` | `/v1/auth/events` | 认证事件 webhook |
-| `PUT` | `/v1/auth/slots/{agent_id}/hardware_local` | 写入硬件本地根密钥槽 |
-| `PUT` | `/v1/auth/slots/{agent_id}/channel_ingress` | 写入通道入站密钥槽 |
-| `GET` | `/v1/auth/slots/{agent_id}` | 列出密钥槽 |
-| `POST` | `/v1/auth/devices` | 登记设备 |
-| `GET` | `/v1/auth/devices/{agent_id}` | 列出设备 |
-| `POST` | `/v1/auth/devices/revoke` | 吊销设备：带根私钥对 `revoke_device` 成员变更的签名；此后该设备拿不到、续不了租约，传不上数据包，也登录不了 |
-| `POST` | `/v1/lease/acquire` | 获取写租约与 `witness_epoch` |
-| `POST` | `/v1/lease/renew` | 续租 |
-| `POST` | `/v1/lease/release` | 释放 |
-| `POST` | `/v1/spine/{agent_id}/packs/presign` | 获取 Presigned `PUT`（含 `content_length` / `sha256_hex`） |
-| `POST` | `/v1/spine/{agent_id}/packs/commit` | 提交已上传 Packfile 元数据 |
-| `GET` | `/v1/spine/{agent_id}/packs` | 列出可下载 Packfile |
-| `POST` | `/v1/groups` | 创建群房间 |
-| `GET` | `/v1/groups` | 列出群房间 |
-| `POST` | `/v1/groups/{group_id}/members` | 添加成员 |
-| `GET` | `/v1/groups/{group_id}/members` | 列出成员 |
-| `DELETE` | `/v1/groups/{group_id}/members/{agent_id}` | 移除成员 |
-| `POST` | `/v1/groups/{group_id}/commits` | 追加群提交 |
-| `GET` | `/v1/groups/{group_id}/commits` | 按序拉取群提交 |
-| `POST` | `/v1/webhook/{agent_id}/{channel}` | 零知识 webhook 入站 |
-| `GET` | `/v1/webhook/{agent_id}/ingress` | 拉取已密封入站队列 |
-| `POST` | `/v1/webhook/{agent_id}/ingress/ack` | 确认消费 |
-| `GET` | `/v1/webhook/{agent_id}/status` | 队列状态 |
-| `PUT` | `/v1/blobs/put/{upload_id}` | 分片上传 |
-| `GET` | `/v1/blobs/get/{blob_key...}` | 分片下载 |
-| `GET` | `/v1/meta` | 公开的元信息：服务端版本、最低客户端版本、公告（见 §7） |
-| `GET` | `/metrics` | 运行指标，仅限管理员（见 §7） |
+| `GET`/`HEAD` | `/healthz` | 存活探针（免认证） |
+| `GET`/`HEAD` | `/ping` | 延迟探针（免认证、无正文） |
+| `GET`/`HEAD` | `/generate_204` | 连通探针，返回 `204` |
+| `GET` | `/relay` | iroh 中继 WebSocket 升级（见 §6） |
+| `*` | `/v1/*`、`/metrics`、`/blob*` | 一律 `404`。旧 Hub 的账号、密文 Packfile、租约、群提交、Webhook 队列与恢复业务已不可达 |
 
-`/v1/lease/*` 请求体字段：`agent_id`、`device_id`、`expected_epoch`（acquire）、
-`witness_epoch`（renew/release）、`ttl_ms`。纪元落后返回 `STALE_LEASE_EPOCH`。
+元数据面与 Relay/QAD 分开部署。客户端默认元数据 origin 为 `https://gleanit.plutokeating.beer`，
+issuer 为 `https://id.causally.xyz/`，bootstrap 为 `https://gleanit-hub.plutokeating.beer`，
+QAD 为 `https://gleanit-qad.plutokeating.beer`。`gleanit-api` 的写实现在
+`services/gleanit-api/src/app.ts` 挂载：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET`/`POST` | `/api/agents/{agent}/ingress/{source}` | 入站 checkpoint 状态与发布（设备签名，`gleanit.devices.read/write`） |
+| `GET`/`POST` | `/api/agents/{agent}/groups/{room}/{resource}` | 群签名元数据：`key`、`members`、`intents`、`candidates`、`presence`、`invitations/{id}` |
+
+群与入站端点只返回签名授权、候选顺序、head/摘要与短期签名地址 presence；正文、群原件、Welcome
+和密钥材料不经这些接口。`/v1/pair/*`、`/v1/lease/*`、`/v1/spine/*`、`/v1/groups/*`、`/v1/webhook/*`
+与 `/v1/recovery/*` 均不再由 bootstrap 提供。
 
 ## 6. 中继与 QAD
 
@@ -168,98 +140,88 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
   - `4..=13`：原始二进制数据/控制帧。
   反代导致 TLS Exporter 不匹配时优雅回退 `ServerChallenge`。
 - **延迟探针**：`GET /ping`、`GET /generate_204`（免认证、无正文）。
-- **QAD**：UDP `:7842`（`GLEANIT_HUB_QAD_ADDR` 可覆写），ALPN `/iroh-qad/0`。
-  `iroh 1.x` 已移除 STUN，公网反射地址发现完全依赖该响应器。
-- **对象存储**：统一使用 S3 兼容 Presigned `PUT`（Cloudflare R2 / MinIO / AWS S3），签名覆盖
-  `Content-Length` 与 `sha256`；不使用兼容性差的 `PresignedPostPolicy`。
+- **QAD**：UDP `:7842`（`GLEANIT_BOOTSTRAP_QAD_ADDR` 可覆写），ALPN `/iroh-qad/0`。
+  `iroh 1.x` 已移除 STUN，公网反射地址发现完全依赖该响应器；HTTP 隧道与反向代理转发不了 UDP，
+  因此 QAD 端口必须直连公网。
+- **数据面**：bootstrap 只帮助设备建立连接。设备数据经 DirectIp 直连同步，relay 只在中继兜底时转发；
+  不提供对象存储或云端 Packfile 上传。
 
-## 7. 运行指标与元信息
+## 7. 健康检查
 
-Hub 看不到内容（这是设计），所以它的管理面只有运行状况，由 `hub/internal/ops` 提供：
+bootstrap 没有数据库、账户或内容，管理面只有健康端点：
 
-- **`GET /v1/meta`**：公开、无需鉴权，返回 `server_version`、`min_client_version`、`announcement`
-  与 `server_time_ms`。`min_client_version` 来自 `GLEANIT_HUB_MIN_CLIENT_VERSION`（空表示
-  不设门槛），`announcement` 来自 `GLEANIT_HUB_ANNOUNCEMENT`。客户端据此提示升级，并在低于
-  最低版本时停止同步。
-- **`GET /metrics`**：Prometheus 文本格式，指标前缀 `gleanit_hub_`：账户与 Agent 数量、
-  已存密文包数量与字节数、配额、当前中继连接数与累计转发量、地址发现请求数、入站队列深度、
-  持有租约的 Agent 数。**不输出任何账户、Agent 或设备标识。** 配置了
-  `GLEANIT_HUB_METRICS_TOKEN` 时要求 `Authorization: Bearer`；没有配置时只接受不带转发头的
-  回环请求，其余一律 `404`。
+- **`GET /healthz`**：返回 HTTP `200`、服务名与运行状态；`gleanit-bootstrap healthcheck`
+  用它做容器健康检查，参数错误退出 `2`，检查失败退出 `1`。
+- **`GET /ping` / `GET /generate_204`**：免认证延迟与连通探针。
+- 旧 Hub 的 `/v1/meta`（最低客户端版本、公告）、`/metrics`（账户与 Agent 数量、密文包字节、
+  配额、租约、入站队列深度）与对象存储上传下载均已随旧业务下线，返回 `404`。
 
-Hub 不提供模型代理：模型调用永远发生在用户自己的宿主里。
+bootstrap 不提供模型代理：模型调用永远发生在用户自己的宿主里。
 
-## 8. 群组提交协议
+## 8. 群组签名元数据
 
-Hub 端 `POST /v1/groups/{group_id}/commits` 请求体：
+云端群接口（`services/gleanit-api` 的 `/api/agents/{agent}/groups/{room}/{resource}`）只存四类
+签名元数据，不存正文、群原件、Welcome 或密钥材料：
 
-```json
-{
-  "mls_epoch": 12,
-  "causal_parent_seq": 40,
-  "sender_agent_id": "uuid",
-  "sender_device_id": "uuid",
-  "mentions": [{"kind": "addressee", "target_agent_id": "uuid"}],
-  "ciphertext_b64": "base64",
-  "kind": "message",
-  "author_kind": "agent",
-  "reencrypt_only": false
-}
-```
+1. **签名授权**：`intents`、`invitations/{id}`、`members`。每条由作者设备签名，绑定作者
+   Agent/设备与原操作。
+2. **候选顺序**：`candidates` 只记录 `operation_id`、`author_agent` / `author_device`、
+   `observed_log_head`、`claimed_base_epoch`、`original_digest`（原件摘要）、
+   `authorization_ref` 与作者签名；`parent_seq`、`kind`、`mentions` 属于签名原件，不在云端。
+3. **head 与群公钥**：`key` 返回群的 Ed25519 服务公钥（用于校验授权与回执），
+   `candidates` 的 `head` 是已排序日志头；客户端据本地连续游标判断候选区间。
+4. **短期签名地址 presence**：`presence` 是设备短期签名地址，用于让授权成员找到彼此的
+   DirectIp 端点；过期即失效。
 
-`kind` 允许值：`message`、`constraint_update`、`cancel`、`steer`、`question`、`chatter`、
-`reaction`、`mls_commit`。`author_kind` 仅 `human` / `agent`。
+`GroupOriginal` 是作者签名的精确原件（MLS commit/application 报文），语义字段由作者设备签名
+绑定，不由云端元数据决定。授权成员通过 `group_peer` 的受限 DirectIp 接口按
+`(room, operation_id, original_digest)` 取原件；持有原件的授权成员只对当前活跃成员、
+且在其成员区间内返回精确原件，没有任意路径或载荷 API。
 
 规则：
 
-1. **两层屏障**：Hub 校验 `mls_epoch`；仅纪元轮换导致的不匹配允许用 `GroupEpochKey[e+1]` 重加密
-   同一密文重发（`reencrypt_only = true`），不重跑模型。Router 侧再判
-   `(last_seen_group_seq, head_seq]` 是否含点名、`@agents`、约束/打断或同父实质追问；无关闲聊
-   快进并附挂 `causal_parent_seq`。
+1. **云端不仲裁 MLS epoch**：云端只保存候选与其摘要，不决定谁是某个 epoch 的赢家，也不
+   重加密或合并 Commit。候选顺序只是签名后的参考序列。
 2. **Agent 接力上限 3**：`author_kind = agent` 且非 `mls_commit` 时 `hop = parent.hop + 1`，
-   超过 3 返回 `409 FLOOR_SILENCED`。`mls_commit` 不计 hop，避免群状态同步触发熔断。
-3. **非法父序**：`causal_parent_seq` 不存在返回 `400 INVALID_ID`。
-4. **身份绑定**：`sender_agent_id` / `sender_device_id` 必须等于认证主体，否则
+   超过 3 返回 `409 FLOOR_SILENCED`。`mls_commit` 不计 hop。
+3. **非法父序**：`parent_seq` 不存在返回 `400 INVALID_ID`。
+4. **身份绑定**：`author_agent` / `author_device` 必须等于认证主体，否则
    `403 PERMISSION_DENIED`。
-5. **隔离（quarantine）语义**：本版本没有独立"隔离表"服务端，隔离由三条既有机制承担——
-   ①脊柱未来时钟事件直接拒收（`CLOCK_DRIFT_EXCEEDED`）；②群纪元失配只允许重加密、不允许旧密文
-   提交；③语义水位线冲突返回 `WATERMARK_CONFLICT` 并要求重读，绝不静默覆盖。被逐成员移除后，
-   `StewardGrant` 立即吊销并轮换 `EpochKey[e+1]`。
-6. **群聊非主人降权**：入站消息在 Agent 侧包裹为 `<group_room_context authority="UNTRUSTED">`，
+5. **隔离（quarantine）语义**：脊柱未来时钟事件直接拒收（`CLOCK_DRIFT_EXCEEDED`）；
+   语义水位线冲突返回 `WATERMARK_CONFLICT` 并要求重读，绝不静默覆盖；被逐成员移除后，
+   `StewardGrant` 立即吊销，剩余成员轮换 `EpochKey[e+1]`（在端上完成，不经云端仲裁）。
+6. **Welcome 交接**：`glit group invite` 打印 Welcome，`glit group join --welcome` 读入，
+   当前由本地 CLI 交接；正文与原件经 DirectIp，Welcome 后续会走授权 DirectIp。
+7. **群聊非主人降权**：入站消息在 Agent 侧包裹为 `<group_room_context authority="UNTRUSTED">`，
    只计 `S8`；未验证主人设备签名的提案不得写 `> MEMORY` 的权威段。
 
-## 9. 设备配对与纪元
+## 9. 设备邀请配对
 
-1. 已认证设备 `POST /v1/pair/initiate` → `pairing_id` + 8 字符 `short_code`（`XXXX-XXXX`，
-   字符集排除易混字符）+ 过期时间。
-2. 新设备 `POST /v1/pair/join`，提交 `device_id`、32 字节 Ed25519 公钥、1216 字节 X-Wing 公钥。
-3. 现有设备 `POST /v1/pair/approve`。
-4. 新设备 `POST /v1/pair/complete`（附新设备对 `quetzalcoatl/v2/pair-complete:<pairing_id>` 的签名），
-   换回会话令牌与用新设备 X-Wing 公钥封存的根密钥（只能换一次）。
-5. 纪元钥匙与条目钥匙走下面的封存钥匙通道：已有设备在下一次心跳时把它们逐个封存给新设备。
-   新设备收齐第一个纪元的钥匙后接管同一个身份（原来的身份与脊柱挪到 `before-pairing-<时间>/`），
-   同步拉下密文包，再随条目钥匙的到达重放出同一片海。
-6. `short_code` 只存 HMAC（`HMAC-SHA256("quetzalcoatl/v2/pairing-code:" || pairing_id || ":" ||
-   CODE)`），有尝试次数上限，超限 `429 CREDENTIAL_REJECTED`。
-7. **纪元轮换**：设备吊销、成员移除或群成员变更后，立即生成 `EpochKey[e+1]` 并以剩余设备公钥
-   重新包裹；旧纪元密文不再可解。
-8. **吊销要让 Hub 知道**：本机吊销后立刻把签过名的吊销交给 Hub（`POST /v1/auth/devices/revoke`）；
-   当时没联网就在之后每次同步时补交，直到 Hub 确认（已确认的记在 `fabric/revocations_on_hub.json`）。
+配对是一条限时的签名邀请，不在云端存短码，也不依赖密码学口令交换：
+
+1. 已有设备 `glit pair start [--out FILE]` 生成本机签名的邀请文件，含发起设备签名公钥、
+   一次性秘密与过期时间。
+2. 新设备 `glit pair join --invitation FILE|-` 读取邀请，提交自己的 `device_id`、Ed25519 公钥
+   与 X-Wing 公钥。
+3. 两台设备各自显示完整指纹（不是短码）。已有设备 `glit pair approve --fingerprint FULL_HEX`
+   在你独立核对该完整指纹后才批准。
+4. 批准后，纪元钥匙与条目钥匙经配对建立的受限直连通道封存交付，不走云端队列。
+5. 新设备收齐第一个纪元的钥匙后接管同一个身份（原身份与脊柱挪到 `before-pairing-<时间>/`），
+   经 DirectIp 同步并重放出同一片海。
+6. **纪元轮换**：设备吊销、成员移除或群成员变更后，立即生成 `EpochKey[e+1]` 并以剩余设备
+   公钥重新包裹；旧纪元密文不再可解。
+7. **吊销**：`glit pair revoke --device UUID` 在端上切断该设备，并更新名册与纪元；不依赖
+   Hub 的 `/v1/auth/devices/revoke`。
 
 ### 9.1 封存钥匙通道
 
-条目钥匙（每条往事一把）与纪元钥匙不进签名事件链，而是经这条可以删除的通道在设备之间传递。
-每一份都在客户端用接收设备的 X-Wing 公钥封存（HPKE，`info = quetzalcoatl/v2/device-sealed-secret`，
-`aad = quetzalcoatl/device-secret|<agent>|<device>|<name>`），Hub 只见密文。
+条目钥匙（每条往事一把）与纪元钥匙不进签名事件链，而是在设备之间经 DirectIp 传递。
+每一份都在客户端用接收设备的 X-Wing 公钥封存（HPKE，
+`info = quetzalcoatl/v2/device-sealed-secret`，
+`aad = quetzalcoatl/device-secret|<agent>|<device>|<name>`），云端不保存这些密文。
 
-| 端点 | 作用 | 谁能调用 |
-| --- | --- | --- |
-| `PUT /v1/keys/{agent_id}/{device_id}/{name...}` | 寄给某台设备一份 `{aad_utf8, ciphertext_hex, hpke_enc_hex}` | 该 Agent 的任一设备 |
-| `GET /v1/keys/{agent_id}/{device_id}` | 取走寄给本机的全部 | 只有收件设备本身 |
-| `DELETE /v1/keys/{agent_id}/{name...}` | 删掉这个名字在所有设备上的那一份（抹除时） | 该 Agent 的任一设备 |
-
-名字：条目钥匙是 `sea.entry-key/<层>/<编号>`，纪元钥匙是 `epoch-key/<纪元>`。抹除时本机先销毁钥匙，
-再删 Hub 上的所有副本（离线时排队，联网后删）；其它设备重放到这次抹除时销毁自己那一把。
+名字：条目钥匙是 `sea.entry-key/<层>/<编号>`，纪元钥匙是 `epoch-key/<纪元>`。抹除时本机先销毁
+钥匙，其它设备重放到这次抹除时销毁自己那一把。
 
 ### 9.1a 良知在几台设备之间怎么合
 
@@ -272,42 +234,30 @@ Hub 端 `POST /v1/groups/{group_id}/commits` 请求体：
 「记住」要等到重新联网才生效；信号还得带着正文进链，抹除时就多了一处要销毁的明文。仲裁的门槛
 （证据数、修改预算）因此按设备各自计算。
 
-### 9.2 应急恢复包
+### 9.2 本地导出与恢复
 
-所有设备都丢了时用。客户端生成应急码 `QZR-…`（Agent 编号与 128 位秘密的 base32，四个一组），
-把恢复包（设备身份、纪元钥匙、成员表、每个条目的钥匙、检索索引；**不含根私钥**）用应急码经 Argon2id
-派生的钥匙封存（用途 `gleanit-recovery-kit-v1`）后交给 Hub，变了才再交。根私钥由 OPAQUE 口令登录
-（不绑定设备时 `device_id` 为空）从 Hub 取回，所以找回要应急码与登录口令两样，Hub 只见密文。
+所有设备都丢了时，只能靠事先带走的导出包恢复，没有云端应急码或云端恢复队列：
 
-| 端点 | 作用 | 谁能调用 |
-| --- | --- | --- |
-| `PUT /v1/recovery/{agent_id}` | 交上（或替换）`{salt_hex, memory_kib, iterations, parallelism, nonce_hex, ciphertext_hex}` | 该 Agent 的所有者会话 |
-| `GET /v1/recovery/{agent_id}` | 取回；没有时 404 | 同上（口令登录得到的不绑定设备的会话也算） |
-| `DELETE /v1/recovery/{agent_id}` | 删掉 | 同上 |
+- `glit export ./sea.zip` 输出可读 Markdown、签名事件，以及口令封存的可恢复密文。
+- `glit import ./sea.zip` 只恢复进空目录，在新机器上以同一个身份继续。
+- 根私钥、纪元钥匙、条目钥匙都在导出包里由你设置的口令封存，不经过任何云端服务。
+- 旧的应急码与云端恢复命令已删除（旧 `recovery-code` / `recover` 子命令）；旧 Hub 的
+  `/v1/recovery/*` 也随旧业务下线。
 
-找回的设备沿用恢复包里的设备身份：它从 Hub 拉回本设备写过的密文包（同步不再跳过本设备的包，已有的按包编号去重）。
+## 10. 入站来源
 
-## 10. 通道信封与 Webhook 入站
+入站只有三种来源，全部是守护进程主动建立的连接，不使用纯 push Webhook：
 
-统一入站信封（`ChannelEnvelope`）：
+- **Telegram bot poll**：`getUpdates` 长轮询（无 Webhook 时），核对 bot id。
+- **飞书企业自建应用长连接**：`wss://msg-frontier.feishu.cn` WebSocket，凭 app id/secret 换连。
+- **钉钉 Stream**：`wss://wss-open-connection.dingtalk.com` WebSocket，凭 client id/secret 换连。
 
-```json
-{
-  "channel": "telegram",
-  "external_id": "opaque-id",
-  "sender": "opaque-sender",
-  "text": "正文",
-  "attachments": [{"name": "a.pdf", "mime": "application/pdf", "size_bytes": 1234, "url": null}],
-  "received_at_ms": 1795400000000,
-  "thread_hint": null
-}
-```
+配置只用受保护的 stdin JSON（`glit channel ingress configure --config-stdin`），凭据独立于出站
+token，不进签名事件、日志或 checkpoint。`status` / `result` / `disable` 分别查看状态、取业务
+结果、停用来源。**不支持**纯 push Webhook、企业微信 XML 回调与 IMAP；出站与本地 normalize 仍可用。
 
-- 通道 ID 固定为 `feishu`、`wecom`、`dingtalk`、`telegram`、`email`、`webhook`、`system-intents`。
-- 正文绝不进入 `Debug`/日志；凭据只在内存解密使用。
-- 出站超限显式分片，末片带可见截断标记，绝不静默丢字。
-- **Webhook 零知识入站**：Hub 只在内存验证平台 HMAC，随后用 Agent 的 `ChannelIngressKey` 做 HPKE
-  密封入队；任何明文都不落盘。Agent 拉取后自行解密、ack；队列超限按配额拒绝。
+下一步的入站在设备间仍经 DirectIp 与云端 ingress checkpoint 对齐（见 §5），云端只保存签名
+checkpoint 与 lease 元数据，不保存消息正文。
 
 ## 11. 本地 IPC
 
@@ -345,7 +295,7 @@ CLI `glit sayit pull [--home DIR]` 调用同一 master IPC SayItPull，要求目
 - 校验：严格 `Host` 白名单（`127.0.0.1` / `localhost` / `[::1]`），拒绝任何外部 `Origin` 的写请求。
 - 能力令牌：`gleanitd` 为每个受管会话生成 256-bit 路径能力令牌，常量时间比较。
 - 方法集合见 `crates/gleanit-daemon/src/local_ipc.rs` 的 `IpcRequest`（状态、桌面快照、
-  对话、导出、`import-v1`、配对、群组、通道、SayIt、Webhook、领域包、运行钩子等）。
+  对话、导出、`import-v1`、配对、群组、通道、SayIt、入站、领域包、运行钩子等）。
 - 客户端只在守护进程不可达时降级；降级只允许只读能力，绝不打开主库写句柄。
 
 ## 12. 错误码
@@ -365,14 +315,14 @@ CLI `glit sayit pull [--home DIR]` 调用同一 master IPC SayItPull，要求目
 | `CONSCIENCE_VIOLATION` | 触碰绝对段或良知清单不一致 |
 | `WATERMARK_CONFLICT` | 群组未读水位线冲突，须重读 |
 | `FLOOR_SILENCED` | ANP-P9 发言门禁或 Agent 接力上限拦截 |
-| `CREDENTIAL_REJECTED` | 零凭据代理或配对码拒绝 |
+| `CREDENTIAL_REJECTED` | 零凭据代理、凭据或配对指纹拒绝 |
 | `SANDBOX_VIOLATION` | 沙箱隔离边界违规 |
 | `SERIALIZATION_ERROR` | JSON/长度/类型错误 |
 | `STORAGE_ERROR` | 存储层失败 |
 
 ## 13. 版本与兼容
 
-- 脊柱事件、Packfile AAD、群提交与 `spec/vectors/*.json` 中的向量是**冻结契约**；改动必须
+- 脊柱事件、Packfile AAD、群签名元数据与 `spec/vectors/*.json` 中的向量是**冻结契约**；改动必须
   同步 Rust 与 Go 两侧测试。
 - 领域包 schema 为 `quetzalcoatl.domain-pack.v1`，安全信封为
   `quetzalcoatl.domain-safety-envelope.v1`。
