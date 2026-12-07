@@ -19,6 +19,7 @@
 - `services/gleanit-api` 测试 269/269；`cargo check --workspace --all-targets` 通过；`cargo deny check licenses bans sources` 通过；daemon 库 69/69，account_controller 26/26，fabric group_peer 3/3，group_metadata 10/10。
 - 全量 `cargo test -p gleanit-daemon --tests --test-threads=1`：36 个测试二进制全部 `test result: ok`，无失败（证据 `/tmp/opencode/daemon-tests.log`）。
 - 版本已提升到 `2.2.0`；`Cargo.lock`、README 发行说明、`docs/RELEASE.md` 已同步。
+- 安装/验签脚本：`gen_sums.test.sh` 11/11、`install_verify_sig.test.sh` 148/148、`install_network.test.sh` 148/148（138 次连接全部 loopback）。
 - 独立 reviewer 首轮 P0 已修：原件先落盘再发布候选；单候选缺原件只推进到等待位置并暴露；设备授权按房间、按当前 intent（含 revoke_device/remove_agent/leave/revoke_steward）收紧；入群安全等级随 Welcome 交接；`GroupSync` 错误不再吞掉；撤销后负例断言通过。
 - 旧 Hub CLI 启动参数已删；Hub Webhook 拉取/公钥登记 IPC、`webhook.rs`、`ingress_key.rs` 及对应测试已删；文档已改为 bootstrap relay/QAD/health + Registry 元数据 + DirectIp。
 
