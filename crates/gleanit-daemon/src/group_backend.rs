@@ -1270,6 +1270,38 @@ impl GroupBackend {
         authors.dedup();
         Ok((authors, devices, invites))
     }
+    async fn try_original_from(
+        &self,
+        room: &str,
+        receipt: &GroupReceipt,
+        requested: &GroupPeerRequest,
+        holder: &GroupAuthor,
+        addrs: &[SocketAddr],
+    ) -> Option<Vec<u8>> {
+        if addrs.is_empty() {
+            return None;
+        }
+        let key = hex_decode_fixed::<32>("group holder key", &holder.key).ok()?;
+        let id = gleanit_fabric::EndpointId::from_bytes(&key).ok()?;
+        let mut addr = EndpointAddr::new(id);
+        for socket in addrs {
+            addr = addr.with_ip_addr(*socket);
+        }
+        let mut channel = self.context.node.node.open_group(addr).await.ok()?;
+        let bytes = match channel.request(requested.clone()).await {
+            Ok(GroupPeerReply::Original { bytes }) => bytes,
+            _ => return None,
+        };
+        if sha256_hex(&bytes) != receipt.candidate.original_digest {
+            return None;
+        }
+        let _ = self
+            .context
+            .material
+            .put_original(room, &receipt.candidate.operation_id, &bytes);
+        Some(bytes)
+    }
+
     async fn original_for(
         &self,
         room: &str,
@@ -1285,25 +1317,9 @@ impl GroupBackend {
         {
             return Ok(local);
         }
-        let author = authors
-            .iter()
-            .find(|a| {
-                a.agent == receipt.candidate.author_agent
-                    && a.device == receipt.candidate.author_device
-            })
-            .ok_or_else(|| GleanItError::IntegrityViolation {
-                detail: "group author authorization missing".into(),
-            })?;
-        let key = hex_decode_fixed::<32>("group author key", &author.key)?;
-        let id = gleanit_fabric::EndpointId::from_bytes(&key).map_err(|_| {
-            GleanItError::IntegrityViolation {
-                detail: "group author endpoint".into(),
-            }
-        })?;
         let client = self.context.client()?;
         let access = self.context.access().await?;
-        // Presence is a member-wide read; the proof must be the caller's own device,
-        // not the peer author whose material we are looking for.
+        // Presence is a member-wide read; the proof must be the caller's own device.
         let self_author = self.author();
         let read = self.context.read(scope, &self_author);
         let presences = client
@@ -1322,78 +1338,69 @@ impl GroupBackend {
                 original_digest: receipt.candidate.original_digest.clone(),
             },
         };
+        // The author is preferred, but any active member that already persisted the
+        // exact original can supply it after the author goes offline.
+        let mut holders: Vec<(GroupAuthor, Vec<SocketAddr>)> = Vec::new();
         for presence in presences.entries {
-            if presence.agent != receipt.candidate.author_agent
-                || presence.device != receipt.candidate.author_device
-            {
+            let Some(holder) = authors
+                .iter()
+                .find(|a| a.agent == presence.agent && a.device == presence.device)
+            else {
+                continue;
+            };
+            if presence.verify(scope, holder).is_err() {
                 continue;
             }
-            if presence.verify(scope, author).is_err() {
-                continue;
-            }
-            let addrs: Vec<std::net::SocketAddr> = presence
+            let addrs = presence
                 .candidates
                 .iter()
                 .filter_map(|candidate| candidate.parse().ok())
-                .collect();
+                .collect::<Vec<_>>();
             if let Ok(mut cache) = self.context.addresses.lock() {
                 cache.insert(
                     (presence.agent.clone(), presence.device.clone()),
                     addrs.clone(),
                 );
             }
-            let mut addr = EndpointAddr::new(id);
-            for socket in addrs {
-                addr = addr.with_ip_addr(socket);
-            }
-            let mut channel = match self.context.node.node.open_group(addr).await {
-                Ok(channel) => channel,
-                Err(_) => {
-                    continue;
-                }
-            };
-            let bytes = match channel.request(requested.clone()).await {
-                Ok(GroupPeerReply::Original { bytes }) => bytes,
-                Ok(_) => {
-                    continue;
-                }
-                Err(_) => {
-                    continue;
-                }
-            };
-            if sha256_hex(&bytes) == receipt.candidate.original_digest {
-                let _ = self.context.material.put_original(
-                    room,
-                    &receipt.candidate.operation_id,
-                    &bytes,
-                );
+            holders.push((holder.clone(), addrs));
+        }
+        holders.sort_by_key(|(holder, _)| {
+            !(holder.agent == receipt.candidate.author_agent
+                && holder.device == receipt.candidate.author_device)
+        });
+        for (holder, addrs) in &holders {
+            if let Some(bytes) = self
+                .try_original_from(room, receipt, &requested, holder, addrs)
+                .await
+            {
                 return Ok(bytes);
             }
         }
-        // The author may have just left, so the service already hides its presence.
-        // Use the last verified address for the leave proposal it authored.
-        let cached = self.context.addresses.lock().ok().and_then(|cache| {
-            cache
-                .get(&(
-                    receipt.candidate.author_agent.clone(),
-                    receipt.candidate.author_device.clone(),
-                ))
-                .cloned()
-        });
-        if let Some(addrs) = cached {
-            let mut addr = EndpointAddr::new(id);
-            for socket in addrs {
-                addr = addr.with_ip_addr(socket);
-            }
-            if let Ok(mut channel) = self.context.node.node.open_group(addr).await
-                && let Ok(GroupPeerReply::Original { bytes }) = channel.request(requested).await
-                && sha256_hex(&bytes) == receipt.candidate.original_digest
+        // A holder may have just left, so its presence is already hidden. Retain the
+        // last verified address for the same active member set.
+        let cached: Vec<(String, String, Vec<SocketAddr>)> = self
+            .context
+            .addresses
+            .lock()
+            .ok()
+            .map(|cache| {
+                cache
+                    .iter()
+                    .map(|((agent, device), addrs)| (agent.clone(), device.clone(), addrs.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (agent, device, addrs) in cached {
+            let Some(holder) = authors
+                .iter()
+                .find(|a| a.agent == agent && a.device == device)
+            else {
+                continue;
+            };
+            if let Some(bytes) = self
+                .try_original_from(room, receipt, &requested, holder, &addrs)
+                .await
             {
-                let _ = self.context.material.put_original(
-                    room,
-                    &receipt.candidate.operation_id,
-                    &bytes,
-                );
                 return Ok(bytes);
             }
         }
