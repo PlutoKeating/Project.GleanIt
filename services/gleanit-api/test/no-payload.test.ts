@@ -1,8 +1,9 @@
 // 云端只存账号、设备登记、删除墓碑与回执；任何表都不允许出现正文/记忆/聊天/附件列。
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { openMigratedD1 } from "./helpers/sqlite-d1";
+import { openNodePlatform } from '../src/node/platform';
 
 const TABLES = ["accounts", "devices", "deleted_subs", "deletion_receipts", "revoked_device_keys", "registry_anchors"] as const;
 
@@ -20,6 +21,7 @@ const FORBIDDEN = /payload|content|body|message|text|title|note|memory|conscienc
 describe("D1 schema 不存用户 payload", () => {
   it("各表的列与任务约定完全一致", () => {
     const { sqlite } = openMigratedD1();
+    expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(row => row.name)).toEqual([...TABLES].sort());
     for (const table of TABLES) {
       const columns = (
         sqlite.prepare(`PRAGMA table_info('${table}')`).all() as { name: string }[]
@@ -43,5 +45,19 @@ describe("D1 schema 不存用户 payload", () => {
     const createColumns = [...sql.matchAll(/^\s{2}([a-z_]+)\s+(?:TEXT|INTEGER|BLOB|REAL)/gim)].map((m) => m[1] ?? "");
     expect(createColumns.length).toBeGreaterThan(0);
     for (const column of createColumns) expect(column).not.toMatch(FORBIDDEN);
+  });
+  it('Node adapter adds only migration digests, public metadata KV and retry alarms', async () => {
+    const home = mkdtempSync('/tmp/opencode/gleanit-schema-');
+    const platform = await openNodePlatform(home);
+    try {
+      const expected = { ...EXPECTED, node_migrations: ['name', 'digest'], node_kv: ['owner', 'key', 'value'], node_alarms: ['owner', 'at'] };
+      const names = (await platform.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all<{ name: string }>()).results.map(row => row.name);
+      expect(names).toEqual(Object.keys(expected).sort());
+      for (const [table, columns] of Object.entries(expected)) {
+        const actual = (await platform.db.prepare(`PRAGMA table_info('${table}')`).all<{ name: string }>()).results.map(row => row.name);
+        expect(actual).toEqual(columns);
+        for (const name of actual) expect(name).not.toMatch(FORBIDDEN);
+      }
+    } finally { await platform.close(); rmSync(home, { recursive: true, force: true }); }
   });
 });

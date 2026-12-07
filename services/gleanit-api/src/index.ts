@@ -1,14 +1,14 @@
 import { makeApp } from "./app";
-import type { Env } from "./config";
+import { cloudflareEnv, type CloudflareEnv } from './cloudflare';
 import { dispatch } from "./dispatch";
-export { DeviceRegistry } from './registry';
+export { DeviceRegistry } from './cloudflare';
 export { dispatch, ownsWorkerPath } from "./dispatch";
 
 export default {
-  fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  fetch(request: Request, env: CloudflareEnv, ctx: ExecutionContext): Promise<Response> {
     return Promise.resolve(dispatch(
       request,
-      env,
+      cloudflareEnv(env),
       ctx,
       (backendRequest, backendEnv, backendCtx) => makeApp(backendEnv).fetch(backendRequest, backendEnv, backendCtx),
     ));

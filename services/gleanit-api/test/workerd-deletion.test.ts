@@ -10,7 +10,7 @@ import { subHash } from "../src/causally";
 import { deleteDevice, registerDevice, revokeDevice, type MetaDb } from "../src/db";
 import { startFakeIssuer, type FakeIssuer } from "./helpers/causally";
 import { keyFor } from "./helpers/keys";
-import vector from '../../../spec/vectors/roster_v1.json';
+import { vector, seed, signed } from './helpers/roster';
 import { ed25519 } from '@noble/curves/ed25519';
 import { sha256 } from '@noble/hashes/sha2';
 import { blake3 } from '@noble/hashes/blake3';
@@ -154,20 +154,10 @@ describe("workerd + D1 账号删除", () => {
     expect((await call("roster", genesis, await fake.signAccess("other-user"))).status).toBe(403);
     expect((await call("roster", genesis)).status).toBe(200);
     expect((await call("roster", genesis)).status).toBe(409);
-    const seed = (label: string) => sha256(utf8ToBytes("gleanit public test vector only: " + label));
-    const forkMessage = [
-      "gleanit/roster/v1",
-      vector.sub_hash,
-      vector.agent_id,
-      1,
-      genesis.parent,
-      bytesToHex(Uint8Array.from(add.change.root_signature)),
-    ].join(":");
-    const fork = {
+    const fork = signed({
       ...genesis,
       change: add.change,
-      signature: bytesToHex(ed25519.sign(utf8ToBytes(forkMessage), seed("root"))),
-    };
+    }, vector.sub_hash);
     expect((await call("roster", fork)).status).toBe(409);
     expect((await call("roster", { ...add, payload: "canary" })).status).toBe(400);
     expect((await call("roster", add)).status).toBe(200);
@@ -343,25 +333,16 @@ describe("workerd + D1 账号删除", () => {
         seed("root"),
       );
       const height = n + 3;
-      const signature = bytesToHex(
-        ed25519.sign(
-          utf8ToBytes(
-            ["gleanit/roster/v1", vector.sub_hash, vector.agent_id, height, parent, bytesToHex(sig)].join(
-              ":",
-            ),
-          ),
-          seed("root"),
-        ),
-      );
-      const appended = await call("roster", {
+      const entry = signed({
+        ...revoke,
         height,
         parent,
-        signature,
         change: { ...canonical, ed25519_pubkey: [...ed], root_signature: [...sig] },
-      });
+      }, vector.sub_hash);
+      const appended = await call("roster", entry);
       expect(appended.status).toBe(n === 16 ? 409 : 200);
       if (n === 16) expect(await appended.json()).toEqual({ detail: "device_limit_reached" });
-      if (appended.ok) parent = bytesToHex(sha256(hexToBytes(signature)));
+      if (appended.ok) parent = bytesToHex(sha256(hexToBytes(entry.signature)));
     }
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, renewalEnd - Date.now() + 10)));
     expect((await call("lease", claim(2, parent, 2))).status).toBe(200);

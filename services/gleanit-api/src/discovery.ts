@@ -1,5 +1,6 @@
 // Invoked only inside DeviceRegistry's account serialization and anchor/tombstone gate.
 import { checkSignature, fields, hex, uint, uuid } from "./roster";
+import type { RegistryStorage } from './platform';
 
 const SLOT = 10_000,
   TTL = 60_000;
@@ -10,7 +11,7 @@ const stale = () => reply({ detail: "refresh discovery metadata" }, 409);
 const denied = () => reply({ detail: "active device proof required" }, 403);
 const message = (...parts: unknown[]) => new TextEncoder().encode(JSON.stringify(parts));
 
-function socket(s: unknown): s is string {
+export function socket(s: unknown): s is string {
   if (typeof s !== "string" || s.length > 64) return false;
   const m = /^(?:\[([0-9a-f:.]+)\]|([0-9.]+)):([1-9]\d{0,4})$/.exec(s);
   if (!m || m[0] !== s || Number(m[3]) > 65535) return false;
@@ -34,18 +35,19 @@ interface Timed {
 }
 const ttlKey = (key: string, t: number) => `ttl:${String(t).padStart(16, "0")}:${key}`;
 
-async function save<T extends Timed>(store: DurableObjectStorage, key: string, data: T, previous?: T) {
+export async function save<T extends Timed>(store: RegistryStorage, key: string, data: T, previous?: T, extra: Record<string, unknown> = {}) {
   await store.transaction(async (tx) => {
     if (previous) await tx.delete(ttlKey(key, previous.expires));
-    await tx.put({ [key]: data, [ttlKey(key, data.expires)]: key });
+    await tx.put({ ...extra, [key]: data, [ttlKey(key, data.expires)]: key });
     const alarm = await tx.getAlarm();
     if (alarm === null || alarm > data.expires) await tx.setAlarm(data.expires);
   });
 }
 
 // Bounded alarm work; reschedule the earliest remaining entry, including a due backlog.
-export async function expireDiscovery(store: DurableObjectStorage) {
+export async function expireDiscovery(store: RegistryStorage) {
   await store.transaction(async (tx) => {
+    await tx.deleteAlarm();
     const due = await tx.list<string>({ prefix: "ttl:", end: ttlKey("", Date.now() + 1), limit: 48 });
     if (due.size) await tx.delete([...due.keys(), ...due.values()]);
     const [next] = (await tx.list({ prefix: "ttl:", limit: 1 })).keys();
@@ -73,7 +75,7 @@ interface Round extends Timed {
 }
 
 export async function discovery(
-  store: DurableObjectStorage,
+  store: RegistryStorage,
   owner: string,
   agent: string,
   head: string,

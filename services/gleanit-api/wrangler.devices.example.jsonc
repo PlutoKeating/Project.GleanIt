@@ -24,7 +24,8 @@
     "DEVICE_METADATA_ENABLED": "1",
     "APP_ENV": "production",
     "APP_VERSION": "0.1.0",
-    "CAUSALLY_ISSUER": "https://id.causally.xyz",
+    "CAUSALLY_ISSUER": "https://id.causally.xyz/",
+    "CONTROL_ORIGIN": "https://gleanit.plutokeating.beer",
     "CAUSALLY_CLIENT_IDS": "gleanit-runtime,gleanit-web",
     // 正式域独占产品入口。
     "ALLOWED_HOSTS": "gleanit.plutokeating.beer",

@@ -13,16 +13,21 @@
     "deploy": "wrangler deploy -c wrangler.production.jsonc",
     "build:worker": "npm test && npm run typecheck && wrangler deploy -c wrangler.production.jsonc --dry-run",
     "typecheck": "tsc --noEmit",
+    "build:node": "esbuild src/node/main.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/node/main.mjs",
+    "start:node": "node dist/node/main.mjs",
     "test": "vitest run",
+    "test:container": "node scripts/test-container.mjs",
     "dev:devices": "wrangler dev --local -c wrangler.devices.example.jsonc --var APP_ENV:development",
     "db:migrate:local": "wrangler d1 migrations apply gleanit --local -c wrangler.devices.example.jsonc",
     "db:migrate:remote": "wrangler d1 migrations apply gleanit --remote"
   },
   "dependencies": {
+    "@hono/node-server": "2.1.11",
     "@noble/curves": "1.9.7",
     "@noble/hashes": "1.8.0",
     "hono": "^4.13.16",
-    "jose": "^6.2.15"
+    "jose": "^6.2.15",
+    "jsonc-parser": "3.3.1"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261106.1",

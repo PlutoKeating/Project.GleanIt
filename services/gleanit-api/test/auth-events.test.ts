@@ -15,6 +15,9 @@ import {
 } from "./helpers/sqlite-d1";
 import { startFakeIssuer, type FakeIssuer } from "./helpers/causally";
 import { keyFor } from "./helpers/keys";
+import { Registry } from '../src/registry';
+import { SqliteStorage } from '../src/node/storage';
+import type { MetaDb } from '../src/platform';
 
 const ORIGIN = "https://gleanit.plutokeating.beer";
 const CLIENT_IDS = ["gleanit-runtime", "gleanit-web"];
@@ -32,12 +35,12 @@ describe("POST /api/auth/events", () => {
     ({
       DB: database,
       DEVICE_METADATA_ENABLED: "1",
-      DEVICE_REGISTRY: { idFromName: (name: string) => name, get: () => ({fetch: () => new Response(null,{status:204})}) },
+      DEVICE_REGISTRY: { fetch: (owner: string, request: Request) => new Registry({ exclusive: fn => fn({ db: database as MetaDb, storage: new SqliteStorage(sqlite, owner) }) }).fetch(request) },
       CAUSALLY_ISSUER: fake.issuer,
       CAUSALLY_CLIENT_IDS: CLIENT_IDS.join(","),
       ALLOWED_HOSTS: "gleanit.plutokeating.beer",
       CORS_ORIGINS: "https://gleanit.plutokeating.beer",
-      APP_ENV: "production",
+      APP_ENV: "development", // Synthetic HTTP issuer is numeric loopback only.
     }) as unknown as Env;
 
   const post = (env: Env, body: string) =>
@@ -84,6 +87,7 @@ describe("POST /api/auth/events", () => {
 
   beforeEach(() => {
     ({ sqlite, d1: db } = openMigratedD1());
+    sqlite.exec('CREATE TABLE node_kv (owner TEXT,key TEXT,value TEXT,PRIMARY KEY(owner,key)); CREATE TABLE node_alarms (owner TEXT PRIMARY KEY,at INTEGER)');
   });
 
   it("typ 不是 secevent+jwt：400，零写入且设备不动", async () => {
@@ -206,11 +210,11 @@ describe("POST /api/auth/events", () => {
     expect(await res.json()).toEqual({ detail: "deletion_not_ready" });
   });
 
-  it('DO unavailable: D1 already fenced, pending receipt; retry completes', async () => {
+  it('DO unavailable: no out-of-gate D1 write; signed event retry completes', async () => {
     const event = await fake.signEvent({sub:'registry-retry'});
     expect((await post({...envFor(), DEVICE_REGISTRY:undefined},event)).status).toBe(503);
-    expect(count(sqlite,'deleted_subs')).toBe(1);
-    expect(sqlite.prepare('SELECT state FROM deletion_receipts').get()?.state).toBe('pending');
+    expect(count(sqlite,'deleted_subs')).toBe(0);
+    expect(sqlite.prepare('SELECT state FROM deletion_receipts').get()).toBeUndefined();
     expect((await post(envFor(),event)).status).toBe(202);
     expect(sqlite.prepare('SELECT state FROM deletion_receipts').get()?.state).toBe('complete');
   });
@@ -275,7 +279,7 @@ describe("POST /api/auth/events", () => {
     expect(config).toMatch(/"binding":\s*"DB"/);
     expect(config).toMatch(/"database_name":\s*"gleanit"/);
     expect(config).toMatch(/"database_id":\s*"681b6ae5-7874-4091-a39b-141efc817202"/);
-    expect(config).toMatch(/"CAUSALLY_ISSUER":\s*"https:\/\/id\.causally\.xyz"/);
+    expect(config).toMatch(/"CAUSALLY_ISSUER":\s*"https:\/\/id\.causally\.xyz\/"/);
     expect(config).toMatch(/"CAUSALLY_CLIENT_IDS":\s*"gleanit-runtime,gleanit-web"/);
     expect(config).toMatch(/"ALLOWED_HOSTS":\s*"gleanit\.plutokeating\.beer"/);
     expect(config).toMatch(/"workers_dev":\s*false/);

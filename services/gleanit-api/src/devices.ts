@@ -10,7 +10,7 @@ import {
   revokeDevice,
   type DeviceRow,
 } from "./db";
-import { readCappedBody } from "./http";
+import { parseStrictJson, readCappedBody } from "./http";
 
 export const MAX_DEVICE_BODY_BYTES = 16 * 1024;
 const ALLOWED_FIELDS = new Set(["device_id", "platform", "public_key", "display_name"]);
@@ -52,7 +52,7 @@ export async function createDevice(c: Context<AppEnv>): Promise<Response> {
 
   let body: unknown;
   try {
-    body = JSON.parse(raw);
+    body = parseStrictJson(raw);
   } catch {
     return c.json({ detail: "invalid JSON" }, 400);
   }

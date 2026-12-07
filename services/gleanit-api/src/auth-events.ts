@@ -1,5 +1,5 @@
 // CausallyID 账号删除推送（RISC）：body 是 secevent+jwt（typ、ES256、aud、issuer、subject 都校验）。
-// 校验失败回 400 且零写入；只有 deleted_subs + deletion_receipts 同一 D1 batch 提交后才可能回 202。
+// 校验失败回 400 且零写入；账号门持久 intent/alarm 后才清 D1，complete 后才回 202。
 // DB 未绑定或写入失败回 503，让平台继续重试；回执本身就是 capability，不需要访问令牌。
 import type { Context } from "hono";
 import type { AppEnv } from "./app";
@@ -27,14 +27,13 @@ export async function authEvent(c: Context<AppEnv>): Promise<Response> {
 
   let verified: { sub: string; jti: string };
   try {
-    verified = await verifyDeletionEvent(raw.trim(), { issuer, clientIds });
+    verified = await verifyDeletionEvent(raw.trim(), { issuer, clientIds, jwksUri: env.CAUSALLY_EVENT_JWKS_URL, appEnv: env.APP_ENV });
   } catch {
     return c.json({ detail: "invalid event" }, 400);
   }
 
   try {
-    // 墓碑与回执同一批提交；任何清理都必须发生在这之后。
-    const job = await recordDeletion(env.DB, verified.sub, env.DEVICE_REGISTRY);
+    const job = await recordDeletion(verified.sub, env.DEVICE_REGISTRY);
     return c.json({ state: job.state }, 202);
   } catch (err) {
     console.error("account deletion record failed", err);
