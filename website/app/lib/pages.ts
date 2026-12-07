@@ -77,8 +77,8 @@ export const DOC_NAV: DocEntry[] = [
     path: "/docs/advanced/self-host-hub",
     dir: "self-host-hub",
     section: "advanced",
-    label: { zh: "自建 Hub", en: "Self-host a Hub" },
-    summary: { zh: "在你自己的机器上转发密文。", en: "Relay ciphertext on a machine you own." },
+    label: { zh: "自建 Bootstrap", en: "Self-host Bootstrap" },
+    summary: { zh: "在你自己的机器上提供中继与地址发现。", en: "Run relay and address discovery on a machine you own." },
   },
 ];
 
