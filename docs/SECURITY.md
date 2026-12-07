@@ -14,7 +14,7 @@
 | 良知 `ROOT`/`OPERATOR` 指令 | 签名清单 + 受保护指令 | 行为被远程劫持 |
 | OAuth `refresh_token` | 仅 `gleanitd` 进程内存 / 家目录受控文件 | 账号被长期接管 |
 | SayIt / JellIt Product token | 本机 `private_blobs` 中当前设备 X-Wing 密封的 JSON | 对应产品授权被冒用 |
-| 设备与纪元密钥 | 本机钥匙串或加密文件；Hub 仅存包裹密文 | 历史密文可解 |
+| 设备与纪元密钥 | 本机钥匙串或加密文件；只在授权设备间经 DirectIp 封存传递 | 历史密文可解 |
 | 通道凭据 | 进程内存；`ChannelIngressKey` 槽 | 冒充身份发信 |
 | 发布产物 | GitHub Release + 镜像 | 供应链投毒 |
 
@@ -47,20 +47,22 @@ flowchart LR
     Worker["Coding Agent / 工具"]
     Stub["剥离 refresh_token 的临时配置"]
   end
-  subgraph HubZone["Hub（零知识，不可信存储）"]
-    Cipher["密文 Packfile / HPKE 队列"]
+  subgraph Cloud["云端（元数据不可信存储）"]
+    Meta["签名账号/名册/群元数据"]
+    Relay["bootstrap relay / QAD"]
   end
 
   Worker -->|只读工作区 + 出站代理| Daemon
   Daemon --> Cred
   Daemon --> Stub
-  Daemon -->|E2EE| Cipher
+  Daemon -.->|签名元数据| Meta
+  Daemon -->|直连数据| Relay
 ```
 
 关键规则：
 
 1. 沙箱内任何进程都不得直接打开 `spine.sqlite`、钥匙串或真实令牌文件。
-2. Hub 永远不解密 Packfile，也不持有任何根密钥。
+2. 云端与 bootstrap 永远不解密记忆正文，也不持有任何根密钥；群正文、Welcome 与密钥材料不经云端。
 3. 客户端进程不得绕过 `gleanitd` 直接写脊柱。
 
 ## 4. 沙箱边界
@@ -78,16 +80,20 @@ flowchart LR
 - 所有外部写操作必须经内核 `RunMachine` 的能力与预算门禁；`PartitionLocal` 下非幂等公网外发
   直接 `PARTITION_RESTRICTED`。
 
-## 5. 零知识 Hub
+## 5. 云端边界
 
-- **认证**：WebAuthn passkey、OPAQUE（RFC 9807，Ristretto255-SHA512 + Argon2id 槽）与 OIDC
-  三选一；配对码只存 HMAC。
-- **存储**：只存 Packfile 密文、`PackAad`、上传元数据、群提交密文、webhook 密封队列、配额计数。
-- **入站 webhook**：仅在内存验证平台 HMAC，立即用 Agent `ChannelIngressKey` 做 HPKE 密封入队；
-  不写明文日志。
-- **对象存储**：Presigned `PUT` 绑定 `Content-Length` 与 `sha256`，防止上传替换。
-- **管理面**：只有运行指标与元信息，不含任何账户、Agent 或设备标识；Hub 不代理模型调用。
-- **可用性**：Hub 被完全攻破时，最坏后果是拒绝服务与密文/配额泄露，不是明文记忆泄露。
+云端分成无状态的 bootstrap 与签名元数据面，二者都不持有记忆正文：
+
+- **bootstrap**（`gleanit-hub`）：只提供 `/healthz`、`/ping`、`/generate_204`、`/relay` 与
+  UDP `7842` QAD。没有数据库、账户、Packfile、租约、群或 Webhook 队列；旧 `/v1/*` 业务
+  返回 `404`。relay 只转发密文帧，QAD 只回报公网地址。
+- **账号与名册**：`services/gleanit-api` 用 CausallyID OAuth 会话与设备签名鉴权，保存账号、
+  设备登记、名册与删除规则。身份与 `agent_id` / `device_id` 必须一致。
+- **群**：只保存签名授权、候选顺序、head 与摘要、短期签名地址 presence；正文、原件、
+  Welcome 与密钥材料不上云，由授权成员经 DirectIp 交换；云端不仲裁 MLS epoch。
+- **入站**：只保存签名的 ingress checkpoint 与 lease 元数据，不保存消息正文。
+- **可用性**：云端被完全攻破时，最坏后果是拒绝服务与签名元数据泄露，不是明文记忆泄露；
+  设备间数据可继续经 DirectIp 直连。
 
 ## 6. 凭据代理（零凭据沙箱）
 
@@ -126,8 +132,8 @@ flowchart LR
 ## 8. 网络面
 
 - 本地 IPC 仅绑 `127.0.0.1`/UDS，`0600`，严格 `Host`，256-bit 路径能力令牌常量时间比较。
-- Hub 生产必须启用 TLS；默认配置只绑回环，避免误暴露。
-- `iroh` 节点身份与租约 `witness_epoch` 绑定；旧纪元 Router 在任何网络包发出前先自检租约过期。
+- bootstrap 生产必须启用可信 TLS，且不生成自签名证书；默认配置只绑回环，避免误暴露。
+- `iroh` 节点身份与 Registry 见证的租约绑定；旧纪元 Router 在任何网络包发出前先自检租约过期。
 - 未来时钟事件隔离拒收，防止 HLC 投毒推高本机时钟。
 
 ## 9. 供应链
@@ -172,13 +178,13 @@ test-utils 仅用于外部测试进程，不改生产依赖或 registry 缓存�
 独立审查及其余发布门禁未完成前，不将 RC 候选签为发布可用。群快照的版本及回滚限制见
 [群组](ARCHITECTURE.md#10-群组)。
 
-群Commit发布失败保留本机private snapshot中的原pending及字节，不能从HTTP500/断线推断未追加。
-确认成功须对应Hub原子建立目标epoch的那一条Commit；同一设备、相同epoch或后来重放的相同载荷均不足以确认。
-真实竞争赢家不匹配则明确冲突；snapshot写失败不得静默吞掉，相关恢复回归覆盖真实SQLite故障注入和store重开。
-这里的恢复材料只在spine私有表中，不是签名日志重放或云端恢复材料。
-邀请原交接/授权回执不依赖最新pending槽位，后续正常epoch推进不能抹掉它。重试绑定原目标、授权选择和
-成员签名公钥；完成回复丢失时仅重返原结果，不再次发放Hub角色或重复grant。撤销/离群留下不可复活的回执标记，
-后续同名/同钥成员重新受邀也不能用旧KeyPackage恢复旧授权。授权尾步骤与snapshot写失败均继续上报。
+群候选发布失败保留本机 private snapshot 中的原 pending 及字节，不能从 HTTP500/断线推断未追加。
+云端只保存签名候选与原件摘要，不决定 epoch 赢家；冲突时端上明确报错，不静默合并不同 pending。
+snapshot 写失败不得静默吞掉，相关恢复回归覆盖真实 SQLite 故障注入和 store 重开。
+这里的恢复材料只在 spine 私有表中，不是签名日志重放或云端恢复材料。
+邀请原交接/授权回执不依赖最新 pending 槽位，后续正常 epoch 推进不能抹掉它。重试绑定原目标、授权选择和
+成员签名公钥；完成回复丢失时仅重返原结果，不重复发放角色或 grant。撤销/离群留下不可复活的回执标记，
+后续同名/同钥成员重新受邀也不能用旧 KeyPackage 恢复旧授权。授权尾步骤与 snapshot 写失败均继续上报。
 
 ## 10. 数据与密钥纪律
 
@@ -220,7 +226,8 @@ test-utils 仅用于外部测试进程，不改生产依赖或 registry 缓存�
 - Web 屏幕阅读器、Linux Orca/AT-SPI、macOS VoiceOver 与 Windows Narrator 的实机无障碍走查未执行：
   `Deferred`，清单见 [docs/ACCESSIBILITY_CHECKLIST.md](ACCESSIBILITY_CHECKLIST.md)。
 - 可复现构建、SBOM 与透明度日志尚未落地，属计划 Task 5.4 范围。
-- Hub 的监护人恢复流程当前只覆盖"配置 + 批准 + 查询"，社交恢复的多方阈值策略仍以代码为准。
+- 全部设备丢失后的云端应急恢复已移除；恢复只靠事先 `glit export` 的本地 ZIP。群 Welcome
+  在设备间尚未全程走 DirectIp，当前由本地 CLI 交接。
 - Product token 吊销保证逻辑行事务删除、`secure_delete` 与 WAL checkpoint，并验证明文不留在 home；
   SQLite 主文件 unused page 仍可能保留旧 sealed JSON 字节。本版本不声称物理介质级密文擦除，
   远端产品 generation 吊销仍是最终权限边界。

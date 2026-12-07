@@ -54,9 +54,11 @@
 | `gleanit-desktop` | `surfaces/linux` | Linux GTK4 客户端 |
 | `gleanit-tray` | `crates/gleanit-tray` | 原生托盘：Linux StatusNotifierItem（ksni），Windows Win32（native-windows-gui） |
 
-Go 服务端全部位于 `hub/`：入口 `hub/cmd/gleanit-hub`，内部包 `hub/internal/auth`、
-`hub/internal/lease`、`hub/internal/spine`、`hub/internal/relay`、`hub/internal/groupds`、
-`hub/internal/ops`（运行指标与元信息）、`hub/internal/store`。部署包在 `hub/deploy`。
+云端分成两部分。bootstrap 在 `hub/`：入口 `hub/cmd/gleanit-bootstrap`，复用
+`hub/internal/relay` 的 iroh WebSocket 与 QAD，只提供健康与中继，部署包在 `hub/deploy/bootstrap`。
+账号、名册、群与入站元数据在 `services/gleanit-api`（Hono），按平台适配官方 Worker 与自托管
+持久 SQLite。旧 `hub/internal/{auth,lease,spine,groupds,ops,store}` 与 `hub/cmd/gleanit-hub`
+的 `/v1/*` 业务保留源码，但不在当前用户路径上。
 
 ## 4. 数据流
 
@@ -85,18 +87,16 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-  participant A as 设备 A（Router）
-  participant H as gleanit-hub
+  participant A as 设备 A
+  participant R as Registry 元数据面
   participant B as 设备 B
+  participant H as bootstrap relay/QAD
 
-  A->>H: POST /v1/lease/acquire
-  H-->>A: witness_epoch
-  A->>H: POST /v1/spine/{agent_id}/packs/presign
-  H-->>A: Presigned PUT（Content-Length + sha256）
-  A->>H: PUT 密文 Packfile
-  A->>H: POST /v1/spine/{agent_id}/packs/commit
-  B->>H: GET /v1/spine/{agent_id}/packs
-  B->>B: 下载 → 校验 AAD → 解包 → 合并事件链
+  A->>R: OAuth 会话 + 设备签名（账号/名册/群/入站）
+  A->>H: QAD 发现公网地址；必要时经 relay
+  A->>B: DirectIp（iroh 1.5）交换签名事件与封存钥匙
+  B->>B: 校验 AAD → 解包 → 重放事件链
+  Note over A,B: 记忆正文与群原件走 DirectIp；云端只见签名元数据
 ```
 
 ## 5. 状态脊柱与 Packfile
@@ -242,9 +242,10 @@ bundled SQLite 固定为 **3.54.1**（rusqlite `=0.43.0` / libsqlite3-sys 0.40.0
   不持全局 state 锁。返回后复核 owner pin 与操作，一次 SQLite 事务发布 token、manifest、权威 tuple
   和完成记录。SayIt Product pull 经该权威记录加载 vault；JellIt 数据消费仍未接通。字段合同、失败分类与验证入口见
   [Product connections](contracts/product-connections.md)。
-- `iroh 1.5` 负责 QUIC 打洞；公网反射地址发现完全依赖 Hub 的 UDP `:7842` QAD（ALPN `/iroh-qad/0`）。
-- `witness_epoch` 允许全量外部通道写；断网超宽限期进入 `PartitionLocal`：本地对话与紧急本地告警
-  可用，非幂等公网外发进入 Outbox，重获见证后再对账发送。
+- `iroh 1.5` 负责 QUIC 打洞与 DirectIp 直连同步；公网反射地址发现完全依赖 bootstrap 的
+  UDP `:7842` QAD（ALPN `/iroh-qad/0`），relay 只在中继兜底时转发。
+- Registry 见证的租约允许全量外部通道写；断网超宽限期进入 `PartitionLocal`：本地对话与紧急本地告警
+  可用，非幂等公网外发进入 Outbox，重获见证后再对账发送。租约不阻止设备间同步。
 - 单物理主机唯一脊柱持有者：GUI 与 `glit` 检测到 `gleanitd` 在线时只走 IPC；离线时才允许
   独立只读操作，绝不双写。
 
@@ -261,13 +262,27 @@ debug 构建显式设置 `GLEANIT_SYNC_DIAGNOSTIC=stages` 后，沿用本地测�
 
 ## 10. 群组
 
-`crates/gleanit-group` 与 `hub/internal/groupds` 共同实现：
+`crates/gleanit-group`（MLS 状态与门禁）与 `crates/gleanit-daemon/src/group_backend.rs`
+（签名元数据 + DirectIp 原件交付）共同实现。云端元数据面在 `services/gleanit-api`
+的 `/api/agents/{agent}/groups/{room}/{resource}`，只保存四类签名材料：
+
+- **签名授权**：`members`、`intents`、`invitations/{id}`，由作者设备签名。
+- **候选顺序**：`candidates` 记录 `operation_id`、作者 Agent/设备、`claimed_base_epoch`、
+  `parent_seq`、`kind`、`mentions` 与 `original_digest`。
+- **head 与摘要**：`key` 给出群当前 head 与授权绑定。
+- **短期签名地址 presence**：让授权成员找到彼此的 DirectIp 端点，过期失效。
+
+正文、群原件、Welcome 与密钥材料不上云。授权成员经 `group_peer` 受限接口按
+`(room, operation_id, original_digest)` 取原件；服务端只对当前授权成员返回历史区间内的原件，
+没有任意路径或载荷 API。云端不仲裁 MLS epoch，不重加密、不合并 Commit。
+
+crate 内实现：
 
 - `mls_room`：候选依赖固定 `openmls =0.10.0-rc.1`，RustCrypto / traits / MemoryStorage
   固定 `=0.7.0-rc.1`，处理群状态、KeyPackage、Welcome、纪元轮换。
 - `floor_control`：ANP-P9 点名/`@agents`/`@humans` 解析与发言门禁。
-- `commit_barrier`：两层提交屏障——Hub 侧 `mls_epoch` 不匹配只重加密不重跑模型；Router 侧
-  `last_seen_group_seq` 语义控场，只有点名/约束/打断/同父实质追问才强制重读。
+- `commit_barrier`：Router 侧 `last_seen_group_seq` 语义控场，只有点名/约束/打断/同父实质追问
+  才强制重读；无关闲聊快进并附挂 `causal_parent_seq`。
 - `Facilitator`：显式协调席，避免纯对等多 Agent 的旁观停滞与互相覆写。
 - `steward`：`StewardGrant` 可吊销托管，踢人即轮换 `EpochKey[e+1]`。
 - `squad`：跨 worktree 的 `ArtifactRef::GitTree(oid)` 零拷贝交接。
@@ -276,35 +291,35 @@ debug 构建显式设置 `GLEANIT_SYNC_DIAGNOSTIC=stages` 后，沿用本地测�
 `crypto-debug`。MLS 身份由既有 OS CSPRNG 填充 32 字节 Ed25519 seed，再交给 Dalek；
 临时 seed 由 `Zeroizing` 擦除。新版 `ExportedSecret` 仅借出字节，继续导出同一标签和上下文的 32 字节纪元密钥。
 
-快照将 MemoryStorage 的原始键值按字典序写入spine的本机私有表，使用 `put_private_blob` 的SQLite UPSERT，
-不经签名事件append。待发布的add/remove/proposal Commit同时保存原操作、精确字节、原epoch、
-causal parent及是否需要Hub确认，与pending状态处于同一snapshot。HTTP500、超时或读响应失败都视为
-发布结果不明，不丢弃/重造Commit；重启后核对Hub建立目标epoch的首条记录（作者/设备/原字节须匹配），
-或在epoch仍可推进时原样重发，由Hub原子E→E+1约束仲裁。后续普通行重放相同字节不能冒充epoch赢家。
-另一Commit已获胜时返回明确冲突，保留本地待核状态，不自动合并本地不同pending或重建群。
-失去Hub认证不能把尚未确认的远端发布降级成本地成功；任何snapshot写入失败向调用方返回错误，
-合并后写入失败的尾步骤也必须重试落盘。当前实现没有自动解决真实竞争分支的入口。
+快照将 MemoryStorage 的原始键值按字典序写入 spine 的本机私有表，使用 `put_private_blob` 的
+SQLite UPSERT，不经签名事件 append。待发布的 add/remove/proposal Commit 同时保存原操作、
+精确字节、原 epoch、causal parent，与 pending 状态处于同一 snapshot。HTTP500、超时或读响应
+失败都视为发布结果不明，不丢弃/重造 Commit；重启后按本地 snapshot 与签名元数据对账。
+失去认证不能把尚未确认的远端发布降级成本地成功；任何 snapshot 写入失败向调用方返回错误，
+合并后写入失败的尾步骤也必须重试落盘。
 
-邀请交接另按KeyPackage摘要保存本机回执，独立于最新publication；原收件人、协管/普通成员意图、
-签名公钥、Welcome/树/Commit及原epoch保持绑定。合并Add后即记录确认，后续正常commit不能覆盖原交接；
-重试返回原Welcome的epoch，收件人用该Welcome入群后再同步后续epoch，不再追加Add或合并其它pending。
-Hub成员授权和本机grant注册表先完成，之后才记录授权尾步骤完成；成功返回也可能丢失，故不删除回执或用TTL猜测交付。
-重试先同步后续成员变更；已撤销/离群的原签名公钥使回执永久失效，本机撤销意图在Hub DELETE之前落盘。
-同KeyPackage更改目标/授权输入会被拒绝；明确的新邀请需新KeyPackage，旧回执不会因同一成员重新加入而复活。
-这些回执仅在同一spine私有表snapshot中保留，没有云队列或自动回收；没有原绑定回执的旧邀请不自动推断/迁移。
+邀请交接另按 KeyPackage 摘要保存本机回执，独立于最新 publication；原收件人、协管/普通成员意图、
+签名公钥、Welcome/树/Commit 及原 epoch 保持绑定。合并 Add 后即记录确认，后续正常 commit 不能
+覆盖原交接。**Welcome 当前由本地 CLI 交接**：`glit group invite` 打印 Welcome，
+`glit group join --welcome` 读入；正文与其它原件经 DirectIp，Welcome 后续会走授权 DirectIp。
+成员授权和本机 grant 注册表先完成，之后才记录授权尾步骤完成；成功返回也可能丢失，故不删除回执
+或用 TTL 猜测交付。已撤销/离群的原签名公钥使回执永久失效；同 KeyPackage 更改目标/授权输入会被拒绝。
+这些回执仅在同一 spine 私有表 snapshot 中保留，没有云队列或自动回收；没有原绑定回执的旧邀请不自动推断/迁移。
 
-上游 RC 已更改若干 enum 的
-存储标签，外层快照版本号不表示其内层存储跨版本兼容。这里仅支持本次依赖版本产生的状态恢复，
-不提供 OpenMLS 0.8 旧状态迁移或旧客户端兼容，也未启用 `0-8-1-storage-format`。
-发布回滚不能让旧程序读取 RC 写出的群快照；恢复必须保留全部新写入，使用支持当前 RC 存储格式的
-兼容构建和同格式快照，兼容构建还必须保留待确认发布意图与独立邀请回执。不提供无损降级到 0.8 的路径；
-回退旧备份丢弃新写入、自动重建群都不算回滚成功。
+上游 RC 已更改若干 enum 的存储标签，外层快照版本号不表示其内层存储跨版本兼容。这里仅支持本次
+依赖版本产生的状态恢复，不提供 OpenMLS 0.8 旧状态迁移或旧客户端兼容，也未启用
+`0-8-1-storage-format`。发布回滚不能让旧程序读取 RC 写出的群快照；恢复必须保留全部新写入，
+使用支持当前 RC 存储格式的兼容构建和同格式快照，兼容构建还必须保留待确认发布意图与独立邀请回执。
+不提供无损降级到 0.8 的路径；回退旧备份丢弃新写入、自动重建群都不算回滚成功。
 候选依赖必须通过官方 MLS KAT 与独立协议/持久化审查后才可采用，普通建群往返测试不替代该门禁。
 
 ## 11. 通道、能力与桥接
 
-- **七通道族**：`feishu`、`wecom`、`dingtalk`、`telegram`、`email`、`webhook`、`system-intents`，
+- **出站通道族**：`feishu`、`wecom`、`dingtalk`、`telegram`、`email`、`webhook`、`system-intents`，
   位于 `packages/channels/` 与 `crates/gleanit-channels/src/drivers`。
+- **入站来源**：只有三种，守护进程主动建连——Telegram bot poll、飞书企业自建应用长连接、
+  钉钉 Stream。不支持纯 push Webhook、企业微信 XML 回调与 IMAP。凭据只经受保护的 stdin JSON
+  配置，独立于出站 token。`glit channel ingress configure/status/result/disable` 管理它们。
 - **能力包**：2.0.0 GA 不再分发未接入运行的占位能力包；旧 SayIt 快照入口已由自动拉取取代。
 - **宿主插件**：`packages/harness-enhancers/` 下每个宿主一个插件包，钩子一律调用 `glit hook --host <宿主>`、
   工具一律经 `glit mcp`，插件里不写逻辑。受管运行不挂任何钩子：核心由回环网关在每次请求里钉在

@@ -43,10 +43,10 @@ GleanIt 不是聊天应用，也不是又一个 agent 框架。它把一个 Agen
 | 送进去 | 会话开始送入他的核心（底线、部署约束、核心价值、性情、对你的了解），每次提交带上相关往事，压缩后重送 |
 | 写回来 | 你亲口说的「记住 / 不对 / 别再提 / 忘掉」当场生效并与对话记录核对；模型自己想记的只作参考；你不在时他借你的宿主回想相处，提议经仲裁才沉淀 |
 | 记忆 | 单写者签名 HLC 事件脊柱 + SQLite WAL 物化视图；良知的每次变更是一条可重放的事件，条目正文各用一把钥匙封存，抹除即销毁钥匙 |
-| 隐私 | `zstd` + 分桶填充 + `XChaCha20-Poly1305` 的 E2EE Packfile；Hub 只存密文与配额 |
+| 隐私 | 本机 `zstd` + 分桶填充 + `XChaCha20-Poly1305` 的 E2EE Packfile；账号、名册、群与入站只在云端保存签名元数据，记忆正文与原件经设备间 DirectIp 交付 |
 | 良知 | `ROOT(100)` / `OPERATOR(80)` / `SELF_CORE(70)` 锁死；底线由你亲手签；有界段在预算内演化 |
 | 运行时 | 盲微内核 + 无容器 OS 沙箱 + 洁净室 `Verifier`；守护进程自身不调用模型，不重造底层 Coding Agent |
-| 组网 | `iroh 1.5` 打洞 + `gleanit-hub`（中继 / QAD / 配额 / 密文同步），默认登录官方 Hub |
+| 组网 | `iroh 1.5` 打洞 + 设备间 DirectIp 直连同步；账号 OAuth 与名册走 Registry 元数据面；`gleanit-hub` bootstrap 只做中继、UDP 7842 QAD 与 health |
 | 自有界面 | 治理面只看和签；原生托盘提供状态、打开治理面、启动/停止与退出 |
 
 它**不是**：聊天应用、又一个 agent 框架、云端 RAG 记忆库，也不是一个把灵魂仓库同步到
@@ -61,12 +61,13 @@ Git 服务器的工具（V1 的 Git 灵魂仓库已彻底移除，见
 curl -fsSL https://gleanit.plutokeating.beer/install | bash
 glit doctor        # 逐个宿主核对：送核心、送往事、收信号、压缩后不丢
 glit open          # 治理面：他、我、我们、往事、底线、宿主、设备、记录
-glit login         # 登录官方 Hub（第一次登录即注册），多设备从这里开始
+glit login         # 用浏览器登录官方账号（第一次登录即注册）；自建时加 --origin/--issuer/--client-id/--bootstrap/--qad
 glit export ./sea.zip   # 人能读的海 + 签名事件 + 口令封存的恢复包
 glit import ./sea.zip   # 在新机器的空目录里原样恢复
-glit recovery-code      # 生成应急码：所有设备都丢了时，glit recover 凭它与登录口令找回他
+glit pair start         # 生成签名邀请文件，交给新设备；新设备读指纹后由你完整核对
 glit sayit connect --all-projects # 授权 SayIt Product 连接，后台按范围拉取结构记录
 glit sayit pull          # 立即拉取；可用 --home DIR 指定已运行的 daemon，只输出计数摘要
+glit channel ingress configure --config-stdin  # 配 Telegram bot / 飞书企业自建 / 钉钉 Stream 入站
 glit bring ~/notes      # 把已有的笔记、对话导出与角色卡带进来；glit bring --undo <批次> 整批撤回
 glit bring --watch ~/vault  # 让一个笔记目录一直流进来：改了接替、删了抹除
 ```
@@ -115,10 +116,11 @@ flowchart TB
   end
 
   subgraph Fabric["协同与连接"]
-    Hub["gleanit-hub<br/>relay / QAD / 密文同步 / 配额"]
-    Lease["两态围栏租约<br/>witness_epoch / Partition-Local"]
-    Group["openmls 群组<br/>水位线 / ANP-P9 / StewardGrant"]
-    Channels["七通道族<br/>飞书 / 企微 / 钉钉 / TG / 邮件 / Webhook / 系统意图"]
+    Hub["gleanit-hub bootstrap<br/>relay / UDP 7842 QAD / health"]
+    Direct["设备间 DirectIp<br/>iroh 1.5 打洞 / 中继兜底"]
+    Lease["两态围栏租约<br/>Registry 见证 / Partition-Local"]
+    Group["openmls 群组<br/>签名元数据候选 / 原件 DirectIp"]
+    Ingress["三路入站<br/>Telegram poll / 飞书长连接 / 钉钉 Stream"]
   end
 
   Hosts -- "钩子 / MCP（glit hook、glit mcp）" --> IPC
@@ -132,11 +134,12 @@ flowchart TB
   Ewave --> Spine
   Spine --> Packs
   Domains --> Ewave
-  Packs <--> Hub
+  Packs <--> Direct
+  Direct <--> Hub
   Lease <--> Hub
+  Group <--> Direct
   Group <--> Hub
-  Channels <--> Hub
-  Hub <--> Channels
+  Ingress --> Group
 ```
 
 四层划分、crate 映射、数据流与各子系统不变量见
@@ -193,16 +196,18 @@ glit doctor             # 按宿主体检：送核心、送往事、收信号、
 glit open               # 打开治理面（只有「看」和「签」）
 glit status             # 守护进程 / 脊柱 / Heart / fabric 状态
 glit agents             # 发现已安装的 Coding Agent（并行探测）
-glit login              # 登录官方 Hub（--hub 指向自建的）
+glit login              # 用浏览器登录官方账号（自建时加 --origin/--issuer/--client-id/--bootstrap/--qad）
 glit reflect            # 让他现在就回想一次最近的相处
 glit export ./backup.zip
 glit import ./backup.zip
-glit pair start         # 抗量子 X-Wing 设备配对
+glit pair start         # 生成签名邀请文件，交给新设备
+glit pair join --invitation FILE    # 新设备读取邀请文件并显示完整指纹
+glit pair approve --fingerprint HEX # 已有设备完整核对指纹后批准
 glit group list         # openmls 群协议底座（不是 GA 用户入口）
-glit channel list       # 七大通道协议底座（不是 GA 用户入口）
+glit channel list       # 通道协议底座（不是 GA 用户入口）
+glit channel ingress status   # 三路入站（Telegram / 飞书 / 钉钉）状态
 glit domain list        # 五大领域包声明、校验与切换审计
 glit sayit connect --all-projects # 授权 SayIt Product 连接（也可 --projects id,id）
-glit webhook status
 ```
 
 全部子命令与参数以 `glit --help` 与 `crates/gleanit-daemon/src/bin/glit.rs` 为准；`glit up`
@@ -230,8 +235,9 @@ glit import-v1 --soul-dir /path/to/v1-soul --db /path/to/v1-sessions.sqlite
 5. **改动要你亲口说**：宿主会话里的纠正、不主动提、抹除只在你这一句话里说了才执行，回合结束与对话记录核对；
    模型在命令行里调用宿主专用入口会被拒；对话里的改动最高只写到「关于我」，底线只能在治理面签。
 6. **抹除是真删**：每个条目一把钥匙，抹除即销毁钥匙；本机库、预写日志、全文索引与检索索引里都不留正文。
-7. **零知识 Hub**：Hub 只见 HPKE 密封的 webhook 队列、密文 Packfile、哈希与配额；不持有
-   任何明文记忆或模型密钥。
+7. **云端只见签名元数据**：账号、名册、群授权与入站元数据保存在 `services/gleanit-api`，
+   Hub bootstrap 只做 relay / QAD / health，不存密文 Packfile、租约、群提交或 Webhook 队列；
+   记忆正文、群原件与 Welcome 密钥材料不经云端存储。
 8. **供应链**：`deny.toml` 硬阻断 GPL/AGPL 进入 `Apache-2.0` 工作区；发布产物经
    `scripts/gen-sums.sh` 生成 `SHA256SUMS` + Ed25519 签名；仓库零密钥、零真实个人数据。
 
@@ -243,14 +249,16 @@ glit import-v1 --soul-dir /path/to/v1-soul --db /path/to/v1-sessions.sqlite
 事务、删除规则与 `synchronous=NORMAL` 不变，版本检测不替代行为回归或断电耐久验证。
 
 密码学依赖升级候选固定 Dalek 5.1 / Ed25519 3 / X25519 3 和 OpenMLS 0.10.0-rc.1，
-保持既有经典 MLS suite、OPAQUE、X-Wing 与签名线格式。官方 MLS 已知答案门禁由
+保持既有经典 MLS suite、X-Wing 与签名线格式。官方 MLS 已知答案门禁由
 `scripts/tests/openmls_kat.sh` 和 CI 独立执行；通过该门禁后仍需独立审查与发布验收。
 群状态只验证同版本恢复，不迁移 OpenMLS 0.8 旧快照；
 版本与回滚边界见 [架构](docs/ARCHITECTURE.md#10-群组)及 [安全模型](docs/SECURITY.md#9-供应链)。
-群Commit的未知发布结果通过spine私有表snapshot保留原pending/字节；重启核对Hub的实际epoch赢家，
-不凭同设备身份或HTTP失败清理候选。该恢复路径不使用签名事件日志重放。
-邀请Welcome和授权回执独立保存，后续正常epoch不会覆盖未交付结果；同KeyPackage只能恢复原收件人/授权意图，
-已撤销或离群的旧邀请不能重新授权。
+云端只存群签名授权、候选顺序、head 与摘要、短期签名地址 presence；正文、Welcome 与树材料
+不上云，由授权成员经 DirectIp 交换。云端不仲裁 MLS epoch。群 Commit 的未知发布结果通过
+spine 私有表 snapshot 保留原 pending 与字节，不凭同设备身份或 HTTP 失败清理候选。
+邀请 Welcome 当前仍由本地 CLI 交接（`glit group invite` 输出、`glit group join --welcome` 读入），
+正文与原件经 DirectIp；Welcome 后续会走授权 DirectIp。授权回执独立保存，后续正常 epoch 不会覆盖未交付结果；
+同 KeyPackage 只能恢复原收件人/授权意图，已撤销或离群的旧邀请不能重新授权。
 
 本仓时间编解码固定使用 `time =0.3.55`，非 Windows 的安静时段使用
 `jiff =1.1.0` 显式查询当前系统时区，Windows 使用原生 offset 查询；读取失败则停止本轮后台反思/探索。
@@ -275,8 +283,8 @@ CI 的 Rust job 执行 licenses、bans、sources，advisories 不作为发布阻
 | 文档 | 内容 |
 | --- | --- |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 四层架构、crate 地图、数据流、脊柱/Packfile、eWave、内核、沙箱、fabric、群组、通道、领域包、IPC、客户端 |
-| [docs/PROTOCOL.md](docs/PROTOCOL.md) | 脊柱事件/HLC/Pack AAD、Hub REST/relay/QAD、群组提交协议、配对与纪元、通道信封、错误码 |
-| [docs/SECURITY.md](docs/SECURITY.md) | 威胁模型、沙箱边界、零知识 Hub、凭据代理、良知权威、供应链与密钥纪律 |
+| [docs/PROTOCOL.md](docs/PROTOCOL.md) | 脊柱事件/HLC/Pack AAD、bootstrap relay/QAD、Registry 元数据与 DirectIp、群签名元数据、邀请配对、三路入站、错误码 |
+| [docs/SECURITY.md](docs/SECURITY.md) | 威胁模型、沙箱边界、云端签名元数据边界、DirectIp、凭据代理、良知权威、供应链与密钥纪律 |
 | [docs/DOMAIN_PACK_GUIDE.md](docs/DOMAIN_PACK_GUIDE.md) | 领域包 schema、监护人签名、`SafetyEnvelope`、Verifier 规则、编写与测试流程 |
 | [docs/MIGRATION_V1_TO_V2.md](docs/MIGRATION_V1_TO_V2.md) | V1 移除项、`glit import-v1` 映射、导出/恢复、注意事项 |
 | [docs/ACCESSIBILITY_CHECKLIST.md](docs/ACCESSIBILITY_CHECKLIST.md) | 五端无障碍检查清单与延后项 |
