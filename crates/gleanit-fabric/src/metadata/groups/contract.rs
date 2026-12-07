@@ -549,10 +549,7 @@ impl GroupPresence {
         author.validate()?;
         uint(self.issued_at)?;
         uuid(&self.nonce)?;
-        if self.room != scope.room
-            || self.agent != author.agent
-            || self.device != author.device
-        {
+        if self.room != scope.room || self.agent != author.agent || self.device != author.device {
             return Err(E::Integrity);
         }
         super::super::dto::candidates(&self.candidates)
@@ -571,11 +568,7 @@ impl GroupPresence {
     }
     pub fn verify(&self, scope: &GroupScope, author: &GroupAuthor) -> R<()> {
         self.validate(scope, author)?;
-        verify(
-            &author.key,
-            &self.signature,
-            self.projection(scope, author),
-        )
+        verify(&author.key, &self.signature, self.projection(scope, author))
     }
     pub fn to_bytes(&self) -> R<Vec<u8>> {
         encode(self)
@@ -629,8 +622,8 @@ mod presence_tests {
 
     #[test]
     fn presence_signature_binds_candidates_and_rejects_tampering() -> R<()> {
-        let device = DeviceIdentity::generate(DeviceId::new_v4())
-            .map_err(|_| E::InvalidConfiguration)?;
+        let device =
+            DeviceIdentity::generate(DeviceId::new_v4()).map_err(|_| E::InvalidConfiguration)?;
         let record = device.public_record();
         let scope = GroupScope {
             authority_digest: [1; 32],

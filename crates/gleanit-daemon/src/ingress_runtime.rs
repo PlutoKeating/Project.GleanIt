@@ -339,6 +339,6 @@ impl IngressRuntime {
         self.ack_progress(AckOutcome::Sent(ack.id))
     }
 }
-fn borrowed(access: &AccountAccess) -> metadata::AccountAccess<'_> {
+pub(crate) fn borrowed(access: &AccountAccess) -> metadata::AccountAccess<'_> {
     metadata::AccountAccess::from_verified(access.metadata(), access.access_token())
 }

@@ -415,12 +415,9 @@ impl Actor {
                             Err(_) => continue,
                         }
                     };
-                    let Ok(admission) = core.accept_ingress(
-                        &item.business_id,
-                        item.kind,
-                        &envelope,
-                        &target,
-                    ) else {
+                    let Ok(admission) =
+                        core.accept_ingress(&item.business_id, item.kind, &envelope, &target)
+                    else {
                         continue;
                     };
                     if admission.phase != crate::daemon::AdmissionPhase::Ready {
@@ -446,7 +443,8 @@ impl Actor {
                     }
                     match core.dispatch_ingress(&item.business_id) {
                         Ok(done) => {
-                            let terminal = if done.phase == crate::daemon::AdmissionPhase::Complete {
+                            let terminal = if done.phase == crate::daemon::AdmissionPhase::Complete
+                            {
                                 gleanit_channels::inbox::BusinessState::Complete
                             } else {
                                 gleanit_channels::inbox::BusinessState::DeadLetter

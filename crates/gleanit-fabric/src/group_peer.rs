@@ -154,9 +154,7 @@ impl GroupPeerRequest {
             return Err(GroupPeerError::InvalidRequest);
         }
         match &self.part {
-            GroupPeerPart::KeyPackage { operation_id }
-                if !uuid(operation_id) =>
-            {
+            GroupPeerPart::KeyPackage { operation_id } if !uuid(operation_id) => {
                 return Err(GroupPeerError::InvalidRequest);
             }
             GroupPeerPart::Original {
@@ -165,19 +163,14 @@ impl GroupPeerRequest {
             } if !uuid(operation_id) || !hex32(original_digest) => {
                 return Err(GroupPeerError::InvalidRequest);
             }
-            GroupPeerPart::Archive { limit, .. }
-                if !(1..=MAX_ARCHIVE_ITEMS).contains(limit) =>
-            {
+            GroupPeerPart::Archive { limit, .. } if !(1..=MAX_ARCHIVE_ITEMS).contains(limit) => {
                 return Err(GroupPeerError::InvalidRequest);
             }
             GroupPeerPart::Join {
                 invite_id,
                 candidate_digest,
                 keypackage_digest,
-            } if !uuid(invite_id)
-                || !hex32(candidate_digest)
-                || !hex32(keypackage_digest) =>
-            {
+            } if !uuid(invite_id) || !hex32(candidate_digest) || !hex32(keypackage_digest) => {
                 return Err(GroupPeerError::InvalidRequest);
             }
             _ => {}
@@ -199,24 +192,32 @@ impl GroupPeerReply {
             return Err(GroupPeerError::Limit);
         }
         match (&request.part, self) {
-            (GroupPeerPart::KeyPackage { .. }, Self::KeyPackage { keypackage_digest, bytes })
-                if hex32(keypackage_digest) && !bytes.is_empty() => Ok(()),
             (
-                GroupPeerPart::Original { .. },
-                Self::Original { bytes },
-            ) if !bytes.is_empty() => {
+                GroupPeerPart::KeyPackage { .. },
+                Self::KeyPackage {
+                    keypackage_digest,
+                    bytes,
+                },
+            ) if hex32(keypackage_digest) && !bytes.is_empty() => Ok(()),
+            (GroupPeerPart::Original { .. }, Self::Original { bytes }) if !bytes.is_empty() => {
                 // The daemon verifies SHA256(Original) against the signed candidate;
                 // this transport layer only enforces the closed reply shape and size.
                 Ok(())
             }
             (GroupPeerPart::Archive { after, .. }, Self::Archive { bytes, next, done })
-                if !bytes.is_empty() && (*next >= *after || *done) => Ok(()),
+                if !bytes.is_empty() && (*next >= *after || *done) =>
+            {
+                Ok(())
+            }
             (
                 GroupPeerPart::Join { .. },
-                Self::Join { proof, welcome, ratchet_tree },
+                Self::Join {
+                    proof,
+                    welcome,
+                    ratchet_tree,
+                },
             ) if !proof.is_empty() && !welcome.is_empty() && !ratchet_tree.is_empty() => Ok(()),
             _ => Err(GroupPeerError::InvalidResponse),
         }
     }
 }
-

@@ -3670,9 +3670,7 @@ fn run_group(args: &[String]) -> Result<()> {
                 GleanItError::invalid_id("glit group quarantine", "缺少 --reason <原因>")
             })?,
         },
-        "claim-owner" => IpcRequest::GroupClaimOwner {
-            room_id: require_group_room(room)?,
-        },
+
         "list" => IpcRequest::GroupList,
         "members" => IpcRequest::GroupMembers {
             room_id: require_group_room(room)?,
@@ -3722,13 +3720,13 @@ fn run_group(args: &[String]) -> Result<()> {
             }
             for summary in rooms {
                 println!(
-                    "{}  epoch={} members={} secrecy={} watermark={} hub={}",
+                    "{}  epoch={} members={} secrecy={} watermark={} metadata={}",
                     summary.room_id,
                     summary.mls_epoch,
                     summary.members.len(),
                     summary.secrecy_level,
                     summary.last_seen_group_seq,
-                    if summary.hub_connected {
+                    if summary.metadata_connected {
                         "connected"
                     } else {
                         "local"

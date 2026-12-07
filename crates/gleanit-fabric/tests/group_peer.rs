@@ -30,7 +30,10 @@ struct Material {
 impl Material {
     fn new(scope: GroupPeerScope, keys: &[&DeviceIdentity]) -> Self {
         Self {
-            allowed: keys.iter().map(|d| d.public_record().ed25519_pubkey).collect(),
+            allowed: keys
+                .iter()
+                .map(|d| d.public_record().ed25519_pubkey)
+                .collect(),
             scope,
             calls: AtomicUsize::new(0),
             checks: AtomicUsize::new(0),
@@ -49,7 +52,11 @@ impl GroupPeerHandler for Material {
         request: &GroupPeerRequest,
     ) -> GroupPeerResult<GroupPeerReply> {
         self.revalidate(_context, request)?;
-        if *self.missing.lock().map_err(|_| GroupPeerError::Unauthorized)? {
+        if *self
+            .missing
+            .lock()
+            .map_err(|_| GroupPeerError::Unauthorized)?
+        {
             return Err(GroupPeerError::MaterialUnavailable);
         }
         self.calls.fetch_add(1, Ordering::SeqCst);
@@ -79,9 +86,7 @@ impl GroupPeerHandler for Material {
         request: &GroupPeerRequest,
     ) -> GroupPeerResult<()> {
         self.checks.fetch_add(1, Ordering::SeqCst);
-        if request.scope != self.scope
-            || !self.allowed.contains(context.peer_public_key())
-        {
+        if request.scope != self.scope || !self.allowed.contains(context.peer_public_key()) {
             return Err(GroupPeerError::Unauthorized);
         }
         Ok(())
@@ -177,10 +182,7 @@ async fn keypackage_original_archive_and_join_round_trip() -> TestResult {
         GroupPeerReply::Original { bytes } => assert_eq!(bytes, b"synthetic-original"),
         _ => return Err("unexpected group reply".into()),
     }
-    let archive = f.request(GroupPeerPart::Archive {
-        after: 0,
-        limit: 4,
-    });
+    let archive = f.request(GroupPeerPart::Archive { after: 0, limit: 4 });
     match channel.request(archive).await? {
         GroupPeerReply::Archive { bytes, done, .. } => {
             assert_eq!(bytes, b"synthetic-archive");

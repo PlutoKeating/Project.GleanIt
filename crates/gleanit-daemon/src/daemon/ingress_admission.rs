@@ -2,7 +2,7 @@
 //! All persistence uses the core's existing spine writer, never a second database.
 use super::*;
 use crate::network_account::{IngressResultView, SourceInput, StoredSource};
-use gleanit_channels::{inbox::EventKind, ChannelEnvelope};
+use gleanit_channels::{ChannelEnvelope, inbox::EventKind};
 use gleanit_crypto::{DeviceSealedSecret, open_for_device, seal_for_device};
 use gleanit_spine::{
     AtomicPrivateBlobStore, LocalAppendError, MaterializedMessage, MaterializedStore,
@@ -84,39 +84,81 @@ fn binding(kind: EventKind, envelope: &ChannelEnvelope, target: &IngressTarget) 
     Ok(blake3::hash(&bytes).to_hex().to_string())
 }
 fn record(state: &DaemonMutableState, id: &str) -> Result<Option<(String, AdmissionRecord)>> {
-    state.kernel.spine().store().get_private_blob(&admission_key(id)?)?.map(|bytes| {
-        let value = serde_json::from_str(&bytes).map_err(|_| invalid())?;
-        Ok((bytes, value))
-    }).transpose()
+    state
+        .kernel
+        .spine()
+        .store()
+        .get_private_blob(&admission_key(id)?)?
+        .map(|bytes| {
+            let value = serde_json::from_str(&bytes).map_err(|_| invalid())?;
+            Ok((bytes, value))
+        })
+        .transpose()
 }
 fn append_failure(state: &mut DaemonMutableState, error: LocalAppendError) -> GleanItError {
     match error {
         LocalAppendError::NotCommitted(error) => error,
         LocalAppendError::RecoveryRequired => {
             state.ingress_recovery_required = true;
-            GleanItError::StorageError { detail: "ingress writer requires reopen and reconciliation".into() }
+            GleanItError::StorageError {
+                detail: "ingress writer requires reopen and reconciliation".into(),
+            }
         }
     }
 }
 fn materialize(state: &mut DaemonMutableState, event: &AdmissionEvent) -> Result<()> {
-    if event.event_kind == EventKind::Ignored { return Ok(()); }
+    if event.event_kind == EventKind::Ignored {
+        return Ok(());
+    }
     let id = format!("ingress/{}/{}", event.source_id, event.payload.external_id);
-    let old = state.kernel.spine().store().list_messages(None)?.into_iter().find(|message| message.message_id == id);
+    let old = state
+        .kernel
+        .spine()
+        .store()
+        .list_messages(None)?
+        .into_iter()
+        .find(|message| message.message_id == id);
     // An initial Message arriving after its Edit must not erase the update.
-    if event.event_kind == EventKind::Message && old.is_some() { return Ok(()); }
-    state.kernel.spine_mut().store_mut().upsert_message(&MaterializedMessage {
-        message_id: id,
-        thread_key: format!("ingress/{}/{}", event.source_id, event.payload.thread_hint.as_deref().unwrap_or(&event.payload.sender)),
-        role: "user".into(), channel: event.payload.channel.clone(),
-        body_origin: format!("ingress/{}", event.source_id), content: event.payload.text.clone(),
-        ts_ms: event.payload.received_at_ms,
-    })
+    if event.event_kind == EventKind::Message && old.is_some() {
+        return Ok(());
+    }
+    state
+        .kernel
+        .spine_mut()
+        .store_mut()
+        .upsert_message(&MaterializedMessage {
+            message_id: id,
+            thread_key: format!(
+                "ingress/{}/{}",
+                event.source_id,
+                event
+                    .payload
+                    .thread_hint
+                    .as_deref()
+                    .unwrap_or(&event.payload.sender)
+            ),
+            role: "user".into(),
+            channel: event.payload.channel.clone(),
+            body_origin: format!("ingress/{}", event.source_id),
+            content: event.payload.text.clone(),
+            ts_ms: event.payload.received_at_ms,
+        })
 }
-fn admit_reserved(state: &mut DaemonMutableState, old: String, mut saved: AdmissionRecord) -> Result<IngressAdmission> {
-    if state.ingress_recovery_required { return Err(invalid()); }
+fn admit_reserved(
+    state: &mut DaemonMutableState,
+    old: String,
+    mut saved: AdmissionRecord,
+) -> Result<IngressAdmission> {
+    if state.ingress_recovery_required {
+        return Err(invalid());
+    }
     let spine = state.kernel.spine();
     let device = spine.local_device().device_id();
-    let seq = spine.store().device_chain_head(device)?.map_or(Some(1), |(seq, _)| seq.checked_add(1)).ok_or_else(invalid)?;
+    let seq = spine
+        .store()
+        .device_chain_head(device)?
+        .map_or(Some(1), |(seq, _)| seq.checked_add(1))
+        .ok_or_else(invalid)?;
     let event = admission_event(&saved);
     saved.admission.position = Some(IngressPosition { device, seq });
     saved.admission.phase = if saved.kind == EventKind::Message {
@@ -126,8 +168,17 @@ fn admit_reserved(state: &mut DaemonMutableState, old: String, mut saved: Admiss
     };
     let replacement = serde_json::to_string(&saved).map_err(|_| invalid())?;
     let payload = serde_json::to_string(&event).map_err(|_| invalid())?;
-    let change = PrivateBlobCas::new(admission_key(&saved.admission.business_id)?, Some(old), Some(replacement));
-    if let Err(error) = state.kernel.spine_mut().append_event_atomic(gleanit_crypto::PackCompartment::ExternalChannel, &payload, vec![change], now_unix_ms()) {
+    let change = PrivateBlobCas::new(
+        admission_key(&saved.admission.business_id)?,
+        Some(old),
+        Some(replacement),
+    );
+    if let Err(error) = state.kernel.spine_mut().append_event_atomic(
+        gleanit_crypto::PackCompartment::ExternalChannel,
+        &payload,
+        vec![change],
+        now_unix_ms(),
+    ) {
         return Err(append_failure(state, error));
     }
     materialize(state, &event)?;
@@ -245,11 +296,8 @@ impl SharedDaemonCore {
             }
             materialize(&mut state, &admission_event(&saved))?;
             if saved.admission.phase == AdmissionPhase::Unknown
-                && let Some((phase, final_text)) = signed_outcome(
-                    &state,
-                    id,
-                    saved.admission.position.as_ref(),
-                )?
+                && let Some((phase, final_text)) =
+                    signed_outcome(&state, id, saved.admission.position.as_ref())?
             {
                 saved.admission.phase = phase;
                 saved.admission.final_text = final_text;
@@ -326,7 +374,12 @@ impl SharedDaemonCore {
 
     pub(crate) fn ingress_dispatch_started(&self, id: &str, run_id: RunId) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| invalid())?;
-        if self.registry.as_ref().and_then(|view| view.active()).is_none() {
+        if self
+            .registry
+            .as_ref()
+            .and_then(|view| view.active())
+            .is_none()
+        {
             return Err(invalid());
         }
         let (_, mut saved) = record(&state, id)?.ok_or_else(invalid)?;
