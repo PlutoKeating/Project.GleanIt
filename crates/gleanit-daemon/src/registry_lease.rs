@@ -1,16 +1,12 @@
 //! Independent metadata witness. Neither provision nor refresh can instantiate a Hub client.
-use gleanit_crypto::{DeviceIdentity, hex_decode_fixed, hex_encode, roster::Checkpoint};
-use gleanit_fabric::{
-    LeaseWitnessBackend, LeaseWitnessRecord,
-    registry_witness::{RegistryPinStore, RegistryWitness},
-};
+use gleanit_crypto::{hex_decode_fixed, hex_encode, roster::Checkpoint};
+use gleanit_fabric::{LeaseWitnessRecord, registry_witness::RegistryPinStore};
 use gleanit_types::{AgentId, GleanItError, Result};
 use rusqlite::{Connection, OpenFlags, params};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, mpsc},
-    thread,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -150,9 +146,22 @@ impl Live {
     }
 }
 /// The lease thread cannot access the core, packfiles, root key or other network paths.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct RegistryView(Arc<Mutex<Option<Live>>>);
 impl RegistryView {
+    pub(crate) fn clear(&self) {
+        if let Ok(mut live) = self.0.lock() {
+            *live = None;
+        }
+    }
+    pub(crate) fn set(&self, grant: LeaseWitnessRecord, start: Instant) {
+        if let Ok(mut live) = self.0.lock() {
+            *live = Some(Live {
+                grant,
+                deadline: start + Duration::from_secs(20),
+            });
+        }
+    }
     pub(crate) fn active(&self) -> Option<(u64, String)> {
         self.0
             .lock()
@@ -160,123 +169,5 @@ impl RegistryView {
             .as_ref()
             .filter(|l| l.current())
             .map(|l| (l.grant.witness_epoch, l.grant.holder_device_id.clone()))
-    }
-}
-pub(crate) struct RegistryLease {
-    pub(crate) client: Arc<RegistryWitness>,
-    live: Arc<Mutex<Option<Live>>>,
-    stop: Option<mpsc::Sender<()>>,
-    thread: Option<thread::JoinHandle<()>>,
-}
-impl RegistryLease {
-    pub(crate) fn start(
-        home: &Path,
-        agent: AgentId,
-        device: DeviceIdentity,
-        ring: &gleanit_crypto::EpochKeyRing,
-    ) -> Result<Self> {
-        if ring.active_device_pubkey(device.device_id()) != Some(device.ed25519_public_key()) {
-            return Err(denied("local device is not an active member"));
-        }
-        let sub = hex_decode_fixed(
-            "registry account hash",
-            &std::env::var("GLEANIT_REGISTRY_SUB_HASH")
-                .map_err(|_| denied("registry sub not configured"))?,
-        )?;
-        let path = home.join("fabric/registry.token");
-        let file = fs::File::open(path).map_err(|_| denied("registry access token missing"))?;
-        let meta = file
-            .metadata()
-            .map_err(|_| denied("registry access token unavailable"))?;
-        if !meta.is_file() || meta.len() > 16384 {
-            return Err(denied("invalid registry token file"));
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if meta.permissions().mode() & 0o077 != 0 {
-                return Err(denied("registry token file must be private"));
-            }
-        }
-        let token =
-            std::io::read_to_string(file).map_err(|_| denied("cannot read registry token"))?;
-        let id = device.device_id();
-        let client = RegistryWitness::new(
-            sub,
-            agent,
-            device,
-            *ring.root_verifying_key(),
-            ring.current_epoch().get(),
-            token.trim().to_owned(),
-            Arc::new(LocalPins::at(home)),
-        )?;
-        let shared_client = Arc::new(client);
-        let client = Arc::clone(&shared_client);
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| denied("registry runtime unavailable"))?;
-        let (stop, rx) = mpsc::channel();
-        let live = Arc::new(Mutex::new(None::<Live>));
-        let shared = Arc::clone(&live);
-        let thread = thread::Builder::new()
-            .name("gleanit-registry-lease".into())
-            .spawn(move || {
-                loop {
-                    let prior = shared.lock().ok().and_then(|l| {
-                        l.as_ref()
-                            .filter(|l| l.current())
-                            .map(|l| l.grant.witness_epoch)
-                    });
-                    let start = Instant::now();
-                    let ttl = 20_000;
-                    let future = match prior {
-                        Some(epoch) => client.renew_lease(agent, id, epoch, ttl),
-                        None => client.acquire_lease(agent, id, 0, ttl),
-                    };
-                    let grant = rt
-                        .block_on(async {
-                            tokio::time::timeout(Duration::from_secs(8), future).await
-                        })
-                        .ok()
-                        .and_then(Result::ok);
-                    let Ok(mut state) = shared.lock() else { break };
-                    *state = grant.map(|grant| Live {
-                        deadline: start
-                            + Duration::from_millis(
-                                ttl.min((grant.expires_at_ms - grant.updated_at_ms) as u64),
-                            ),
-                        grant,
-                    });
-                    drop(state);
-                    if !matches!(
-                        rx.recv_timeout(Duration::from_secs(5)),
-                        Err(mpsc::RecvTimeoutError::Timeout)
-                    ) {
-                        break;
-                    }
-                }
-            })
-            .map_err(|_| denied("cannot start registry thread"))?;
-        Ok(Self {
-            client: shared_client,
-            live,
-            stop: Some(stop),
-            thread: Some(thread),
-        })
-    }
-    pub(crate) fn view(&self) -> RegistryView {
-        RegistryView(Arc::clone(&self.live))
-    }
-}
-impl Drop for RegistryLease {
-    fn drop(&mut self) {
-        drop(self.stop.take());
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-        if let Ok(mut l) = self.live.lock() {
-            *l = None;
-        }
     }
 }

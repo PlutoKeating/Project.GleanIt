@@ -17,6 +17,17 @@ use serde::{Deserialize, Serialize};
 use crate::daemon::{now_unix_ms, write_private_file};
 use crate::sea_sync::EPOCH_KEY_PREFIX;
 
+mod candidate;
+pub use candidate::{
+    AdoptionCandidate, ConfirmedPair, PairApproval, PairMaterials, validate_pair_materials,
+};
+mod journal;
+pub use journal::{
+    AdoptionGate, AdoptionPhase, AdoptionStatus, acknowledge_adoption,
+    acknowledge_adoption_with_history, adoption_gate, advance_adoption, commit_adoption,
+    prepare_adoption, recover_adoption_commit, resume_adoption,
+};
+
 /// 配对完成后、尚未接管时的全部材料。只在本机，0600。
 const PENDING_ADOPTION: &str = "fabric/pending_adoption.json";
 /// 接管后、第一次重放出旧设备的海之前存在：这期间不收编任何出厂基线。

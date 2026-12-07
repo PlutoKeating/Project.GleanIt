@@ -17,9 +17,9 @@ use gleanit_daemon::host_connect::{
 use gleanit_daemon::host_hook::{HOST_CLAUDE_CODE, run_hook, run_status_line};
 use gleanit_daemon::local_ipc::GroupSenderWire;
 use gleanit_daemon::{
-    DaemonConfig, DaemonFabricConfig, DelegateRunRequest, FabricLoginRequest, GleanItDaemon,
-    IpcClient, IpcRequest, IpcResponse, export_offline_or_via_ipc, import_v1_offline_or_via_ipc,
-    resolve_gleanit_home, restore_offline,
+    DaemonConfig, DaemonFabricConfig, DelegateRunRequest, GleanItDaemon, IpcClient, IpcRequest,
+    IpcResponse, export_offline_or_via_ipc, import_v1_offline_or_via_ipc, resolve_gleanit_home,
+    restore_offline,
 };
 use gleanit_group::floor_control::{Mention, MentionKind};
 use gleanit_harness::{
@@ -60,8 +60,8 @@ Commands:
               --explore sends him out to read about something he got curious about (read-only);
               --quiet-hours 23-8 keeps both out of those hours (off to clear)
   import-v1   Idempotently migrate legacy V1 soul repo and SQLite sessions
-  login       Sign in to the official Hub (or --hub <url>); the first sign-in registers this agent
-  pair        Quantum-safe X-Wing device pairing (start | join | approve | revoke)
+  login       Sign in with your browser; register this Agent or report pairing_required
+  pair        Signed invitation pairing (start | join | approve | status | resume | cancel | revoke)
   nodes       List fabric peers, path kind, Router holder and witness_epoch
   group       openmls 群组：create | invite | join | leave | list | send | members | revoke-steward
   channel     七大通道族：list | enable <name> | disable <name> | status | send <name> --text <...>
@@ -223,7 +223,7 @@ fn run_up(args: &[String]) -> Result<()> {
             "gleanitd foreground ready (ipc={})",
             handle.runtime_info().ipc_http_addr
         );
-        handle.wait_until_stopped();
+        handle.wait_until_stopped()?;
         return Ok(());
     }
 
@@ -529,8 +529,29 @@ fn run_status(args: &[String]) -> Result<()> {
     if let Some(client) = IpcClient::connect_from_home(&glit_home)? {
         match client.call(&IpcRequest::Status)? {
             IpcResponse::Status(st) => {
+                // Account status has a separate master-only IPC method. Do not add
+                // it to DaemonStatus, which is also available to the Web surface.
+                let account = gleanit_daemon::network_account::login::call(
+                    &client,
+                    gleanit_daemon::network_account::Command::Status,
+                )?;
+                let gleanit_daemon::network_account::Reply::Status(account) = account else {
+                    return Err(GleanItError::StorageError {
+                        detail: "invalid account status response".into(),
+                    });
+                };
                 if json_mode {
-                    let s = serde_json::to_string_pretty(&*st).map_err(|e| {
+                    let mut value = serde_json::to_value(&*st).map_err(|e| {
+                        GleanItError::SerializationError {
+                            detail: e.to_string(),
+                        }
+                    })?;
+                    value["account"] = serde_json::to_value(&account).map_err(|e| {
+                        GleanItError::SerializationError {
+                            detail: e.to_string(),
+                        }
+                    })?;
+                    let s = serde_json::to_string_pretty(&value).map_err(|e| {
                         GleanItError::SerializationError {
                             detail: e.to_string(),
                         }
@@ -549,6 +570,7 @@ fn run_status(args: &[String]) -> Result<()> {
                     );
                     print_fabric_status_text(&st.fabric);
                     print_channel_health_text(&st.channels);
+                    println!("account: {}", account.state);
                 }
                 return Ok(());
             }
@@ -596,234 +618,308 @@ fn parse_flag_value<'a>(args: &'a [String], idx: &mut usize, flag: &str) -> Resu
     })
 }
 
-fn parse_pair_code(code: &str) -> Result<(String, String)> {
-    let trimmed = code.trim();
-    let split = trimmed.split_once('.').or_else(|| trimmed.split_once(':'));
-    match split {
-        Some((pairing_id, short_code))
-            if !pairing_id.trim().is_empty() && !short_code.trim().is_empty() =>
-        {
-            Ok((
-                String::from(pairing_id.trim()),
-                String::from(short_code.trim()),
-            ))
-        }
-        _ => Err(GleanItError::CredentialRejected {
-            detail: String::from(
-                "配对码格式应为 `<pairing_id>.<short_code>`（直接复制 `glit pair start` 输出的 pair_code）",
-            ),
-        }),
-    }
-}
-
 fn require_daemon(glit_home: &Path) -> Result<IpcClient> {
     IpcClient::connect_from_home(glit_home)?.ok_or_else(|| GleanItError::StorageError {
         detail: String::from("gleanitd 尚未启动，请先运行 `glit up`"),
     })
 }
 
-fn expect_fabric_hub(client: &IpcClient, hub_flag: Option<&String>) -> Result<()> {
-    let Some(expected) = hub_flag else {
-        return Ok(());
-    };
-    let status = client.call(&IpcRequest::Status)?;
-    match status {
-        IpcResponse::Status(st) => match st.fabric.hub_url.as_deref() {
-            Some(actual)
-                if actual.trim_end_matches('/') == expected.trim().trim_end_matches('/') =>
-            {
-                Ok(())
-            }
-            Some(actual) => Err(GleanItError::StorageError {
-                detail: format!(
-                    "守护进程绑定的 Hub 为 `{actual}`，与 --hub `{expected}` 不一致；请用 `glit up --fabric-hub` 重启"
-                ),
-            }),
-            None => Err(GleanItError::PermissionDenied {
-                detail: format!(
-                    "fabric 未启用，忽略的 --hub `{expected}`；请用 GLEANIT_FABRIC_HUB_URL 或 `glit up --fabric-hub {expected}` 启动"
-                ),
-            }),
-        },
-        IpcResponse::Error { detail, .. } => Err(GleanItError::StorageError { detail }),
-        _ => Err(GleanItError::StorageError {
-            detail: String::from("无法读取守护进程状态"),
-        }),
-    }
-}
-
 fn run_login(args: &[String]) -> Result<()> {
-    let mut home: Option<PathBuf> = None;
-    let mut hub_url: Option<String> = None;
-    let mut token: Option<String> = None;
-    let mut ca_file: Option<PathBuf> = None;
-    let mut pin: Option<String> = None;
-    let mut agent: Option<AgentId> = None;
-    let mut device: Option<DeviceId> = None;
+    use gleanit_daemon::network_account::{Command as AccountCommand, Deployment, Reply, login};
+    let mut home = None;
+    let mut origin = None;
+    let mut issuer = None;
+    let mut client_id = None;
+    let mut bootstrap = None;
+    let mut qad = None;
+    let mut qad_port = 7842;
+    let mut ca = None;
     let mut json_mode = false;
-    let mut pin_from_stdin = false;
-
-    let mut i = 0usize;
+    let mut action = "login";
+    let mut passphrase_stdin = false;
+    let invalid = || GleanItError::PermissionDenied {
+        detail: "invalid login option; see glit login --help".into(),
+    };
+    let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--help" | "-h" => {
+                println!(
+                    "glit login [--home DIR] [--json] [--status | --cancel | --retry | --refresh]\n  --origin HTTPS --issuer HTTPS --client-id ID --bootstrap HTTPS --qad HTTPS\n  --qad-port PORT --ca-file DER    Explicit self-hosted deployment (saved on this device)\n  --passphrase-stdin              Unlock the local root through private stdin when required"
+                );
+                return Ok(());
+            }
             "--json" => json_mode = true,
-            "--pin-stdin" => pin_from_stdin = true,
+            "--status" => action = "status",
+            "--cancel" => action = "cancel",
+            "--retry" => action = "retry",
+            "--refresh" => action = "refresh",
+            "--passphrase-stdin" => passphrase_stdin = true,
             "--home" => home = Some(PathBuf::from(parse_flag_value(args, &mut i, "--home")?)),
-            "--hub" => hub_url = Some(parse_flag_value(args, &mut i, "--hub")?.clone()),
-            "--token" => token = Some(parse_flag_value(args, &mut i, "--token")?.clone()),
+            "--origin" => origin = Some(parse_flag_value(args, &mut i, "--origin")?.clone()),
+            "--issuer" => issuer = Some(parse_flag_value(args, &mut i, "--issuer")?.clone()),
+            "--client-id" => {
+                client_id = Some(parse_flag_value(args, &mut i, "--client-id")?.clone())
+            }
+            "--bootstrap" => {
+                bootstrap = Some(parse_flag_value(args, &mut i, "--bootstrap")?.clone())
+            }
+            "--qad" => qad = Some(parse_flag_value(args, &mut i, "--qad")?.clone()),
+            "--qad-port" => {
+                qad_port = parse_flag_value(args, &mut i, "--qad-port")?
+                    .parse()
+                    .map_err(|_| invalid())?
+            }
             "--ca-file" => {
-                ca_file = Some(PathBuf::from(parse_flag_value(args, &mut i, "--ca-file")?))
+                ca = Some(
+                    fs::read(parse_flag_value(args, &mut i, "--ca-file")?)
+                        .map_err(|_| invalid())?,
+                )
             }
-            "--pin" => pin = Some(parse_flag_value(args, &mut i, "--pin")?.clone()),
-            "--agent" => {
-                let raw = parse_flag_value(args, &mut i, "--agent")?;
-                agent =
-                    Some(
-                        raw.parse::<AgentId>()
-                            .map_err(|e| GleanItError::SerializationError {
-                                detail: format!("非法 --agent: {e}"),
-                            })?,
-                    );
-            }
-            "--device" => {
-                let raw = parse_flag_value(args, &mut i, "--device")?;
-                device = Some(raw.parse::<DeviceId>().map_err(|e| {
-                    GleanItError::SerializationError {
-                        detail: format!("非法 --device: {e}"),
-                    }
-                })?);
-            }
-            other => {
-                return Err(GleanItError::StorageError {
-                    detail: format!("glit login 未知参数: {other}"),
-                });
-            }
+            _ => return Err(invalid()),
         }
         i += 1;
     }
-
-    // 不给地址就是官方 Hub；GLEANIT_HUB_URL 可以改成自建的。
-    let hub = hub_url
-        .or_else(|| {
-            std::env::var("GLEANIT_HUB_URL")
-                .ok()
-                .filter(|v| !v.trim().is_empty())
+    let deployment = if origin.is_some()
+        || issuer.is_some()
+        || client_id.is_some()
+        || bootstrap.is_some()
+        || qad.is_some()
+        || ca.is_some()
+    {
+        Some(Deployment {
+            origin: origin.ok_or_else(invalid)?,
+            issuer: issuer.ok_or_else(invalid)?,
+            client_id: client_id.ok_or_else(invalid)?,
+            bootstrap: bootstrap.ok_or_else(invalid)?,
+            qad: qad.ok_or_else(invalid)?,
+            qad_port,
+            ca_der: ca,
         })
-        .unwrap_or_else(|| String::from(gleanit_daemon::OFFICIAL_HUB_URL));
-    if token.is_none() && pin.is_none() {
-        pin = Some(read_passphrase(
-            pin_from_stdin,
-            "登录口令（第一次登录这台 Hub 时即设定）: ",
-        )?);
-    }
-    let glit_home = resolve_gleanit_home(home);
-    let mut client = require_daemon(&glit_home)?;
-    // 第一次在这台 Hub 注册要用根私钥：它封存着时，在终端里问一次口令（不是终端就不问）。
-    let passphrase = if root_key_sealed(&glit_home) && !pin_from_stdin {
-        use std::io::IsTerminal;
-        if std::io::stdin().is_terminal() {
-            Some(read_passphrase(
-                false,
-                "口令（根密钥用它锁着；第一次注册这台 Hub 时要用）: ",
-            )?)
-        } else {
-            None
-        }
     } else {
         None
     };
-    let request = IpcRequest::FabricLogin(FabricLoginRequest {
-        hub_url: hub.clone(),
-        token,
-        ca_file,
-        pin,
-        agent_id: agent,
-        device_id: device,
-        passphrase,
-    });
-    let mut resp = client.call(&request)?;
-    // 守护进程还没接 Hub：带上这台 Hub 重启它，再登录一次。登录成功后会话落盘，以后启动自动接上。
-    if let IpcResponse::Error { detail, .. } = &resp
-        && detail.contains("fabric 未启用")
-    {
-        let me = std::env::current_exe().map_err(|e| GleanItError::StorageError {
-            detail: format!("无法确定 glit 自身的路径: {e}"),
-        })?;
-        let home_arg = glit_home.to_string_lossy().into_owned();
-        let _ = Command::new(&me)
-            .args(["down", "--home", &home_arg])
-            .status();
-        let up = Command::new(&me)
-            .args(["up", "--home", &home_arg, "--fabric-hub", &hub])
-            .stdout(Stdio::null())
-            .status()
-            .map_err(|e| GleanItError::StorageError {
-                detail: format!("重启守护进程失败: {e}"),
-            })?;
-        if !up.success() {
-            return Err(GleanItError::StorageError {
-                detail: String::from("带上 Hub 地址重启守护进程失败，看看 glit status。"),
-            });
-        }
-        client = require_daemon(&glit_home)?;
-        resp = client.call(&request)?;
-    }
-    match resp {
-        IpcResponse::FabricLogin(res) => {
-            if json_mode {
-                let s = serde_json::to_string_pretty(&res).map_err(|e| {
-                    GleanItError::SerializationError {
-                        detail: e.to_string(),
-                    }
-                })?;
-                println!("{s}");
-            } else {
-                println!(
-                    "logged in to {} as agent={} device={} (auth={})",
-                    res.hub_url, res.agent_id, res.device_id, res.auth_mode
-                );
-                println!(
-                    "lease={} witness_epoch={} peers={}",
-                    res.lease, res.witness_epoch, res.peer_count
-                );
+    let client =
+        require_daemon(&resolve_gleanit_home(home))?.with_timeout(Duration::from_secs(120));
+    let mut reply = match action {
+        "status" => login::call(&client, AccountCommand::Status)?,
+        "cancel" => login::call(&client, AccountCommand::Cancel { operation: None })?,
+        "retry" => login::call(&client, AccountCommand::Register { passphrase: None })?,
+        "refresh" => login::call(&client, AccountCommand::Refresh)?,
+        _ => login::authorize(&client, deployment, |url| {
+            // Only this non-secret literal-loopback address is ever printed or passed to argv.
+            eprintln!("Open {url} (remote terminal: forward this loopback port first)");
+            if let Some((program, prefix)) = browser_opener() {
+                let _ = Command::new(program)
+                    .args(prefix)
+                    .arg(url)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
             }
-            Ok(())
+        })?,
+    };
+    if matches!(&reply, Reply::Status(s) if s.state == "root_unlock_required") {
+        use std::io::IsTerminal;
+        if passphrase_stdin || io::stdin().is_terminal() {
+            reply = login::call(
+                &client,
+                AccountCommand::Register {
+                    passphrase: Some(read_passphrase(passphrase_stdin, "Unlock local root: ")?),
+                },
+            )?;
         }
-        IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),
-        other => Err(GleanItError::StorageError {
-            detail: format!("未知的 IPC 响应: {other:?}"),
-        }),
     }
+    match reply {
+        Reply::Status(status) if json_mode => {
+            println!("{}", serde_json::to_string(&status).map_err(|_| invalid())?)
+        }
+        Reply::Status(status) => println!("{}", status.state),
+        Reply::Cancelled => println!("cancelled"),
+        Reply::Authorization { .. }
+        | Reply::Pair(_)
+        | Reply::Ingress(_)
+        | Reply::IngressResult(_) => return Err(invalid()),
+    }
+    Ok(())
 }
 
 fn run_pair(args: &[String]) -> Result<()> {
-    let Some((sub, rest)) = args.split_first() else {
-        return Err(GleanItError::StorageError {
-            detail: String::from(
-                "用法: glit pair <start|join|approve> [--code <pairing_id>.<short_code>]",
-            ),
-        });
-    };
-    match sub.as_str() {
-        "start" => run_pair_start(rest),
-        "join" => run_pair_join(rest),
-        "approve" => run_pair_approve(rest),
-        "revoke" => run_pair_revoke(rest),
-        other => Err(GleanItError::StorageError {
-            detail: format!(
-                "glit pair 未知子命令: {other}（支持 start / join / approve / revoke）"
-            ),
-        }),
-    }
+    run_peer_pair(args)
 }
 
-struct PairArgs {
-    home: Option<PathBuf>,
-    hub: Option<String>,
-    code: Option<String>,
-    device: Option<DeviceId>,
-    json_mode: bool,
-    passphrase_stdin: bool,
+fn run_peer_pair(args: &[String]) -> Result<()> {
+    use gleanit_daemon::network_account::{
+        Command as AccountCommand, Invitation, PairCommand, Reply, login,
+    };
+    let bad = || GleanItError::PermissionDenied {
+        detail: "invalid pair option; see glit pair --help".into(),
+    };
+    if args.is_empty() || args.iter().any(|v| v == "--help" || v == "-h") {
+        println!(
+            "glit pair start [--out FILE] [--json]\nglit pair join --invitation FILE|- [--json]\nglit pair approve --fingerprint FULL_HEX [--passphrase-stdin]\nglit pair status|resume|cancel [--json]\nglit pair revoke --device UUID [--passphrase-stdin]\nAll commands accept --home DIR. Read the full fingerprint independently on the other device."
+        );
+        return Ok(());
+    }
+    let mut home = None;
+    let mut json = false;
+    let mut invitation = None;
+    let mut fingerprint = None;
+    let mut device = None;
+    let mut out = None;
+    let mut passphrase_stdin = false;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--home" => home = Some(PathBuf::from(parse_flag_value(args, &mut i, "--home")?)),
+            "--json" => json = true,
+            "--invitation" => {
+                invitation = Some(parse_flag_value(args, &mut i, "--invitation")?.clone())
+            }
+            "--fingerprint" => {
+                fingerprint = Some(parse_flag_value(args, &mut i, "--fingerprint")?.clone())
+            }
+            "--device" => {
+                device = Some(
+                    parse_flag_value(args, &mut i, "--device")?
+                        .parse::<DeviceId>()
+                        .map_err(|_| bad())?,
+                )
+            }
+            "--out" => out = Some(PathBuf::from(parse_flag_value(args, &mut i, "--out")?)),
+            "--passphrase-stdin" => passphrase_stdin = true,
+            _ => return Err(bad()),
+        }
+        i += 1;
+    }
+    let home = resolve_gleanit_home(home);
+    let client = require_daemon(&home)?.with_timeout(Duration::from_secs(90));
+    let command = match args[0].as_str() {
+        "start" => PairCommand::Start,
+        "join" => {
+            let path = invitation.ok_or_else(bad)?;
+            let mut bytes = Vec::new();
+            if path == "-" {
+                io::stdin()
+                    .take(65537)
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| bad())?;
+            } else {
+                fs::File::open(path)
+                    .map_err(|_| bad())?
+                    .take(65537)
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| bad())?;
+            }
+            PairCommand::Join {
+                invitation: Box::new(Invitation::from_bytes(&bytes)?),
+            }
+        }
+        "approve" => PairCommand::Approve {
+            fingerprint: fingerprint.ok_or_else(bad)?,
+            passphrase: passphrase_for_root(&home, passphrase_stdin)?,
+        },
+        "status" => PairCommand::Status,
+        "resume" => PairCommand::Resume {
+            passphrase: if passphrase_stdin {
+                Some(read_passphrase(true, "Unlock local root: ")?)
+            } else {
+                None
+            },
+        },
+        "cancel" => PairCommand::Cancel,
+        "revoke" => PairCommand::Revoke {
+            device: device.ok_or_else(bad)?,
+            passphrase: passphrase_for_root(&home, passphrase_stdin)?,
+        },
+        _ => return Err(bad()),
+    };
+    let Reply::Pair(mut status) = login::call(&client, AccountCommand::Pair(command))? else {
+        return Err(bad());
+    };
+    if status.state == "adoption_prepared" && args[0] == "resume" {
+        let me = std::env::current_exe().map_err(|_| bad())?;
+        if !Command::new(&me)
+            .arg("down")
+            .arg("--home")
+            .arg(&home)
+            .stdout(Stdio::null())
+            .status()
+            .map_err(|_| bad())?
+            .success()
+        {
+            return Err(bad());
+        }
+        // Observe the actual same OS lifetime lock, not just deleted run files.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(home.join("daemon.lock"))
+                .map_err(|_| bad())?;
+            if file.try_lock().is_ok() {
+                drop(file);
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(GleanItError::StorageError {
+                    detail: "original writer/node have not stopped; adoption remains pending"
+                        .into(),
+                });
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if !Command::new(&me)
+            .arg("up")
+            .arg("--home")
+            .arg(&home)
+            .stdout(Stdio::null())
+            .status()
+            .map_err(|_| bad())?
+            .success()
+        {
+            return Err(bad());
+        }
+        let client = require_daemon(&home)?.with_timeout(Duration::from_secs(90));
+        let Reply::Pair(resumed) = login::call(
+            &client,
+            AccountCommand::Pair(PairCommand::Resume { passphrase: None }),
+        )?
+        else {
+            return Err(bad());
+        };
+        status = resumed;
+    }
+    if let Some(path) = out {
+        let invite = status.invitation.as_ref().ok_or_else(bad)?;
+        let bytes = serde_json::to_vec_pretty(invite).map_err(|_| bad())?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(path).map_err(|_| bad())?;
+        file.write_all(&bytes).map_err(|_| bad())?;
+        file.sync_all().map_err(|_| bad())?;
+    }
+    if json {
+        print_json(&status)?;
+    } else {
+        println!("{}", status.state);
+        if let Some(fingerprint) = &status.fingerprint {
+            println!("fingerprint: {fingerprint}");
+        }
+        if args[0] == "start"
+            && let Some(invitation) = &status.invitation
+        {
+            print_json(invitation)?;
+        }
+    }
+    Ok(())
 }
 
 /// 根私钥是否已经用口令封存（看本机的密钥文件，不经守护进程）。
@@ -840,280 +936,6 @@ fn passphrase_for_root(glit_home: &Path, from_stdin: bool) -> Result<Option<Stri
         read_passphrase(from_stdin, "口令（根密钥用它锁着）: ").map(Some)
     } else {
         Ok(None)
-    }
-}
-
-fn parse_pair_args(args: &[String], allow_code: bool) -> Result<PairArgs> {
-    let mut out = PairArgs {
-        home: None,
-        hub: None,
-        code: None,
-        device: None,
-        json_mode: false,
-        passphrase_stdin: false,
-    };
-    let mut i = 0usize;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--json" => out.json_mode = true,
-            "--passphrase-stdin" => out.passphrase_stdin = true,
-            "--home" => out.home = Some(PathBuf::from(parse_flag_value(args, &mut i, "--home")?)),
-            "--hub" => out.hub = Some(parse_flag_value(args, &mut i, "--hub")?.clone()),
-            "--code" if allow_code => {
-                out.code = Some(parse_flag_value(args, &mut i, "--code")?.clone())
-            }
-            "--device" => {
-                let raw = parse_flag_value(args, &mut i, "--device")?;
-                out.device = Some(raw.parse::<DeviceId>().map_err(|e| {
-                    GleanItError::SerializationError {
-                        detail: format!("非法 --device: {e}"),
-                    }
-                })?);
-            }
-            other => {
-                return Err(GleanItError::StorageError {
-                    detail: format!("glit pair 未知参数: {other}"),
-                });
-            }
-        }
-        i += 1;
-    }
-    Ok(out)
-}
-
-fn run_pair_start(args: &[String]) -> Result<()> {
-    let parsed = parse_pair_args(args, false)?;
-    let glit_home = resolve_gleanit_home(parsed.home);
-    let client = require_daemon(&glit_home)?;
-    expect_fabric_hub(&client, parsed.hub.as_ref())?;
-    match client.call(&IpcRequest::FabricPairStart)? {
-        IpcResponse::FabricPairStart(res) => {
-            if parsed.json_mode {
-                print_json(&*res)?;
-            } else {
-                println!("pairing_id: {}", res.pairing_id);
-                println!("short_code: {}", res.short_code);
-                println!("pair_code: {}", res.pair_code);
-                println!("expires_at_ms: {}", res.expires_at_ms);
-                println!(
-                    "xwing_hpke_recipient_bundle: {{\"agent_id\":\"{}\",\"hub_url\":\"{}\",\"pairing_id\":\"{}\",\"short_code\":\"{}\",\"xwing_recipient_public_key_hex\":\"{}\"}}",
-                    res.agent_id,
-                    res.hub_url,
-                    res.pairing_id,
-                    res.short_code,
-                    res.xwing_recipient_public_key_hex
-                );
-                println!(
-                    "提示：把 `pair_code` 整段交给新设备的 `glit pair join --code <pair_code>`；审批用 `glit pair approve --code <pair_code>`"
-                );
-            }
-            Ok(())
-        }
-        IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),
-        other => Err(GleanItError::StorageError {
-            detail: format!("未知的 IPC 响应: {other:?}"),
-        }),
-    }
-}
-
-fn run_pair_join(args: &[String]) -> Result<()> {
-    let parsed = parse_pair_args(args, true)?;
-    let code = parsed.code.ok_or_else(|| GleanItError::StorageError {
-        detail: String::from("用法: glit pair join --code <pairing_id>.<short_code>"),
-    })?;
-    let (pairing_id, short_code) = parse_pair_code(&code)?;
-    let glit_home = resolve_gleanit_home(parsed.home);
-    // 新设备通常还没接 Hub：带上 Hub 地址（不给就是官方 Hub）重启守护进程。
-    let hub = parsed
-        .hub
-        .clone()
-        .or_else(|| {
-            std::env::var("GLEANIT_HUB_URL")
-                .ok()
-                .filter(|v| !v.trim().is_empty())
-        })
-        .unwrap_or_else(|| String::from(gleanit_daemon::OFFICIAL_HUB_URL));
-    let client = ensure_fabric_daemon(&glit_home, &hub)?;
-    match client.call(&IpcRequest::FabricPairJoin {
-        pairing_id,
-        short_code,
-    })? {
-        IpcResponse::FabricPairJoin(res) => {
-            if parsed.json_mode {
-                print_json(&res)?;
-                return Ok(());
-            }
-            println!("已发出加入请求。请在已有的那台设备上运行：glit pair approve --code {code}");
-            println!("这边会等它确认（最多十分钟）……");
-            finish_pairing(&glit_home, &client, &res.pairing_id, &short_code_of(&code))
-        }
-        IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),
-        other => Err(GleanItError::StorageError {
-            detail: format!("未知的 IPC 响应: {other:?}"),
-        }),
-    }
-}
-
-/// 守护进程没有接 Hub 时，带上 Hub 地址重启它；已经接了就原样用。
-fn ensure_fabric_daemon(glit_home: &Path, hub: &str) -> Result<IpcClient> {
-    let client = require_daemon(glit_home)?;
-    if let IpcResponse::Status(status) = client.call(&IpcRequest::Status)?
-        && status.fabric.hub_url.is_some()
-    {
-        return Ok(client);
-    }
-    let me = std::env::current_exe().map_err(|e| GleanItError::StorageError {
-        detail: format!("无法确定 glit 自身的路径: {e}"),
-    })?;
-    let home_arg = glit_home.to_string_lossy().into_owned();
-    let _ = Command::new(&me)
-        .args(["down", "--home", &home_arg])
-        .status();
-    let up = Command::new(&me)
-        .args(["up", "--home", &home_arg, "--fabric-hub", hub])
-        .stdout(Stdio::null())
-        .status()
-        .map_err(|e| GleanItError::StorageError {
-            detail: format!("重启守护进程失败: {e}"),
-        })?;
-    if !up.success() {
-        return Err(GleanItError::StorageError {
-            detail: String::from("带上 Hub 地址重启守护进程失败，看看 glit status。"),
-        });
-    }
-    require_daemon(glit_home)
-}
-
-fn short_code_of(code: &str) -> String {
-    code.split_once('.')
-        .map_or_else(String::new, |(_, short)| String::from(short))
-}
-
-/// 新设备一侧：等旧设备确认，取回钥匙，然后接管成同一个他并重启守护进程。
-fn finish_pairing(
-    glit_home: &Path,
-    client: &IpcClient,
-    pairing_id: &str,
-    short_code: &str,
-) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(600);
-    loop {
-        match client.call(&IpcRequest::FabricPairComplete {
-            pairing_id: String::from(pairing_id),
-            short_code: String::from(short_code),
-        })? {
-            IpcResponse::FabricPairComplete { ready: true, .. } => break,
-            IpcResponse::FabricPairComplete { ready: false, .. } => {}
-            IpcResponse::Error { code, detail } => {
-                if !detail.contains("not yet approved") {
-                    return Err(map_ipc_error_code(&code, detail));
-                }
-            }
-            other => {
-                return Err(GleanItError::StorageError {
-                    detail: format!("未知的 IPC 响应: {other:?}"),
-                });
-            }
-        }
-        if Instant::now() >= deadline {
-            return Err(GleanItError::StorageError {
-                detail: String::from(
-                    "十分钟内没有等到旧设备确认。确认之后，在这台设备上重新运行同一条 glit pair join 即可接着完成。",
-                ),
-            });
-        }
-        std::thread::sleep(Duration::from_secs(3));
-    }
-    let me = std::env::current_exe().map_err(|e| GleanItError::StorageError {
-        detail: format!("无法确定 glit 自身的路径: {e}"),
-    })?;
-    let home_arg = glit_home.to_string_lossy().into_owned();
-    let _ = Command::new(&me)
-        .args(["down", "--home", &home_arg])
-        .status();
-    let agent = gleanit_daemon::pair_adopt::adopt_paired_identity(glit_home)?;
-    let up = Command::new(&me)
-        .args(["up", "--home", &home_arg])
-        .stdout(Stdio::null())
-        .status()
-        .map_err(|e| GleanItError::StorageError {
-            detail: format!("重启守护进程失败: {e}"),
-        })?;
-    if !up.success() {
-        return Err(GleanItError::StorageError {
-            detail: String::from("接管后守护进程没有起来，看看 glit status。"),
-        });
-    }
-    println!("这台设备已经是同一个他了（{agent}）。他的海正在同步过来，打开你的宿主即可。");
-    Ok(())
-}
-
-fn run_pair_approve(args: &[String]) -> Result<()> {
-    let parsed = parse_pair_args(args, true)?;
-    let code = parsed.code.ok_or_else(|| GleanItError::StorageError {
-        detail: String::from("用法: glit pair approve --code <pairing_id>.<short_code>"),
-    })?;
-    let (pairing_id, short_code) = parse_pair_code(&code)?;
-    let glit_home = resolve_gleanit_home(parsed.home);
-    let client = require_daemon(&glit_home)?;
-    expect_fabric_hub(&client, parsed.hub.as_ref())?;
-    let passphrase = passphrase_for_root(&glit_home, parsed.passphrase_stdin)?;
-    match client.call(&IpcRequest::FabricPairApprove {
-        pairing_id,
-        short_code,
-        passphrase,
-    })? {
-        IpcResponse::FabricPairApprove(res) => {
-            if parsed.json_mode {
-                print_json(&*res)?;
-            } else {
-                println!("pairing_id: {}", res.pairing_id);
-                println!("joiner_device_id: {}", res.joiner_device_id);
-                println!(
-                    "xwing_hpke_ciphertext_bundle: {{\"aad_utf8\":\"{}\",\"nonce_hex\":\"{}\",\"ciphertext_hex\":\"{}\",\"hpke_enc_hex\":\"{}\"}}",
-                    res.slot2_aad_utf8,
-                    res.slot2_nonce_hex,
-                    res.slot2_ciphertext_hex,
-                    res.slot2_hpke_enc_hex
-                );
-            }
-            Ok(())
-        }
-        IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),
-        other => Err(GleanItError::StorageError {
-            detail: format!("未知的 IPC 响应: {other:?}"),
-        }),
-    }
-}
-
-fn run_pair_revoke(args: &[String]) -> Result<()> {
-    let parsed = parse_pair_args(args, false)?;
-    let device = parsed.device.ok_or_else(|| GleanItError::StorageError {
-        detail: String::from("用法: glit pair revoke --device <device_id>"),
-    })?;
-    let glit_home = resolve_gleanit_home(parsed.home);
-    let client = require_daemon(&glit_home)?;
-    expect_fabric_hub(&client, parsed.hub.as_ref())?;
-    let passphrase = passphrase_for_root(&glit_home, parsed.passphrase_stdin)?;
-    match client.call(&IpcRequest::FabricRevokeDevice {
-        device_id: device,
-        passphrase,
-    })? {
-        IpcResponse::FabricRevokeDevice(res) => {
-            if parsed.json_mode {
-                print_json(&res)?;
-            } else {
-                println!(
-                    "revoked device={} (epoch rotated to {})",
-                    res.device_id, res.new_epoch
-                );
-            }
-            Ok(())
-        }
-        IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),
-        other => Err(GleanItError::StorageError {
-            detail: format!("未知的 IPC 响应: {other:?}"),
-        }),
     }
 }
 
@@ -2084,7 +1906,114 @@ fn print_channel_health_text(rows: &[gleanit_channels::ChannelHealth]) {
     }
 }
 
+fn run_channel_ingress(args: &[String]) -> Result<()> {
+    use gleanit_daemon::network_account::{
+        Command as AccountCommand, IngressCommand, Reply, SourceInput, login,
+    };
+    const HELP: &str = "glit channel ingress configure --config-stdin [--home DIR] [--json]\nglit channel ingress status [--name NAME] [--json]\nglit channel ingress result --business-id ID [--json]\nglit channel ingress disable --name NAME [--json]\nIngress supports Telegram bots, Feishu enterprise applications and DingTalk Stream text. Credentials are supplied only in the protected stdin JSON configuration, independently of outbound tokens. Push-only Webhook/WeCom XML and IMAP ingress are not supported; outbound and local normalize remain available.";
+    let invalid = || GleanItError::PermissionDenied {
+        detail: HELP.into(),
+    };
+    if args.is_empty() || args[0] == "--help" || args[0] == "help" {
+        println!("{HELP}");
+        return Ok(());
+    }
+    let action = args[0].as_str();
+    let mut home = None;
+    let mut name = None;
+    let mut business_id = None;
+    let mut config_stdin = false;
+    let mut json_mode = false;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--home" => home = Some(PathBuf::from(parse_flag_value(args, &mut i, "--home")?)),
+            "--name" => name = Some(parse_flag_value(args, &mut i, "--name")?.clone()),
+            "--business-id" => {
+                business_id = Some(parse_flag_value(args, &mut i, "--business-id")?.clone())
+            }
+            "--config-stdin" => config_stdin = true,
+            "--json" => json_mode = true,
+            _ => return Err(invalid()),
+        }
+        i += 1;
+    }
+    let single = action != "status" || name.is_some();
+    if action != "result" && business_id.is_some() {
+        return Err(invalid());
+    }
+    let command = match action {
+        "configure" if config_stdin && name.is_none() => {
+            let mut bytes = zeroize::Zeroizing::new(Vec::new());
+            io::stdin()
+                .take(65537)
+                .read_to_end(&mut bytes)
+                .map_err(|_| invalid())?;
+            if bytes.len() > 65536 {
+                return Err(invalid());
+            }
+            let input: SourceInput = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+            IngressCommand::Configure {
+                input: Box::new(input),
+            }
+        }
+        "status" if !config_stdin => IngressCommand::Status { name },
+        "result" if !config_stdin && name.is_none() => IngressCommand::Result {
+            business_id: business_id.ok_or_else(invalid)?,
+        },
+        "disable" if !config_stdin => IngressCommand::Disable {
+            name: name.ok_or_else(invalid)?,
+        },
+        _ => return Err(invalid()),
+    };
+    let client = require_daemon(&resolve_gleanit_home(home))?;
+    let reply = login::call(&client, AccountCommand::Ingress(command))?;
+    if let Reply::IngressResult(result) = reply {
+        match result {
+            Some(result) => {
+                if json_mode {
+                    println!("{}", serde_json::to_value(&result).map_err(|_| invalid())?);
+                } else {
+                    println!(
+                        "{}: {} (source {}, run {})",
+                        result.business_id,
+                        result.phase,
+                        result.source_id,
+                        result.run_status.as_deref().unwrap_or("none")
+                    );
+                }
+            }
+            None if json_mode => println!("null"),
+            None => println!("no such ingress business id"),
+        }
+        return Ok(());
+    }
+    let Reply::Ingress(sources) = reply else {
+        return Err(invalid());
+    };
+    if single && sources.is_empty() {
+        return Err(invalid());
+    }
+    if json_mode {
+        let value = if single {
+            serde_json::to_value(&sources[0])
+        } else {
+            serde_json::to_value(&sources)
+        }
+        .map_err(|_| invalid())?;
+        println!("{value}");
+    } else {
+        for source in sources {
+            println!("{}: {} ({})", source.name, source.state, source.source_id);
+        }
+    }
+    Ok(())
+}
+
 fn run_channel(args: &[String]) -> Result<()> {
+    if args.first().is_some_and(|arg| arg == "ingress") {
+        return run_channel_ingress(&args[1..]);
+    }
     let mut home: Option<PathBuf> = None;
     let mut json_mode = false;
     let mut action: Option<String> = None;
