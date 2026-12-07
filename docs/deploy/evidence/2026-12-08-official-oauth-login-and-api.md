@@ -40,7 +40,12 @@
 - 安全组：`sg-wz9f0h7du7njemworeyx` 增加入方向 `自定义 UDP 7842/7842，0.0.0.0/0，优先级 1，描述 GleanIt QAD`（2026-12-08 05:49:22）。
 - 放行前：本机 `openssl s_client -quic` 对 `47.115.33.61:7842` 无响应；对 `1.1.1.1:443` 正常。
 - 放行后：同一命令完成 QUIC/TLS 握手，证书 `CN=gleanit-qad.plutokeating.beer`（Let's Encrypt，ISRG Root X1 链），ALPN `/iroh-qad/0` 通过。
-- 未完成：`cargo run -p gleanit-fabric --example check_qad -- https://gleanit-qad.plutokeating.beer` 在本机仍报 `udp_v4=false/global_v4=None`。本机 DNS 为透明合成地址，需从外部网络（Azure `20.200.216.6` 或另一台公网主机）复验 observed global_v4；该结果不能由上述握手替代。
+- 未完成：`cargo run -p gleanit-fabric --example check_qad -- https://gleanit-qad.plutokeating.beer` 在本机仍报 `udp_v4=false/global_v4=None`。
+  - 从 Azure `20.200.216.6` 执行同一 release 探针（真实公网 DNS）同样超时。
+  - 在源站本机把 `gleanit-qad.plutokeating.beer` 临时指向 `127.0.0.1` 后仍超时，排除公网路径与安全组。
+  - 本机 `openssl s_client -quic` 对同一地址握手成功，证书链 `leaf ← Let's Encrypt YR1 ← ISRG Root YR ← ISRG Root X1`；说明 UDP/TLS 可达，失败在 iroh QAD 客户端与已部署 Go QAD 服务的应用层握手/观测帧。
+  - 本地 Go hub 的 `data_qad_discovers_its_own_socket_without_relay_transport` 1/1 通过，说明当前客户端与当前源码的 Go QAD 可互操作；已部署的 `gleanit-bootstrap` 镜像（`src-308aa76de2e2`，2026-12-06）与官方三证书 RSA 链组合仍需修复或重建。
+  - 下一步：在隔离端口用单证书/新构建的 `gleanit-bootstrap` 复现，确认是证书链长度/Handshake 分片还是镜像版本；修复后再从 Azure 与源站各拿一次 `global_v4`。
 
 ## 复验命令
 
