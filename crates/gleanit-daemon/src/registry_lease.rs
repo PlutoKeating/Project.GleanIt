@@ -24,13 +24,11 @@ fn sql_height(height: u64) -> Result<i64> {
 pub enum WitnessMode {
     Disabled,
     Registry,
-    LegacyHub,
 }
 impl WitnessMode {
     pub fn parse(value: Option<&str>) -> Self {
         match value {
             Some("registry") => Self::Registry,
-            Some("legacy-hub") => Self::LegacyHub,
             _ => Self::Disabled,
         }
     }

@@ -143,11 +143,9 @@ impl DaemonConfig {
         let sandbox_exec_override = std::env::var_os("GLEANIT_SANDBOX_EXEC_BIN")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from);
-        let fabric = if witness_mode == crate::registry_lease::WitnessMode::LegacyHub {
-            DaemonFabricConfig::resolve(&gleanit_home)
-        } else {
-            None
-        };
+        // The default runtime is the account-scoped Registry DirectIp node. The
+        // legacy Hub fabric is never selected implicitly.
+        let fabric = None;
         let web_dir = resolve_web_console_dir();
 
         Self {
@@ -3736,10 +3734,6 @@ pub struct GleanItDaemon;
 
 impl GleanItDaemon {
     pub fn start(mut config: DaemonConfig) -> Result<DaemonHandle> {
-        // A persisted Hub session is never a secondary writer for the registry.
-        if config.witness_mode != crate::registry_lease::WitnessMode::LegacyHub {
-            config.fabric = None;
-        }
         // One fixed home lock covers recovery and the complete daemon lifetime.
         let home_lock = HomeLock::acquire(&config.gleanit_home)?;
         let resumed = crate::pair_adopt::resume_adoption(&config.gleanit_home)?;
@@ -3932,8 +3926,7 @@ impl GleanItDaemon {
         if let Some(report) = domain_runtime.repair_report() {
             eprintln!("gleanitd: 领域包审计已按脊柱签名事件重建: {report}");
         }
-        let registry_view = (config.witness_mode != crate::registry_lease::WitnessMode::LegacyHub)
-            .then(|| registry.clone());
+        let registry_view = Some(registry.clone());
         let shared_core = Arc::new(SharedDaemonCore {
             config,
             runtime_info: runtime_info.clone(),

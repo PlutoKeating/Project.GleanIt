@@ -228,16 +228,28 @@ impl Fixture {
                 ),
             )
             .env("ACCOUNT_FIXTURE", &self.home.0)
+            .env(
+                "ACCOUNT_LOGIN_SUB",
+                format!(
+                    "fixture-{}",
+                    home.0
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| String::from("account"))
+                ),
+            )
             .env("DISPLAY", ":fixture")
             .env_remove("GLIT_NO_BROWSER");
         cmd
     }
+    #[allow(dead_code)]
     pub fn counts(&self) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
         Ok(serde_json::from_slice(&io_context(
             "fixture_read_counts",
             fs::read(self.home.0.join("counts.json")),
         )?)?)
     }
+    #[allow(dead_code)]
     pub fn settings(&self, value: serde_json::Value) -> std::io::Result<()> {
         io_context(
             "fixture_write_settings",
@@ -251,6 +263,7 @@ impl Drop for Fixture {
         let _ = self.process.wait();
     }
 }
+#[allow(dead_code)]
 pub fn successful(output: Output) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     assert!(
         output.status.success(),

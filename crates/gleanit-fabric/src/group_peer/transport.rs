@@ -20,6 +20,20 @@ struct State {
     connections: Vec<WeakConnectionHandle>,
 }
 
+async fn wait_direct(conn: &Connection) -> GroupPeerResult<()> {
+    let deadline = tokio::time::sleep(DEADLINE);
+    tokio::pin!(deadline);
+    loop {
+        if crate::endpoint::require_direct(conn).is_ok() {
+            return Ok(());
+        }
+        tokio::select! {
+            _ = &mut deadline => return Err(GroupPeerError::Timeout),
+            _ = tokio::time::sleep(Duration::from_millis(25)) => {}
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct GroupPeerService {
     state: Arc<RwLock<State>>,
@@ -98,7 +112,8 @@ impl GroupPeerService {
         })
     }
     fn check(&self, conn: &Connection, context: &GroupPeerContext) -> GroupPeerResult<()> {
-        if &self.context(conn)? != context {
+        let current = self.context(conn)?;
+        if &current != context {
             return Err(GroupPeerError::Unauthorized);
         }
         Ok(())
@@ -146,6 +161,7 @@ impl GroupPeerService {
             .await
             .map_err(|_| GroupPeerError::Timeout)?
             .map_err(|_| GroupPeerError::Transport)?;
+        wait_direct(&conn).await?;
         let connection = CloseOnDrop(conn);
         let context = self.context(&connection.0)?;
         Ok(GroupPeerChannel {
@@ -156,6 +172,9 @@ impl GroupPeerService {
     }
     pub(crate) async fn serve(&self, conn: Connection) {
         let connection = CloseOnDrop(conn);
+        let Ok(()) = wait_direct(&connection.0).await else {
+            return;
+        };
         let Ok(context) = self.context(&connection.0) else {
             return;
         };
@@ -172,7 +191,12 @@ impl GroupPeerService {
                     serde_json::from_slice(&bytes).map_err(|_| GroupPeerError::InvalidRequest)?;
                 request.validate()?;
                 let handler = self.handler(&context)?;
-                let reply = handler.read(&context, &request)?;
+                let reply = match handler.read(&context, &request) {
+                    Ok(reply) => reply,
+                    Err(e) => {
+                        return Err(e);
+                    }
+                };
                 reply.validate(&request)?;
                 handler.revalidate(&context, &request)?;
                 let bytes =

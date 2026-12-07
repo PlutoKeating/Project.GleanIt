@@ -16,7 +16,7 @@ let origin, upstream, child;
 function settings() { try { return JSON.parse(readFileSync(home + '/settings.json')); } catch { return {}; } }
 function save() { writeFileSync(home + '/counts.json', JSON.stringify(counts)); }
 function json(res, value, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); }
-async function token() { return new SignJWT({ sub: 'fixture-account-only', serial: counts.token + counts.refresh, client_id: 'gleanit-runtime', scp: ['openid', 'gleanit.devices.read', 'gleanit.devices.write'] }).setProtectedHeader({ alg: 'RS256', kid: 'fixture' }).setIssuer(origin).setIssuedAt().setExpirationTime('1h').sign(pair.privateKey); }
+async function token(sub = 'fixture-account-only') { return new SignJWT({ sub, serial: counts.token + counts.refresh, client_id: 'gleanit-runtime', scp: ['openid', 'gleanit.devices.read', 'gleanit.devices.write'] }).setProtectedHeader({ alg: 'RS256', kid: 'fixture' }).setIssuer(origin).setIssuedAt().setExpirationTime('1h').sign(pair.privateKey); }
 const server = https.createServer({ key: readFileSync(home + '/key.pem'), cert: readFileSync(home + '/cert.pem') }, async (req, res) => {
   const config = settings();
   const url = new URL(req.url, origin);
@@ -31,7 +31,7 @@ const server = https.createServer({ key: readFileSync(home + '/key.pem'), cert: 
     if (url.searchParams.get('client_id') !== 'gleanit-runtime' || url.searchParams.get('response_type') !== 'code' || url.searchParams.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(url.searchParams.get('code_challenge') ?? '') || !url.searchParams.get('state')) return json(res, { error: 'invalid_request' }, 400);
     counts.browser++; save();
     const code = 'CANARY-authorization-code-' + counts.browser;
-    codes.set(code, { challenge: url.searchParams.get('code_challenge'), redirect, client: url.searchParams.get('client_id') });
+    codes.set(code, { challenge: url.searchParams.get('code_challenge'), redirect, client: url.searchParams.get('client_id'), sub: url.searchParams.get('login_hint') || 'fixture-account-only' });
     callback.searchParams.set('code', code);
     callback.searchParams.set('state', config.wrongState ? 'CANARY-wrong-state' : url.searchParams.get('state'));
     res.writeHead(302, { Location: callback.href }); return res.end();
@@ -39,14 +39,21 @@ const server = https.createServer({ key: readFileSync(home + '/key.pem'), cert: 
   if (url.pathname === '/token') {
     let body = ''; for await (const chunk of req) body += chunk;
     const form = new URLSearchParams(body);
+    let grantedSub = 'fixture-account-only';
     if (form.get('grant_type') === 'authorization_code') {
       counts.token++; save();
       const expected = codes.get(form.get('code')); codes.delete(form.get('code'));
       if (!expected || form.get('client_id') !== expected.client || form.get('redirect_uri') !== expected.redirect || createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url') !== expected.challenge) return json(res, { error: 'invalid_grant' }, 400);
+      grantedSub = expected.sub;
     } else { counts.refresh++; save(); if (form.get('refresh_token') !== 'CANARY-refresh-token') return json(res, { error: 'invalid_grant' }, 400); }
-    return json(res, { access_token: await token(), refresh_token: 'CANARY-refresh-token', token_type: 'Bearer', expires_in: 3600, scope: 'openid gleanit.devices.read gleanit.devices.write offline_access' });
+    return json(res, { access_token: await token(grantedSub), refresh_token: 'CANARY-refresh-token', token_type: 'Bearer', expires_in: 3600, scope: 'openid gleanit.devices.read gleanit.devices.write offline_access' });
   }
-  if (url.pathname === '/userinfo') return json(res, { sub: 'fixture-account-only' });
+  if (url.pathname === '/userinfo') {
+    const auth = req.headers.authorization ?? '', payload = auth.split('.')[1];
+    let sub = 'fixture-account-only';
+    if (payload) { try { sub = JSON.parse(Buffer.from(payload, 'base64url')).sub; } catch {} }
+    return json(res, { sub });
+  }
   if (!upstream) return json(res, {}, 503);
   if (config.rejectFirstToken && req.headers.authorization?.startsWith('Bearer ') && JSON.parse(Buffer.from(req.headers.authorization.split('.')[1], 'base64url')).serial === 1) return json(res, {}, 401);
   if (config.forbidden) return json(res, {}, 403);
