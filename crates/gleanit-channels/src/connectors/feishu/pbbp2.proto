@@ -1,0 +1,21 @@
+// Reconstructed from the official v1.5.3 pbbp2_pb2.py FileDescriptor.
+// https://github.com/larksuite/oapi-sdk-python/blob/v1.5.3/lark_oapi/ws/pb/pbbp2_pb2.py
+// MIT, Copyright (c) 2023 Lark Technologies Pte. Ltd. See ../NOTICES.md.
+// Go-only gogo nullable options omitted; they do not affect the wire schema.
+syntax = "proto2";
+package pbbp2;
+message Header {
+  required string key = 1;
+  required string value = 2;
+}
+message Frame {
+  required uint64 SeqID = 1;
+  required uint64 LogID = 2;
+  required int32 service = 3;
+  required int32 method = 4;
+  repeated Header headers = 5;
+  optional string payload_encoding = 6;
+  optional string payload_type = 7;
+  optional bytes payload = 8;
+  optional string LogIDNew = 9;
+}

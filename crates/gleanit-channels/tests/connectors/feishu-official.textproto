@@ -1,0 +1,14 @@
+# Synthetic business values; field schema is the official SDK FileDescriptor.
+SeqID: 17
+LogID: 18
+service: 9
+method: 1
+headers { key: "type" value: "event" }
+headers { key: "message_id" value: "official-transport" }
+headers { key: "trace_id" value: "trace" }
+headers { key: "sum" value: "1" }
+headers { key: "seq" value: "0" }
+payload_encoding: "json"
+payload_type: "application/json"
+payload: "{\"schema\":\"2.0\",\"header\":{\"event_id\":\"official-event\",\"event_type\":\"im.message.receive_v1\",\"app_id\":\"app-test\",\"tenant_key\":\"tenant-test\",\"token\":\"header-credential-canary\"},\"event\":{\"message\":{\"message_id\":\"business-message\",\"message_type\":\"text\",\"content\":\"{\\\"text\\\":\\\" unchanged \\\"}\"}}}"
+LogIDNew: "new-log"

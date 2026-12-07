@@ -1,0 +1,11 @@
+*
+!go.mod
+!go.sum
+!cmd
+cmd/*
+!cmd/gleanit-bootstrap
+!internal
+internal/*
+!internal/bootstrap
+!internal/relay
+**/*_test.go
