@@ -3548,6 +3548,9 @@ fn run_group(args: &[String]) -> Result<()> {
                         "local"
                     }
                 );
+                if let Some(waiting) = summary.waiting_material_group_seq {
+                    println!("  waiting_material_at_seq={waiting}");
+                }
             }
         }
         IpcResponse::GroupRoom(summary) => {
