@@ -261,12 +261,6 @@ impl GroupAuthorizationView {
                 .is_some_and(|i| i.active && seq >= i.joined && i.ended.is_none_or(|e| seq <= e))
         })
     }
-    fn candidate_author(&self, room: &str, op: &str) -> Option<AgentId> {
-        self.rooms
-            .get(room)
-            .and_then(|r| r.candidates.get(op))
-            .map(|(_, agent)| *agent)
-    }
 }
 
 /// Serves only exact durable originals to a currently authorized member whose
@@ -285,37 +279,29 @@ impl GroupMaterialHandler {
     }
     fn check(&self, ctx: &GroupPeerContext, req: &GroupPeerRequest) -> GroupPeerResult<()> {
         let view = self.view.read().map_err(|_| GroupPeerError::Unauthorized)?;
-        let Some((room, agent, device)) = view.device(ctx.peer_public_key()) else {
+        let Some(room_view) = view.rooms.get(&req.scope.room) else {
             return Err(GroupPeerError::Unauthorized);
         };
-        if room != req.scope.room
-            || req.scope.requester_agent != agent
-            || req.scope.requester_device != device
-        {
+        let Some((agent, device)) = room_view.devices.get(ctx.peer_public_key()).copied() else {
+            return Err(GroupPeerError::Unauthorized);
+        };
+        if req.scope.requester_agent != agent || req.scope.requester_device != device {
             return Err(GroupPeerError::Unauthorized);
         }
-        let authority = view
-            .rooms
-            .get(room)
-            .map(|r| r.authority)
-            .ok_or(GroupPeerError::Unauthorized)?;
+        let authority = room_view.authority;
         if authority != req.scope.authority {
             return Err(GroupPeerError::Unauthorized);
         }
         if let GroupPeerPart::Original { operation_id, .. } = &req.part {
             let Some(seq) = view
                 .rooms
-                .get(room)
+                .get(&req.scope.room)
                 .and_then(|r| r.candidates.get(operation_id))
                 .map(|(seq, _)| *seq)
             else {
                 return Err(GroupPeerError::MaterialUnavailable);
             };
-            let author = view
-                .candidate_author(room, operation_id)
-                .ok_or(GroupPeerError::MaterialUnavailable)?;
-            let _ = author;
-            if !view.can_read(room, agent, seq) {
+            if !view.can_read(&req.scope.room, agent, seq) {
                 return Err(GroupPeerError::Unauthorized);
             }
         }
@@ -592,7 +578,7 @@ impl GroupBackend {
             Err(metadata::MetadataError::Conflict) => {
                 // A previous attempt may have created the room before its local
                 // state was written. Adopt only if this account is the active owner.
-                let state = self.ensure_state(room).await?;
+                let state = self.ensure_owner_state(room).await?;
                 return state.key.ok_or_else(|| GleanItError::IntegrityViolation {
                     detail: "group key pin missing after create retry".into(),
                 });
@@ -653,6 +639,46 @@ impl GroupBackend {
         self.state.set(state.clone())?;
         Ok(state)
     }
+    /// A create retry may only adopt an existing room when this Agent is its
+    /// active owner. A plain member must never gain owner state by retrying create.
+    async fn ensure_owner_state(&self, room: &str) -> Result<RoomSyncState> {
+        let client = self.context.client()?;
+        let access = self.context.access().await?;
+        let scope = self.scope(room);
+        let author = self.author();
+        let read = self.context.read(&scope, &author);
+        let mut after: Option<String> = None;
+        let mut owner = false;
+        loop {
+            let members = client
+                .group_members(
+                    &crate::ingress_runtime::borrowed(&access),
+                    &read,
+                    after.as_deref(),
+                )
+                .await
+                .map_err(metadata_error)?;
+            for member in &members.entries {
+                if member.agent == self.context.agent.to_string()
+                    && member.active
+                    && matches!(member.role, metadata::groups::GroupRole::Owner)
+                {
+                    owner = true;
+                }
+            }
+            match members.next {
+                Some(next) => after = Some(next),
+                None => break,
+            }
+        }
+        if !owner {
+            return Err(GleanItError::PermissionDenied {
+                detail: "group owner required to adopt existing room".into(),
+            });
+        }
+        self.ensure_state(room).await
+    }
+
     pub async fn submit_intent(
         &self,
         room: &str,
@@ -808,6 +834,15 @@ impl GroupBackend {
             },
         )
         .map_err(metadata_error)?;
+        // Persist the exact original BEFORE publishing its digest: a crash after
+        // the cloud accepts the candidate must still leave a local provider.
+        self.context.material.put_original(
+            &plan.room,
+            operation_id,
+            &serde_json::to_vec(original).map_err(|e| GleanItError::SerializationError {
+                detail: e.to_string(),
+            })?,
+        )?;
         let receipt = client
             .submit_group_candidate(
                 &crate::ingress_runtime::borrowed(&access),
@@ -818,13 +853,6 @@ impl GroupBackend {
             )
             .await
             .map_err(metadata_error)?;
-        self.context.material.put_original(
-            &plan.room,
-            operation_id,
-            &serde_json::to_vec(original).map_err(|e| GleanItError::SerializationError {
-                detail: e.to_string(),
-            })?,
-        )?;
         if let Ok(mut view) = self.context.view.write() {
             let room_view =
                 view.rooms
@@ -1489,7 +1517,6 @@ mod tests {
         assert!(view.can_read("room", agent, 4));
         assert!(!view.can_read("room", agent, 2));
         assert!(!view.can_read("room", agent, 6));
-        assert_eq!(view.candidate_author("room", "op"), Some(agent));
         // An inactive agent is rejected even if a device key remains cached.
         if let Some(room) = view.rooms.get_mut("room")
             && let Some(interval) = room.agents.get_mut(&agent)

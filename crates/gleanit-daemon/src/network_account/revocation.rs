@@ -4,7 +4,7 @@ use gleanit_crypto::{
     EpochKey, hex_decode_fixed, open_for_device, roster::RosterEntry, seal_for_device,
     verify_ed25519_signature,
 };
-use gleanit_fabric::peer_keys::SealedSecret;
+use gleanit_fabric::{metadata::groups::GroupAction, peer_keys::SealedSecret};
 use gleanit_types::DeviceId;
 use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize)]
@@ -140,6 +140,25 @@ impl Actor {
             None,
             Some((intent.entry.change.epoch, key)),
         )?;
+        // Account roster revocation must also seal the device in every joined group;
+        // otherwise a revoked device could still request DirectIp originals while its
+        // Agent remains active. Best effort per room; the account revocation stands.
+        for room in core.group_room_ids()? {
+            if let Some(plan) = core.group_sync_plan(&room)?
+                && let Err(error) = plan
+                    .backend
+                    .submit_intent(
+                        &room,
+                        GroupAction::RevokeDevice {
+                            target_device: device.to_string(),
+                        },
+                        plan.plan.authorization_ref,
+                    )
+                    .await
+            {
+                eprintln!("gleanitd group revoke fanout {room}: {error}");
+            }
+        }
         self.reconcile(None, false).await?;
         Ok(Reply::Pair(Box::new(PairStatus {
             state: "revoked".into(),
