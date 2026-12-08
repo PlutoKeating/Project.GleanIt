@@ -476,6 +476,57 @@ impl RusqliteWalStore {
             .query_row("PRAGMA journal_mode;", [], |row| row.get(0))
             .map_err(sql_err)
     }
+
+    /// AAD 纪元与包内任一事件纪元不一致的包。旧版封包把一个分舱的未封包事件一律按
+    /// 当前纪元打包，跨 `EpochKey[e]` 轮换时会产生这种包，对端会整包拒收。
+    pub fn misgrouped_pack_ids(&self) -> Result<Vec<ArtifactId>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT p.pack_id FROM packfiles p
+                 WHERE EXISTS (
+                     SELECT 1 FROM spine_events e
+                     WHERE e.pack_id = p.pack_id AND e.epoch <> p.epoch
+                 )
+                 ORDER BY p.first_seq ASC, p.pack_id ASC;",
+            )
+            .map_err(sql_err)?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(sql_err)?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(ArtifactId::from_hex(&item.map_err(sql_err)?)?);
+        }
+        Ok(out)
+    }
+
+    /// 删掉混纪元包的记录并把事件退回未封包状态，下一次 `seal_checkpoint` 按纪元重建。
+    /// 事件本身的签名、序号与哈希链不变。
+    pub fn discard_misgrouped_packs(&mut self) -> Result<usize> {
+        let ids = self.misgrouped_pack_ids()?;
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(sql_err)?;
+        for pack_id in &ids {
+            tx.execute(
+                "UPDATE spine_events SET pack_id = NULL WHERE pack_id = ?1;",
+                params![pack_id.to_hex()],
+            )
+            .map_err(sql_err)?;
+            tx.execute(
+                "DELETE FROM packfiles WHERE pack_id = ?1;",
+                params![pack_id.to_hex()],
+            )
+            .map_err(sql_err)?;
+        }
+        tx.commit().map_err(sql_err)?;
+        Ok(ids.len())
+    }
 }
 
 impl AtomicLocalAppendStore for RusqliteWalStore {

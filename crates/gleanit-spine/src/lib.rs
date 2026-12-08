@@ -31,7 +31,9 @@ use gleanit_crypto::{
     DeviceIdentity, EpochKey, EpochKeyRing, PackCompartment, SealedPackfile, open_packfile,
     seal_packfile,
 };
-use gleanit_types::{AgentId, ArtifactId, DeviceId, GleanItError, HlcTimestamp, Result, RunId};
+use gleanit_types::{
+    AgentId, ArtifactId, DeviceId, Epoch, GleanItError, HlcTimestamp, Result, RunId,
+};
 
 const CHECKPOINT_DOMAIN_CONTEXT: &str = "quetzalcoatl/v2/spine-checkpoint-v1";
 
@@ -124,59 +126,77 @@ impl<S: MaterializedStore> SpineEngine<S> {
             >= self.auto_pack_threshold)
     }
 
+    /// 按事件自身纪元分段封包。AAD 只有一个 `epoch`，对端逐事件核对 `header.epoch`，
+    /// 所以跨 `EpochKey[e]` 轮换的未封包事件必须拆成多个包，不能用当前纪元一次封完。
     fn seal_compartment_if_nonempty(
         &mut self,
         compartment: PackCompartment,
-    ) -> Result<Option<SealedPackfile>> {
+    ) -> Result<Vec<SealedPackfile>> {
         let dev_id = self.local_device.device_id();
         let unpacked = self.store.list_unpacked_events(dev_id, compartment)?;
-        let Some(first) = unpacked.first() else {
-            return Ok(None);
-        };
-        let Some(last) = unpacked.last() else {
-            return Ok(None);
-        };
+        let mut sealed = Vec::new();
+        let mut start = 0;
+        while start < unpacked.len() {
+            let epoch = Epoch::new(unpacked[start].header.epoch);
+            let mut end = start + 1;
+            while end < unpacked.len() && unpacked[end].header.epoch == epoch.get() {
+                end += 1;
+            }
+            let run = &unpacked[start..end];
+            let (Some(first), Some(last)) = (run.first(), run.last()) else {
+                return Err(GleanItError::IntegrityViolation {
+                    detail: String::from("封包分片为空"),
+                });
+            };
 
-        let first_seq = first.header.seq;
-        let last_seq = last.header.seq;
-        let mut min_hlc = first.header.hlc;
-        let mut max_hlc = first.header.hlc;
-        for ev in &unpacked {
-            if ev.header.hlc < min_hlc {
-                min_hlc = ev.header.hlc;
+            let mut min_hlc = first.header.hlc;
+            let mut max_hlc = first.header.hlc;
+            for ev in run {
+                if ev.header.hlc < min_hlc {
+                    min_hlc = ev.header.hlc;
+                }
+                if ev.header.hlc > max_hlc {
+                    max_hlc = ev.header.hlc;
+                }
             }
-            if ev.header.hlc > max_hlc {
-                max_hlc = ev.header.hlc;
-            }
+
+            let epoch_key = self
+                .epoch_ring
+                .epoch_key(epoch)
+                .ok_or_else(|| GleanItError::PermissionDenied {
+                    detail: format!(
+                        "EpochKeyRing 未加载纪元 {} 的对称密钥，无法封包",
+                        epoch.get()
+                    ),
+                })?
+                .clone();
+
+            let jsonl = encode_events_jsonl(run)?;
+            let pack = seal_packfile(
+                self.agent_id,
+                dev_id,
+                compartment,
+                epoch,
+                &epoch_key,
+                first.header.seq,
+                last.header.seq,
+                min_hlc,
+                max_hlc,
+                jsonl.as_bytes(),
+            )?;
+
+            self.store.put_packfile(&pack)?;
+            self.store.mark_events_packed(
+                dev_id,
+                compartment,
+                first.header.seq,
+                last.header.seq,
+                pack.pack_id,
+            )?;
+            sealed.push(pack);
+            start = end;
         }
-
-        let epoch = self.epoch_ring.current_epoch();
-        let epoch_key = self
-            .epoch_ring
-            .current_epoch_key()
-            .ok_or_else(|| GleanItError::PermissionDenied {
-                detail: String::from("当前 EpochKeyRing 未加载活跃纪元对称密钥"),
-            })?
-            .clone();
-
-        let jsonl = encode_events_jsonl(&unpacked)?;
-        let pack = seal_packfile(
-            self.agent_id,
-            dev_id,
-            compartment,
-            epoch,
-            &epoch_key,
-            first_seq,
-            last_seq,
-            min_hlc,
-            max_hlc,
-            jsonl.as_bytes(),
-        )?;
-
-        self.store.put_packfile(&pack)?;
-        self.store
-            .mark_events_packed(dev_id, compartment, first_seq, last_seq, pack.pack_id)?;
-        Ok(Some(pack))
+        Ok(sealed)
     }
 
     /// 本机单写者追加签名事件；当同一隔离域未封包事件数达到 `auto_pack_threshold`（默认 500）时自动封包。
@@ -543,14 +563,8 @@ impl<S: MaterializedStore> SpineEngine<S> {
         local_wall_ms: u64,
     ) -> Result<Vec<SealedPackfile>> {
         let mut sealed = Vec::new();
-        if let Some(core_pack) = self.seal_compartment_if_nonempty(PackCompartment::Core)? {
-            sealed.push(core_pack);
-        }
-        if let Some(ext_pack) =
-            self.seal_compartment_if_nonempty(PackCompartment::ExternalChannel)?
-        {
-            sealed.push(ext_pack);
-        }
+        sealed.extend(self.seal_compartment_if_nonempty(PackCompartment::Core)?);
+        sealed.extend(self.seal_compartment_if_nonempty(PackCompartment::ExternalChannel)?);
 
         let dev_id = self.local_device.device_id();
         let cp_hlc = self.hlc.tick(local_wall_ms, dev_id.hlc_node_tag())?;

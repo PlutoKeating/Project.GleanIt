@@ -894,6 +894,12 @@ fn open_sovereign_spine(
         .unwrap_or_else(|| HlcTimestamp::from_parts(now_ms, 0, persisted.device_id.hlc_node_tag()));
 
     let mut spine = SpineEngine::new(persisted.agent_id, device, ring, initial_hlc, store)?;
+    // 旧版按当前纪元一次性封包会留下跨纪元包，对端整包拒收并永久卡在同步前。删除这些包
+    // 记录后立即按纪元重新封包，事件链本身不变。
+    let discarded = spine.store_mut().discard_misgrouped_packs()?;
+    if discarded > 0 {
+        spine.seal_checkpoint(None, now_ms)?;
+    }
     if spine.store().list_markdown_docs()?.is_empty() {
         let soul_md = format!(
             "{GENESIS_SOUL_HEADING}\n\n- AgentId: `{}`\n- Schema: `ewave-conscience/v1`\n",
@@ -1754,11 +1760,8 @@ impl SharedDaemonCore {
     pub(crate) fn fabric_nodes_report(&self) -> crate::fabric::FabricNodesReport {
         let mut report = crate::fabric::FabricNodesReport::disabled();
         report.local_device_id = Some(self.runtime_info.device_id);
-        report.hub_url = self
-            .account
-            .get()
-            .and_then(|account| account.status().ok())
-            .and_then(|status| status.origin);
+        let account = self.account.get().and_then(|account| account.status().ok());
+        report.hub_url = account.as_ref().and_then(|status| status.origin.clone());
         if let Some(direct) = self.direct.get() {
             direct.fill_nodes(&mut report);
         }
@@ -1769,7 +1772,15 @@ impl SharedDaemonCore {
         } else if self.config.witness_mode == crate::registry_lease::WitnessMode::Registry
             || self.direct.get().is_some()
         {
-            report.lease = String::from("registry_unverified");
+            // 已验名册成员只是没拿到外部通道租约，不能说成「未验证」。
+            report.lease = if account
+                .as_ref()
+                .is_some_and(|status| status.state.starts_with("registry_"))
+            {
+                String::from("registry_standby")
+            } else {
+                String::from("registry_unverified")
+            };
         }
         report
     }
@@ -2248,6 +2259,11 @@ impl SharedDaemonCore {
                     .discover()
                     .map(|r| r.agents)
                     .unwrap_or_default();
+                let account_status = self.account.get().and_then(|account| account.status().ok());
+                let account_network_state = account_status.as_ref().and_then(|status| {
+                    status.network.as_ref().map(|network| network.state.clone())
+                });
+                let account_state = account_status.as_ref().map(|status| status.state.clone());
                 let (witness_epoch, lease_holder) = self.channel_lease_anchor();
                 let Ok(mut guard) = self.state.lock() else {
                     return (
@@ -2293,10 +2309,20 @@ impl SharedDaemonCore {
                             if let Some(direct) = self.direct.get() {
                                 direct.fill_status(&mut status);
                             }
+                            // 账号网络视图是本机同步状态的唯一来源；Direct 段落只在
+                            // 没有账号视图时兜底。
+                            if let Some(state) = &account_network_state {
+                                status.data_sync.clone_from(state);
+                            }
                             status.witness_epoch =
                                 self.registry.as_ref().and_then(|r| r.active()).map(|g| g.0);
                             status.lease = if status.witness_epoch.is_some() {
                                 "registry_witness_local_only"
+                            } else if account_state
+                                .as_ref()
+                                .is_some_and(|state| state.starts_with("registry_"))
+                            {
+                                "registry_standby"
                             } else {
                                 "registry_unverified"
                             }

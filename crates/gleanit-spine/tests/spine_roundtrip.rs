@@ -926,3 +926,167 @@ fn event_head_summary_returns_count_and_last_n_without_full_history() -> TestRes
     fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+#[test]
+fn epoch_rotation_splits_packs_and_peer_ingests_every_epoch() -> TestResult {
+    let dir = temp_test_dir("epoch-split")?;
+    let agent_id = AgentId::new_v4();
+    let root = AccountRootKey::generate()?;
+    let dev = DeviceIdentity::generate(DeviceId::new_v4())?;
+    let mut ring = EpochKeyRing::new_genesis(agent_id, &root, dev.public_record())?;
+
+    let store = RusqliteWalStore::open(&dir.join("writer.sqlite"))?;
+    let mut writer = SpineEngine::new(
+        agent_id,
+        dev.clone(),
+        ring.clone(),
+        HlcTimestamp::from_parts(1_795_500_000_000, 0, dev.device_id().hlc_node_tag()),
+        store,
+    )?;
+    writer.append_event(
+        PackCompartment::Core,
+        "{\"kind\":\"epoch1.before\"}",
+        1_795_500_000_001,
+    )?;
+    writer.append_event(
+        PackCompartment::Core,
+        "{\"kind\":\"epoch1.last\"}",
+        1_795_500_000_002,
+    )?;
+
+    // 加一台设备再吊销，沿用生产路径把纪元推进到 2，本机保持激活。
+    let extra = DeviceIdentity::generate(DeviceId::new_v4())?;
+    ring.add_device(&root, extra.public_record())?;
+    ring.revoke_device(&root, extra.device_id())?;
+    assert_eq!(ring.current_epoch(), Epoch::new(2));
+    *writer.epoch_ring_mut() = ring.clone();
+
+    writer.append_event(
+        PackCompartment::Core,
+        "{\"kind\":\"epoch2.after\"}",
+        1_795_500_000_003,
+    )?;
+    let packs = writer.seal_checkpoint(None, 1_795_500_000_004)?;
+    assert_eq!(packs.len(), 2, "跨纪元未封包事件必须拆成两个包");
+    for pack in &packs {
+        assert_eq!(
+            pack.aad.epoch,
+            match pack.aad.first_seq {
+                1 => 1,
+                3 => 2,
+                other => return Err(format!("unexpected pack first_seq {other}").into()),
+            }
+        );
+    }
+
+    let peer_store = RusqliteWalStore::open(&dir.join("peer.sqlite"))?;
+    let mut peer = SpineEngine::new(
+        agent_id,
+        extra.clone(),
+        ring.clone(),
+        HlcTimestamp::from_parts(1_795_500_000_000, 0, extra.device_id().hlc_node_tag()),
+        peer_store,
+    )?;
+    peer.set_auto_pack_threshold(1_000_000);
+    for pack in &packs {
+        let epoch = Epoch::new(pack.aad.epoch);
+        let key = ring.epoch_key(epoch).ok_or("missing epoch key")?;
+        peer.ingest_remote_packfile(pack, key, dev.ed25519_public_key(), 1_795_500_000_005)?;
+    }
+    let events = peer.store().list_device_events(dev.device_id())?;
+    assert_eq!(events.len(), 3, "对端必须收下两个纪元的全部事件");
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.header.epoch)
+            .collect::<Vec<_>>(),
+        vec![1, 1, 2]
+    );
+
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+#[test]
+fn misgrouped_pack_repair_unpacks_and_reseals_by_epoch() -> TestResult {
+    let dir = temp_test_dir("misgrouped-repair")?;
+    let agent_id = AgentId::new_v4();
+    let root = AccountRootKey::generate()?;
+    let dev = DeviceIdentity::generate(DeviceId::new_v4())?;
+    let mut ring = EpochKeyRing::new_genesis(agent_id, &root, dev.public_record())?;
+
+    let store = RusqliteWalStore::open(&dir.join("writer.sqlite"))?;
+    let mut writer = SpineEngine::new(
+        agent_id,
+        dev.clone(),
+        ring.clone(),
+        HlcTimestamp::from_parts(1_795_600_000_000, 0, dev.device_id().hlc_node_tag()),
+        store,
+    )?;
+    writer.append_event(
+        PackCompartment::Core,
+        "{\"kind\":\"legacy.epoch1\"}",
+        1_795_600_000_001,
+    )?;
+    let extra = DeviceIdentity::generate(DeviceId::new_v4())?;
+    ring.add_device(&root, extra.public_record())?;
+    ring.revoke_device(&root, extra.device_id())?;
+    *writer.epoch_ring_mut() = ring.clone();
+    writer.append_event(
+        PackCompartment::Core,
+        "{\"kind\":\"legacy.epoch2\"}",
+        1_795_600_000_002,
+    )?;
+
+    // 复刻旧版产物：把两个纪元的事件塞进一个 AAD 纪元为 2 的包。
+    let events = writer
+        .store()
+        .list_unpacked_events(dev.device_id(), PackCompartment::Core)?;
+    assert_eq!(events.len(), 2);
+    let jsonl = gleanit_spine::encode_events_jsonl(&events)?;
+    let key = ring.epoch_key(Epoch::new(2)).ok_or("missing epoch2")?;
+    let legacy = gleanit_crypto::seal_packfile(
+        agent_id,
+        dev.device_id(),
+        PackCompartment::Core,
+        Epoch::new(2),
+        key,
+        1,
+        2,
+        events[0].header.hlc,
+        events[1].header.hlc,
+        jsonl.as_bytes(),
+    )?;
+    writer.store_mut().put_packfile(&legacy)?;
+    writer.store_mut().mark_events_packed(
+        dev.device_id(),
+        PackCompartment::Core,
+        1,
+        2,
+        legacy.pack_id,
+    )?;
+    assert_eq!(
+        writer.store().misgrouped_pack_ids()?,
+        vec![legacy.pack_id],
+        "先要能识别旧版混纪元包"
+    );
+
+    assert_eq!(writer.store_mut().discard_misgrouped_packs()?, 1);
+    assert!(writer.store().misgrouped_pack_ids()?.is_empty());
+    assert_eq!(
+        writer
+            .store()
+            .list_unpacked_events(dev.device_id(), PackCompartment::Core)?
+            .len(),
+        2,
+        "修复后事件必须退回未封包状态"
+    );
+    assert!(writer.store().list_packfiles()?.is_empty());
+
+    let resealed = writer.seal_checkpoint(None, 1_795_600_000_003)?;
+    assert_eq!(resealed.len(), 2, "重新封包必须按纪元拆开");
+    assert!(writer.store().misgrouped_pack_ids()?.is_empty());
+
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}

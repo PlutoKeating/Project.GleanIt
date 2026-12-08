@@ -241,8 +241,6 @@ pub struct FabricStatus {
     pub peer_count: usize,
     pub lease: String,
     pub witness_epoch: Option<u64>,
-    pub highest_seen_epoch: u64,
-    pub last_sync_cursor: u64,
     pub endpoint_id_hex: Option<String>,
     pub qad_port: Option<u16>,
 }
@@ -260,8 +258,6 @@ impl FabricStatus {
             peer_count: 0,
             lease: String::from("disabled"),
             witness_epoch: None,
-            highest_seen_epoch: 0,
-            last_sync_cursor: 0,
             endpoint_id_hex: None,
             qad_port: None,
         }
@@ -296,7 +292,6 @@ pub struct FabricNodesReport {
     pub router_holder: Option<DeviceId>,
     pub witness_epoch: u64,
     pub lease: String,
-    pub last_sync_cursor: u64,
     pub peers: Vec<FabricPeerRow>,
 }
 
@@ -311,7 +306,6 @@ impl FabricNodesReport {
             router_holder: None,
             witness_epoch: 0,
             lease: String::from("disabled"),
-            last_sync_cursor: 0,
             peers: Vec::new(),
         }
     }
