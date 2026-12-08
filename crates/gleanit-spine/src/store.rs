@@ -350,6 +350,7 @@ impl RusqliteWalStore {
             );
             CREATE INDEX IF NOT EXISTS idx_spine_events_hlc ON spine_events(hlc_be);
             CREATE INDEX IF NOT EXISTS idx_spine_events_unpacked ON spine_events(device_id, compartment, pack_id, seq);
+            CREATE INDEX IF NOT EXISTS idx_spine_events_unpacked_device ON spine_events(device_id) WHERE pack_id IS NULL;
 
             CREATE TABLE IF NOT EXISTS packfiles (
                 pack_id TEXT PRIMARY KEY,
