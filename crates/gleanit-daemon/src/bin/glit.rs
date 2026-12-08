@@ -901,10 +901,9 @@ fn run_nodes(args: &[String]) -> Result<()> {
                 .map(|d| d.to_string())
                 .unwrap_or_else(|| String::from("(none)"));
             println!(
-                "fabric: enabled\nhub: {hub}\nrouter_holder: {holder}\nwitness_epoch: {}\nlease: {}\nlast_sync_cursor: {}\npeers: {}",
+                "fabric: enabled\nhub: {hub}\nrouter_holder: {holder}\nwitness_epoch: {}\nlease: {}\npeers: {}",
                 report.witness_epoch,
                 report.lease,
-                report.last_sync_cursor,
                 report.peers.len()
             );
             for p in &report.peers {
