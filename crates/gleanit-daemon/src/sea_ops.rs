@@ -24,6 +24,8 @@ use crate::daemon::{DaemonMutableState, SEA_ACTOR_SYSTEM, save_graph_snapshot};
 
 /// 变更事件里的执行者标记：本人亲手。
 pub(crate) const SEA_ACTOR_OWNER: &str = "owner";
+/// 变更事件里的执行者标记：本人原话提供了逐字证据，Agent 据此自动改动。
+pub(crate) const SEA_ACTOR_OWNER_EVIDENCE: &str = "owner_evidence";
 /// 变更事件里的执行者标记：仲裁器放行的模型提案。
 pub(crate) const SEA_ACTOR_ARBITER: &str = "arbiter";
 
@@ -228,6 +230,30 @@ impl DaemonMutableState {
         )
     }
 
+    /// 本人原话提供了逐字证据，Agent 据此记下一条。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn owner_evidence_remember(
+        &mut self,
+        glit_home: &Path,
+        text: &str,
+        about_user: bool,
+        topic: Option<&str>,
+        source: &str,
+        epoch: Epoch,
+        now_ms: u64,
+    ) -> Result<WrittenEntry> {
+        self.remember_written_by(
+            glit_home,
+            text,
+            about_user,
+            topic,
+            source,
+            SEA_ACTOR_OWNER_EVIDENCE,
+            epoch,
+            now_ms,
+        )
+    }
+
     /// 记下一条往事，写明是谁写下的（本人亲口说的，或者从本人自己的另一个工具里带进来的）。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn remember_written_by(
@@ -296,14 +322,8 @@ impl DaemonMutableState {
             return Err(err);
         }
         let mut written = written;
-        written.audit_seq = self.finish_sea_write(
-            glit_home,
-            before,
-            SEA_ACTOR_OWNER,
-            epoch,
-            "本人让他记下一条",
-            now_ms,
-        )?;
+        written.audit_seq =
+            self.finish_sea_write(glit_home, before, written_by, epoch, "记下一条", now_ms)?;
         Ok(written)
     }
 
@@ -314,6 +334,41 @@ impl DaemonMutableState {
         id: &str,
         text: &str,
         source: &str,
+        epoch: Epoch,
+        now_ms: u64,
+    ) -> Result<WrittenEntry> {
+        self.correct_written_by(glit_home, id, text, source, SEA_ACTOR_OWNER, epoch, now_ms)
+    }
+
+    /// 用户原话提供了逐字证据，Agent 据此纠正并接替旧条目。
+    pub(crate) fn owner_evidence_correct(
+        &mut self,
+        glit_home: &Path,
+        id: &str,
+        text: &str,
+        source: &str,
+        epoch: Epoch,
+        now_ms: u64,
+    ) -> Result<WrittenEntry> {
+        self.correct_written_by(
+            glit_home,
+            id,
+            text,
+            source,
+            SEA_ACTOR_OWNER_EVIDENCE,
+            epoch,
+            now_ms,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn correct_written_by(
+        &mut self,
+        glit_home: &Path,
+        id: &str,
+        text: &str,
+        source: &str,
+        written_by: &str,
         epoch: Epoch,
         now_ms: u64,
     ) -> Result<WrittenEntry> {
@@ -338,7 +393,7 @@ impl DaemonMutableState {
         replacement.untrusted = false;
         replacement.salience = replacement.salience.max(0.9);
         replacement.provenance = ProvenanceRecord {
-            written_by: String::from(SEA_ACTOR_OWNER),
+            written_by: String::from(written_by),
             at_ms: now_ms,
             source_event_ids: vec![String::from(source)],
             model: None,
@@ -358,14 +413,8 @@ impl DaemonMutableState {
             return Err(err);
         }
         let mut written = written;
-        written.audit_seq = self.finish_sea_write(
-            glit_home,
-            before,
-            SEA_ACTOR_OWNER,
-            epoch,
-            "本人纠正了一条",
-            now_ms,
-        )?;
+        written.audit_seq =
+            self.finish_sea_write(glit_home, before, written_by, epoch, "纠正一条", now_ms)?;
         Ok(written)
     }
 
@@ -375,6 +424,37 @@ impl DaemonMutableState {
         glit_home: &Path,
         id: &str,
         muted: bool,
+        epoch: Epoch,
+        now_ms: u64,
+    ) -> Result<WrittenEntry> {
+        self.set_muted_written_by(glit_home, id, muted, SEA_ACTOR_OWNER, epoch, now_ms)
+    }
+
+    /// 用户原话提供了逐字证据，Agent 据此停止或恢复主动召回。
+    pub(crate) fn owner_evidence_set_muted(
+        &mut self,
+        glit_home: &Path,
+        id: &str,
+        muted: bool,
+        epoch: Epoch,
+        now_ms: u64,
+    ) -> Result<WrittenEntry> {
+        self.set_muted_written_by(
+            glit_home,
+            id,
+            muted,
+            SEA_ACTOR_OWNER_EVIDENCE,
+            epoch,
+            now_ms,
+        )
+    }
+
+    fn set_muted_written_by(
+        &mut self,
+        glit_home: &Path,
+        id: &str,
+        muted: bool,
+        written_by: &str,
         epoch: Epoch,
         now_ms: u64,
     ) -> Result<WrittenEntry> {
@@ -390,13 +470,13 @@ impl DaemonMutableState {
             audit_seq: None,
         };
         let summary = if muted {
-            "本人要求一条往事不主动提"
+            "一条往事不再主动提"
         } else {
-            "本人解除了一条往事的不主动提"
+            "恢复一条往事的主动提"
         };
         let mut written = written;
         written.audit_seq =
-            self.finish_sea_write(glit_home, before, SEA_ACTOR_OWNER, epoch, summary, now_ms)?;
+            self.finish_sea_write(glit_home, before, written_by, epoch, summary, now_ms)?;
         Ok(written)
     }
 

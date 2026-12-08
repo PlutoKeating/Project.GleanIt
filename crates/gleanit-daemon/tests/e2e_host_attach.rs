@@ -923,6 +923,69 @@ fn what_the_user_says_is_remembered_corrected_hushed_and_forgotten() -> TestResu
 }
 
 #[test]
+fn ordinary_words_become_preferences_and_corrections_without_magic_words() -> TestResult {
+    let (rig, _daemon) = connected_rig("evidence")?;
+    let first = Session::start(&rig, "e-1")?;
+    let said = "我以后默认喝无糖美式，周四下午也别给我排会";
+    first.say(said)?;
+    let (reply, is_error) = first.tool(
+        "remember",
+        json!({
+            "text": "用户默认喝无糖美式，周四下午不排会",
+            "about": "user",
+            "topic": "饮品与会议安排",
+            "evidence": said
+        }),
+    )?;
+    assert!(!is_error, "{reply}");
+    assert!(
+        !reply.contains("只作参考"),
+        "用户原话是证据，不该被降成模型自己的参考: {reply}"
+    );
+    assert!(reply.contains("来自用户原话"), "{reply}");
+    let original = entry_id_in(&reply)?;
+    first.end_turn()?;
+
+    let second = Session::start(&rig, "e-2")?;
+    let recalled = second.say("无糖美式 周四下午")?;
+    assert!(recalled.contains("无糖美式"), "{recalled}");
+    assert!(recalled.contains("周四下午不排会"), "{recalled}");
+    assert!(!recalled.contains("来源不可信"), "{recalled}");
+
+    let changed = "现在周四下午可以排会了，只是不要排早会";
+    second.say(changed)?;
+    let (reply, is_error) = second.tool(
+        "correct",
+        json!({
+            "id": original,
+            "text": "用户周四下午可以排会，但不排早会",
+            "evidence": changed
+        }),
+    )?;
+    assert!(!is_error, "{reply}");
+    let corrected = entry_id_in(&reply)?;
+    assert_ne!(corrected, original);
+    second.end_turn()?;
+
+    let third = Session::start(&rig, "e-3")?;
+    let recalled = third.say("周四下午怎么安排")?;
+    assert!(recalled.contains("可以排会，但不排早会"), "{recalled}");
+    assert!(
+        !recalled.contains("周四下午不排会"),
+        "旧说法应失效: {recalled}"
+    );
+
+    let hush = "无糖美式这件事以后先放一放";
+    third.say(hush)?;
+    let (reply, is_error) = third.tool("mute", json!({"id": corrected, "evidence": hush}))?;
+    assert!(!is_error, "{reply}");
+    third.end_turn()?;
+    let recalled = third.say("无糖美式喝什么")?;
+    assert!(!recalled.contains("默认喝无糖美式"), "不主动提: {recalled}");
+    Ok(())
+}
+
+#[test]
 fn what_the_model_decides_alone_is_only_a_reference_and_cannot_change_what_exists() -> TestResult {
     let (rig, _daemon) = connected_rig("guard")?;
     let session = Session::start(&rig, "g-1")?;

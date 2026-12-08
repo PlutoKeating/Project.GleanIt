@@ -163,7 +163,7 @@ fn guard_shell_command(event: &Value) -> Option<String> {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
                 "permissionDecisionReason":
-                    "这些是宿主自己调用的入口，不能在命令行里调用。要记住、纠正或忘掉什么，请用对应的工具，并由用户亲口说出来。",
+                    "这些是宿主自己调用的入口，不能在命令行里调用。用户原话提供了证据时，请用对应的工具并逐字引用；抹除仍要用户明确要求。",
             }
         })
         .to_string()
