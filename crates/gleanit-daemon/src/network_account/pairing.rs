@@ -626,8 +626,9 @@ impl Actor {
             .await
             .map_err(|e| match e {
                 MetadataError::Conflict => error(
-                    "这条邀请已被另一台设备占用；请发起端执行 glit pair cancel 后重新 \
-                     glit pair start，并把新邀请文件交给这台设备",
+                    "这条邀请无法接受这台设备（已被其它设备 join、已过期，或两台设备时钟相差超过 2 秒）；\
+                     请发起端执行 glit pair cancel 后重新 glit pair start，确认两台设备时间准确，\
+                     再把新邀请文件交给这台设备",
                 ),
                 other => metadata_error(other),
             })?;
