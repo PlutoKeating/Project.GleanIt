@@ -538,7 +538,7 @@ const EXPLORE_INTERVAL_MS: u64 = 24 * 60 * 60 * 1_000;
 
 impl SharedDaemonCore {
     /// 他自己去读：取一件他好奇的事，借宿主只读地查一查（只许搜索与读网页，不许改任何东西），
-    /// 读到的要点作为「只作参考」的往事记下，来源写明。一天至多一次。
+    /// 读到的要点作为低权威往事记下，来源写明。一天至多一次。
     pub(crate) fn explore_if_due(&self, force: bool) -> Result<ReflectionReport> {
         let glit_home = self.config.gleanit_home.clone();
         let now_ms = now_unix_ms();

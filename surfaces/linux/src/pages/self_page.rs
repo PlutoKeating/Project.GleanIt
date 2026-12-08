@@ -494,7 +494,7 @@ impl SelfPage {
         let block = section(
             "他独处时",
             false,
-            Some("你不在的时候，他借你的宿主回想、出去读。循环和模型都是宿主的，读到的只作参考。"),
+            Some("你不在的时候，他借你的宿主回想、出去读。循环和模型都是宿主的；外部来源未经本地验证，按低权威信息处理。"),
             &content,
         );
         block.set_widget_name("alone");
@@ -626,10 +626,10 @@ impl SelfPage {
                 Provenance {
                     title: Some(excerpt(&read_gist(&item.text), 80)),
                     lead: String::from(
-                        "这是他独处时自己读到、记下的。它只作参考：宿主里引用它时会标明来源不可信。",
+                        "这是他独处时自己读到、记下的。来源未经本地验证，按低权威信息处理；宿主里引用时会标明来源。",
                     ),
                     facts: vec![
-                        Fact::new("层", "往事 · 只作参考"),
+                        Fact::new("层", "往事 · 低权威来源"),
                         Fact::new("读到", format_date_time(item.at_ms)),
                         Fact::new(
                             "出处",

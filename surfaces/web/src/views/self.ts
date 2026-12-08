@@ -399,7 +399,7 @@ export class SelfView extends BaseView<SeaSelf> {
         h(
           "p",
           { class: "gleanit-view-section-note" },
-          "你不在的时候，他借你的宿主回想、出去读。循环和模型都是宿主的，读到的只作参考。",
+          "你不在的时候，他借你的宿主回想、出去读。循环和模型都是宿主的；外部来源未经本地验证，按低权威信息处理。",
         ),
       ),
       h("div", { class: "gleanit-rail is-grid is-2" }, h("div", { class: "gleanit-cell" }, did), h("div", { class: "gleanit-cell" }, next)),
@@ -542,9 +542,9 @@ export class SelfView extends BaseView<SeaSelf> {
       this.ctx.provenance(
         {
           title: excerpt(item.text.replace(/^（他自己读到的：[^）]*）/u, "").replace(/\s*出处：\S+\s*$/u, ""), 80),
-          lead: "这是他独处时自己读到、记下的。它只作参考：宿主里引用它时会标明来源不可信。",
+          lead: "这是他独处时自己读到、记下的。来源未经本地验证，按低权威信息处理；宿主里引用时会标明来源。",
           facts: [
-            { term: "层", value: "往事 · 只作参考" },
+            { term: "层", value: "往事 · 低权威来源" },
             { term: "读到", value: formatDateTime(item.at_ms) },
             { term: "出处", value: source ?? "没有写明" },
           ],

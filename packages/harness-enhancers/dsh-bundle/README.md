@@ -19,7 +19,7 @@ dsh plugin --profile web add gleanit-dsh-bundle
 ## 它做什么
 
 - `agent/created`：取回核心，注册为会话上下文。
-- `agent/pre-step`：提交前取回相关往事，并识别用户亲口说的记住、纠正、别再提、抹除。
+- `agent/pre-step`：提交前取回相关往事，并把当前用户原话作为可引用的改动证据；物理抹除仍要求明确删除意图。
 - `tools/pre-execute`：拒绝在 shell 或 `terminal_send` 里调用宿主专用入口。
 - `agent/turn-stopping`：登记这一轮的相处记录。
 - 直接注册九个 dsh 工具，通过一次性 stdio JSON-RPC 调用 `glit mcp`。

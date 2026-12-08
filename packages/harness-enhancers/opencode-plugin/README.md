@@ -12,7 +12,7 @@ OpenCode 会自己加载这个目录（入口是 TypeScript，由它直接运行
 | OpenCode 挂点 | 交给 glit 的事件 | 作用 |
 | --- | --- | --- |
 | 会话里的第一次 `prompt` | `SessionStart` | 取回要送进去的核心 |
-| 每次 `prompt` | `UserPromptSubmit` | 认出你亲口说的「记住、纠正、别再提、忘掉」，取回相关往事 |
+| 每次 `prompt` | `UserPromptSubmit` | 取回相关往事，并把当前原话作为可引用的改动证据 |
 | 每次 `context`（含压缩） | — | 把核心与这一轮的往事放进 `system`，压缩丢不了 |
 | `tool.execute.before` | `PreToolUse` | 给我们的工具登记所属会话；拦下模型在命令行里调用 `glit hook` / `glit mcp` |
 | `experimental.idle` | `Stop` | 回合结束 |
