@@ -166,6 +166,25 @@ describe("类型化客户端：十七个方法的请求体与答复", () => {
     expect(net.handshakes()).toBe(1);
   });
 
+  it("解码来自用户原话的证据来源与审计 actor", async () => {
+    const fixture = fullFixture();
+    const memory = {
+      ...fixture.memories[0],
+      source: { kind: "owner_evidence", label: "来自你在 Claude Code 里的原话" },
+    };
+    const audit = { ...fixture.audit[0], actor: "owner_evidence" };
+    const net = scripted((body) =>
+      body.method === "sea_memories"
+        ? ok(body.method, { items: [memory], next_cursor: null, total: 1 })
+        : ok(body.method, { items: [audit], next_cursor: null }),
+    );
+    const client = new SeaClient({ fetcher: net.fetcher, origin: ORIGIN });
+    const page = await client.memories();
+    const events = await client.audit();
+    expect(page.items[0]?.source.kind).toBe("owner_evidence");
+    expect(events.items[0]?.actor).toBe("owner_evidence");
+  });
+
   it("可选参数缺省时不出现在请求体里", async () => {
     const page = await new FakeApi().memories();
     const net = scripted((body) => ok(body.method, page));

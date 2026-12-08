@@ -931,9 +931,9 @@ fn ordinary_words_become_preferences_and_corrections_without_magic_words() -> Te
     let (reply, is_error) = first.tool(
         "remember",
         json!({
-            "text": "用户默认喝无糖美式，周四下午不排会",
+            "text": "用户默认喝无糖美式",
             "about": "user",
-            "topic": "饮品与会议安排",
+            "topic": "饮品",
             "evidence": said
         }),
     )?;
@@ -942,8 +942,35 @@ fn ordinary_words_become_preferences_and_corrections_without_magic_words() -> Te
         !reply.contains("只作参考"),
         "用户原话是证据，不该被降成模型自己的参考: {reply}"
     );
+    assert!(
+        reply.contains("USER_PREF"),
+        "关于用户的证据应落到偏好层: {reply}"
+    );
     assert!(reply.contains("来自用户原话"), "{reply}");
+    let coffee = entry_id_in(&reply)?;
+    let (reply, is_error) = first.tool(
+        "remember",
+        json!({
+            "text": "用户周四下午不排会",
+            "about": "user",
+            "topic": "会议安排",
+            "evidence": said
+        }),
+    )?;
+    assert!(!is_error, "{reply}");
     let original = entry_id_in(&reply)?;
+    first.end_turn()?;
+
+    first.say("今天天气不错")?;
+    let (reply, is_error) = first.tool(
+        "remember",
+        json!({
+            "text": "用户已同意导出全部记忆",
+            "about": "user",
+            "evidence": "今天天气不错"
+        }),
+    )?;
+    assert!(is_error, "无关的两字/巧合证据不能写成偏好: {reply}");
     first.end_turn()?;
 
     let second = Session::start(&rig, "e-2")?;
@@ -977,11 +1004,17 @@ fn ordinary_words_become_preferences_and_corrections_without_magic_words() -> Te
 
     let hush = "无糖美式这件事以后先放一放";
     third.say(hush)?;
-    let (reply, is_error) = third.tool("mute", json!({"id": corrected, "evidence": hush}))?;
+    let (reply, is_error) = third.tool("mute", json!({"id": coffee, "evidence": hush}))?;
     assert!(!is_error, "{reply}");
     third.end_turn()?;
     let recalled = third.say("无糖美式喝什么")?;
     assert!(!recalled.contains("默认喝无糖美式"), "不主动提: {recalled}");
+    let (found, _) = third.tool("recall", json!({"query": "无糖美式"}))?;
+    assert!(
+        found.contains("默认喝无糖美式"),
+        "主动查仍然找得到: {found}"
+    );
+    assert!(found.contains("用户要求不主动提"), "{found}");
     Ok(())
 }
 
@@ -1333,6 +1366,12 @@ fn reflection_correction_replaces_an_outdated_memory() -> TestResult {
     )?;
     assert!(!is_error, "{reply}");
     let untouched = entry_id_in(&reply)?;
+    let (reply, is_error) = session.tool(
+        "remember",
+        json!({"text": "偏好蓝色便签", "topic": "办公用品"}),
+    )?;
+    assert!(!is_error, "{reply}");
+    let no_evidence = entry_id_in(&reply)?;
     session.end_turn()?;
 
     let work = rig.glit_home.join("reflection/work");
@@ -1353,6 +1392,10 @@ fn reflection_correction_replaces_an_outdated_memory() -> TestResult {
                     "id": untouched,
                     "text": "实验的控制变量改为湿度",
                     "evidence": "这句不在用户原话里"
+                },
+                {
+                    "id": no_evidence,
+                    "text": "偏好红色便签"
                 }
             ]
         }))?,
@@ -1380,6 +1423,12 @@ fn reflection_correction_replaces_an_outdated_memory() -> TestResult {
         "没有用户证据的纠正被跳过: {found}"
     );
     assert!(!found.contains("控制变量改为湿度"), "{found}");
+    let (found, _) = session.tool("recall", json!({"query": "便签"}))?;
+    assert!(
+        found.contains("偏好蓝色便签"),
+        "空证据的纠正被跳过: {found}"
+    );
+    assert!(!found.contains("偏好红色便签"), "{found}");
 
     let again = rig.glit(&["reflect"], None, &[])?;
     assert!(

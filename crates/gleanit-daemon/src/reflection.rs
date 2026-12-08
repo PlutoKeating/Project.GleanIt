@@ -341,6 +341,7 @@ impl DaemonMutableState {
         now_ms: u64,
     ) -> Result<(usize, usize, usize)> {
         let mut proposals = Vec::new();
+        let mut corrections = Vec::new();
         let mut push = |authority: Authority, items: &[ReflectionItem]| {
             for item in items {
                 let text = item.text.trim();
@@ -391,10 +392,10 @@ impl DaemonMutableState {
                 continue;
             };
             let evidence = correction.evidence.trim();
-            if !evidence.is_empty() && !user_text.is_some_and(|text| text.contains(evidence)) {
+            if evidence.is_empty() || !user_text.is_some_and(|text| text.contains(evidence)) {
                 continue;
             }
-            proposals.push(Proposal {
+            corrections.push(Proposal {
                 id: format!("prop-{}", uuid::Uuid::new_v4().simple()),
                 target_id: existing.id.clone(),
                 target_authority: Authority::Memory,
@@ -415,6 +416,7 @@ impl DaemonMutableState {
                 created_at_ms: now_ms,
             });
         }
+        proposals = corrections.into_iter().chain(proposals).collect();
         proposals.truncate(MAX_ITEMS * 2);
         let proposed = proposals.len();
         let (mut accepted, mut pending) = (0, 0);

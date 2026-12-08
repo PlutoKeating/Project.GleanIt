@@ -346,7 +346,7 @@ pub struct AuditItem {
     pub at_ms: u64,
     pub kind: String,
     pub summary: String,
-    /// `owner` / `arbiter` / `import` / `system`。
+    /// `owner` / `owner_evidence` / `arbiter` / `import` / `system`。
     pub actor: String,
     pub entry_id: Option<String>,
 }
@@ -908,7 +908,7 @@ impl DaemonMutableState {
                     kind: change_kind(&change),
                     summary: change.summary.clone(),
                     actor: match change.actor.as_str() {
-                        "owner" | "arbiter" | "import" => change.actor.clone(),
+                        "owner" | "owner_evidence" | "arbiter" | "import" => change.actor.clone(),
                         _ => String::from(SEA_ACTOR_SYSTEM),
                     },
                     entry_id: single_entry_of(&change),

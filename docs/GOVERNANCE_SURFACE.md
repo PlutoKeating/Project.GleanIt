@@ -137,7 +137,7 @@ MemoryItem {
   id, text, layer, topic | null,
   since_ms, valid_until_ms | null,
   muted, untrusted, by_owner,
-  source: { kind: "host" | "import" | "sayit" | "explore" | "owner", label }
+  source: { kind: "host" | "import" | "sayit" | "explore" | "owner" | "owner_evidence", label }
 }
 
 MemoryDetail = MemoryItem + {
@@ -162,7 +162,7 @@ DevicesView {
   hub:         { url | null, connected }
 }
 
-AuditItem { seq, at_ms, kind, summary, actor: "owner" | "arbiter" | "import" | "system", entry_id | null }
+AuditItem { seq, at_ms, kind, summary, actor: "owner" | "owner_evidence" | "arbiter" | "import" | "system", entry_id | null }
 ```
 
 `by_owner` 为真表示这一条由本人亲手写过或改过，界面上用琥珀色标记「你说的」。

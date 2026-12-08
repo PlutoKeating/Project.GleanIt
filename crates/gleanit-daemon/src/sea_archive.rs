@@ -22,7 +22,7 @@ use gleanit_types::{AgentId, DeviceId, GleanItError, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::host_sessions::agent_name_of;
-use crate::sea_ops::SEA_ACTOR_OWNER;
+use crate::sea_ops::{SEA_ACTOR_OWNER, SEA_ACTOR_OWNER_EVIDENCE};
 
 /// 恢复包在导出包里的位置。
 pub const RECOVERY_BUNDLE_PATH: &str = ".gleanit-recovery/bundle.json";
@@ -223,6 +223,8 @@ pub(crate) fn readable_sea_files(conscience: &Conscience) -> Vec<(String, Vec<u8
     {
         let mark = if memory.provenance.written_by == SEA_ACTOR_OWNER {
             "（你说的）"
+        } else if memory.provenance.written_by == SEA_ACTOR_OWNER_EVIDENCE {
+            "（来自你原话中的证据）"
         } else {
             ""
         };
