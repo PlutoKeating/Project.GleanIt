@@ -36,6 +36,66 @@ impl std::fmt::Debug for PairCommand {
         f.write_str("PairCommand { [REDACTED] }")
     }
 }
+
+/// `pair start` 只在「还没被任何设备 join、也没过期」时复用旧邀请。云端一旦记下
+/// join，同一条邀请再也不会接受另一台设备（`409 pairing_conflict`），复用它只会把
+/// 用户永久卡死。
+fn reusable_offer(
+    state: &str,
+    direction: &Direction,
+    expires_at: u64,
+    has_join: bool,
+    now_ms: u64,
+) -> bool {
+    state != "cancelled"
+        && state != "paired"
+        && *direction == Direction::Offer
+        && expires_at > now_ms
+        && !has_join
+}
+
+#[cfg(test)]
+mod reuse_tests {
+    use super::{Direction, reusable_offer};
+
+    #[test]
+    fn offer_without_join_is_reused() {
+        assert!(reusable_offer(
+            "invitation_ready",
+            &Direction::Offer,
+            2_000,
+            false,
+            1_000
+        ));
+    }
+
+    #[test]
+    fn joined_or_expired_or_finished_offer_is_not_reused() {
+        for (state, expires_at, has_join) in [
+            ("approval_pending", 2_000, true),
+            ("invitation_ready", 2_000, true),
+            ("invitation_ready", 1_000, false),
+            ("cancelled", 2_000, false),
+            ("paired", 2_000, false),
+        ] {
+            assert!(
+                !reusable_offer(state, &Direction::Offer, expires_at, has_join, 1_000),
+                "state={state} expires={expires_at} has_join={has_join}"
+            );
+        }
+    }
+
+    #[test]
+    fn join_direction_is_never_reused_as_offer() {
+        assert!(!reusable_offer(
+            "join_pending",
+            &Direction::Join,
+            2_000,
+            false,
+            1_000
+        ));
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Invitation {
@@ -400,6 +460,10 @@ impl Actor {
         }
     }
     async fn pair_start(&mut self) -> Result<Reply> {
+        Box::pin(self.pair_start_with(true)).await
+    }
+
+    async fn pair_start_with(&mut self, reuse: bool) -> Result<Reply> {
         self.reconcile(None, false).await?;
         let access = self.pair_access(None).await?;
         let registry = self
@@ -411,10 +475,15 @@ impl Actor {
         if snapshot.membership != LocalMembership::Active {
             return Err(error("not an active member"));
         }
-        let mut intent = if let Some(saved) = self.load_intent()?
-            && saved.state != "cancelled"
-            && saved.state != "paired"
-            && saved.invitation.start.expires_at > crate::daemon::now_unix_ms()
+        let mut intent = if reuse
+            && let Some(saved) = self.load_intent()?
+            && reusable_offer(
+                &saved.state,
+                &saved.direction,
+                saved.invitation.start.expires_at,
+                saved.response.join.is_some(),
+                crate::daemon::now_unix_ms(),
+            )
             && !saved.delivered(&self.home)?
         {
             if saved.direction != Direction::Offer {
@@ -477,8 +546,8 @@ impl Actor {
             }
         };
         self.save_intent(&intent)?;
-        let response = self
-            .pair_client()?
+        let client = self.pair_client()?;
+        let response = match client
             .start_pairing(
                 &borrowed(&access),
                 &intent.invitation.scope,
@@ -486,7 +555,17 @@ impl Actor {
                 crate::daemon::now_unix_ms(),
             )
             .await
-            .map_err(metadata_error)?;
+        {
+            Ok(response) => response,
+            // 云端已为这条邀请记下不同的 start/join（例如换过设备键的旧尝试），本机旧邀请
+            // 永远拿不到匹配的 join。作废旧意图后开一条全新邀请，一次为限。
+            Err(MetadataError::Conflict) => {
+                intent.state = "cancelled".into();
+                self.save_intent(&intent)?;
+                return Box::pin(self.pair_start_with(false)).await;
+            }
+            Err(e) => return Err(metadata_error(e)),
+        };
         verify_invitation(
             &intent.invitation.scope,
             &intent.invitation.start,
