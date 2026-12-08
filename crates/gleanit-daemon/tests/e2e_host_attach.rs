@@ -1327,6 +1327,12 @@ fn reflection_correction_replaces_an_outdated_memory() -> TestResult {
     )?;
     assert!(!is_error, "{reply}");
     let old = entry_id_in(&reply)?;
+    let (reply, is_error) = session.tool(
+        "remember",
+        json!({"text": "实验的控制变量是室温", "topic": "实验"}),
+    )?;
+    assert!(!is_error, "{reply}");
+    let untouched = entry_id_in(&reply)?;
     session.end_turn()?;
 
     let work = rig.glit_home.join("reflection/work");
@@ -1337,11 +1343,18 @@ fn reflection_correction_replaces_an_outdated_memory() -> TestResult {
             "memories": [],
             "temperament": [],
             "values": [],
-            "corrections": [{
-                "id": old,
-                "text": "鸢尾花计划的发布日是周五",
-                "evidence": "发布日改到周五了"
-            }]
+            "corrections": [
+                {
+                    "id": old,
+                    "text": "鸢尾花计划的发布日是周五",
+                    "evidence": "发布日改到周五了"
+                },
+                {
+                    "id": untouched,
+                    "text": "实验的控制变量改为湿度",
+                    "evidence": "这句不在用户原话里"
+                }
+            ]
         }))?,
     )?;
 
@@ -1360,6 +1373,13 @@ fn reflection_correction_replaces_an_outdated_memory() -> TestResult {
     let (found, _) = session.tool("recall", json!({"query": "鸢尾花计划 发布日"}))?;
     assert!(found.contains("周五"), "纠正后的说法可召回: {found}");
     assert!(!found.contains("发布日是周四"), "旧说法已失效: {found}");
+
+    let (found, _) = session.tool("recall", json!({"query": "实验 控制变量"}))?;
+    assert!(
+        found.contains("控制变量是室温"),
+        "没有用户证据的纠正被跳过: {found}"
+    );
+    assert!(!found.contains("控制变量改为湿度"), "{found}");
 
     let again = rig.glit(&["reflect"], None, &[])?;
     assert!(
