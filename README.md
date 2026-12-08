@@ -13,9 +13,11 @@ GleanIt 不是聊天应用，也不是又一个 agent 框架。它把一个 Agen
 逐场景的需求与现状以 [docs/USER_SCENARIOS.md](docs/USER_SCENARIOS.md) 为准；当前迁移状态与剩余动作是
 [.opencode/plans/2026-12-08-group-migration-status.md](.opencode/plans/2026-12-08-group-migration-status.md)。
 
-- 当前工作区版本：`2.2.0`（本轮仅发行 Linux x64 / arm64）
+- 当前工作区版本：`2.2.1`（本轮仅发行 Linux x64 / arm64）
 
-`2.2.0` 完成默认账号 OAuth + Registry DirectIp 同步、群签名元数据候选 + 成员 DirectIp 原件交付
+`2.2.1` 修复跨纪元封包导致第二台设备同步永久停在旧水位的问题，并让 `glit status`
+的同步状态直接取自账号网络视图。`2.2.0` 完成默认账号 OAuth + Registry DirectIp 同步、
+群签名元数据候选 + 成员 DirectIp 原件交付
 （含 Welcome/ratchet 的授权 DirectIp 取回），以及 Telegram bot / 飞书企业自建 / 钉钉 Stream
 三类原生入站；旧 Hub 账号、Pack、群定序、云恢复与 Webhook 拉取不再默认启用。
 官方 `gleanit-runtime` 回环回调、`gleanit-api` onboarding 路由与 UDP 7842 QAD 已真实验证，
