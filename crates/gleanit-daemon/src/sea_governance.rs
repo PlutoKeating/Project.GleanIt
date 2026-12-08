@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::daemon::{DaemonMutableState, SEA_ACTOR_SYSTEM, SharedDaemonCore, now_unix_ms};
 use crate::host_sessions::agent_name_of;
 use crate::local_ipc::IpcResponse;
-use crate::sea_ops::SEA_ACTOR_OWNER;
+use crate::sea_ops::{SEA_ACTOR_OWNER, SEA_ACTOR_OWNER_EVIDENCE};
 
 /// 本人口令的核对记录放在这里（只有派生值与盐）。
 const PASSPHRASE_FILE: &str = "identity/owner_passphrase.json";
@@ -422,6 +422,11 @@ fn memory_source(entry: &MemoryEntry) -> MemorySource {
         let host = host.split('/').next().unwrap_or(host);
         if by_owner(written_by) {
             ("owner", format!("你在 {} 里说的", host_display_name(host)))
+        } else if written_by == SEA_ACTOR_OWNER_EVIDENCE {
+            (
+                "owner_evidence",
+                format!("来自你在 {} 里的原话", host_display_name(host)),
+            )
         } else {
             (
                 "host",

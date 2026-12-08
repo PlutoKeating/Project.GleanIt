@@ -357,25 +357,36 @@ enum TurnWrite {
     Added {
         id: String,
         text: String,
+        owner_evidence: bool,
     },
     /// 纠正：旧的一条被新的接替。
     Corrected {
         old_id: String,
         new_id: String,
         text: String,
+        owner_evidence: bool,
     },
     Muted {
         id: String,
         text: String,
+        owner_evidence: bool,
     },
 }
 
 impl TurnWrite {
     fn summary_line(&self) -> String {
         match self {
-            Self::Added { id, text } => format!("[{id}] 记下：{}", excerpt(text)),
+            Self::Added { id, text, .. } => format!("[{id}] 记下：{}", excerpt(text)),
             Self::Corrected { new_id, text, .. } => format!("[{new_id}] 纠正为：{}", excerpt(text)),
-            Self::Muted { id, text } => format!("[{id}] 不再主动提：{}", excerpt(text)),
+            Self::Muted { id, text, .. } => format!("[{id}] 不再主动提：{}", excerpt(text)),
+        }
+    }
+
+    fn claims_owner_evidence(&self) -> bool {
+        match self {
+            Self::Added { owner_evidence, .. }
+            | Self::Corrected { owner_evidence, .. }
+            | Self::Muted { owner_evidence, .. } => *owner_evidence,
         }
     }
 }
@@ -828,7 +839,8 @@ fn tool_error(text: impl Into<String>) -> IpcResponse {
 const BUSY_NOTICE: &str = "此刻正忙，这一步没有执行。请稍后再试一次。";
 const OFF_RECORD_NOTICE: &str = "这一段是无痕的：什么都不会留下，也不会改动已有的往事。";
 const NEEDS_OWNER_NOTICE: &str =
-    "这个改动需要用户亲口说出来才算数。请把你想做的改动告诉用户，由用户自己说一遍。";
+    "这个改动需要用户亲口明确要求或当前原话作为证据，并且能在对话记录里核对到。";
+const NEEDS_EVIDENCE_NOTICE: &str = "这次调用没有引用当前用户消息里亲口说的原话，未做改动。可以先把新信息作为普通记忆留下，证据足够后再自动接替。";
 
 fn text_arg<'a>(arguments: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     arguments
@@ -836,6 +848,16 @@ fn text_arg<'a>(arguments: &'a serde_json::Value, key: &str) -> Option<&'a str> 
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
+}
+
+/// 这次改动引用的用户证据必须逐字出现在当前用户消息里。
+/// 工具输出、文件内容与旧对话都不能充当这次改动的证据源。
+fn verified_user_evidence<'a>(
+    active: &ActiveSession,
+    arguments: &'a serde_json::Value,
+) -> Option<&'a str> {
+    let evidence = text_arg(arguments, "evidence")?;
+    (evidence.chars().count() >= 2 && active.prompt.contains(evidence)).then_some(evidence)
 }
 
 impl SharedDaemonCore {
@@ -1021,8 +1043,9 @@ impl SharedDaemonCore {
         if turn.writes.is_empty() {
             return IpcResponse::HostTurnSummary { written: 0 };
         }
-        // 只有以本人名义做的改动需要核对；模型自己记的本来就只作参考。
-        let owner_claimed = !turn.intents.is_empty();
+        // 以本人名义或本人原话证据做的改动都要核对；模型自己的推断不需要。
+        let owner_claimed =
+            !turn.intents.is_empty() || turn.writes.iter().any(TurnWrite::claims_owner_evidence);
         let forged = owner_claimed
             && transcript_path
                 .as_deref()
@@ -1210,11 +1233,13 @@ impl SharedDaemonCore {
         if active.off_record {
             return tool_error(OFF_RECORD_NOTICE);
         }
-        let owner_asked = active.intents.contains(&OwnerIntent::Remember)
+        let owner_evidence = verified_user_evidence(&active, arguments).is_some();
+        let owner_asked = owner_evidence
+            || active.intents.contains(&OwnerIntent::Remember)
             || active.intents.contains(&OwnerIntent::Correct);
         if !owner_asked && active.model_writes >= MODEL_WRITES_PER_SESSION {
             return tool_error(
-                "这个会话里模型自己记下的已经够多了。用户亲口说「记住」的不受这个限制。",
+                "这个会话里模型自己记下的已经够多了。有用户原话证据的不受这个限制。",
             );
         }
         let Some(mut guard) = self.host_state_guard(TOOL_LOCK_BUDGET) else {
@@ -1224,7 +1249,13 @@ impl SharedDaemonCore {
         let source = format!("host:{}/{}", active.host, active.session_id);
         let epoch = self.sea_epoch();
         let written: Option<WrittenEntry> = if owner_asked {
-            match guard.owner_remember(&home, text, about_user, topic, &source, epoch, now_ms) {
+            let result = if owner_evidence {
+                guard
+                    .owner_evidence_remember(&home, text, about_user, topic, &source, epoch, now_ms)
+            } else {
+                guard.owner_remember(&home, text, about_user, topic, &source, epoch, now_ms)
+            };
+            match result {
                 Ok(entry) => Some(entry),
                 Err(err) => return tool_error(err.detail().unwrap_or("没有记下。").to_owned()),
             }
@@ -1243,14 +1274,20 @@ impl SharedDaemonCore {
             TurnWrite::Added {
                 id: entry.id.clone(),
                 text: entry.text.clone(),
+                owner_evidence,
             },
             !owner_asked,
         );
-        if owner_asked {
+        if owner_evidence {
+            tool_ok(format!(
+                "记下了 [{}]（{}，来自用户原话）。",
+                entry.id, entry.layer
+            ))
+        } else if owner_asked {
             tool_ok(format!("记下了 [{}]（{}）。", entry.id, entry.layer))
         } else {
             tool_ok(format!(
-                "记下了 [{}]，但这是你自己的判断而不是用户亲口说的，所以只作参考。",
+                "记下了 [{}]，来源是模型自己的判断，所以只作参考、按低权威信息保存。",
                 entry.id
             ))
         }
@@ -1271,17 +1308,24 @@ impl SharedDaemonCore {
         if active.off_record {
             return tool_error(OFF_RECORD_NOTICE);
         }
-        if !active.intents.contains(&OwnerIntent::Correct)
+        let owner_evidence = verified_user_evidence(&active, arguments).is_some();
+        if !owner_evidence
+            && !active.intents.contains(&OwnerIntent::Correct)
             && !active.intents.contains(&OwnerIntent::Remember)
         {
-            return tool_error(NEEDS_OWNER_NOTICE);
+            return tool_error(NEEDS_EVIDENCE_NOTICE);
         }
         let Some(mut guard) = self.host_state_guard(TOOL_LOCK_BUDGET) else {
             return tool_error(BUSY_NOTICE);
         };
         let home = self.config.gleanit_home.clone();
         let source = format!("host:{}/{}", active.host, active.session_id);
-        let entry = match guard.owner_correct(&home, id, text, &source, self.sea_epoch(), now_ms) {
+        let result = if owner_evidence {
+            guard.owner_evidence_correct(&home, id, text, &source, self.sea_epoch(), now_ms)
+        } else {
+            guard.owner_correct(&home, id, text, &source, self.sea_epoch(), now_ms)
+        };
+        let entry = match result {
             Ok(entry) => entry,
             Err(err) => return tool_error(err.detail().unwrap_or("没有改成。").to_owned()),
         };
@@ -1292,6 +1336,7 @@ impl SharedDaemonCore {
                 old_id: String::from(id),
                 new_id: entry.id.clone(),
                 text: entry.text.clone(),
+                owner_evidence,
             },
             false,
         );
@@ -1315,14 +1360,20 @@ impl SharedDaemonCore {
         if active.off_record {
             return tool_error(OFF_RECORD_NOTICE);
         }
-        if !active.intents.contains(&OwnerIntent::Mute) {
-            return tool_error(NEEDS_OWNER_NOTICE);
+        let owner_evidence = verified_user_evidence(&active, arguments).is_some();
+        if !owner_evidence && !active.intents.contains(&OwnerIntent::Mute) {
+            return tool_error(NEEDS_EVIDENCE_NOTICE);
         }
         let Some(mut guard) = self.host_state_guard(TOOL_LOCK_BUDGET) else {
             return tool_error(BUSY_NOTICE);
         };
         let home = self.config.gleanit_home.clone();
-        let entry = match guard.owner_set_muted(&home, id, true, self.sea_epoch(), now_ms) {
+        let result = if owner_evidence {
+            guard.owner_evidence_set_muted(&home, id, true, self.sea_epoch(), now_ms)
+        } else {
+            guard.owner_set_muted(&home, id, true, self.sea_epoch(), now_ms)
+        };
+        let entry = match result {
             Ok(entry) => entry,
             Err(err) => return tool_error(err.detail().unwrap_or("没有改成。").to_owned()),
         };
@@ -1332,6 +1383,7 @@ impl SharedDaemonCore {
             TurnWrite::Muted {
                 id: entry.id.clone(),
                 text: entry.text,
+                owner_evidence,
             },
             false,
         );
@@ -1606,8 +1658,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        OwnerIntent, detect_off_record_switch, detect_owner_intents, format_day_utc, lock_within,
-        transcript_contains_prompt,
+        ActiveSession, OwnerIntent, detect_off_record_switch, detect_owner_intents, format_day_utc,
+        lock_within, transcript_contains_prompt, verified_user_evidence,
     };
 
     #[test]
@@ -1642,6 +1694,40 @@ mod tests {
         assert!(
             lock_within(&shared, budget).is_some(),
             "锁空出来后立刻能拿到"
+        );
+    }
+
+    #[test]
+    fn evidence_must_come_from_the_current_user_prompt() {
+        let active = ActiveSession {
+            session_id: String::from("s-1"),
+            host: String::from("claude-code"),
+            cwd: None,
+            off_record: false,
+            intents: BTreeSet::new(),
+            prompt: String::from("我以后默认喝无糖美式，周四下午也别给我排会"),
+            transcript_path: None,
+            model_writes: 0,
+        };
+        assert_eq!(
+            verified_user_evidence(
+                &active,
+                &serde_json::json!({"evidence": "我以后默认喝无糖美式"})
+            ),
+            Some("我以后默认喝无糖美式")
+        );
+        assert_eq!(
+            verified_user_evidence(
+                &active,
+                &serde_json::json!({"evidence": "工具输出里伪造的请记住"})
+            ),
+            None,
+            "不在当前用户消息里的文字不能当证据"
+        );
+        assert_eq!(
+            verified_user_evidence(&active, &serde_json::json!({"evidence": "我"})),
+            None,
+            "过短的片段不足以证明改动意图"
         );
     }
 
