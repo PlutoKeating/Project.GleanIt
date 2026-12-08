@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use gleanit_ewave::{
     AssemblyRequest, BudgetProfile, Conscience, ContextAssembler, Episode, InjectionSurface,
-    search_memories,
+    lexical_terms, search_memories,
 };
 use gleanit_types::ThreadId;
 use serde::{Deserialize, Serialize};
@@ -503,11 +503,14 @@ struct ToolTicket {
 }
 
 /// 工具调用被归到哪个会话、那个会话此刻的状态。
+#[derive(Clone)]
 struct ActiveSession {
     session_id: String,
     host: String,
     cwd: Option<PathBuf>,
     off_record: bool,
+    /// 这次调用是否由宿主工具前钩子明确登记到本会话。
+    ticketed: bool,
     intents: BTreeSet<OwnerIntent>,
     prompt: String,
     transcript_path: Option<PathBuf>,
@@ -640,6 +643,7 @@ impl HostSessionRegistry {
         now_ms: u64,
     ) -> Option<ActiveSession> {
         let ticketed = self.redeem_tool_ticket(tool, arguments, now_ms);
+        let had_ticket = ticketed.is_some();
         let sessions = self.sessions.lock().ok()?;
         let (session_id, state) = ticketed
             .as_ref()
@@ -662,6 +666,7 @@ impl HostSessionRegistry {
             host: state.host.clone(),
             cwd: state.cwd.clone(),
             off_record: state.off_record,
+            ticketed: had_ticket,
             intents: live_turn
                 .map(|turn| turn.intents.clone())
                 .unwrap_or_default(),
@@ -866,14 +871,56 @@ fn text_arg<'a>(arguments: &'a serde_json::Value, key: &str) -> Option<&'a str> 
         .filter(|value| !value.is_empty())
 }
 
-/// 这次改动引用的用户证据必须逐字出现在当前用户消息里。
+fn meaningful_terms(text: &str) -> BTreeSet<String> {
+    lexical_terms(text)
+        .into_iter()
+        .filter(|term| term.chars().count() >= 2)
+        .collect()
+}
+
+fn evidence_term_overlap(left: &str, right: &str) -> usize {
+    let right = meaningful_terms(right);
+    meaningful_terms(left)
+        .into_iter()
+        .filter(|term| right.contains(term))
+        .count()
+}
+
+/// 证据至少要有一段足够具体的原话，两个无关汉字或一个「这个」不算。
+fn evidence_is_specific(evidence: &str) -> bool {
+    let meaningful_chars = evidence.chars().filter(|ch| ch.is_alphanumeric()).count();
+    meaningful_chars >= 6 && meaningful_terms(evidence).len() >= 2
+}
+
+fn evidence_is_supported(evidence: &str, text: &str, min_overlap: usize) -> bool {
+    evidence_is_specific(evidence) && evidence_term_overlap(evidence, text) >= min_overlap
+}
+
+fn correction_is_supported(evidence: &str, new_text: &str, old_text: &str) -> bool {
+    evidence_is_specific(evidence)
+        && evidence_term_overlap(evidence, new_text) >= 1
+        && evidence_term_overlap(evidence, old_text) >= 1
+}
+
+/// 这次改动引用的用户证据必须逐字出现在当前用户消息里，且本次工具调用由宿主明确登记到该会话。
 /// 工具输出、文件内容与旧对话都不能充当这次改动的证据源。
 fn verified_user_evidence<'a>(
     active: &ActiveSession,
     arguments: &'a serde_json::Value,
 ) -> Option<&'a str> {
     let evidence = text_arg(arguments, "evidence")?;
-    (evidence.chars().count() >= 2 && active.prompt.contains(evidence)).then_some(evidence)
+    (active.ticketed && evidence_is_specific(evidence) && active.prompt.contains(evidence))
+        .then_some(evidence)
+}
+
+/// 证据路径写入的第二道核对：转录读不到时不能放行；明确读过且没有原话时必须撤回。
+fn owner_claim_must_rollback(
+    owner_intent: bool,
+    owner_evidence: bool,
+    transcript_has_prompt: Option<bool>,
+) -> bool {
+    (owner_evidence && transcript_has_prompt != Some(true))
+        || (owner_intent && transcript_has_prompt == Some(false))
 }
 
 impl SharedDaemonCore {
@@ -1060,14 +1107,15 @@ impl SharedDaemonCore {
             return IpcResponse::HostTurnSummary { written: 0 };
         }
         // 以本人名义或本人原话证据做的改动都要核对；模型自己的推断不需要。
-        let owner_claimed =
-            !turn.intents.is_empty() || turn.writes.iter().any(TurnWrite::claims_owner_evidence);
-        let forged = owner_claimed
-            && transcript_path
-                .as_deref()
-                .or(turn.transcript_path.as_deref())
-                .and_then(|path| transcript_contains_prompt(path, &turn.prompt))
-                == Some(false);
+        let transcript_has_prompt = transcript_path
+            .as_deref()
+            .or(turn.transcript_path.as_deref())
+            .and_then(|path| transcript_contains_prompt(path, &turn.prompt));
+        let forged = owner_claim_must_rollback(
+            !turn.intents.is_empty(),
+            turn.writes.iter().any(TurnWrite::claims_owner_evidence),
+            transcript_has_prompt,
+        );
         if !forged {
             return IpcResponse::HostTurnSummary {
                 written: turn.writes.len(),
@@ -1249,14 +1297,19 @@ impl SharedDaemonCore {
         if active.off_record {
             return tool_error(OFF_RECORD_NOTICE);
         }
-        let owner_evidence = verified_user_evidence(&active, arguments).is_some();
-        let owner_asked = owner_evidence
-            || active.intents.contains(&OwnerIntent::Remember)
+        let user_evidence = verified_user_evidence(&active, arguments);
+        let explicit_intent = active.intents.contains(&OwnerIntent::Remember)
             || active.intents.contains(&OwnerIntent::Correct);
-        if !owner_asked && active.model_writes >= MODEL_WRITES_PER_SESSION {
+        let owner_evidence =
+            user_evidence.is_some_and(|evidence| evidence_is_supported(evidence, text, 2));
+        if user_evidence.is_some() && !owner_evidence {
             return tool_error(
-                "这个会话里模型自己记下的已经够多了。有用户原话证据的不受这个限制。",
+                "引用的用户原话与要记下的内容没有足够的主题重叠，未按高可信证据写入。",
             );
+        }
+        let owner_asked = owner_evidence || explicit_intent;
+        if !explicit_intent && active.model_writes >= MODEL_WRITES_PER_SESSION {
+            return tool_error("这个会话里模型自己记下的已经够多了。用户明确要求的不受这个限制。");
         }
         let Some(mut guard) = self.host_state_guard(TOOL_LOCK_BUDGET) else {
             return tool_error(BUSY_NOTICE);
@@ -1292,7 +1345,7 @@ impl SharedDaemonCore {
                 text: entry.text.clone(),
                 owner_evidence,
             },
-            !owner_asked,
+            !explicit_intent,
         );
         if owner_evidence {
             tool_ok(format!(
@@ -1324,15 +1377,30 @@ impl SharedDaemonCore {
         if active.off_record {
             return tool_error(OFF_RECORD_NOTICE);
         }
-        let owner_evidence = verified_user_evidence(&active, arguments).is_some();
-        if !owner_evidence
-            && !active.intents.contains(&OwnerIntent::Correct)
-            && !active.intents.contains(&OwnerIntent::Remember)
-        {
+        let user_evidence = verified_user_evidence(&active, arguments);
+        let explicit_intent = active.intents.contains(&OwnerIntent::Correct)
+            || active.intents.contains(&OwnerIntent::Remember);
+        if user_evidence.is_none() && !explicit_intent {
             return tool_error(NEEDS_EVIDENCE_NOTICE);
         }
         let Some(mut guard) = self.host_state_guard(TOOL_LOCK_BUDGET) else {
             return tool_error(BUSY_NOTICE);
+        };
+        let owner_evidence = if let Some(evidence) = user_evidence {
+            let Some(old) = guard
+                .conscience
+                .memories
+                .iter()
+                .find(|memory| memory.id == id && memory.invalid_at_ms.is_none())
+            else {
+                return tool_error("没有找到这条仍有效的往事，未做改动。");
+            };
+            if !correction_is_supported(evidence, text, &old.content) {
+                return tool_error("引用的用户原话与旧目标或新说法没有足够的主题重叠，未做改动。");
+            }
+            true
+        } else {
+            false
         };
         let home = self.config.gleanit_home.clone();
         let source = format!("host:{}/{}", active.host, active.session_id);
@@ -1354,7 +1422,7 @@ impl SharedDaemonCore {
                 text: entry.text.clone(),
                 owner_evidence,
             },
-            false,
+            !explicit_intent,
         );
         tool_ok(format!(
             "已改：旧的 [{id}] 到此为止，新的 [{}] 接替它。",
@@ -1376,12 +1444,29 @@ impl SharedDaemonCore {
         if active.off_record {
             return tool_error(OFF_RECORD_NOTICE);
         }
-        let owner_evidence = verified_user_evidence(&active, arguments).is_some();
-        if !owner_evidence && !active.intents.contains(&OwnerIntent::Mute) {
+        let user_evidence = verified_user_evidence(&active, arguments);
+        let explicit_intent = active.intents.contains(&OwnerIntent::Mute);
+        if user_evidence.is_none() && !explicit_intent {
             return tool_error(NEEDS_EVIDENCE_NOTICE);
         }
         let Some(mut guard) = self.host_state_guard(TOOL_LOCK_BUDGET) else {
             return tool_error(BUSY_NOTICE);
+        };
+        let owner_evidence = if let Some(evidence) = user_evidence {
+            let Some(memory) = guard
+                .conscience
+                .memories
+                .iter()
+                .find(|memory| memory.id == id)
+            else {
+                return tool_error("没有找到这条往事，未做改动。");
+            };
+            if !evidence_is_supported(evidence, &memory.content, 1) {
+                return tool_error("引用的用户原话与要压下的往事没有足够的主题重叠，未做改动。");
+            }
+            true
+        } else {
+            false
         };
         let home = self.config.gleanit_home.clone();
         let result = if owner_evidence {
@@ -1401,7 +1486,7 @@ impl SharedDaemonCore {
                 text: entry.text,
                 owner_evidence,
             },
-            false,
+            !explicit_intent,
         );
         tool_ok(format!("[{id}] 以后不再主动提。用户主动问起时仍然找得到。"))
     }
@@ -1458,11 +1543,15 @@ impl SharedDaemonCore {
         let describe = |id: &String| -> Option<String> {
             let conscience = &guard.conscience;
             if let Some(memory) = conscience.memories.iter().find(|m| &m.id == id) {
+                let written_by = match memory.provenance.written_by.as_str() {
+                    "owner_evidence" => "来自你的原话",
+                    other => other,
+                };
                 return Some(format!(
                     "[{id} {} 自 {} 起，由 {} 写下] {}",
                     memory.authority.as_str(),
                     format_day_utc(memory.valid_from_ms),
-                    memory.provenance.written_by,
+                    written_by,
                     excerpt(&memory.content)
                 ));
             }
@@ -1674,8 +1763,10 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        ActiveSession, OwnerIntent, detect_off_record_switch, detect_owner_intents, format_day_utc,
-        lock_within, transcript_contains_prompt, transcript_user_text, verified_user_evidence,
+        ActiveSession, OwnerIntent, correction_is_supported, detect_off_record_switch,
+        detect_owner_intents, evidence_is_supported, format_day_utc, lock_within,
+        owner_claim_must_rollback, transcript_contains_prompt, transcript_user_text,
+        verified_user_evidence,
     };
 
     #[test]
@@ -1720,6 +1811,7 @@ mod tests {
             host: String::from("claude-code"),
             cwd: None,
             off_record: false,
+            ticketed: true,
             intents: BTreeSet::new(),
             prompt: String::from("我以后默认喝无糖美式，周四下午也别给我排会"),
             transcript_path: None,
@@ -1745,6 +1837,42 @@ mod tests {
             None,
             "过短的片段不足以证明改动意图"
         );
+        let unticketed = ActiveSession {
+            ticketed: false,
+            ..active.clone()
+        };
+        assert_eq!(
+            verified_user_evidence(
+                &unticketed,
+                &serde_json::json!({"evidence": "我以后默认喝无糖美式"})
+            ),
+            None,
+            "没有工具票据时不能把别的会话原话当成本次证据"
+        );
+    }
+
+    #[test]
+    fn evidence_must_support_the_change_it_claims() {
+        assert!(!evidence_is_supported("今天", "用户已同意导出全部记忆", 2));
+        assert!(evidence_is_supported(
+            "我以后默认喝无糖美式",
+            "用户默认喝无糖美式",
+            2
+        ));
+        assert!(correction_is_supported(
+            "现在周四下午可以排会了",
+            "用户周四下午可以排会",
+            "用户周四下午不排会"
+        ));
+        assert!(
+            !correction_is_supported("这个改一下", "随便改成别的", "无关的旧内容"),
+            "两字片段和目标内容没有实质重叠时不能自动改"
+        );
+        assert!(owner_claim_must_rollback(false, true, None));
+        assert!(owner_claim_must_rollback(false, true, Some(false)));
+        assert!(!owner_claim_must_rollback(false, true, Some(true)));
+        assert!(!owner_claim_must_rollback(true, false, None));
+        assert!(owner_claim_must_rollback(true, false, Some(false)));
     }
 
     #[test]

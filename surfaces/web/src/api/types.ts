@@ -88,7 +88,7 @@ export interface Preference {
   by_owner: boolean;
 }
 
-export type MemorySourceKind = "host" | "import" | "sayit" | "explore" | "owner";
+export type MemorySourceKind = "host" | "import" | "sayit" | "explore" | "owner" | "owner_evidence";
 
 export interface MemorySource {
   kind: MemorySourceKind;
@@ -202,7 +202,7 @@ export interface DevicesView {
   hub: { url: string | null; connected: boolean };
 }
 
-export type AuditActor = "owner" | "arbiter" | "import" | "system";
+export type AuditActor = "owner" | "owner_evidence" | "arbiter" | "import" | "system";
 
 export interface AuditItem {
   seq: number;

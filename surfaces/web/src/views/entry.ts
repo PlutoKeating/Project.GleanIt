@@ -17,6 +17,7 @@ const SOURCE_KIND: Record<MemorySourceKind, string> = {
   sayit: "SayIt",
   explore: "他自己的探索",
   owner: "你亲手写下",
+  owner_evidence: "来自你的原话",
 };
 
 const HISTORY_ACTION: Record<MemoryHistoryAction, string> = {
@@ -29,6 +30,7 @@ const HISTORY_ACTION: Record<MemoryHistoryAction, string> = {
 
 const ACTOR: Record<string, string> = {
   owner: "你",
+  owner_evidence: "你原话中的证据",
   arbiter: "仲裁",
   import: "导入",
   system: "系统",

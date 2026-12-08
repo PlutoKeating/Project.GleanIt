@@ -132,7 +132,10 @@ const memoryShape = {
   muted: bool,
   untrusted: bool,
   by_owner: bool,
-  source: obj({ kind: oneOf(["host", "import", "sayit", "explore", "owner"]), label: str }),
+  source: obj({
+    kind: oneOf(["host", "import", "sayit", "explore", "owner", "owner_evidence"]),
+    label: str,
+  }),
 };
 
 const memoryItem: Decoder<MemoryItem> = obj<MemoryItem>(memoryShape);
@@ -208,7 +211,7 @@ const auditItem: Decoder<AuditItem> = obj<AuditItem>({
   at_ms: num,
   kind: str,
   summary: str,
-  actor: oneOf(["owner", "arbiter", "import", "system"]),
+  actor: oneOf(["owner", "owner_evidence", "arbiter", "import", "system"]),
   entry_id: nullable(str),
 });
 
