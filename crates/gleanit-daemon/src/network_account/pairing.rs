@@ -37,65 +37,6 @@ impl std::fmt::Debug for PairCommand {
     }
 }
 
-/// `pair start` 只在「还没被任何设备 join、也没过期」时复用旧邀请。云端一旦记下
-/// join，同一条邀请再也不会接受另一台设备（`409 pairing_conflict`），复用它只会把
-/// 用户永久卡死。
-fn reusable_offer(
-    state: &str,
-    direction: &Direction,
-    expires_at: u64,
-    has_join: bool,
-    now_ms: u64,
-) -> bool {
-    state != "cancelled"
-        && state != "paired"
-        && *direction == Direction::Offer
-        && expires_at > now_ms
-        && !has_join
-}
-
-#[cfg(test)]
-mod reuse_tests {
-    use super::{Direction, reusable_offer};
-
-    #[test]
-    fn offer_without_join_is_reused() {
-        assert!(reusable_offer(
-            "invitation_ready",
-            &Direction::Offer,
-            2_000,
-            false,
-            1_000
-        ));
-    }
-
-    #[test]
-    fn joined_or_expired_or_finished_offer_is_not_reused() {
-        for (state, expires_at, has_join) in [
-            ("approval_pending", 2_000, true),
-            ("invitation_ready", 2_000, true),
-            ("invitation_ready", 1_000, false),
-            ("cancelled", 2_000, false),
-            ("paired", 2_000, false),
-        ] {
-            assert!(
-                !reusable_offer(state, &Direction::Offer, expires_at, has_join, 1_000),
-                "state={state} expires={expires_at} has_join={has_join}"
-            );
-        }
-    }
-
-    #[test]
-    fn join_direction_is_never_reused_as_offer() {
-        assert!(!reusable_offer(
-            "join_pending",
-            &Direction::Join,
-            2_000,
-            false,
-            1_000
-        ));
-    }
-}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Invitation {
@@ -104,6 +45,54 @@ pub struct Invitation {
     pub start: PairStart,
     pub signature: String,
 }
+
+/// 未作废、未完成、未过期的发起意图可以复用，以便重复 `pair start` 只重印同一份邀请、
+/// `pair approve` 仍能对上已记录在云端的 join。
+fn reusable_offer(state: &str, direction: &Direction, expires_at: u64, now_ms: u64) -> bool {
+    state != "cancelled"
+        && state != "paired"
+        && *direction == Direction::Offer
+        && expires_at > now_ms
+}
+
+#[cfg(test)]
+mod reuse_tests {
+    use super::{Direction, reusable_offer};
+
+    #[test]
+    fn pending_offer_is_reused() {
+        for state in ["invitation_ready", "approval_pending"] {
+            assert!(
+                reusable_offer(state, &Direction::Offer, 2_000, 1_000),
+                "state={state}"
+            );
+        }
+    }
+
+    #[test]
+    fn expired_finished_or_cancelled_offer_is_not_reused() {
+        assert!(!reusable_offer(
+            "invitation_ready",
+            &Direction::Offer,
+            1_000,
+            1_000
+        ));
+        assert!(!reusable_offer(
+            "cancelled",
+            &Direction::Offer,
+            2_000,
+            1_000
+        ));
+        assert!(!reusable_offer("paired", &Direction::Offer, 2_000, 1_000));
+        assert!(!reusable_offer(
+            "join_pending",
+            &Direction::Join,
+            2_000,
+            1_000
+        ));
+    }
+}
+
 impl Invitation {
     fn message(&self) -> Vec<u8> {
         serde_json::json!([
@@ -481,14 +470,10 @@ impl Actor {
                 &saved.state,
                 &saved.direction,
                 saved.invitation.start.expires_at,
-                saved.response.join.is_some(),
                 crate::daemon::now_unix_ms(),
             )
             && !saved.delivered(&self.home)?
         {
-            if saved.direction != Direction::Offer {
-                return Err(error("pairing already pending"));
-            }
             saved
         } else {
             let profile = self
@@ -557,9 +542,9 @@ impl Actor {
             .await
         {
             Ok(response) => response,
-            // 云端已为这条邀请记下不同的 start/join（例如换过设备键的旧尝试），本机旧邀请
-            // 永远拿不到匹配的 join。作废旧意图后开一条全新邀请，一次为限。
-            Err(MetadataError::Conflict) => {
+            // 云端为同一条邀请记下了不同的 start，本机旧邀请再也对不上。作废旧意图后
+            // 开一条全新邀请，一次为限；复用路径之外再冲突就直接报给用户。
+            Err(MetadataError::Conflict) if reuse => {
                 intent.state = "cancelled".into();
                 self.save_intent(&intent)?;
                 return Box::pin(self.pair_start_with(false)).await;
@@ -639,7 +624,13 @@ impl Actor {
                 crate::daemon::now_unix_ms(),
             )
             .await
-            .map_err(metadata_error)?;
+            .map_err(|e| match e {
+                MetadataError::Conflict => error(
+                    "这条邀请已被另一台设备占用；请发起端执行 glit pair cancel 后重新 \
+                     glit pair start，并把新邀请文件交给这台设备",
+                ),
+                other => metadata_error(other),
+            })?;
         verify_invitation(
             &intent.invitation.scope,
             &intent.invitation.start,

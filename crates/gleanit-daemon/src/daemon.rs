@@ -896,7 +896,9 @@ fn open_sovereign_spine(
     let mut spine = SpineEngine::new(persisted.agent_id, device, ring, initial_hlc, store)?;
     // 旧版按当前纪元一次性封包会留下跨纪元包，对端整包拒收并永久卡在同步前。删除这些包
     // 记录后立即按纪元重新封包，事件链本身不变。
-    let discarded = spine.store_mut().discard_misgrouped_packs()?;
+    let discarded = spine
+        .store_mut()
+        .discard_misgrouped_packs(persisted.device_id)?;
     if discarded > 0 {
         spine.seal_checkpoint(None, now_ms)?;
     }
@@ -1772,17 +1774,22 @@ impl SharedDaemonCore {
         } else if self.config.witness_mode == crate::registry_lease::WitnessMode::Registry
             || self.direct.get().is_some()
         {
-            // 已验名册成员只是没拿到外部通道租约，不能说成「未验证」。
-            report.lease = if account
-                .as_ref()
-                .is_some_and(|status| status.state.starts_with("registry_"))
-            {
-                String::from("registry_standby")
-            } else {
-                String::from("registry_unverified")
-            };
+            report.lease =
+                Self::lease_label(None, account.as_ref().map(|status| status.state.as_str()))
+                    .into();
         }
         report
+    }
+
+    /// 外部通道租约标签：持租约、已验名册的待命成员、未验证。
+    fn lease_label(witness_epoch: Option<u64>, account_state: Option<&str>) -> &'static str {
+        if witness_epoch.is_some() {
+            "registry_witness_local_only"
+        } else if account_state.is_some_and(|state| state.starts_with("registry_")) {
+            "registry_standby"
+        } else {
+            "registry_unverified"
+        }
     }
 
     /// 账号网络最近的同步健康度：`(最后一次完整同步时刻, 是否完整性失败)`。
@@ -2316,17 +2323,9 @@ impl SharedDaemonCore {
                             }
                             status.witness_epoch =
                                 self.registry.as_ref().and_then(|r| r.active()).map(|g| g.0);
-                            status.lease = if status.witness_epoch.is_some() {
-                                "registry_witness_local_only"
-                            } else if account_state
-                                .as_ref()
-                                .is_some_and(|state| state.starts_with("registry_"))
-                            {
-                                "registry_standby"
-                            } else {
-                                "registry_unverified"
-                            }
-                            .into();
+                            status.lease =
+                                Self::lease_label(status.witness_epoch, account_state.as_deref())
+                                    .into();
                         }
                         status
                     },
