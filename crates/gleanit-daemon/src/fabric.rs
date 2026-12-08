@@ -393,16 +393,20 @@ impl FabricRpcHandler for DaemonFabricRpcHandler {
         let (seen, agent_id) = {
             let mut state = lock_or_storage(&core.state)?;
             let spine = state.kernel.spine_mut();
+            let local_device = spine.local_device().device_id();
             let local = spine
                 .store()
-                .device_chain_head(spine.local_device().device_id())?
+                .device_chain_head(local_device)?
                 .map_or(0, |v| v.0);
+            // 对端只能按包取历史。除了链头已经前进之外，遗留的未封包事件（例如修复时
+            // 退回的旧包）也必须先封包，否则这段历史永远发不出去。
             if local
                 != spine
                     .store()
                     .latest_checkpoint()?
-                    .filter(|cp| cp.device_id == spine.local_device().device_id())
+                    .filter(|cp| cp.device_id == local_device)
                     .map_or(0, |cp| cp.last_seq)
+                || spine.store().has_unpacked_events(local_device)?
             {
                 spine.seal_checkpoint(None, now_unix_ms())?;
             }

@@ -477,14 +477,15 @@ impl RusqliteWalStore {
             .map_err(sql_err)
     }
 
-    /// AAD 纪元与包内任一事件纪元不一致的包。旧版封包把一个分舱的未封包事件一律按
-    /// 当前纪元打包，跨 `EpochKey[e]` 轮换时会产生这种包，对端会整包拒收。
-    pub fn misgrouped_pack_ids(&self) -> Result<Vec<ArtifactId>> {
+    /// 本机设备名下 AAD 纪元与包内任一事件纪元不一致的包。旧版封包把一个分舱的
+    /// 未封包事件一律按当前纪元打包，跨 `EpochKey[e]` 轮换时会产生这种包，对端会整包
+    /// 拒收。只处理本机自己的包：只有本机能按纪元重新封包它们。
+    pub fn misgrouped_pack_ids(&self, device_id: DeviceId) -> Result<Vec<ArtifactId>> {
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT p.pack_id FROM packfiles p
-                 WHERE EXISTS (
+                 WHERE p.device_id = ?1 AND EXISTS (
                      SELECT 1 FROM spine_events e
                      WHERE e.pack_id = p.pack_id AND e.epoch <> p.epoch
                  )
@@ -492,7 +493,9 @@ impl RusqliteWalStore {
             )
             .map_err(sql_err)?;
         let rows = stmt
-            .query_map([], |row| row.get::<_, String>(0))
+            .query_map(params![device_id.to_string()], |row| {
+                row.get::<_, String>(0)
+            })
             .map_err(sql_err)?;
         let mut out = Vec::new();
         for item in rows {
@@ -501,10 +504,10 @@ impl RusqliteWalStore {
         Ok(out)
     }
 
-    /// 删掉混纪元包的记录并把事件退回未封包状态，下一次 `seal_checkpoint` 按纪元重建。
-    /// 事件本身的签名、序号与哈希链不变。
-    pub fn discard_misgrouped_packs(&mut self) -> Result<usize> {
-        let ids = self.misgrouped_pack_ids()?;
+    /// 删掉本机混纪元包的记录并把事件退回未封包状态，下一次 `seal_checkpoint` 按纪元
+    /// 重建。事件本身的签名、序号与哈希链不变。
+    pub fn discard_misgrouped_packs(&mut self, device_id: DeviceId) -> Result<usize> {
+        let ids = self.misgrouped_pack_ids(device_id)?;
         if ids.is_empty() {
             return Ok(0);
         }
@@ -526,6 +529,18 @@ impl RusqliteWalStore {
         }
         tx.commit().map_err(sql_err)?;
         Ok(ids.len())
+    }
+
+    /// 本机是否还有未封包事件。对端只能按包取历史，所以有未封包事件就必须先封包。
+    pub fn has_unpacked_events(&self, device_id: DeviceId) -> Result<bool> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM spine_events WHERE device_id = ?1 AND pack_id IS NULL);",
+                params![device_id.to_string()],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|value| value != 0)
+            .map_err(sql_err)
     }
 }
 

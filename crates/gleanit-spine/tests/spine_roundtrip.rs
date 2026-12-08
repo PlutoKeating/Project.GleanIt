@@ -1066,13 +1066,31 @@ fn misgrouped_pack_repair_unpacks_and_reseals_by_epoch() -> TestResult {
         legacy.pack_id,
     )?;
     assert_eq!(
-        writer.store().misgrouped_pack_ids()?,
+        writer.store().misgrouped_pack_ids(dev.device_id())?,
         vec![legacy.pack_id],
         "先要能识别旧版混纪元包"
     );
+    assert!(
+        !writer.store().has_unpacked_events(dev.device_id())?,
+        "混纪元包内的事件此刻都已封包"
+    );
 
-    assert_eq!(writer.store_mut().discard_misgrouped_packs()?, 1);
-    assert!(writer.store().misgrouped_pack_ids()?.is_empty());
+    assert_eq!(
+        writer
+            .store_mut()
+            .discard_misgrouped_packs(dev.device_id())?,
+        1
+    );
+    assert!(
+        writer
+            .store()
+            .misgrouped_pack_ids(dev.device_id())?
+            .is_empty()
+    );
+    assert!(
+        writer.store().has_unpacked_events(dev.device_id())?,
+        "退回后必须能被历史页发现并重新封包"
+    );
     assert_eq!(
         writer
             .store()
@@ -1085,7 +1103,13 @@ fn misgrouped_pack_repair_unpacks_and_reseals_by_epoch() -> TestResult {
 
     let resealed = writer.seal_checkpoint(None, 1_795_600_000_003)?;
     assert_eq!(resealed.len(), 2, "重新封包必须按纪元拆开");
-    assert!(writer.store().misgrouped_pack_ids()?.is_empty());
+    assert!(
+        writer
+            .store()
+            .misgrouped_pack_ids(dev.device_id())?
+            .is_empty()
+    );
+    assert!(!writer.store().has_unpacked_events(dev.device_id())?);
 
     fs::remove_dir_all(&dir)?;
     Ok(())
