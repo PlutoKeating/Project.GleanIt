@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.1
+
+- 修复跨纪元封包：封存检查点原先把一个分舱的未封包事件整体按当前纪元打包，纪元轮换（配对加设备、吊销设备）后同一包内混入旧纪元事件，对端逐事件核对 AAD 纪元时整包拒收，第二台设备因此永远停在旧事件水位。现在按事件自身纪元连续段分别封包；启动时识别历史混纪元包，删包退回未封包后按纪元重建，事件签名与哈希链不变。
+- `glit status` 的 `fabric_data_sync` 改取账号网络视图（`synced` / `syncing` / `keys_pending` / `waiting_direct` / `integrity_failed`），不再恒为 `waiting_direct`；已验名册但没拿到外部通道租约的设备标记为 `registry_standby`，不再误报 `registry_unverified`；删除没有数据来源的 `last_sync_cursor` 与 `highest_seen_epoch` 字段。
+- `glit pair start` 只在旧邀请尚未被任何设备 join 时复用它；云端已记下 join 时作废旧意图并开一条新邀请，一次为限，不再出现换过设备键后永远 `409 pairing_conflict`。
+- 验收：真实两台设备（本机 + 隔离 home）从 735/739 追平到 741，双向 `synced`、`missing_keys: 0`；第二台设备写入的新事件同步回本机；`cargo test -p gleanit-spine --tests`、配对单元测试通过。
+
 ## 2.2.0
 
 - 默认路径统一为 CausallyID OAuth + Registry DirectIp：移除 `--fabric-hub`/`--legacy-hub` 与旧 Hub 账号、配对、群日志、云恢复、被替代的 Webhook 主动接收；不保留兼容别名或新旧双路径。保留本地 ZIP 导出/导入、出站通道与本地 normalize。

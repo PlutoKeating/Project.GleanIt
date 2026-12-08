@@ -7,6 +7,13 @@
 仓库 `Project.GleanIt`，项目 GleanIt，CLI `glit`。2.1.9 起包名与运行时采用 `gleanit`，
 默认 `~/.gleanit`，不提供旧命令别名或目录回退。历史 tag 和签名原件保持原身份。
 
+## 2.2.1 跨纪元封包与同步状态修复
+
+- 封存检查点按事件自身纪元分段封包；启动时识别并退回历史混纪元包再按纪元重建。事件签名、序号与哈希链不变。旧版产物会让对端整包拒收，第二台设备永久停在旧水位。
+- `glit status` 的 `fabric_data_sync` 改取账号网络视图，`registry_standby` 表示已验成员但没有外部通道租约；移除无来源的 `last_sync_cursor` 与 `highest_seen_epoch`。
+- `glit pair start` 只在旧邀请尚未被 join 时复用；云端冲突时作废旧意图并开新邀请一次。
+- 发行按现有 writer 轮转：新版进 preview，旧 preview（`2.2.0`）进 stable，默认安装从此拿到 `2.2.0` 或更高。
+
 ## 2.2.0 默认直连、群签名候选与原生入站
 
 - 默认路径改为账号 OAuth + Registry DirectIp；旧 Hub 账号/Pack/群定序/云恢复/Webhook 拉取
