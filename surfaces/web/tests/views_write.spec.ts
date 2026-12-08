@@ -460,12 +460,12 @@ describe("他独处时：节律写在句子里", () => {
     expect(ui.api.callsTo("sea_rhythm_set")[1]?.params).toEqual({ speak_first: false, quiet_hours: null });
   });
 
-  it("选中他读到的一条：出处栏写明只作参考与出处", async () => {
+  it("选中他读到的一条：出处栏写明低权威来源与出处", async () => {
     const ui = await mount({ hash: "#/self" });
     ui.q<HTMLButtonElement>('[data-role="alone-read"] .gleanit-pick').click();
     await settle();
     const provenance = text(document.querySelector('[data-role="provenance"]') ?? document.body);
-    expect(provenance).toContain("只作参考");
+    expect(provenance).toContain("低权威来源");
     expect(provenance).toContain("https://example.org/regalloc");
   });
 });
