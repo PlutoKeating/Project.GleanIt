@@ -350,6 +350,22 @@ pub(crate) fn transcript_contains_prompt(path: &Path, prompt: &str) -> Option<bo
     Some(found)
 }
 
+/// 对话记录里用户亲手输入的正文，只用于给反思纠正核对证据。
+#[must_use]
+pub(crate) fn transcript_user_text(path: &Path) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
+    let mut texts = Vec::new();
+    for line in raw.lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if let Some(text) = typed_user_text(&value) {
+            texts.push(text);
+        }
+    }
+    (!texts.is_empty()).then(|| texts.join("\n"))
+}
+
 /// 一个回合里对良知做过的一处改动，回合结束时如果核对不上就据此撤回。
 #[derive(Clone, Debug)]
 enum TurnWrite {
@@ -1659,7 +1675,7 @@ mod tests {
 
     use super::{
         ActiveSession, OwnerIntent, detect_off_record_switch, detect_owner_intents, format_day_utc,
-        lock_within, transcript_contains_prompt, verified_user_evidence,
+        lock_within, transcript_contains_prompt, transcript_user_text, verified_user_evidence,
     };
 
     #[test]
@@ -1833,6 +1849,11 @@ mod tests {
             transcript_contains_prompt(&dir.join("missing.jsonl"), prompt),
             None,
             "读不到对话记录时是「无法核对」，不是「核对通过」"
+        );
+        assert_eq!(
+            transcript_user_text(&path).as_deref(),
+            Some(prompt),
+            "只取出用户亲手输入的文字"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

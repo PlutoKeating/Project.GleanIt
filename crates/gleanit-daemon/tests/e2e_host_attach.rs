@@ -1286,6 +1286,90 @@ fn when_left_alone_he_looks_back_on_a_session_through_the_users_own_host() -> Te
 }
 
 #[test]
+fn reflection_correction_replaces_an_outdated_memory() -> TestResult {
+    let rig = Rig::new("reflect-correct")?;
+    let fake_host = rig.fake_claude_dir.join("claude-correction");
+    fs::write(
+        &fake_host,
+        "#!/bin/sh\n\
+         [ -n \"$GLEANIT_MANAGED_RUN\" ] || exit 9\n\
+         cat correction-output.json\n",
+    )?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&fake_host, fs::Permissions::from_mode(0o755))?;
+    }
+    let daemon_bin = env!("CARGO_BIN_EXE_gleanitd");
+    let host_bin = fake_host.to_string_lossy().into_owned();
+    let up = rig.glit(
+        &["up"],
+        None,
+        &[
+            ("GLEANIT_DAEMON_BIN", daemon_bin),
+            ("GLEANIT_REFLECT_HOST_BIN", host_bin.as_str()),
+        ],
+    )?;
+    assert!(
+        up.status.success(),
+        "{}",
+        String::from_utf8_lossy(&up.stderr)
+    );
+    let _guard = DaemonProcessGuard(&rig);
+    let connect = rig.glit(&["connect"], None, &[])?;
+    assert!(connect.status.success());
+
+    let session = Session::start(&rig, "rc-1")?;
+    session.say("鸢尾花计划的发布日改到周五了")?;
+    let (reply, is_error) = session.tool(
+        "remember",
+        json!({"text": "鸢尾花计划的发布日是周四", "topic": "鸢尾花计划"}),
+    )?;
+    assert!(!is_error, "{reply}");
+    let old = entry_id_in(&reply)?;
+    session.end_turn()?;
+
+    let work = rig.glit_home.join("reflection/work");
+    fs::create_dir_all(&work)?;
+    fs::write(
+        work.join("correction-output.json"),
+        serde_json::to_vec(&json!({
+            "memories": [],
+            "temperament": [],
+            "values": [],
+            "corrections": [{
+                "id": old,
+                "text": "鸢尾花计划的发布日是周五",
+                "evidence": "发布日改到周五了"
+            }]
+        }))?,
+    )?;
+
+    let reflect = rig.glit(&["reflect"], None, &[])?;
+    assert!(
+        reflect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reflect.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&reflect.stdout).contains("留下 1 条"),
+        "{}",
+        String::from_utf8_lossy(&reflect.stdout)
+    );
+
+    let (found, _) = session.tool("recall", json!({"query": "鸢尾花计划 发布日"}))?;
+    assert!(found.contains("周五"), "纠正后的说法可召回: {found}");
+    assert!(!found.contains("发布日是周四"), "旧说法已失效: {found}");
+
+    let again = rig.glit(&["reflect"], None, &[])?;
+    assert!(
+        String::from_utf8_lossy(&again.stdout).contains("没有新的相处可回想"),
+        "同一段相处只处理一次"
+    );
+    Ok(())
+}
+
+#[test]
 fn codex_gets_the_same_plugin_through_its_own_plugin_commands_and_can_be_undone() -> TestResult {
     let rig = Rig::new("codex")?;
     let connect = rig.glit(&["connect"], None, &[])?;
