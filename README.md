@@ -13,7 +13,7 @@ GleanIt 不是聊天应用，也不是又一个 agent 框架。它把一个 Agen
 逐场景的需求与现状以 [docs/USER_SCENARIOS.md](docs/USER_SCENARIOS.md) 为准；当前迁移状态与剩余动作是
 [.opencode/plans/2026-12-08-group-migration-status.md](.opencode/plans/2026-12-08-group-migration-status.md)。
 
-- 当前工作区版本：`2.2.2`（本轮仅发行 Linux x64 / arm64）
+- 当前工作区版本：`2.3.0`（本轮仅发行 Linux x64 / arm64）
 
 `2.2.1` 修复跨纪元封包导致第二台设备同步永久停在旧水位的问题，并让 `glit status`
 的同步状态直接取自账号网络视图。`2.2.0` 完成默认账号 OAuth + Registry DirectIp 同步、
