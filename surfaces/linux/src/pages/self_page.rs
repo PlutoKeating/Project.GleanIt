@@ -494,7 +494,9 @@ impl SelfPage {
         let block = section(
             "他独处时",
             false,
-            Some("你不在的时候，他借你的宿主回想、出去读。循环和模型都是宿主的；外部来源未经本地验证，按低权威信息处理。"),
+            Some(
+                "你不在的时候，他借你的宿主回想、出去读。循环和模型都是宿主的；外部来源未经本地验证，按低权威信息处理。",
+            ),
             &content,
         );
         block.set_widget_name("alone");
