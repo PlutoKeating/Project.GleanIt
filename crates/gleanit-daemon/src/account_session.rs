@@ -156,6 +156,10 @@ macro_rules! redacted {
     })+};
 }
 impl SessionAuthorization {
+    /// Well-formed callback carrying this attempt's `state`.
+    pub fn owns_callback(&self, callback: &str) -> bool {
+        self.pending.owns_callback(callback)
+    }
     /// This attempt's own `login_required`/`interaction_required` callback.
     pub fn is_login_interrupted(&self, callback: &str) -> bool {
         self.pending.is_login_interrupted(callback)

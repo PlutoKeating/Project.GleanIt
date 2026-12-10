@@ -1263,6 +1263,14 @@ fn interrupted_login_retries_once_on_the_same_listener_then_completes() -> TestR
         "retry needs a fresh PKCE challenge"
     );
     assert_eq!(query(&second, "redirect_uri")?, redirect);
+    // Browser back/replay of the first interruption must not kill the live retry.
+    assert_eq!(
+        loopback_get(
+            &addr,
+            &format!("{path}?error=login_required&state={state1}")
+        )?,
+        (400, None)
+    );
     // The browser has a session, so the retried authorization returns a code.
     let hop = Command::new("curl")
         .args(["-s", "-o", "/dev/null", "-D", "-", "--cacert"])
@@ -1328,27 +1336,31 @@ fn second_interruption_fails_with_a_clear_message() -> TestResult {
 }
 
 #[test]
-fn other_errors_and_foreign_state_fail_without_a_retry() -> TestResult {
-    for query_string in [
-        "error=access_denied&state={state}",
-        "error=login_required&state=forged",
+fn foreign_state_is_rejected_and_a_genuine_refusal_ends_the_login() -> TestResult {
+    let fixture = Fixture::new()?;
+    let home = Home::new()?;
+    assert!(home.cli(&["up"])?.status.success());
+    let (mut child, addr, first) = held_login(&fixture, &home)?;
+    let redirect = query(&first, "redirect_uri")?;
+    let path = redirect
+        .strip_prefix(&format!("http://{addr}"))
+        .ok_or("redirect")?;
+    // A foreign or replayed state is rejected and leaves the attempt untouched.
+    for target in [
+        format!("{path}?error=login_required&state=forged"),
+        format!("{path}?error=access_denied&state=forged"),
     ] {
-        let fixture = Fixture::new()?;
-        let home = Home::new()?;
-        assert!(home.cli(&["up"])?.status.success());
-        let (child, addr, first) = held_login(&fixture, &home)?;
-        let redirect = query(&first, "redirect_uri")?;
-        let path = redirect
-            .strip_prefix(&format!("http://{addr}"))
-            .ok_or("redirect")?;
-        let target = format!(
-            "{path}?{}",
-            query_string.replace("{state}", &query(&first, "state")?)
-        );
-        assert_eq!(loopback_get(&addr, &target)?, (400, None), "{query_string}");
-        let output = finish_cli(child)?;
-        assert!(!output.status.success());
-        assert_eq!(fixture.counts()?["token"], 0);
+        assert_eq!(loopback_get(&addr, &target)?, (400, None), "{target}");
+        assert!(child.try_wait()?.is_none(), "login must stay pending");
     }
+    // The genuine state with another error is the user's own refusal: it ends the login.
+    let target = format!(
+        "{path}?error=access_denied&state={}",
+        query(&first, "state")?
+    );
+    assert_eq!(loopback_get(&addr, &target)?, (400, None));
+    let output = finish_cli(child)?;
+    assert!(!output.status.success());
+    assert_eq!(fixture.counts()?["token"], 0);
     Ok(())
 }

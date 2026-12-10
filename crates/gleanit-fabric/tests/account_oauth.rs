@@ -476,6 +476,17 @@ async fn only_this_attempts_login_required_callback_counts_as_interrupted() -> T
     assert!(!pending.is_login_interrupted(
         &with(&format!("error=login_required&state={state}")).replace(":49123/", ":49124/")
     ));
+    // Ownership is only the state: replayed or foreign callbacks are not ours.
+    assert!(pending.owns_callback(&with(&format!("error=access_denied&state={state}"))));
+    assert!(pending.owns_callback(&valid));
+    for foreign in [
+        format!("error=login_required&state=old{state}"),
+        "error=login_required".to_string(),
+        format!("state={state}&state={state}"),
+    ] {
+        assert!(!pending.owns_callback(&with(&foreign)), "{foreign}");
+    }
+    assert!(!pending.owns_callback("http://127.0.0.1:1/x?state=a"));
     // An interruption is never a code exchange.
     let result = client
         .finish(

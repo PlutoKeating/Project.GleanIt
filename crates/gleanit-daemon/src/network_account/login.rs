@@ -121,6 +121,10 @@ pub fn authorize(
                         callback: format!("http://{addr}{target}"),
                     },
                 );
+                if matches!(reply, Ok(Reply::Stale)) {
+                    respond(&mut stream, "400 Bad Request", "", "Stale sign-in link");
+                    continue;
+                }
                 // An interrupted login returns with `login_required`; the daemon
                 // starts one fresh attempt and this same listener stays up for it.
                 if let Ok(Reply::Authorization {
