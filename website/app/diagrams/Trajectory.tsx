@@ -139,7 +139,7 @@ const journey: Record<Lang, Spec> = {
         title: "从安装到他在",
         meta: "三步",
         steps: [
-          { label: "安装", note: "一行命令，或 Windows 双击", mark: "pass" },
+          { label: "安装", note: "一行命令", mark: "pass" },
           { label: "接上宿主", note: "安装时自动完成", mark: "pass" },
           { label: "打开宿主，他在了", note: "状态栏上有他的名字", mark: "end" },
           { label: "仪表盘", note: "看和签", mark: "later" },
@@ -155,7 +155,7 @@ const journey: Record<Lang, Spec> = {
         title: "From install to there",
         meta: "three steps",
         steps: [
-          { label: "Install", note: "one command, or double-click on Windows", mark: "pass" },
+          { label: "Install", note: "one command", mark: "pass" },
           { label: "Connect a host", note: "done by the installer", mark: "pass" },
           { label: "Open the host", note: "the name is in the status bar", mark: "end" },
           { label: "Dashboard", note: "look and sign", mark: "later" },

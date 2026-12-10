@@ -13,47 +13,28 @@ import { CommandBar } from "~/components/CommandBar";
 import { ArrowRight } from "~/components/icons";
 import { INSTALL_COMMAND, SITE_ORIGIN, langFromPath, localized, useLang } from "~/i18n/core";
 import { pageMeta } from "~/lib/meta";
-import { type DownloadMessages, type Os, messages } from "./i18n";
+import { type DownloadMessages, messages } from "./i18n";
 
 export function meta({ location }: { location: { pathname: string } }) {
   const m = messages[langFromPath(location.pathname)];
   return pageMeta(`${m.metaTitle} · GleanIt`, m.metaDescription);
 }
 
-const PACKAGED: Record<Os, PlatformId[]> = {
-  linux: ["linux-x64", "linux-arm64"],
-  windows: ["windows-x64", "windows-arm64"],
-};
+const PACKAGED: PlatformId[] = ["linux-x64", "linux-arm64"];
 const ARCH_LABEL: Partial<Record<PlatformId, string>> = {
   "linux-x64": "Linux x64",
   "linux-arm64": "Linux arm64",
-  "windows-x64": "Windows x64",
-  "windows-arm64": "Windows arm64",
 };
 
-/** 按钮跟随选中的文件类型：Setup.exe 是安装包，zip/tar.gz 才是压缩包。 */
-export function assetActionLabel(asset: ReleaseAsset | undefined, m: DownloadMessages): string {
-  return /\.exe$/i.test(String(asset?.name ?? "")) ? m.windows.installer : m.release.archive;
-}
-
-/** 一个下载按钮，标签由实际资产名决定；没有地址时什么都不画。 */
+/** 一个下载按钮，没有地址时什么都不画。 */
 export function AssetDownload({ asset, m }: { asset: ReleaseAsset; m: DownloadMessages }) {
   const href = String(asset.browser_download_url ?? "");
   if (!href) return null;
   return (
     <a href={href} className="gleanit-btn-outline" rel="noreferrer noopener">
-      {assetActionLabel(asset, m)}
+      {m.release.archive}
     </a>
   );
-}
-
-/** Windows 的下载入口是 Velopack Setup.exe，而不是 zip。 */
-function windowsSetup(release: Release | undefined, platform: PlatformId): ReleaseAsset | undefined {
-  if (!release) return undefined;
-  const version = String(release.tag_name ?? "").replace(/^v/, "");
-  if (!version) return undefined;
-  const wanted = `gleanit-${version}-${platform}-Setup.exe`;
-  return assetsOf(release).find((asset) => String(asset.name ?? "") === wanted);
 }
 
 function formatBytes(size: unknown): string {
@@ -100,12 +81,7 @@ type Channel = "stable" | "preview";
 type OfficialRelease = Release & { channel: Channel };
 
 export function offerFor(platform: PlatformId, channel: Channel, selected?: Release, preview?: Release) {
-  const pick = (r?: Release) =>
-    !r
-      ? undefined
-      : platform.startsWith("windows")
-        ? windowsSetup(r, platform)
-        : findPlatformAsset(r, platform);
+  const pick = (r?: Release) => (r ? findPlatformAsset(r, platform) : undefined);
   const asset = pick(selected);
   if (asset || channel === "preview") return { release: selected, asset, fallback: false };
   const alternative = pick(preview);
@@ -140,7 +116,6 @@ export default function Download() {
   const lang = useLang();
   const m = messages[lang];
   const [state, setState] = useState<LoadState>({ status: "loading" });
-  const [os, setOs] = useState<Os>("linux");
   const [channel, setChannel] = useState<Channel>("stable");
   const link = (path: string) => localized(lang, path);
 
@@ -158,10 +133,8 @@ export default function Download() {
   const preview = releases.find((r) => r.channel === "preview");
   const version = latest ? String(latest.tag_name ?? "").replace(/^v/, "") : "";
   const published = latest ? String(latest.published_at ?? "").slice(0, 10) : "";
-  const packaged = PACKAGED[os];
   const command = channel === "stable" ? INSTALL_COMMAND : `${INSTALL_COMMAND} -s -- --channel preview`;
   const loading = state.status === "loading";
-  const under = m.under[os];
 
   const releaseMeta = latest
     ? [channel, m.release.signed, published].filter(Boolean).join(" · ")
@@ -198,28 +171,11 @@ export default function Download() {
               ))}
             </div>
             <p className="gleanit-meta">{m.release.channelNote}</p>
-            <div className="gleanit-actions">
-              {(["linux", "windows"] as const).map((choice) => (
-                <button
-                  key={choice}
-                  type="button"
-                  className="gleanit-btn-outline"
-                  aria-pressed={choice === os}
-                  onClick={() => setOs(choice)}
-                >
-                  {m.os[choice]}
-                </button>
-              ))}
+            <div className="gleanit-action-row">
+              <CommandBar command={command} />
             </div>
-            {os === "linux" ? (
-              <div className="gleanit-action-row">
-                <CommandBar command={command} />
-              </div>
-            ) : (
-              <p className="gleanit-meta">{m.windows.note}</p>
-            )}
             <p className="gleanit-meta-line">
-              {under.flatMap((item, i) => [
+              {m.under.flatMap((item, i) => [
                 i > 0 ? (
                   <span key={`dot-${item}`} aria-hidden="true">
                     ·
@@ -236,12 +192,12 @@ export default function Download() {
                 &gt;
               </span>
               <span dir="ltr" className="site-nowrap">
-                {version ? `v${version}` : m.os[os]}
+                {version ? `v${version}` : "Linux"}
               </span>
               {releaseMeta ? <span className="gleanit-meta">{releaseMeta}</span> : null}
             </div>
             <div className="gleanit-rail is-2">
-              {packaged.map((platform) => {
+              {PACKAGED.map((platform) => {
                 const { release, asset, fallback } = offerFor(platform, channel, latest, preview);
                 const url = asset ? String(asset.browser_download_url ?? "") : "";
                 return (

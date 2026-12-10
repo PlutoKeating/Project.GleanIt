@@ -31,7 +31,7 @@ import SelfHostHub from "./routes/docs/self-host-hub/route";
 import { messages as hubMessages } from "./routes/docs/self-host-hub/i18n";
 import Trust from "./routes/docs/trust/route";
 import { messages as trustMessages } from "./routes/docs/trust/i18n";
-import Download, { AssetDownload, assetActionLabel, meta as downloadMeta, releaseRegionProps, releaseStatus } from "./routes/download/route";
+import Download, { AssetDownload, meta as downloadMeta, releaseRegionProps, releaseStatus } from "./routes/download/route";
 import { messages as downloadMessages } from "./routes/download/i18n";
 import Home, { meta as homeMeta } from "./routes/home/route";
 import NotFound, { meta as notFoundMeta } from "./routes/not-found";
@@ -369,21 +369,13 @@ describe("copy matches the product", () => {
     }
   });
 
-  it("labels the download by the selected asset type, not the platform", () => {
-    const setup = { name: "gleanit-1.2.3-windows-x64-Setup.exe", browser_download_url: "https://example.test/setup" };
-    const zip = { name: "gleanit-1.2.3-windows-x64.zip", browser_download_url: "https://example.test/zip" };
+  it("labels the download as an archive", () => {
     const tar = { name: "gleanit-1.2.3-linux-x64.tar.gz", browser_download_url: "https://example.test/tar" };
     for (const lang of LANGS) {
       const m = downloadMessages[lang];
-      expect(assetActionLabel(setup, m), lang).toBe(m.windows.installer);
-      expect(assetActionLabel(zip, m), lang).toBe(m.release.archive);
-      expect(assetActionLabel(tar, m), lang).toBe(m.release.archive);
-      const setupHtml = renderToStaticMarkup(<AssetDownload asset={setup} m={m} />);
-      expect(setupHtml, lang).toContain('href="https://example.test/setup"');
-      expect(setupHtml, lang).toContain(m.windows.installer);
-      const zipHtml = renderToStaticMarkup(<AssetDownload asset={zip} m={m} />);
-      expect(zipHtml, lang).toContain('href="https://example.test/zip"');
-      expect(zipHtml, lang).toContain(m.release.archive);
+      const html = renderToStaticMarkup(<AssetDownload asset={tar} m={m} />);
+      expect(html, lang).toContain('href="https://example.test/tar"');
+      expect(html, lang).toContain(m.release.archive);
     }
   });
 

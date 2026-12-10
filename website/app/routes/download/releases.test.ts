@@ -6,13 +6,13 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it("only substitutes the same architecture and package purpose when stable omits it", () => {
-  const s = { tag_name: "v2.1.5", assets: [{ name: "gleanit-2.1.5-windows-x64.zip" }] };
-  const setup = { name: "gleanit-2.1.6-windows-x64-Setup.exe" };
-  const p = { tag_name: "v2.1.6", assets: [setup] };
-  expect(offerFor("windows-x64", "stable", s, p)).toEqual({ release: p, asset: setup, fallback: true });
-  expect(offerFor("windows-arm64", "stable", s, p).asset).toBeUndefined();
-  expect(offerFor("windows-x64", "preview", p, p)).toEqual({ release: p, asset: setup, fallback: false });
+it("only substitutes the same architecture when stable omits it", () => {
+  const s = { tag_name: "v2.1.5", assets: [{ name: "gleanit-2.1.5-linux-x64.tar.gz" }] };
+  const pkg = { name: "gleanit-2.1.6-linux-x64.tar.gz" };
+  const p = { tag_name: "v2.1.6", assets: [pkg] };
+  expect(offerFor("linux-x64", "preview", p, p)).toEqual({ release: p, asset: pkg, fallback: false });
+  expect(offerFor("linux-arm64", "stable", s, p).asset).toBeUndefined();
+  expect(offerFor("linux-x64", "stable", { tag_name: "v2.1.5", assets: [] }, p)).toEqual({ release: p, asset: pkg, fallback: true });
 });
 
 it("Pages reads only the release Worker even when it is unavailable", async () => {

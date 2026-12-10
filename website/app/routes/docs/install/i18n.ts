@@ -57,8 +57,6 @@ export const messages: Messages = {
           rows: [
             ["Linux x64", "按下载页选择已发布的安装包；安装后确认后台运行与记忆读写，自动 systemd 自启与工具接入需在本机检查"],
             ["Linux arm64", "按下载页查看是否有签名安装包；CI 发布不等于已在你的设备上验证"],
-            ["Windows x64 · arm64", "以下载页实际包为准；本轮未验证，安装器未做 Authenticode 签名"],
-            ["macOS", "目前只有源码构建，没有发布的完整运行时"],
           ],
         },
         { kind: "h2", id: "source", text: "从源码构建" },
@@ -71,7 +69,7 @@ export const messages: Messages = {
           text: "下载内容须通过签名与完整性检查才安装。之后安装器尝试登记服务与接入工具；请查看各步骤的实际结果，工具接入还可能需要你确认信任。",
         },
         { kind: "h2", id: "upgrade", text: "升级与卸载" },
-        { kind: "p", text: "升级：再运行所选频道的安装命令，或在 Windows 上双击新版本的 Setup.exe。升级保留你的记忆数据。" },
+        { kind: "p", text: "升级：再运行所选频道的安装命令。升级保留你的记忆数据。" },
         { kind: "p", text: "卸载会移除程序、守护进程与托盘的自启，并撤下宿主接入；数据目录默认保留。" },
         { kind: "cmd", label: "卸载（数据保留）：", head: "Terminal", text: `${INSTALL_COMMAND} -s -- --uninstall` },
         { kind: "cmd", label: "连同数据一起移除：", head: "Terminal", text: `${INSTALL_COMMAND} -s -- --uninstall --purge` },
@@ -93,7 +91,7 @@ export const messages: Messages = {
         { kind: "cmd", label: "Linux · preview:", head: "Terminal", text: `${INSTALL_COMMAND} -s -- --channel preview` },
         {
           kind: "p",
-          text: "The Linux installer detects x64 or arm64 and checks the signature and file contents before installing. On Windows, choose an available package on the [download page](/download). The Windows installer is not yet Authenticode-signed, so SmartScreen may warn.",
+          text: "The Linux installer detects x64 or arm64 and checks the signature and file contents before installing. Only Linux (x64, arm64) is available for now.",
         },
 
         {
@@ -130,8 +128,6 @@ export const messages: Messages = {
           rows: [
             ["Linux x64", "choose a published package on the download page; after installation, check background operation and memory reads and writes, plus automatic systemd startup and tool connections on your machine"],
             ["Linux arm64", "check the download page for a signed package; publication by CI does not mean it has been verified on your device"],
-            ["Windows x64 · arm64", "check the download page for available packages; not tested in this round, installer not Authenticode-signed"],
-            ["macOS", "source build only for now; no full runtime has been published"],
           ],
         },
         { kind: "h2", id: "source", text: "Build from source" },
@@ -144,7 +140,7 @@ export const messages: Messages = {
           text: "Downloads must pass signature and integrity checks before installation. The installer then attempts to register the service and connect tools. Check the actual result of each step; tool connections may still require your trust confirmation.",
         },
         { kind: "h2", id: "upgrade", text: "Upgrade and uninstall" },
-        { kind: "p", text: "To upgrade, rerun the command for your chosen channel or double-click the newer Setup.exe on Windows. Your memory data is kept." },
+        { kind: "p", text: "To upgrade, rerun the command for your chosen channel. Your memory data is kept." },
         { kind: "p", text: "Uninstall removes the program, the daemon and tray autostart, and the connection to your hosts. The data directory is kept by default." },
         { kind: "cmd", label: "Uninstall (data kept):", head: "Terminal", text: `${INSTALL_COMMAND} -s -- --uninstall` },
         { kind: "cmd", label: "Remove the data as well:", head: "Terminal", text: `${INSTALL_COMMAND} -s -- --uninstall --purge` },
