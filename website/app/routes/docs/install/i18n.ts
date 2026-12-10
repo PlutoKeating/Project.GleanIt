@@ -56,7 +56,7 @@ export const messages: Messages = {
           head: ["平台", "现状"],
           rows: [
             ["Linux x64", "按下载页选择已发布的安装包；安装后确认后台运行与记忆读写，自动 systemd 自启与工具接入需在本机检查"],
-            ["Linux arm64", "按下载页查看是否有签名安装包；CI 发布不等于已在你的设备上验证"],
+            ["Linux arm64", "按下载页查看是否有签名安装包；发布不等于已在你的设备上验证"],
           ],
         },
         { kind: "h2", id: "source", text: "从源码构建" },
@@ -127,7 +127,7 @@ export const messages: Messages = {
           head: ["Platform", "Today"],
           rows: [
             ["Linux x64", "choose a published package on the download page; after installation, check background operation and memory reads and writes, plus automatic systemd startup and tool connections on your machine"],
-            ["Linux arm64", "check the download page for a signed package; publication by CI does not mean it has been verified on your device"],
+            ["Linux arm64", "check the download page for a signed package; a published release has not necessarily been verified on your device"],
           ],
         },
         { kind: "h2", id: "source", text: "Build from source" },
