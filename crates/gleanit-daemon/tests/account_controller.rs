@@ -809,6 +809,8 @@ fn cli_cancel_releases_the_attempt_and_the_waiting_cli() -> TestResult {
     );
     assert!(!output.status.success());
     assert!(!String::from_utf8_lossy(&output.stderr).contains("CANARY"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("登录被打断") && !stderr.contains("登录超时"));
     assert_eq!(fixture.counts()?["token"], 0);
     assert_eq!(fixture.counts()?["enroll"], 0);
     fixture.settings(serde_json::json!({}))?;
