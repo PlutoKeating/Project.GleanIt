@@ -8,8 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Shown when the login window ends (timeout or cancelled) before a code arrives.
+/// The attempt was cancelled, replaced or dropped before a code arrived.
 const INTERRUPTED: &str = "登录被打断，请重新运行 `glit login`";
+/// The whole login window passed without a usable callback.
+const TIMED_OUT: &str = "登录超时，请重新运行 `glit login`";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const READ_POLL: Duration = Duration::from_millis(100);
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(150);
@@ -156,7 +158,7 @@ pub fn authorize(
                 respond(&mut stream, "404 Not Found", "", "Not found");
             }
         }
-        Err(error(INTERRUPTED))
+        Err(error(TIMED_OUT))
     })();
     // Closing the listener does not depend on the daemon acknowledging cleanup.
     drop(listener);
@@ -170,11 +172,15 @@ pub fn authorize(
     }
     result
 }
-fn check_pending(client: &IpcClient, deadline: Instant, next: &mut Instant) -> Result<()> {
-    let now = Instant::now();
-    if now >= deadline {
-        return Err(error(INTERRUPTED));
+fn timed_out(deadline: Instant) -> Result<()> {
+    if Instant::now() >= deadline {
+        return Err(error(TIMED_OUT));
     }
+    Ok(())
+}
+fn check_pending(client: &IpcClient, deadline: Instant, next: &mut Instant) -> Result<()> {
+    timed_out(deadline)?;
+    let now = Instant::now();
     if now < *next {
         return Ok(());
     }
@@ -271,6 +277,18 @@ fn respond(stream: &mut TcpStream, status: &str, headers: &str, body: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deadline_and_cancellation_report_different_messages() {
+        let past = Instant::now() - Duration::from_secs(1);
+        let message = match timed_out(past) {
+            Err(e) => e.to_string(),
+            Ok(()) => String::new(),
+        };
+        assert!(message.contains("登录超时"), "{message}");
+        assert!(timed_out(Instant::now() + Duration::from_secs(60)).is_ok());
+        assert!(!TIMED_OUT.contains("被打断") && !INTERRUPTED.contains("超时"));
+    }
+
     #[test]
     fn callback_parser_requires_exact_host_bounded_bodyless_get()
     -> std::result::Result<(), Box<dyn std::error::Error>> {
