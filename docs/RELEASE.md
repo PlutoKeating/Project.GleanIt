@@ -7,6 +7,11 @@
 仓库 `Project.GleanIt`，项目 GleanIt，CLI `glit`。2.1.9 起包名与运行时采用 `gleanit`，
 默认 `~/.gleanit`，不提供旧命令别名或目录回退。历史 tag 和签名原件保持原身份。
 
+## 2.3.3 入站编辑消息不再卡在待处理
+
+- 入站的编辑消息处理后在 inbox 记为完成；此前永远停在 Pending、每 5 秒被重新收录并占入站积压上限。写回失败不再被吞，会记日志并在下一轮只查询不重派。
+- 发行在本机打包、签名，签名私钥与发布、晋升能力存在 Bitwarden；`scripts/release.sh vX.Y.Z --promote` 在真实宿主装机验证后把 preview 晋升 stable。官网只承诺 Linux x64 / arm64。
+
 ## 2.3.2 流水线只留发行
 
 - 运行时与 2.3.1 相同。`release.yml` 只剩构建、签名、两端发布；测试与演练在本地（第 2、6 节）。发布后按 writer 轮转：stable=`v2.3.1`、preview=`v2.3.2`。
