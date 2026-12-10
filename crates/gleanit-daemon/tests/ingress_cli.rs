@@ -81,11 +81,9 @@ fn public_source_dispatch_is_durable_once_across_duplicate_restart_and_edit() ->
         serde_json::json!({"db":inbox,"replay":true}).to_string(),
     )?;
     host.up(&home, &fixture.origin)?;
-    observe_source(&fixture, "restarted_poll_ack", |v| {
-        v["positiveOffsets"]
-            .as_array()
-            .is_some_and(|a| a.len() >= 2)
-    })?;
+    // Positive offsets from before the restart prove nothing here: wait until the
+    // restarted source has received the duplicate and moved past it.
+    observe_telegram(&fixture, "restarted_duplicate_confirmed", "replay")?;
     fs::write(
         fixture.home.0.join("ingress-settings.json"),
         serde_json::json!({"db":inbox,"edit":true,"ignored":true}).to_string(),
@@ -121,14 +119,32 @@ fn public_source_dispatch_is_durable_once_across_duplicate_restart_and_edit() ->
     Ok(())
 }
 
+fn observe_telegram(fixture: &Fixture, stage: &str, update: &str) -> TestResult {
+    observe(fixture, "ingress-telegram.json", stage, |v| {
+        v["confirmed"]
+            .as_array()
+            .is_some_and(|a| a.contains(&serde_json::json!(update)))
+    })
+    .map(drop)
+}
+
 fn observe_source(
     fixture: &Fixture,
     stage: &str,
     predicate: impl Fn(&serde_json::Value) -> bool,
 ) -> TestResult<serde_json::Value> {
+    observe(fixture, "ingress-observed.json", stage, predicate)
+}
+
+fn observe(
+    fixture: &Fixture,
+    file: &str,
+    stage: &str,
+    predicate: impl Fn(&serde_json::Value) -> bool,
+) -> TestResult<serde_json::Value> {
     let deadline = Instant::now() + Duration::from_secs(12);
     while Instant::now() < deadline {
-        match fs::read(fixture.home.0.join("ingress-observed.json")) {
+        match fs::read(fixture.home.0.join(file)) {
             Ok(bytes) => {
                 let value: serde_json::Value = serde_json::from_slice(&bytes)?;
                 if predicate(&value) {
