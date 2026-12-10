@@ -7,6 +7,11 @@
 仓库 `Project.GleanIt`，项目 GleanIt，CLI `glit`。2.1.9 起包名与运行时采用 `gleanit`，
 默认 `~/.gleanit`，不提供旧命令别名或目录回退。历史 tag 和签名原件保持原身份。
 
+## 2.3.1 登录被打断后自动重试
+
+- `glit login` 在 CausallyID 以 `login_required` 带原 `state` 回调时，同一回环监听自动重新发起一次授权；不属于当前尝试的回调不消费尝试。依据 eWave `20-engineering/docs/causallyid-login-handoff.md`。
+- 发行仍为 Linux x64 / arm64；本版使用轻量 tag（本机没有签名 tag 用的 GPG 密钥），资产签名照常由 `RELEASE_SIGNING_KEY` 完成。
+
 ## 2.3.0 证据驱动的自动记忆演化
 
 - 普通经历继续自动沉淀；用户当前消息中的具体原话可作为可逆变化证据，必须由宿主登记到当前会话，并与目标或新内容主题重叠。
