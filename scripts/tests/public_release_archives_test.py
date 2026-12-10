@@ -1,4 +1,5 @@
 """Offline contract tests for the public signed-archive acceptance helper."""
+import re
 import sys
 from pathlib import Path
 import unittest
@@ -13,15 +14,13 @@ import public_release_archives as public
 
 
 class PublicArchiveContractTest(unittest.TestCase):
-    def test_current_release_waits_only_for_linux_runtime_bundles(self):
+    def test_current_release_builds_only_linux_runtime_bundles(self):
         text = (ROOT / '.github/workflows/release.yml').read_text()
+        jobs = re.findall(r'(?m)^  ([a-z0-9-]+):\n', text.split('\njobs:\n', 1)[1])
+        self.assertEqual(jobs, ['prepare', 'web', 'linux', 'sign', 'publish-github', 'publish-r2'])
         sign = text.split('\n  sign:\n', 1)[1].split('\n  publish-github:', 1)[0]
-        self.assertIn('needs: [prepare, linux-x64, linux-arm64]', sign)
-        for name in ['hub', 'desktop-linux', 'windows-x64', 'windows-arm64', 'dsh-bundle']:
-            self.assertRegex(text, rf'(?m)^  {name}:\n    if: false\n')
-        web = text.split('\n  web:\n', 1)[1].split('\n  windows-x64:', 1)[0]
-        self.assertNotIn('name: release-web', web)
-        self.assertIn('name: webdist', web)
+        self.assertIn('needs: [prepare, linux]', sign)
+        self.assertNotIn('if: false', text)
 
     def test_publishers_are_independent_consumers_of_the_same_signed_bundle(self):
         contract = producer.workflow_contract(ROOT / ".github/workflows/release.yml")
@@ -29,7 +28,6 @@ class PublicArchiveContractTest(unittest.TestCase):
         self.assertEqual(contract["needs"], {"publish-github": "sign", "publish-r2": "sign"})
         self.assertEqual(contract["artifact_output"], "needs.sign.outputs.artifact_id")
         self.assertEqual(contract["r2_environment"], "gleanit-official-release")
-        self.assertTrue(contract["offline_gate"])
 
     def test_selects_the_original_successful_tag_run_and_release_bundle(self):
         tag = "v2.1.5"

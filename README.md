@@ -258,7 +258,7 @@ glit import-v1 --soul-dir /path/to/v1-soul --db /path/to/v1-sessions.sqlite
 
 密码学依赖升级候选固定 Dalek 5.1 / Ed25519 3 / X25519 3 和 OpenMLS 0.10.0-rc.1，
 保持既有经典 MLS suite、X-Wing 与签名线格式。官方 MLS 已知答案门禁由
-`scripts/tests/openmls_kat.sh` 和 CI 独立执行；通过该门禁后仍需独立审查与发布验收。
+`scripts/tests/openmls_kat.sh` 在本地独立执行；通过该门禁后仍需独立审查与发布验收。
 群状态只验证同版本恢复，不迁移 OpenMLS 0.8 旧快照；
 版本与回滚边界见 [架构](docs/ARCHITECTURE.md#10-群组)及 [安全模型](docs/SECURITY.md#9-供应链)。
 云端只存群签名授权、候选顺序、head 与摘要、短期签名地址 presence；正文、Welcome 与树材料
@@ -272,7 +272,7 @@ spine 私有表 snapshot 保留原 pending 与字节，不凭同设备身份或 
 本仓时间编解码固定使用 `time =0.3.55`，非 Windows 的安静时段使用
 `jiff =1.1.0` 显式查询当前系统时区，Windows 使用原生 offset 查询；读取失败则停止本轮后台反思/探索。
 维护者按 ADR-022 豁免依赖告警，等待官方发布，不维护未发布依赖补丁；
-CI 的 Rust job 执行 licenses、bans、sources，advisories 不作为发布阻断项。风险记录见
+本地门禁执行 licenses、bans、sources，advisories 不作为发布阻断项。风险记录见
 [供应链](docs/SECURITY.md#9-供应链)。
 
 ## 7. 许可证
@@ -297,7 +297,7 @@ CI 的 Rust job 执行 licenses、bans、sources，advisories 不作为发布阻
 | [docs/DOMAIN_PACK_GUIDE.md](docs/DOMAIN_PACK_GUIDE.md) | 领域包 schema、监护人签名、`SafetyEnvelope`、Verifier 规则、编写与测试流程 |
 | [docs/MIGRATION_V1_TO_V2.md](docs/MIGRATION_V1_TO_V2.md) | V1 移除项、`glit import-v1` 映射、导出/恢复、注意事项 |
 | [docs/ACCESSIBILITY_CHECKLIST.md](docs/ACCESSIBILITY_CHECKLIST.md) | 五端无障碍检查清单与延后项 |
-| [docs/RELEASE.md](docs/RELEASE.md) | 发版手册：tag/Secret、资产清单、验签、回滚、CI 矩阵与已知限制 |
+| [docs/RELEASE.md](docs/RELEASE.md) | 发版手册：tag/Secret、本地门禁、资产清单、验签、回滚与已知限制 |
 | [docs/V2_GOAL.html](docs/V2_GOAL.html) | 第一性原理蓝图（不改动） |
 | [docs/ORIGIN_GOAL.md](docs/ORIGIN_GOAL.md) | 目标用户人设与十个典型环境场景（项目的背景期待） |
 | [docs/GOVERNANCE_SURFACE.md](docs/GOVERNANCE_SURFACE.md) | 治理面规范：用户来这里要什么、三栏版面、动作与状态、与守护进程的接口 |
@@ -346,7 +346,6 @@ RECALL_EVAL_REPORT_DIR=docs/bench \
   cargo test -p gleanit-ewave --test recall_eval -- --nocapture
 ```
 
-GitHub Actions（`.github/workflows/ci.yml`）另在 macOS 构建外壳，并在 Windows 上编译守护进程、CLI 与沙箱包装器。
 SayIt Product 拉取已接通 CLI、后台调度与 master IPC；JellIt Product 数据消费仍未接通。
 底层 `journal::commit_with_source` 已提供一个签名来源批次、条目钥匙与本地 cache/cursor 的 SQLite 原子提交，
 来源去重和永久删除由签名历史重建；旧 `journal::commit` 不具有这项联合事务保证。
@@ -354,7 +353,7 @@ SayIt Product 拉取已接通 CLI、后台调度与 master IPC；JellIt Product 
 来源条目 ID 使用不透明标识；重放核对正文 ID 与签名外层 ID，相同来源身份的冲突密封操作失败关闭，确切重复不增加正文效果或 history。
 接口与故障边界见 [原子来源 journal](docs/ARCHITECTURE.md#原子来源-journal)。
 SayIt 缩范围后再放宽，会重新下载仍有效的同修订结构；范围排除不能撤回已经观察到的源删除或本人永久擦除。
-Product 接受测试的 loopback seam 只在显式 feature 集启用，CI 检查实跑计数；发布不得启用该 feature。
+Product 接受测试的 loopback seam 只在显式 feature 集启用，测试检查实跑计数；发布不得启用该 feature。
 
 ## 10. 参与开发
 

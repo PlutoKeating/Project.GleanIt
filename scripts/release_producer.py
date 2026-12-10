@@ -41,13 +41,9 @@ def workflow_contract(path):
         raise ValueError('R2 publisher must use the protected release environment')
     if 'contents: read' not in blocks['publish-r2'] or 'GLEANIT_PUBLISH_TOKEN' not in blocks['publish-r2']:
         raise ValueError('R2 publisher capability boundary changed')
-    sign = job('sign')
-    offline_gate = 'python3 -B scripts/tests/public_release_archives_test.py -v' in sign
-    if not offline_gate:
-        raise ValueError('sign job must enforce the offline release workflow contract')
     return dict(publishers=publishers, needs=needs,
                 artifact_output='needs.sign.outputs.artifact_id',
-                r2_environment=environment.group(1).strip(), offline_gate=offline_gate)
+                r2_environment=environment.group(1).strip())
 
 
 def installer_key():

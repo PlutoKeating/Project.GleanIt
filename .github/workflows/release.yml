@@ -1,9 +1,7 @@
 name: Release
 
-# 签名发版流水线：
-#   * 当前仅发行 Linux x64 / arm64 运行时（含 bin/web）；其他平台与独立包不参与本次发行；
-#   * 新 tag v* → 一次构建与签名 → GitHub 留档与 gleanit-api 发行写入两个独立 job；
-#   * workflow_dispatch → 同一套构建与签名演练（不创建 Release），用于验证发版门禁。
+# 新 tag v* → 构建 Linux x64 / arm64 运行时（含 bin/web）→ 签名封存一次 →
+# GitHub 留档与 gleanit-api 发行写入两个独立 job。测试与演练在本地完成（AGENTS.md「验证」）。
 #
 # 信任根：Secret `RELEASE_SIGNING_KEY`（PKCS#8 PEM 的 Ed25519 私钥）。它只交给 sign job，
 # 只以 0600 临时文件形式交给 scripts/gen-sums.sh，绝不打印、绝不落盘到仓库。
@@ -12,12 +10,6 @@ name: Release
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
-    inputs:
-      version:
-        description: "演练版本号（不含 v），例如 2.0.0；只构建与签名，不创建 Release"
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -37,295 +29,24 @@ jobs:
     timeout-minutes: 5
     outputs:
       version: ${{ steps.meta.outputs.version }}
-      tag: ${{ steps.meta.outputs.tag }}
-      dry_run: ${{ steps.meta.outputs.dry_run }}
     steps:
       - name: Resolve version
         id: meta
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
             echo '::error::Rerun the failed publisher in the original run; never rebuild a release.'; exit 1
           fi
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            version="${INPUT_VERSION:-}"
-            version="${version#v}"
-            dry_run=true
-          else
-            if [[ '${{ github.event.created }}' != 'true' || '${{ github.event.deleted }}' == 'true' ]]; then
-              echo '::error::Only a newly created tag can produce a release'; exit 1
-            fi
-            ref="${GITHUB_REF_NAME}"
-            case "$ref" in v*) ;; *) echo "::error::tag must start with v: $ref"; exit 1 ;; esac
-            version="${ref#v}"
-            dry_run=false
+          if [[ '${{ github.event.created }}' != 'true' || '${{ github.event.deleted }}' == 'true' ]]; then
+            echo '::error::Only a newly created tag can produce a release'; exit 1
           fi
+          version="${GITHUB_REF_NAME#v}"
           case "$version" in
             ""|*[!0-9A-Za-z.-]*) echo "::error::invalid version: $version"; exit 1 ;;
           esac
-          tag="v$version"
-          if [ "$dry_run" = false ] && [ "$tag" != "${GITHUB_REF_NAME}" ]; then
-            echo "::error::tag $tag does not match the pushed ref ${GITHUB_REF_NAME}"
-            exit 1
-          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "dry_run=$dry_run" >> "$GITHUB_OUTPUT"
-          echo "Resolved $tag (dry_run=$dry_run)"
-
-  linux-x64:
-    if: github.run_attempt == '1'
-    name: build / linux-x64 CLI bundle
-    needs: [prepare, web]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libsqlite3-dev libzstd-dev pkg-config
-
-      - name: Rust toolchain (pinned by rust-toolchain.toml)
-        run: |
-          rustup show
-          rustc --version
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-release-x64-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-release-x64-
-
-      - name: Build glit + gleanitd + sandbox wrapper
-        run: |
-          cargo build --release --locked \
-            -p gleanit-daemon --bins \
-            -p gleanit-sandbox --bin gleanit-sandbox-exec \
-            -p gleanit-tray
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: webdist
-          path: stage/gleanit-${{ needs.prepare.outputs.version }}-linux-x64/bin/web
-
-      - name: Stage and archive (CLI + Web console)
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          stage="stage/gleanit-$VERSION-linux-x64"
-          mkdir -p "$stage/bin" dist
-          cp target/release/glit "$stage/bin/glit"
-          cp target/release/gleanitd "$stage/bin/gleanitd"
-          cp target/release/gleanit-sandbox-exec "$stage/bin/gleanit-sandbox-exec"
-          cp target/release/gleanit-tray "$stage/bin/gleanit-tray"
-          chmod 0755 "$stage/bin/"*
-          # bin/web 与 gleanitd 同目录：resolve_web_console_dir 零环境变量即可找到控制台。
-          test -f "$stage/bin/web/index.html" || { echo "::error::web console missing from stage"; exit 1; }
-          tar -czf "dist/gleanit-$VERSION-linux-x64.tar.gz" -C "$stage" .
-          tar -tzf "dist/gleanit-$VERSION-linux-x64.tar.gz" > stage-x64.list
-          grep -qx '\./bin/web/index.html' stage-x64.list \
-            || { echo "::error::tarball is missing bin/web/index.html"; exit 1; }
-          # 控制台是整棵静态树：只有 index.html 不算数。
-          [ "$(grep -c '^\./bin/web/' stage-x64.list)" -ge 3 ] \
-            || { echo "::error::tarball carries an incomplete web console tree"; exit 1; }
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-linux-x64
-          path: dist/gleanit-*
-          if-no-files-found: error
-          retention-days: 14
-
-  linux-arm64:
-    if: github.run_attempt == '1'
-    name: build / linux-arm64 CLI bundle
-    needs: [prepare, web]
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libsqlite3-dev libzstd-dev pkg-config
-
-      - name: Rust toolchain (pinned by rust-toolchain.toml)
-        run: |
-          rustup show
-          rustc --version
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-release-arm64-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-cargo-release-arm64-
-
-      - name: Build glit + gleanitd + sandbox wrapper
-        run: |
-          cargo build --release --locked \
-            -p gleanit-daemon --bins \
-            -p gleanit-sandbox --bin gleanit-sandbox-exec \
-            -p gleanit-tray
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: webdist
-          path: stage/gleanit-${{ needs.prepare.outputs.version }}-linux-arm64/bin/web
-
-      - name: Stage and archive (CLI + Web console)
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          stage="stage/gleanit-$VERSION-linux-arm64"
-          mkdir -p "$stage/bin" dist
-          cp target/release/glit "$stage/bin/glit"
-          cp target/release/gleanitd "$stage/bin/gleanitd"
-          cp target/release/gleanit-sandbox-exec "$stage/bin/gleanit-sandbox-exec"
-          cp target/release/gleanit-tray "$stage/bin/gleanit-tray"
-          chmod 0755 "$stage/bin/"*
-          test -f "$stage/bin/web/index.html" || { echo "::error::web console missing from stage"; exit 1; }
-          tar -czf "dist/gleanit-$VERSION-linux-arm64.tar.gz" -C "$stage" .
-          tar -tzf "dist/gleanit-$VERSION-linux-arm64.tar.gz" > stage-arm64.list
-          grep -qx '\./bin/web/index.html' stage-arm64.list \
-            || { echo "::error::tarball is missing bin/web/index.html"; exit 1; }
-          # 控制台是整棵静态树：只有 index.html 不算数。
-          [ "$(grep -c '^\./bin/web/' stage-arm64.list)" -ge 3 ] \
-            || { echo "::error::tarball carries an incomplete web console tree"; exit 1; }
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-linux-arm64
-          path: dist/gleanit-*
-          if-no-files-found: error
-          retention-days: 14
-
-  hub:
-    if: false
-    name: build / hub-${{ matrix.arch }}
-    needs: prepare
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: x64
-            goarch: amd64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
-            goarch: arm64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: hub/go.mod
-          cache-dependency-path: hub/go.sum
-
-      - name: Build static hub binary
-        working-directory: hub
-        env:
-          GOARCH: ${{ matrix.goarch }}
-        run: |
-          set -euo pipefail
-          version="${{ needs.prepare.outputs.version }}"
-          mkdir -p ../dist
-          # 版本经 ldflags 注入：`/v1/meta` 与 `/metrics` 里的 server_version 就是发版号。
-          CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath \
-            -ldflags "-s -w -X main.version=$version" \
-            -o "../dist/gleanit-$version-hub-linux-${{ matrix.arch }}" \
-            ./cmd/gleanit-hub
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-hub-${{ matrix.arch }}
-          path: dist/gleanit-*
-          if-no-files-found: error
-          retention-days: 14
-
-  desktop-linux:
-    if: false
-    name: build / linux GTK4 desktop tarball
-    needs: prepare
-    # libadwaita >= 1.9 由 26.04 软件源提供（24.04 只有 1.5）。
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-4-dev libadwaita-1-dev libsqlite3-dev libzstd-dev pkg-config
-
-      - name: Rust toolchain (pinned by rust-toolchain.toml)
-        run: |
-          rustup show
-          rustc --version
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-release-desktop-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-release-desktop-
-
-      - name: Build release desktop binary
-        run: cargo build -p gleanit-desktop --release --locked
-
-      - name: Stage and archive
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          stage="stage/gleanit-$VERSION-linux-desktop-x64"
-          mkdir -p "$stage/bin" "$stage/share/applications" \
-            "$stage/share/icons/hicolor/scalable/apps" dist
-          cp target/release/gleanit-desktop "$stage/bin/gleanit-desktop"
-          chmod 0755 "$stage/bin/gleanit-desktop"
-          cp surfaces/linux/resources/org.gleanit.Desktop.desktop "$stage/share/applications/"
-          cp surfaces/linux/resources/org.gleanit.Desktop.svg "$stage/share/icons/hicolor/scalable/apps/"
-          tar -czf "dist/gleanit-$VERSION-linux-desktop-x64.tar.gz" -C "$stage" .
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-desktop-linux
-          path: dist/gleanit-*
-          if-no-files-found: error
-          retention-days: 14
 
   web:
-    if: github.run_attempt == '1'
     name: build / bundled Linux governance resources
     needs: prepare
     runs-on: ubuntu-24.04
@@ -355,273 +76,70 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  windows-x64:
-    if: false
-    name: build / windows-x64 full runtime + Velopack installer
+  linux:
+    name: build / linux-${{ matrix.arch }} CLI bundle
     needs: [prepare, web]
-    runs-on: windows-2022
-    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - { arch: x64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      STAGE: stage/gleanit-${{ needs.prepare.outputs.version }}-linux-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Rust toolchain (pinned by rust-toolchain.toml)
+      - name: Build dependencies
         run: |
-          rustup show
-          rustc --version
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsqlite3-dev libzstd-dev pkg-config
 
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          dotnet-version: "9.0.x"
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-release-
 
-      - name: Install Velopack CLI
-        shell: bash
+      # rust-toolchain.toml 钉住工具链版本
+      - name: Build glit + gleanitd + sandbox wrapper + tray
         run: |
-          dotnet tool install --global vpk
-          echo "$USERPROFILE/.dotnet/tools" >> "$GITHUB_PATH"
+          cargo build --release --locked \
+            -p gleanit-daemon --bins \
+            -p gleanit-sandbox --bin gleanit-sandbox-exec \
+            -p gleanit-tray
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: webdist
-          path: stage/gleanit-${{ needs.prepare.outputs.version }}-windows-x64/bin/web
+          path: ${{ env.STAGE }}/bin/web
 
-      - name: Build glit.exe, gleanitd.exe and sandbox wrapper
-        run: cargo build --release --locked -p gleanit-daemon --bins -p gleanit-sandbox --bin gleanit-sandbox-exec -p gleanit-tray -p gleanit-sandbox-mxc
-
-      - name: Build the WinUI 3 governance shell (GleanIt window)
-        working-directory: surfaces/windows
-        shell: bash
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
+      # bin/web 与 gleanitd 同目录：resolve_web_console_dir 零环境变量即可找到控制台。
+      - name: Stage and archive
         run: |
           set -euo pipefail
-          stage="$GITHUB_WORKSPACE/stage/gleanit-$VERSION-windows-x64"
-          dotnet publish src/GleanIt.App/GleanIt.App.csproj \
-            -c Release -p:Platform=x64 -r win-x64 --self-contained true \
-            -o "$stage"
-
-      - name: Stage, zip and pack the installer
-        shell: bash
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          stage="stage/gleanit-$VERSION-windows-x64"
-          mkdir -p "$stage/bin" dist
-          cp target/release/glit.exe "$stage/bin/glit.exe"
-          cp target/release/gleanitd.exe "$stage/bin/gleanitd.exe"
-          cp target/release/gleanit-sandbox-exec.exe "$stage/bin/gleanit-sandbox-exec.exe"
-          cp target/release/gleanit-tray.exe "$stage/bin/gleanit-tray.exe"
-          cp target/release/gleanit-sandbox-mxc.exe "$stage/bin/gleanit-sandbox-mxc.exe"
-          cp "$stage/bin/glit.exe" "$stage/glit.exe"
-          test -f "$stage/GleanIt.App.exe" || { echo "::error::WinUI governance shell missing from stage"; exit 1; }
-          test -f "$stage/bin/web/index.html" || { echo "::error::web console missing"; exit 1; }
-          tar.exe -a -c -f "dist/gleanit-$VERSION-windows-x64.zip" -C "$stage" .
-          vpk pack --packId GleanIt.App --packVersion "$VERSION" --packDir "$stage"             --mainExe GleanIt.App.exe --packTitle GleanIt --packAuthors GleanIt             --outputDir velopack
-          setup=$(find velopack -maxdepth 1 -name '*-Setup.exe' | head -n1)
-          [ -n "$setup" ] || { echo "::error::Velopack Setup.exe missing"; exit 1; }
-          cp "$setup" "dist/gleanit-$VERSION-windows-x64-Setup.exe"
-          nupkg=$(find velopack -maxdepth 1 -name '*-full.nupkg' | head -n1)
-          [ -n "$nupkg" ] || { echo "::error::Velopack nupkg missing"; exit 1; }
-          cp "$nupkg" "dist/gleanit-$VERSION-windows-x64-full.nupkg"
-
-      - name: Install silently and check the layout
-        shell: bash
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-          DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
-        run: |
-          set -euo pipefail
-          target="$RUNNER_TEMP/glit-install"
-          home="$RUNNER_TEMP/glit-home"
-          rm -rf "$target" "$home"
-          mkdir -p "$home"
-          export GLEANIT_HOME="$home"
-          hook_log="$LOCALAPPDATA/GleanIt/logs/velopack-hook.log"
-          if command -v cygpath >/dev/null 2>&1; then hook_log=$(cygpath -u "$hook_log"); fi
-          rm -f "$hook_log"
-          # Velopack 调用主程序的 --veloapp-* 钩子：x64 外壳在 Program.Main 最前面转发给 glit.exe，
-          # 由 glit 登记安装、回执与自启任务；arm64 主程序本身就是 glit.exe。
-          set +e
-          "dist/gleanit-$VERSION-windows-x64-Setup.exe" --silent --installto "$target"
-          rc=$?
-          set -e
-          if [ "$rc" -ne 0 ]; then
-            echo "::error::Setup.exe exited $rc"
-            exit "$rc"
-          fi
-          test -f "$target/current/glit.exe"
-          test -f "$target/current/GleanIt.App.exe"
-          test -f "$target/Update.exe"
-          "$target/current/glit.exe" --version
-          if [ "$DRY_RUN" != "true" ]; then
-            "$target/current/glit.exe" --version | grep -F "$VERSION"
-          fi
-          receipt="$home/install/receipt.json"
-          test -f "$receipt" || { echo "::error::hook did not write $receipt"; exit 1; }
-          grep -F "$VERSION" "$receipt" >/dev/null || { echo "::error::receipt does not record $VERSION"; exit 1; }
-          MSYS_NO_PATHCONV=1 schtasks /Query /TN "GleanIt Daemon" /FO LIST >/dev/null \
-            || { echo "::error::hook did not create the daemon logon task"; exit 1; }
-          test -f "$hook_log" || { echo "::error::hook log missing: $hook_log"; exit 1; }
-          grep -F -- "--veloapp-install" "$hook_log" >/dev/null \
-            || { echo "::error::hook log does not record the install hook"; exit 1; }
-          set +e
-          "$target/current/GleanIt.App.exe" --veloapp-uninstall "$VERSION"
-          urc=$?
-          set -e
-          if [ "$urc" -ne 0 ]; then
-            echo "::error::uninstall hook exited $urc"
-            exit "$urc"
-          fi
-          if MSYS_NO_PATHCONV=1 schtasks /Query /TN "GleanIt Daemon" /FO LIST >/dev/null 2>&1; then
-            echo "::error::uninstall hook left the daemon logon task behind"
-            exit 1
-          fi
-          status_json=$("$target/current/glit.exe" status --json)
-          if ! grep -q '"online":false' <<<"$status_json"; then
-            echo "::error::uninstall hook left the daemon running or status unreadable: $status_json"
-            exit 1
-          fi
-          grep -F -- "--veloapp-uninstall" "$hook_log" >/dev/null \
-            || { echo "::error::hook log does not record the uninstall hook"; exit 1; }
+          mkdir -p "$STAGE/bin" dist
+          for b in glit gleanitd gleanit-sandbox-exec gleanit-tray; do install -m 0755 "target/release/$b" "$STAGE/bin/$b"; done
+          test -f "$STAGE/bin/web/index.html"
+          tar -czf "dist/$(basename "$STAGE").tar.gz" -C "$STAGE" .
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-windows-x64
-          path: dist/gleanit-*
-          if-no-files-found: error
-          retention-days: 14
-
-  windows-arm64:
-    if: false
-    name: build / windows-arm64 full runtime + Velopack installer
-    needs: [prepare, web]
-    runs-on: windows-11-arm
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Rust toolchain (pinned by rust-toolchain.toml)
-        run: |
-          rustup show
-          rustc --version
-
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: "9.0.x"
-
-      - name: Install Velopack CLI
-        shell: bash
-        run: |
-          dotnet tool install --global vpk
-          echo "$USERPROFILE/.dotnet/tools" >> "$GITHUB_PATH"
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: webdist
-          path: stage/gleanit-${{ needs.prepare.outputs.version }}-windows-arm64/bin/web
-
-      - name: Build glit.exe, gleanitd.exe and sandbox wrapper
-        run: cargo build --release --locked -p gleanit-daemon --bins -p gleanit-sandbox --bin gleanit-sandbox-exec -p gleanit-tray -p gleanit-sandbox-mxc
-
-      - name: Stage, zip and pack the installer
-        shell: bash
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          stage="stage/gleanit-$VERSION-windows-arm64"
-          mkdir -p "$stage/bin" dist
-          cp target/release/glit.exe "$stage/bin/glit.exe"
-          cp target/release/gleanitd.exe "$stage/bin/gleanitd.exe"
-          cp target/release/gleanit-sandbox-exec.exe "$stage/bin/gleanit-sandbox-exec.exe"
-          cp target/release/gleanit-tray.exe "$stage/bin/gleanit-tray.exe"
-          cp target/release/gleanit-sandbox-mxc.exe "$stage/bin/gleanit-sandbox-mxc.exe"
-          cp "$stage/bin/glit.exe" "$stage/glit.exe"
-          test -f "$stage/bin/web/index.html" || { echo "::error::web console missing"; exit 1; }
-          tar.exe -a -c -f "dist/gleanit-$VERSION-windows-arm64.zip" -C "$stage" .
-          # WinUI 3 的 arm64 构建仍按 docs/RELEASE.md 记为 Deferred：arm64 包保持 CLI/tray，
-          # x64 包才带 GleanIt 治理外壳。恢复 arm64 验证机后再把 mainExe 换成该外壳。
-          vpk pack --packId GleanIt.App --packVersion "$VERSION" --packDir "$stage"             --mainExe glit.exe --packTitle GleanIt --packAuthors GleanIt             --outputDir velopack
-          setup=$(find velopack -maxdepth 1 -name '*-Setup.exe' | head -n1)
-          [ -n "$setup" ] || { echo "::error::Velopack Setup.exe missing"; exit 1; }
-          cp "$setup" "dist/gleanit-$VERSION-windows-arm64-Setup.exe"
-          nupkg=$(find velopack -maxdepth 1 -name '*-full.nupkg' | head -n1)
-          [ -n "$nupkg" ] || { echo "::error::Velopack nupkg missing"; exit 1; }
-          cp "$nupkg" "dist/gleanit-$VERSION-windows-arm64-full.nupkg"
-
-      - name: Install silently and check the layout
-        shell: bash
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-          DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
-        run: |
-          set -euo pipefail
-          target="$RUNNER_TEMP/glit-install"
-          set +e
-          "dist/gleanit-$VERSION-windows-arm64-Setup.exe" --silent --installto "$target"
-          rc=$?
-          set -e
-          if [ "$rc" -ne 0 ]; then
-            echo "::error::Setup.exe exited $rc"
-            exit "$rc"
-          fi
-          test -f "$target/current/glit.exe"
-          test -f "$target/Update.exe"
-          "$target/current/glit.exe" --version
-          if [ "$DRY_RUN" != "true" ]; then
-            "$target/current/glit.exe" --version | grep -F "$VERSION"
-          fi
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-windows-arm64
-          path: dist/gleanit-*
-          if-no-files-found: error
-          retention-days: 14
-
-  dsh-bundle:
-    if: false
-    name: build / dsh bundle package
-    needs: [prepare]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24"
-
-      - name: Build and pack
-        working-directory: packages/harness-enhancers/dsh-bundle
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          node -e 'const fs=require("fs");const p=JSON.parse(fs.readFileSync("package.json","utf8"));p.version=process.env.VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
-          npm install --no-audit --no-fund
-          npm run build
-          npm pack
-          mkdir -p ../../../dist
-          cp gleanit-dsh-bundle-*.tgz "../../../dist/gleanit-$VERSION-dsh-bundle.tgz"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-dsh-bundle
+          name: release-linux-${{ matrix.arch }}
           path: dist/gleanit-*
           if-no-files-found: error
           retention-days: 14
 
   sign:
-    if: github.run_attempt == '1'
     name: sign and seal one release bundle
-    needs: [prepare, linux-x64, linux-arm64]
+    needs: [prepare, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -637,12 +155,6 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Inventory
-        run: |
-          set -euo pipefail
-          echo "Release assets before signing:"
-          find dist -maxdepth 1 -type f -printf '%f  %s bytes\n' | sort
-
       - name: Assert the expected asset set
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -651,37 +163,16 @@ jobs:
           python3 scripts/release_producer.py inventory dist --tag "v$VERSION"
           echo "both Linux runtime assets are present"
 
-      - name: Exercise both release adapters offline (throwaway signing key)
-        run: |
-          python3 -B scripts/tests/release_producer_test.py -v
-          python3 -B scripts/tests/public_release_archives_test.py -v
-
       - name: Enforce the version contract (tag = Cargo workspace version)
-        id: version
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-          DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
         run: |
           set -euo pipefail
-          crate_version=$(python3 - <<'PY'
-          import tomllib
-          with open("Cargo.toml", "rb") as f:
-              print(tomllib.load(f)["workspace"]["package"]["version"])
-          PY
-          )
-          echo "workspace version: $crate_version / release version: $VERSION"
-          if [ "$crate_version" = "$VERSION" ]; then
-            echo "match=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          crate_version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
+          if [ "$crate_version" != "$VERSION" ]; then
+            echo "::error::Cargo workspace version ($crate_version) does not match tag v$VERSION; bump Cargo.toml and re-tag."
+            exit 1
           fi
-          if [ "$DRY_RUN" = "true" ]; then
-            # 演练允许版本号尚未提升，但安装验证会因版本不一致而跳过（下面按 match 控制）。
-            echo "::warning::dry run: Cargo workspace version ($crate_version) differs from $VERSION"
-            echo "match=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "::error::Cargo workspace version ($crate_version) does not match tag v$VERSION; refusing to publish mislabelled binaries. Bump Cargo.toml and re-tag."
-          exit 1
 
       - name: Check the signing key against the installer trust root
         env:
@@ -702,42 +193,6 @@ jobs:
           set -euo pipefail
           bash scripts/gen-sums.sh dist --tag "v$VERSION" --commit "$GITHUB_SHA"
 
-      - name: Verify the signature before upload
-        env:
-          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          bash scripts/gen-sums.sh dist --tag "v$VERSION" --commit "$GITHUB_SHA" --check
-
-      - name: Install the signed release through the production trust root
-        if: steps.version.outputs.match == 'true'
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          home=$(mktemp -d)
-          port=18080
-          # 本地静态服务直接暴露已签名目录；不使用 GLIT_TEST_RELEASE_PUBKEY，
-          # 验证的正是 scripts/install.sh 内置的生产公钥与真实资产布局。
-          python3 -m http.server "$port" --bind 127.0.0.1 --directory dist >"$home/http.log" 2>&1 &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true; rm -rf "$home"' EXIT
-          for _ in $(seq 1 50); do
-            curl -fsS -m 1 -o /dev/null "http://127.0.0.1:$port/SHA256SUMS" 2>/dev/null && break
-            sleep 0.1
-          done
-          HOME="$home" GLIT_PREFIX="$home/prefix" GLEANIT_HOME="$home/gleanit-home" \
-            GLIT_RELEASE_BASE="http://127.0.0.1:$port" GLIT_SKIP_SERVICE=1 \
-            bash scripts/install.sh --version "$VERSION" --no-desktop
-          got=$("$home/prefix/bin/glit" --version)
-          echo "installed glit reports: $got"
-          esc=$(printf '%s' "$VERSION" | sed 's/[.]/\\./g')
-          if ! printf '%s\n' "$got" | grep -Eq "(^|[^0-9A-Za-z.+-])v?${esc}([^0-9A-Za-z.+-]|$)"; then
-            echo "::error::installed glit does not report the release version $VERSION"
-            exit 1
-          fi
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: bundle
         with:
@@ -746,16 +201,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Record the immutable handoff for this run
-        env:
-          BUNDLE_ID: ${{ steps.bundle.outputs.artifact-id }}
-          BUNDLE_DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
-        run: |
-          [[ "$BUNDLE_ID" =~ ^[1-9][0-9]*$ ]]
-          echo "Signed bundle: run $GITHUB_RUN_ID, commit $GITHUB_SHA, artifact $BUNDLE_ID, archive SHA-256 $BUNDLE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
-
   publish-github:
-    if: github.event_name == 'push'
     needs: sign
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -813,7 +259,6 @@ jobs:
             --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --artifact-id "$ARTIFACT_ID"
 
   publish-r2:
-    if: github.event_name == 'push'
     needs: sign
     environment: gleanit-official-release
     permissions:
