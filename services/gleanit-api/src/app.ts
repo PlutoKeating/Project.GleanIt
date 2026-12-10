@@ -146,8 +146,8 @@ export function makeApp(env: Env): Hono<AppEnv> {
 
   const release = (c: Context<AppEnv>) => releaseResponse(c.req.raw, c.env.RELEASES);
   app.all("/api/distribution/v1/writer/*", (c) => {
-    const { RELEASES, RELEASE_PUBLISH_TOKEN, RELEASE_WITHDRAW_TOKEN, RELEASE_GC_TOKEN } = c.env;
-    return releaseWriter(c.req.raw, { RELEASES, RELEASE_PUBLISH_TOKEN, RELEASE_WITHDRAW_TOKEN, RELEASE_GC_TOKEN });
+    const { RELEASES, RELEASE_PUBLISH_TOKEN, RELEASE_PROMOTE_TOKEN, RELEASE_WITHDRAW_TOKEN, RELEASE_GC_TOKEN } = c.env;
+    return releaseWriter(c.req.raw, { RELEASES, RELEASE_PUBLISH_TOKEN, RELEASE_PROMOTE_TOKEN, RELEASE_WITHDRAW_TOKEN, RELEASE_GC_TOKEN });
   });
   app.all("/api/distribution/v1/*", release);
   app.all("/api/releases", release);

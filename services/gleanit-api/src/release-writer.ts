@@ -15,7 +15,7 @@ type File = { name: string; key: string; size: number; sha256: string };
 type Plan = { schemaVersion: 1; product: "gleanit"; version: string; sourceCommit: string;
   artifactId: string; manifestSha256: string; files: File[] };
 type Receipt = { base: number; displaced: string|null; plan: Plan };
-type Bindings = Pick<Env, "RELEASES" | "RELEASE_PUBLISH_TOKEN" | "RELEASE_WITHDRAW_TOKEN" | "RELEASE_GC_TOKEN">;
+type Bindings = Pick<Env, "RELEASES" | "RELEASE_PUBLISH_TOKEN" | "RELEASE_PROMOTE_TOKEN" | "RELEASE_WITHDRAW_TOKEN" | "RELEASE_GC_TOKEN">;
 class Refusal extends Error {
   constructor(readonly status: number, detail: string) { super(detail); }
 }
@@ -110,12 +110,12 @@ async function collect(b: R2Bucket, version: string) {
 }
 
 async function dispatch(req: Request, env: Bindings) {
-  const m = /^\/api\/distribution\/v1\/writer\/(begin|file|commit|clean|withdraw|gc)\/([^/]+)(?:\/([^/]+))?$/.exec(new URL(req.url).pathname);
+  const m = /^\/api\/distribution\/v1\/writer\/(begin|file|commit|clean|promote|withdraw|gc)\/([^/]+)(?:\/([^/]+))?$/.exec(new URL(req.url).pathname);
   need(m && m[2] && validTag(m[2]) && Boolean(m[3]) === (m[1] === "file"), 404, "unknown writer path");
   const [,op,v,name] = m, version = v!;
   need(req.method === (op === "file" ? "PUT" : "POST"), 405, "wrong method");
-  const tokens = [env.RELEASE_PUBLISH_TOKEN, env.RELEASE_WITHDRAW_TOKEN, env.RELEASE_GC_TOKEN];
-  const token = tokens[op === "withdraw" ? 1 : op === "gc" ? 2 : 0];
+  const tokens = [env.RELEASE_PUBLISH_TOKEN, env.RELEASE_WITHDRAW_TOKEN, env.RELEASE_GC_TOKEN, env.RELEASE_PROMOTE_TOKEN];
+  const token = tokens[op === "withdraw" ? 1 : op === "gc" ? 2 : op === "promote" ? 3 : 0];
   need(token && /^[A-Za-z0-9_-]{43}$/.test(token) && tokens.filter(t => t === token).length === 1, 503, "writer capability not configured");
   const actual = req.headers.get("Authorization") ?? "", expected = `Bearer ${token}`;
   need(actual.length === expected.length && /^[\x20-\x7e]+$/.test(actual) &&
@@ -138,6 +138,14 @@ async function dispatch(req: Request, env: Bindings) {
     return cut(b, s, stable?.version === version ? null : stable, preview?.version === version ? null : preview, lastSequence);
   }
   if (op === "gc") return collect(b, version);
+  if (op === "promote") {
+    // After a real install of the preview: stable = preview, preview = none. Replays are no-ops.
+    if (stable?.version === version && !preview) return ok(s.index);
+    need(preview?.version === version, 409, "tag is not the current preview");
+    need(!await b.head(blockedKey(version)), 409, "tag permanently withdrawn");
+    await manifest(b, preview);
+    return cut(b, s, preview, null, lastSequence);
+  }
   const blocked = await b.head(blockedKey(version));
   need(!blocked, 409, "tag permanently withdrawn");
   const admission = op === "begin" ? await begin(req, b, version, generation, preview ? stable?.version ?? null : null) : null;

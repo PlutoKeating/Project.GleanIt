@@ -15,7 +15,7 @@ def main():
     publish = commands.add_parser('publish')
     publish.add_argument('plan', type=Path)
     publish.add_argument('dist', type=Path)
-    for op in ('withdraw', 'gc'):
+    for op in ('promote', 'withdraw', 'gc'):
         commands.add_parser(op).add_argument('tag')
     args = parser.parse_args()
     origin = urlsplit(os.environ['GLEANIT_WRITER_ORIGIN'])

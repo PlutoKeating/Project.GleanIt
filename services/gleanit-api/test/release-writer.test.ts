@@ -18,7 +18,7 @@ it("drives the producer, writer transport and public reader through real workerd
   const keyFile = join(dir, "release.pem");
   writeFileSync(keyFile, keys.privateKey.export({format: "pem", type: "pkcs8"}), {mode: 0o600});
   const testKey = keys.publicKey.export({format: "jwk"}).x!;
-  const [pub, withdraw, gc] = Array.from({length: 3}, () => randomBytes(32).toString("base64url")) as [string,string,string];
+  const [pub, withdraw, gc, promote] = Array.from({length: 4}, () => randomBytes(32).toString("base64url")) as [string,string,string,string];
   let mf: Miniflare|undefined;
   try {
     // Only the temporary producer checkout and ephemeral workerd bundle trust the test key.
@@ -29,7 +29,7 @@ it("drives the producer, writer transport and public reader through real workerd
       conditions: ["worker","workerd","browser"], platform: "neutral", mainFields: ["module","main"]});
     mf = new Miniflare(convertV4MiniflareOptions({modules: true, script: bundle.outputFiles[0]!.text.replace(productionKey, testKey),
       compatibilityDate: "2026-11-01", r2Buckets: ["RELEASES"], bindings: {APP_ENV:"development",
-        RELEASE_PUBLISH_TOKEN: pub, RELEASE_WITHDRAW_TOKEN: withdraw, RELEASE_GC_TOKEN: gc},
+        RELEASE_PUBLISH_TOKEN: pub, RELEASE_WITHDRAW_TOKEN: withdraw, RELEASE_GC_TOKEN: gc, RELEASE_PROMOTE_TOKEN: promote},
       outboundService: () => {throw Error("unexpected outbound request");}}));
     const origin = (await mf.ready).origin.replace("localhost", "127.0.0.1");
     const bucket = await mf.getR2Bucket("RELEASES");
@@ -133,5 +133,16 @@ for r in roles: (pathlib.Path(sys.argv[2])/('gleanit-'+sys.argv[3][1:]+'-'+r)).w
     expect((await late.begin()).status).toBe(409);
     expect((await post("commit", current.preview.version === "v3.0.0" ? "v4.0.0" : "v3.0.0", pub)).status).toBe(409);
     expect(await idx()).toEqual(current); // the losing generation cannot rotate or resurrect later
+    // Explicit promotion after an install check: only the current preview, only with its own capability.
+    const loser = current.preview.version === "v3.0.0" ? "v4.0.0" : "v3.0.0";
+    expect((await post("promote",current.preview.version,pub)).status).toBe(401);
+    expect((await post("promote",loser,promote)).status).toBe(409);
+    const promoted = await exec("python3",["-B",join(scripts,"release_writer.py"),"promote",current.preview.version],
+      {env:{...process.env,GLEANIT_WRITER_ORIGIN:origin,GLEANIT_PROMOTE_TOKEN:promote}});
+    expect(JSON.parse(promoted.stdout)).toMatchObject({generation:7,lastSequence:4,stable:{version:current.preview.version},preview:null});
+    expect(await (await http(`/api/distribution/v1/channels/stable/linux-x64`)).text()).toBe(`v1 stable linux-x64 ${current.preview.version}\n`);
+    expect(await (await http(`/api/distribution/v1/channels/preview/linux-x64`)).text()).toBe(`v1 preview linux-x64 none\n`);
+    expect((await post("promote",current.preview.version,promote)).status).toBe(200);
+    expect(await idx()).toMatchObject({generation:7}); // a replay does not bump the generation
   } finally { await mf?.dispose(); rmSync(dir,{recursive:true,force:true}); }
 },120_000);

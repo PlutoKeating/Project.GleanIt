@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 发行可以显式晋升：`gleanit-api` 写入接口新增 `promote/<tag>`（独立能力 `RELEASE_PROMOTE_TOKEN`），只把当前 preview 原子地移到 stable 并清空 preview，重放不增代数；`scripts/release.sh vX.Y.Z --promote` 在真实宿主装机验证后调用。此前最新版只能等下一版发布才被轮转进 stable。
 - 发行改为本机打包（eWave ADR-028）：删除 `release.yml`，仓库不再有 GitHub Actions。`scripts/release.sh vX.Y.Z` 在开发机用 cargo-zigbuild 构建 Linux x64 / arm64（glibc 下限 2.36，arm64 交叉编译），用本机私钥签名，再推送 tag、发布 GitHub 归档与 R2 preview；`--build-only` 只构建与签名。
 - `release_producer.py` 不再需要 CI 的 run / artifact ID：`github` 从 CHANGELOG 取正文，`r2` 以公开 GitHub 发行的编号作 artifact ID 并直接调用 writer；writer 计划去掉 `runId` 字段。删除只服务于工作流的 `workflow_contract` 与首迁归档核对脚本。
 - 签名私钥与发布能力只在维护者本机 `~/.config/gleanit-release/`；`gen-sums.sh` 与 `check-release-key.sh` 去掉以环境变量传私钥文本的方式；发布能力已轮换。
