@@ -100,6 +100,25 @@ fn public_source_dispatch_is_durable_once_across_duplicate_restart_and_edit() ->
             |r| r.get::<_, i64>(0),
         )? == 1)
     })?;
+    // The admitted edit must also be resolved in the inbox: an item left Pending is
+    // re-admitted on every 5 s drain tick and keeps occupying the backlog allowance.
+    let unresolved = || -> TestResult<i64> {
+        let db = rusqlite::Connection::open_with_flags(
+            &inbox,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        Ok(db.query_row("SELECT count(*) FROM inbox_objects WHERE scope='' AND name GLOB 'queue/*' AND json_extract(data,'$.state') IN ('pending','unknown')", [], |r| r.get(0))?)
+    };
+    wait_business("edit_resolved_in_inbox", || Ok(unresolved()? == 0))
+        .map_err(|e| format!("{e}; daemon tail: {}", daemon_tail(&home)))?;
+    let edit_admissions = || -> TestResult<i64> {
+        Ok(spine()?.query_row("SELECT count(*) FROM spine_events WHERE json_extract(payload_utf8,'$.kind')='channel.message_edit'", [], |r| r.get(0))?)
+    };
+    assert_eq!(edit_admissions()?, 1);
+    // Outlive one full drain tick: the resolved edit stays resolved and is not admitted again.
+    std::thread::sleep(Duration::from_millis(5_500));
+    assert_eq!(unresolved()?, 0);
+    assert_eq!(edit_admissions()?, 1);
     assert_eq!(
         spine()?.query_row("SELECT count(*) FROM runs", [], |r| r.get::<_, i64>(0))?,
         1
