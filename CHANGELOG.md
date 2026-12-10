@@ -1,5 +1,11 @@
 # Changelog
 
+## 未发布
+
+- 发行改为本机打包（eWave ADR-028）：删除 `release.yml`，仓库不再有 GitHub Actions。`scripts/release.sh vX.Y.Z` 在开发机用 cargo-zigbuild 构建 Linux x64 / arm64（glibc 下限 2.36，arm64 交叉编译），用本机私钥签名，再推送 tag、发布 GitHub 归档与 R2 preview；`--build-only` 只构建与签名。
+- `release_producer.py` 不再需要 CI 的 run / artifact ID：`github` 从 CHANGELOG 取正文，`r2` 以公开 GitHub 发行的编号作 artifact ID 并直接调用 writer；writer 计划去掉 `runId` 字段。删除只服务于工作流的 `workflow_contract` 与首迁归档核对脚本。
+- 签名私钥与发布能力只在维护者本机 `~/.config/gleanit-release/`；`gen-sums.sh` 与 `check-release-key.sh` 去掉以环境变量传私钥文本的方式；发布能力已轮换。
+
 ## 2.3.2
 
 - 运行时与 2.3.1 相同；发布它把 2.3.1 轮转为 stable（2.3.1 已在真实宿主用官网安装器验签安装，守护进程与宿主插件正常）。

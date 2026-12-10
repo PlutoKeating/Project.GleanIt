@@ -1,8 +1,8 @@
 # 发版手册（Release）
 
 本文是 `GleanIt` 的唯一发版操作手册：如何打 tag、需要哪个 Secret、每个资产是什么、
-如何独立验证签名，以及出问题时如何回滚。GitHub Actions 只做上线必需的一条
-`.github/workflows/release.yml`（构建、签名、两端发布）；测试、门禁与演练都在本地完成（第 2、6 节）。
+如何独立验证签名，以及出问题时如何回滚。仓库没有 GitHub Actions：
+发行在维护者本机打包、签名与发布（第 3 节），测试、门禁与演练也在本地（第 2、6 节）。`gleanit-api` 与官网由 Cloudflare 跟随 `main` 自动构建部署。
 
 仓库 `Project.GleanIt`，项目 GleanIt，CLI `glit`。2.1.9 起包名与运行时采用 `gleanit`，
 默认 `~/.gleanit`，不提供旧命令别名或目录回退。历史 tag 和签名原件保持原身份。
@@ -63,35 +63,35 @@
 - 当前验收证据与未完成项记录在 `docs/deploy/evidence/2026-12-06-gleanit-glit-rename.md`。
 
 > 红线：维护者确认并推送新 tag 后，原 run 才获准自动留档。任何自动化都不得代替人工确认
-> 本地门禁已全过；`release.yml` 本身不做 `git push`。
+> 本地门禁已全过；发行脚本只推送 tag，不推送分支。
 
 ## 1. 信任根与所需 Secret
 
 | 项目 | 值 / 位置 |
 | --- | --- |
 | 签名算法 | Ed25519（PKCS#8 PEM 私钥，`openssl pkeyutl -sign -rawin`） |
-| GitHub Secret | `RELEASE_SIGNING_KEY`（仓库 Settings → Secrets and variables → Actions） |
+| 签名私钥 | 维护者本机 `~/.config/gleanit-release/release-signing.pem`（`0600`，或 `RELEASE_SIGNING_KEY_FILE`） |
+| 发布能力 | 本机 `~/.config/gleanit-release/publish-token`，与 Worker secret `RELEASE_PUBLISH_TOKEN` 同值 |
 | 内置公钥（安装器） | `QbWLzC1yhOWroLTHtHiAAvVWq1UtWDiQP--D9wHaLU8`（raw 32 字节 base64url） |
 | 公钥落点 | `scripts/install.sh`、官网 release-signing 文档 |
 
-- Secret 只注入 `sign` job。只有 `publish-github` 获得 `contents: write`；两个发布 job 均不持签名私钥。
-- `scripts/gen-sums.sh` 把 `RELEASE_SIGNING_KEY` 写入 `0600` 临时文件后使用，不打印私钥。
-- **发版前的信任根硬门禁**：`sign` job 先运行 `scripts/check-release-key.sh`，把 Secret 派生
+- 私钥只在本机文件里，`scripts/gen-sums.sh` 读文件签名，不打印私钥；发布脚本不读私钥。
+- **发版前的信任根硬门禁**：`scripts/release.sh` 先运行 `scripts/check-release-key.sh`，把私钥派生
   的 raw-32 公钥与 `scripts/install.sh` 内置的生产公钥逐字比较，不一致立即失败。`gen-sums.sh --check` 只能证明签名没坏，这一步
   才能证明「用户机器上的安装器认得这把钥匙」。
 - 一个版本在 preview 期间，维护者在真实宿主上用官网安装器（未做任何 test-pubkey 覆盖）安装它并确认
   `glit --version` 精确等于发布版本；有了这份证据才发布下一版，writer 轮转时它才进入 stable。
-- **轮换密钥**必须同一次变更内同步：Secret、`scripts/install.sh`、官网文档，以及已发布
+- **轮换密钥**必须同一次变更内同步：本机私钥、`scripts/install.sh`、官网文档，以及已发布
   Release 的说明。旧公钥无法验证新签名，混用会让所有安装失败。
 - 私钥绝不入库；本地演练必须用一次性的 throwaway key（第 6 节）。
 
 ## 2. 发版前检查
 
 1. 本地门禁全过（第 5 项）。
-2. `CHANGELOG.md` 顶部有 `## <version>` 小节；`release.yml` 会把它作为 Release 正文，
-   缺失或为空时 `publish-github` 失败，不阻塞 R2 目标。
+2. `CHANGELOG.md` 顶部有 `## <version>` 小节；`release_producer.py github` 把它作为 Release 正文，
+   缺失或为空时拒绝发布。
 3. 版本一致性：`Cargo.toml` 的 `[workspace.package] version` 必须与待发版本**完全相等**。
-   - 推 tag 时若不相等，`sign` job 直接失败，绝不把 `2.0.0-alpha.1` 的二进制标成 `v2.0.0`。
+   - 若不相等，`scripts/release.sh` 直接失败，绝不把 `2.0.0-alpha.1` 的二进制标成 `v2.0.0`。
    - 安装器的健康检查同样按 `v?` 锚定的完整版本令牌比较：`glit 2.0.0-alpha.1` 不能满足 `2.0.0`。
 4. Rust 工具链由 `rust-toolchain.toml` 固定（`1.99.1`，含 clippy/rustfmt），本地与发行构建读同一文件。
    `Cargo.toml` 的 `rust-version` 是 MSRV 下限。
@@ -104,32 +104,25 @@
    xvfb-run -a cargo test --workspace
    K=$(mktemp -d) && bash scripts/tests/openmls_kat.sh prepare "$K" && bash scripts/tests/openmls_kat.sh test "$K"
    python3 -B scripts/tests/release_producer_test.py -v
-   python3 -B scripts/tests/public_release_archives_test.py -v
    bash scripts/tests/windows_installer_hooks.test.sh
    bash scripts/tests/install_verify_sig.test.sh
    bash scripts/tests/gen_sums.test.sh
    bash scripts/tests/docs_links.test.sh
    ```
 
-## 3. 打 tag 与触发
+## 3. 本机打包与发布
 
 ```bash
-git checkout main
-git pull --ff-only
-git tag -s v2.0.0 -m "GleanIt 2.0.0"   # 签名 tag；无 GPG 时由维护者决定是否用轻量 tag
-git push origin v2.0.0                       # 需维护者显式授权
+git checkout main && git pull --ff-only
+git tag v2.0.0                                    # 需维护者显式授权；无 GPG 时用轻量 tag
+scripts/release.sh v2.0.0                         # 构建、签名、推送 tag、发布 GitHub 归档与 R2 preview
+scripts/release.sh v2.0.0 --build-only            # 演练：只构建并签名到 ~/.cache/gleanit-release/v2.0.0
 ```
 
-- 仅对新建、不移动的 `v*` tag 构建。维护者应限制 tag 创建者、禁止覆盖和删除。当前 Linux-only 发行在首个 attempt 构建两件运行时包，验签后将两件包与两件签名元数据上传为不可覆盖的 `release-bundle`。`publish-github` 和 `publish-r2` 各自只依赖 `sign`，从原 run 按同一个数字 artifact ID 下载；archive digest 不符即失败。两端在消费前均按安装器公钥、源提交、tag、清单和实际文件再验证。GitHub 的 prerelease 标记按版本后缀确定，不参与 R2 渠道选择。
-- 没有 `RELEASE_SIGNING_KEY` 时 `sign` job 以明确错误失败，绝不产出未签名资产。
-
-### 发布失败：只重试原 run 的目标 job
-
-在 Actions 中打开原 run 的失败发布 job，选择 **Re-run this job**（或 `gh run rerun <run-id> --job <job-id>`）。核对 tag、commit、run ID、`sign` 输出的 artifact ID；不新派发 workflow、不重跑所有 job、不从另一个目的地取包。签名包过期（保留 30 天）、签名前失败或无法确认 ID 即停止，由维护者决定后续版本，不移动原 tag。
-
-- GitHub：先建 draft；同名对象只有状态为 uploaded、大小与服务端 SHA-256 全部相符才复用。只补缺失文件，回读确认四件原件后再公开。冲突、starter、摘要缺失或应答中断时停止；检查该 release 的资产与原 artifact 后，仅重试 GitHub。脚本不删除或覆盖资产，R2 状态不变。
-- **v2.1.8 已完成生产 R2/GitHub 发布及 Linux x64 正式域安装、验签、daemon 与记忆写读验证**，见[发行 run 47639185819](https://github.com/PlutoKeating/Project.GleanIt/actions/runs/47639185819)。两端消费同一 artifact `15983392486`，四件正式原件已逐字节核对；本次频道为 stable=2.1.6、preview=2.1.8。`publish-r2` 在同一个 job 内生成 plan，再调用 `python3 scripts/release_writer.py publish "$RUNNER_TEMP/gleanit-release.json" dist`。仅该步骤取得现有受保护 `gleanit-official-release` environment 的 `GLEANIT_PUBLISH_TOKEN`，经正式域写入 `gleanit-api`；保持现有逐批审批、私有 `RELEASES` 绑定与发行窄路由。仅重试原 run 的失败目标；旧 run 不会获得新 workflow。arm64 原生运行、systemd 自动启动与真实宿主安装未验。
-- Writer 输入：`schemaVersion:1`、`product:gleanit`、`version`（含 v）、`sourceCommit`、`runId`、`artifactId`、`manifestSha256`（原始 `SHA256SUMS` 字节）、`files`。四个 file 各有 `name`、`key=files/<tag>/<name>`、`size` 和小写十六进制 `sha256`。只接受精确的 Linux 双架构集合，拒绝旧包名、缺件、额外文件与重复。原签名文本不转码，plan 不作为发布对象。run / artifact ID 作追踪，不是凭据或发布序号。
+- `release.sh` 只在 HEAD 等于该 tag 的干净 checkout 上运行；用 `git archive` 取出 tag 的源码，在宿主机以 `cargo zigbuild --target <triple>.2.36` 构建 x64 与 arm64（arm64 交叉编译），glibc 下限钉在 2.36，不随开发机升高。锁版本的 zig（PyPI `ziglang`）与 `cargo-zigbuild` 第一次运行时装进 `~/.cache/gleanit-release/tools`，编译缓存在同目录 `target/`。产物先过 `inventory`，再用本机私钥生成 `SHA256SUMS` 与 `SHA256SUMS.sig`，然后推送 tag 并依次运行下面两步。中途失败时修好原因，对同一目录单独重跑失败的那一步：`python3 scripts/release_producer.py github|r2 ~/.cache/gleanit-release/vX.Y.Z --tag vX.Y.Z`。
+- `github` 在消费前按安装器公钥、tag 的提交、清单与实际文件再验证；建草稿、逐件上传并核对服务端摘要，再公开。同名对象只有大小与 SHA-256 全部相符才复用，冲突时停止，不删除或覆盖资产。GitHub 的 prerelease 标记按版本后缀确定，不参与 R2 渠道选择。
+- `r2` 只接受已公开的 GitHub 发行，artifact ID 即该发行的数字 ID；生成 writer 输入后调用 `scripts/release_writer.py publish`，令牌取 `GLEANIT_PUBLISH_TOKEN` 或本机 `publish-token`。失败只重跑失败的那一步，用同一目录；目录丢失则停止，由维护者决定后续版本，不移动 tag。
+- Writer 输入：`schemaVersion:1`、`product:gleanit`、`version`（含 v）、`sourceCommit`、`artifactId`、`manifestSha256`（原始 `SHA256SUMS` 字节）、`files`。四个 file 各有 `name`、`key=files/<tag>/<name>`、`size` 和小写十六进制 `sha256`。只接受精确的 Linux 双架构集合，拒绝旧包名、缺件、额外文件与重复。原签名文本不转码，plan 不作为发布对象。artifact ID 作追踪，不是凭据或发布序号。
 - writer 只能写 GleanIt **独立私有发行桶**。写入必须传 R2 原生 SHA-256；复用对象前核对原生摘要与大小，异字节拒绝覆盖，完整回读核验后才条件更新 `channels.json`。由 writer 分配序号、处理代数竞争和幂等重试，不从 tag 后缀推导槽位。初始化、发布/撤回/清理的凭据隔离与故障恢复见[写入合同](../services/gleanit-api/RELEASE_WRITER.md)。
 
 ## 4. 资产清单（名称稳定，安装器依赖）
@@ -153,7 +146,7 @@ curl -fsSL https://gleanit.plutokeating.beer/install | bash -s -- --version 2.1.
 不能通过清空 home、回退旧备份或自动重建群处理。细则见 [群组存储边界](ARCHITECTURE.md#10-群组)。
 完整跨设备 DirectIp 大 Pack、gossip、严格 NAT 联合验收仍未完成；本次发包不改变该边界。
 
-`release.yml` 每次产出下表四件资产。
+`scripts/release.sh` 每次产出下表四件资产。
 
 `arch` 取值固定为 `x64` / `arm64`（与 `scripts/install.sh` 的架构识别一致；
 `x64` 对应 Go 的 `amd64`）。
@@ -205,22 +198,13 @@ curl 和 wget 都要求索引、清单、签名的最终 HTTP 状态为 200。�
 1. **离线夹具与构建入口**：Linux、Node 24/npm、Bash、curl 和 GNU wget、Python 3、tar、OpenSSL（Ed25519）、Perl、sha256sum、util-linux（flock/unshare）、iproute2、strace；需要允许用户及网络命名空间，能运行本地 workerd。先准备锁定依赖，从最终提交的仓库根执行（均不部署）：
 
    ```bash
-   bash scripts/tests/official_release_final.sh fixtures
+   bash scripts/tests/official_release_final.sh
    ```
 
    `build:pages` 只构建，产物测试是 `test:pages`；`build:worker` 含 workerd/R2 安装夹具及打包 dry-run。网络门禁包住整个安装器套件；退出 77 表示环境阻塞，不能算通过。夹具使用临时测试钥及安全桩 `glit`，不能证明真实发行包可装。
 
-2. **实包联通**：从公开 GitHub Release 取得首迁 `v2.1.5`、`v2.1.6` 的原始 `SHA256SUMS`、`.sig` 及清单内**全部**原件，不能只取 Linux 包。此项只需内置公钥，无需生产签名私钥或 GitHub token。下面的入口会核对两个普通 tag、原始成功 workflow run、未过期的 `release-bundle` artifact ID、15 件 GitHub 摘要、Ed25519 清单与 commit 行，并在目标目录生成两份 writer plan；目标目录在仓库外且可断点复用已核对的原件：
 
-   ```bash
-   bash scripts/tests/official_release_final.sh public "$WORK/public-releases"
-   ```
-
-   随后用最终 writer 导入独立本地 R2 或获准的隔离测试桶，按原件 SHA-256 上传，校验全部对象后发布两槽索引。不要指向生产桶。将隔离测试机的正式主机名解析到测试 TLS 入口，证书须受该机信任；`/install`、下载页接 Pages 产物，发行路径接绑定该桶的 reader。不改公网 DNS、Pages Git 设置或生产 Route。
-
-   按[写入合同](../services/gleanit-api/RELEASE_WRITER.md)准备空的本地绑定、回环 origin 与临时发布令牌，再运行 `bash scripts/tests/official_release_final.sh archives "$WORK/public-releases/v2.1.5.json" "$WORK/public-releases/v2.1.5" "$WORK/public-releases/v2.1.6.json" "$WORK/public-releases/v2.1.6"`。此入口经真实 runner 导入并逐件核对 30 个对象，拒绝指向生产。
-
-3. **从用户入口验收**：GET `/install` 须为 200 明文、逐字节等于源码。分别在 x64、arm64 的一次性 Linux 环境中，用该响应安装，禁止对外网出站，不设置测试公钥、`GLIT_RELEASE_BASE` 或伪造架构；用隔离 HOME、`GLIT_SKIP_SERVICE=1 GLIT_SKIP_CONNECT=1`。对照原始清单，在下载页和终端核对默认 stable、显式 preview、当前槽内 tag 钉版，记录实际 `glit --version`。只有清单确认该架构缺包或空槽才允许默认补位，并须报实际版本和原因；无相应实包的架构不得记为安装通过。核对响应字节摘要、Ed25519 签名、Range 续传、每次请求的目标；不允许 GitHub/npm/旧域回源或跳转。撤回一个槽后该 tag 应返回 404；在隔离桶中模拟缺件应返回 503，不补位、不修改已安装版本。实包、原生执行环境、writer 或绑定未就绪时保留未验项；只在全部完成后申请生产切换。
+2. **从用户入口验收**：GET `/install` 须为 200 明文、逐字节等于源码。分别在 x64、arm64 的一次性 Linux 环境中，用该响应安装，禁止对外网出站，不设置测试公钥、`GLIT_RELEASE_BASE` 或伪造架构；用隔离 HOME、`GLIT_SKIP_SERVICE=1 GLIT_SKIP_CONNECT=1`。对照原始清单，在下载页和终端核对默认 stable、显式 preview、当前槽内 tag 钉版，记录实际 `glit --version`。只有清单确认该架构缺包或空槽才允许默认补位，并须报实际版本和原因；无相应实包的架构不得记为安装通过。核对响应字节摘要、Ed25519 签名、Range 续传、每次请求的目标；不允许 GitHub/npm/旧域回源或跳转。撤回一个槽后该 tag 应返回 404；在隔离桶中模拟缺件应返回 503，不补位、不修改已安装版本。实包、原生执行环境、writer 或绑定未就绪时保留未验项；只在全部完成后申请生产切换。
 
 ## 5. 验证签名（任何人、不依赖 GitHub 账号）
 
@@ -258,9 +242,9 @@ sha256sum -c "$ASSET.sha256"      # macOS: shasum -a 256 -c "$ASSET.sha256"
 
 ## 6. 本地演练（不推送、不建 Release）
 
-只验发布者适配层：`python3 -B scripts/tests/release_producer_test.py -v`（Python ≥ 3.11、OpenSSL）。合成 13 件资产经真实 `gen-sums.sh` 签名，验证 15 件 writer 输入；以本地 GitHub 替身演练上传中断及冲突。它不运行跨平台构建、GitHub Actions 或云端写入。
+只验发布者适配层：`python3 -B scripts/tests/release_producer_test.py -v`（Python ≥ 3.11、OpenSSL）。合成 13 件资产经真实 `gen-sums.sh` 签名，验证 15 件 writer 输入；以本地 GitHub 替身演练上传中断及冲突。它不运行跨平台构建，也不写云端。
 
-演练使用与 `release.yml` 相同的命令，只把签名密钥换成一次性密钥，产物落在仓库外的临时目录
+演练使用与 `scripts/release.sh` 相同的命令，只把签名密钥换成一次性密钥，产物落在仓库外的临时目录
 （避免 `dist/` 变成脏文件）。
 
 ```bash
@@ -276,7 +260,7 @@ openssl genpkey -algorithm ed25519 -out "$WORK/release.pem"
 PUB=$(openssl pkey -in "$WORK/release.pem" -pubout -outform DER \
   | tail -c 32 | openssl base64 -A | tr '+/' '-_' | tr -d '=')
 
-# 2) CLI 包（与 release.yml 的 linux job 相同）
+# 2) CLI 包（与 release.sh 相同的步骤，只构建本机架构）
 cargo build --release --locked -p gleanit-daemon --bins \
   -p gleanit-sandbox --bin gleanit-sandbox-exec -p gleanit-tray
 STAGE="$WORK/stage/gleanit-$VERSION-linux-x64"
@@ -309,10 +293,10 @@ HOME="$H" GLIT_PREFIX="$H/prefix" GLEANIT_HOME="$H/qzhome" \
 
 ## 7. 已知限制
 
-- **只发 Linux 运行时**：`release.yml` 只构建 Linux x64 / arm64 CLI 包（含 `bin/web`）。Windows、macOS、
-  Linux 桌面包、Hub 与 dsh 适配包不在发行流水线里；它们的源码在本地构建与测试，要发行时再加回构建 job。
-- **arm64 CLI 构建**运行在 GitHub 托管的 `ubuntu-24.04-arm` 上；若该 runner 标签不可用，需改为自托管
-  arm64 runner 或启用 `cross`（会新增构建依赖，需单独评审）。
+- **只发 Linux 运行时**：`release.sh` 只构建 Linux x64 / arm64 CLI 包（含 `bin/web`）。Windows、macOS、
+  Linux 桌面包、Hub 与 dsh 适配包不在发行范围里；它们的源码在本地构建与测试，要发行时再加进 `release.sh`。
+- **arm64 CLI 包是交叉编译**（zig 链接），构建机不执行它；发布后在 arm64 宿主上
+  用官网安装器安装验证前，arm64 只算已构建、未实测。
 - **`cargo-deny` 未固定版本**：本地安装当前最新版；规则由 `deny.toml` 固定。
 
 ## 8. 回滚

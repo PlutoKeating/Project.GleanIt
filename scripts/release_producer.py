@@ -1,8 +1,15 @@
-"""Consume the verified tag run's immutable bundle. Never build, sign or select channels."""
+"""Publish a locally built and signed release (scripts/release.sh). Never build, sign or select channels.
+
+  inventory DIST --tag vX.Y.Z                                 unsigned build has exactly the expected assets
+  github    DIST --tag vX.Y.Z                                 public GitHub archive; notes from CHANGELOG.md
+  r2-plan   DIST --tag vX.Y.Z --commit SHA --artifact-id N    offline writer input
+  r2        DIST --tag vX.Y.Z                                 writer input bound to the published GitHub archive
+"""
 import argparse
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -10,40 +17,6 @@ import tempfile
 
 
 ROLES = ['linux-x64.tar.gz', 'linux-arm64.tar.gz']
-
-
-def workflow_contract(path):
-    """Validate the signed-bundle handoff without depending on a YAML package."""
-    text = Path(path).read_text()
-
-    def job(name):
-        found = re.search(rf'^  {re.escape(name)}:\n', text, re.M)
-        if not found:
-            raise ValueError(f'missing workflow job: {name}')
-        end = re.search(r'^  [A-Za-z0-9_-]+:\n', text[found.end():], re.M)
-        return text[found.start():found.end() + end.start()] if end else text[found.start():]
-
-    publishers = ['publish-github', 'publish-r2']
-    blocks = {name: job(name) for name in publishers}
-    needs = {}
-    artifact = '${{ needs.sign.outputs.artifact_id }}'
-    for name, block in blocks.items():
-        match = re.search(r'^    needs:\s*([^\n]+)$', block, re.M)
-        if not match or match.group(1).strip() != 'sign':
-            raise ValueError(f'{name} must depend only on sign')
-        needs[name] = 'sign'
-        if f'artifact-ids: {artifact}' not in block or 'digest-mismatch: error' not in block:
-            raise ValueError(f'{name} must consume the sealed sign artifact by numeric ID')
-    if 'contents: write' not in blocks['publish-github'] or 'environment:' in blocks['publish-github']:
-        raise ValueError('GitHub archive permissions or independence changed')
-    environment = re.search(r'^    environment:\s*([^\n]+)$', blocks['publish-r2'], re.M)
-    if not environment or environment.group(1).strip() != 'gleanit-official-release':
-        raise ValueError('R2 publisher must use the protected release environment')
-    if 'contents: read' not in blocks['publish-r2'] or 'GLEANIT_PUBLISH_TOKEN' not in blocks['publish-r2']:
-        raise ValueError('R2 publisher capability boundary changed')
-    return dict(publishers=publishers, needs=needs,
-                artifact_output='needs.sign.outputs.artifact_id',
-                r2_environment=environment.group(1).strip())
 
 
 def installer_key():
@@ -65,10 +38,9 @@ def inventory(dist, tag, signed):
     return names, paths
 
 
-def batch(dist, tag, commit, run_id, artifact_id, public_der):
+def batch(dist, tag, commit, artifact_id, public_der):
     """Verify the signed bytes before describing any local file to either destination."""
-    if not (re.fullmatch('[0-9a-f]{40}', commit)
-            and all(re.fullmatch('[1-9][0-9]*', n) for n in (run_id, artifact_id))):
+    if not (re.fullmatch('[0-9a-f]{40}', commit) and re.fullmatch('[1-9][0-9]*', artifact_id)):
         raise ValueError('invalid batch identity')
     names, paths = inventory(dist, tag, signed=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -89,11 +61,11 @@ def batch(dist, tag, commit, run_id, artifact_id, public_der):
     lines = (dist/'SHA256SUMS').read_bytes().decode('ascii').split('\n')
     if lines[-2:] != [f'commit {commit} {tag}', ''] or sorted(lines[:-2]) != sorted(expected):
         raise ValueError('signed inventory does not match this tag, commit and payload')
-    return dict(schemaVersion=1, product='gleanit', version=tag, sourceCommit=commit, runId=run_id,
+    return dict(schemaVersion=1, product='gleanit', version=tag, sourceCommit=commit,
                 artifactId=artifact_id, manifestSha256=manifest_digest, files=files)
 
 
-def archive(gh, dist, intent):
+def archive(gh, dist, intent, notes):
     tag = intent['version']
     def view(): return json.loads(gh('release', 'view', tag, '--json', 'apiUrl,tagName'))
     try:
@@ -102,7 +74,7 @@ def archive(gh, dist, intent):
         if exc.stderr.strip() != 'release not found': raise
         prerelease = ['--prerelease'] if '-' in tag else []
         gh('release', 'create', tag, '--verify-tag', '--draft', '--title', f'GleanIt {tag[1:]}',
-           '--notes-file', 'RELEASE_NOTES.md', *prerelease)
+           '--notes-file', str(notes), *prerelease)
         release = view()
     release_id = release['apiUrl'].rsplit('/', 1)[-1]
     if release['tagName'] != tag or not re.fullmatch('[1-9][0-9]*', release_id):
@@ -132,28 +104,61 @@ def archive(gh, dist, intent):
         if inventory() != ({}, False): raise ValueError('published release not confirmed')
 
 
+def release_notes(version):
+    """The CHANGELOG section of this version is the GitHub release body."""
+    lines = Path(__file__).resolve().parents[1].joinpath('CHANGELOG.md').read_text(encoding='utf-8').splitlines()
+    start = next((i + 1 for i, line in enumerate(lines) if re.match(rf'^## {re.escape(version)}(\s|$)', line)), None)
+    if start is None: raise ValueError(f"CHANGELOG.md has no '## {version}' section")
+    end = next((j for j in range(start, len(lines)) if lines[j].startswith('## ')), len(lines))
+    body = '\n'.join(lines[start:end]).strip()
+    if not body: raise ValueError(f"CHANGELOG.md '## {version}' section is empty")
+    return body + '\n'
+
+
+def gh(*args):
+    result = subprocess.run(['gh', *args], text=True, capture_output=True)
+    result.check_returncode()
+    return result.stdout
+
+
+def tag_commit(tag):
+    return subprocess.check_output(['git', 'rev-parse', tag + '^{commit}'], text=True).strip()
+
+
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     targets = p.add_subparsers(dest='target', required=True)
-    for target in ['inventory', 'github', 'r2-plan']:
+    for target in ['inventory', 'github', 'r2-plan', 'r2']:
         sub = targets.add_parser(target)
         sub.add_argument('dist', type=Path)
         sub.add_argument('--tag', required=True)
-        if target != 'inventory':
-            for name in ('commit', 'run-id', 'artifact-id'): sub.add_argument('--' + name, required=True)
+        if target == 'r2-plan':
+            for name in ('commit', 'artifact-id'): sub.add_argument('--' + name, required=True)
     a = p.parse_args()
     if a.target == 'inventory':
         inventory(a.dist, a.tag, signed=False)
-        return
-    intent = batch(a.dist, a.tag, a.commit, a.run_id, a.artifact_id, installer_key())
-    if a.target == 'r2-plan':
-        print(json.dumps(intent, indent=2))  # local writer input, never a published receipt
+    elif a.target == 'r2-plan':
+        print(json.dumps(batch(a.dist, a.tag, a.commit, a.artifact_id, installer_key()), indent=2))
+    elif a.target == 'github':
+        intent = batch(a.dist, a.tag, tag_commit(a.tag), '1', installer_key())
+        with tempfile.TemporaryDirectory() as tmp:
+            notes = Path(tmp)/'notes.md'
+            notes.write_text(release_notes(a.tag[1:]), encoding='utf-8')
+            archive(gh, a.dist, intent, notes)
     else:
-        def gh(*args):
-            result = subprocess.run(['gh', *args], text=True, capture_output=True)
-            result.check_returncode()
-            return result.stdout
-        archive(gh, a.dist, intent)
+        release = json.loads(gh('release', 'view', a.tag, '--json', 'apiUrl,isDraft,tagName'))
+        if release['isDraft'] or release['tagName'] != a.tag:
+            raise ValueError('publish the GitHub archive of this tag first')
+        intent = batch(a.dist, a.tag, tag_commit(a.tag), release['apiUrl'].rsplit('/', 1)[-1], installer_key())
+        token = os.environ.get('GLEANIT_PUBLISH_TOKEN') or \
+            (Path.home()/'.config/gleanit-release/publish-token').read_text().strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = Path(tmp)/'plan.json'
+            plan.write_text(json.dumps(intent, indent=2))
+            env = dict(os.environ, GLEANIT_PUBLISH_TOKEN=token,
+                       GLEANIT_WRITER_ORIGIN=os.environ.get('GLEANIT_WRITER_ORIGIN', 'https://gleanit.plutokeating.beer'))
+            subprocess.run(['python3', Path(__file__).with_name('release_writer.py'), 'publish', plan, a.dist],
+                           env=env, check=True)
 
 
 if __name__ == '__main__': main()

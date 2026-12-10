@@ -5,10 +5,10 @@
 #
 # 为什么必须有这一步：`scripts/gen-sums.sh --check` 用同一把私钥导出公钥验签，
 # 只能证明「签名文件没坏」，不能证明「用户机器上的安装器认得这把钥匙」。若
-# RELEASE_SIGNING_KEY 与 scripts/install.sh 内置公钥分叉，
+# 维护者本机的签名私钥与 scripts/install.sh 内置公钥分叉，
 # 发版流水线会全绿，而所有用户的安装都会验签失败。本脚本把该分叉变成发版阻断错误。
 #
-# 私钥来源与 gen-sums.sh 完全一致（--key / RELEASE_SIGNING_KEY_FILE / RELEASE_SIGNING_KEY）；
+# 私钥来源与 gen-sums.sh 完全一致（--key / RELEASE_SIGNING_KEY_FILE）；
 # 私钥绝不打印、绝不落进仓库。
 #
 #   --expect-key  与给定公钥比较（测试/诊断用；默认比较安装器内置公钥）
@@ -34,7 +34,7 @@ trap cleanup EXIT
 usage() {
   cat <<'USAGE'
 Usage: scripts/check-release-key.sh [options]
-  --key FILE        PKCS#8 Ed25519 private key (or RELEASE_SIGNING_KEY_FILE / RELEASE_SIGNING_KEY)
+  --key FILE        PKCS#8 Ed25519 private key (or RELEASE_SIGNING_KEY_FILE)
   --expect-key KEY  compare against this raw-32-byte base64url public key (tests only)
   --print-pubkey    print the derived public key (base64url) and exit
   --help
@@ -58,11 +58,7 @@ have openssl || die "missing dependency: openssl"
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/glit-check-key.XXXXXX") || die "could not create a temp dir"
 
-if [ -z "$KEY_FILE" ] && [ -n "${RELEASE_SIGNING_KEY:-}" ]; then
-  KEY_FILE="$TMP/release.pem"
-  ( umask 077; printf '%s\n' "$RELEASE_SIGNING_KEY" >"$KEY_FILE" )
-fi
-[ -n "$KEY_FILE" ] || die "no private key: pass --key, RELEASE_SIGNING_KEY_FILE or RELEASE_SIGNING_KEY"
+[ -n "$KEY_FILE" ] || die "no private key: pass --key or RELEASE_SIGNING_KEY_FILE"
 [ -f "$KEY_FILE" ] || die "private key file not found: $KEY_FILE"
 
 openssl pkey -in "$KEY_FILE" -pubout -outform DER -out "$TMP/pub.der" 2>/dev/null \

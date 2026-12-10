@@ -33,11 +33,12 @@ class ProducerTest(unittest.TestCase):
                         '--commit', SHA], check=True, stdout=subprocess.DEVNULL)
 
     def batch(self, commit=SHA):
-        return producer.batch(self.dist, TAG, commit, '123', '456', self.der)
+        return producer.batch(self.dist, TAG, commit, '456', self.der)
 
     def test_writer_handoff(self):
         intent = self.batch()
-        self.assertEqual((intent['product'], intent['artifactId'], intent['runId']), ('gleanit', '456', '123'))
+        self.assertEqual((intent['product'], intent['artifactId']), ('gleanit', '456'))
+        self.assertNotIn('runId', intent)
         self.assertEqual(intent['manifestSha256'], hashlib.sha256((self.dist/'SHA256SUMS').read_bytes()).hexdigest())
         self.assertEqual(len(intent['files']), 4)
         for f in intent['files']:
@@ -48,7 +49,7 @@ class ProducerTest(unittest.TestCase):
     def test_adapter_cli_only_trusts_adjacent_installers_public_key(self):
         script = self.dist.parent/'release_producer.py'
         args = ['python3', '-B', script, 'r2-plan', self.dist, '--tag', TAG, '--commit', SHA,
-                '--run-id', '123', '--artifact-id', '456']
+                '--artifact-id', '456']
         shutil.copyfile(ROOT/'scripts/release_producer.py', script)
         installer = script.with_name('install.sh')
         shutil.copyfile(ROOT/'scripts/install.sh', installer)
@@ -114,19 +115,19 @@ class ProducerTest(unittest.TestCase):
                 if len(assets) == 2: raise OSError('lost reply after upload')
             elif args == ('release', 'edit', TAG, '--draft=false'): draft = False
             else: self.fail(f'unexpected mutation: {args}')
-        with self.assertRaises(OSError): producer.archive(gh, self.dist, intent)
+        with self.assertRaises(OSError): producer.archive(gh, self.dist, intent, 'notes.md')
         assets[0]['state'] = 'starter'
-        with self.assertRaises(ValueError): producer.archive(gh, self.dist, intent)
+        with self.assertRaises(ValueError): producer.archive(gh, self.dist, intent, 'notes.md')
         self.assertEqual(len(mutations), 3)
         assets[0]['state'] = 'uploaded'
-        producer.archive(gh, self.dist, intent)
+        producer.archive(gh, self.dist, intent, 'notes.md')
         self.assertEqual(len(assets), 4)
         self.assertFalse(draft)
         mutations.clear()
-        producer.archive(gh, self.dist, intent)
+        producer.archive(gh, self.dist, intent, 'notes.md')
         self.assertFalse(mutations)
         assets[-1]['digest'] = 'sha256:' + '0'*64
-        with self.assertRaises(ValueError): producer.archive(gh, self.dist, intent)
+        with self.assertRaises(ValueError): producer.archive(gh, self.dist, intent, 'notes.md')
         self.assertFalse(mutations)
 
 

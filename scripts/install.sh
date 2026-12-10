@@ -36,8 +36,8 @@ set -o pipefail
 SITE="https://gleanit.plutokeating.beer"
 RELEASE_API="$SITE/api/distribution/v1"
 BRAND="gleanit"
-# Ed25519, raw 32 bytes, base64url. Same key as the release workflow secret
-# RELEASE_SIGNING_KEY. Rotating the key means updating this file and the docs
+# Ed25519, raw 32 bytes, base64url. Public half of the maintainer's release signing key
+# (scripts/check-release-key.sh). Rotating the key means updating this file and the docs
 # page reference/release-signing in lockstep.
 RELEASE_PUBKEY="QbWLzC1yhOWroLTHtHiAAvVWq1UtWDiQP--D9wHaLU8"
 

@@ -147,7 +147,7 @@ flowchart LR
   在落盘前验签、验哈希，失败即中止并回滚。Windows 沙箱优先使用随包的 mxc-sdk ProcessContainer 辅助进程。安装器未启用 Authenticode，校验信任根仍是 Ed25519 清单签名；macOS 当前不提供安装包。
 - 验签与回滚行为由 `scripts/tests/install_verify_sig.test.sh` 与
   `scripts/tests/gen_sums.test.sh` 覆盖（本地假发布源，不联网）。
-- 仓库零密钥：签名私钥只通过 `RELEASE_SIGNING_KEY_FILE` / `RELEASE_SIGNING_KEY` 注入 CI Secret。
+- 仓库零密钥：签名私钥只在维护者本机（`~/.config/gleanit-release/`，`RELEASE_SIGNING_KEY_FILE` 可改路径），发布令牌同目录；仓库与 GitHub 都不存放。
 
 ### 依赖告警豁免与时间处理
 

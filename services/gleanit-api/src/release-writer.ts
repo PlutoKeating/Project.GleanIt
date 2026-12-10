@@ -12,7 +12,7 @@ const digest = async (bytes: ArrayBuffer) =>
   Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), x => x.toString(16).padStart(2, "0")).join("");
 const textBytes = (s: string) => Uint8Array.from(encoder.encode(s)).buffer;
 type File = { name: string; key: string; size: number; sha256: string };
-type Plan = { schemaVersion: 1; product: "gleanit"; version: string; sourceCommit: string; runId: string;
+type Plan = { schemaVersion: 1; product: "gleanit"; version: string; sourceCommit: string;
   artifactId: string; manifestSha256: string; files: File[] };
 type Receipt = { base: number; displaced: string|null; plan: Plan };
 type Bindings = Pick<Env, "RELEASES" | "RELEASE_PUBLISH_TOKEN" | "RELEASE_WITHDRAW_TOKEN" | "RELEASE_GC_TOKEN">;
@@ -27,7 +27,7 @@ const numId = (s: unknown) => typeof s === "string" && /^[1-9][0-9]{0,24}$/.test
 const linuxRoles = ["linux-x64.tar.gz", "linux-arm64.tar.gz"];
 function planOf(p: Plan, version: string): Plan {
   need(p && p.product === "gleanit" && p.schemaVersion === 1 && p.version === version && hash(p.manifestSha256)
-    && typeof p.sourceCommit === "string" && /^[a-f0-9]{40}$/.test(p.sourceCommit) && numId(p.runId) && numId(p.artifactId)
+    && typeof p.sourceCommit === "string" && /^[a-f0-9]{40}$/.test(p.sourceCommit) && numId(p.artifactId)
     && Array.isArray(p.files) && p.files.length === linuxRoles.length + 2, 422, "invalid release plan");
   const names = new Set([...linuxRoles.map(r => `gleanit-${version.slice(1)}-${r}`), "SHA256SUMS", "SHA256SUMS.sig"]);
   const files = p.files.map(f => {
@@ -35,7 +35,7 @@ function planOf(p: Plan, version: string): Plan {
       && f.size > 0 && hash(f.sha256), 422, "invalid release file");
     return { name: f.name, key: f.key, size: f.size, sha256: f.sha256 };
   }).sort((a,b) => a.name < b.name ? -1 : 1);
-  return { schemaVersion: 1, product: "gleanit", version, sourceCommit: p.sourceCommit, runId: p.runId,
+  return { schemaVersion: 1, product: "gleanit", version, sourceCommit: p.sourceCommit,
     artifactId: p.artifactId, manifestSha256: p.manifestSha256, files };
 }
 async function snapshot(b: R2Bucket) {
