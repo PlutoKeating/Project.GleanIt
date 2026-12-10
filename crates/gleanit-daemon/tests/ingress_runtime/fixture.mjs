@@ -1,7 +1,7 @@
 // Reuse the controller's actual issuer + production Node adapter, adding only
 // source protocol peers and transport fault observation. No metadata substitute.
 import https from 'node:https';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 const [service, home] = process.argv.slice(2);
@@ -10,7 +10,8 @@ const { WebSocketServer } = require('ws'); // existing locked dev transitive dep
 const original = https.createServer;
 const observed = { posts: [], reads: [], acks: 0, connections: 0, closes: 0, positiveOffsets: [], failures: [] };
 function settings() { try { return JSON.parse(readFileSync(home + '/ingress-settings.json')); } catch { return {}; } }
-function save() { writeFileSync(home + '/ingress-observed.json', JSON.stringify(observed)); }
+// The test polls this file; replace it whole so a reader never sees a partial write.
+function save() { writeFileSync(home + '/ingress-observed.json.tmp', JSON.stringify(observed)); renameSync(home + '/ingress-observed.json.tmp', home + '/ingress-observed.json'); }
 function json(res, value) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); }
 function durable(requireReceipt, target) {
   const cfg = settings();
@@ -40,6 +41,7 @@ https.createServer = function(options, handler) {
     if (path.startsWith('/bot') || path === '/callback/ws/endpoint' || path === '/v1.0/gateway/connections/open') {
       let body = ''; for await (const chunk of req) body += chunk;
       const value = JSON.parse(body);
+      req.telegramOffset = value.offset; // read by wrappers that model update confirmation
       if (path.endsWith('/getMe')) return json(res, { ok: true, result: { id: 42, is_bot: true } });
       if (path.endsWith('/getWebhookInfo')) return json(res, { ok: true, result: { url: '' } });
       if (path.endsWith('/getUpdates')) {
