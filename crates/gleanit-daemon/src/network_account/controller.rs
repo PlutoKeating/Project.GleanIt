@@ -35,6 +35,9 @@ struct Attempt {
     id: String,
     deadline: Instant,
     authorization: SessionAuthorization,
+    port: u16,
+    /// The one automatic re-authorization after an interrupted login was used.
+    retried: bool,
 }
 struct Actor {
     home: PathBuf,
@@ -406,6 +409,8 @@ impl Actor {
                     id: id.clone(),
                     deadline: Instant::now() + OP_TTL,
                     authorization,
+                    port,
+                    retried: false,
                 });
                 self.publish("login_pending");
                 return Ok(Reply::Authorization {
@@ -427,9 +432,35 @@ impl Actor {
                     .attempt
                     .take()
                     .ok_or_else(|| error("invalid login operation"))?;
-                self.session
-                    .as_ref()
-                    .ok_or_else(|| error("auth_required"))?
+                let session = self.session.clone().ok_or_else(|| error("auth_required"))?;
+                if attempt.authorization.is_login_interrupted(&callback) {
+                    // CausallyID returns here with the original state when the user
+                    // resumes an interrupted login. The browser already has a
+                    // session, so one fresh PKCE/state attempt completes at once.
+                    if attempt.retried {
+                        return Err(error("登录被打断，请重新运行 `glit login`"));
+                    }
+                    let (url, authorization) =
+                        session.begin(attempt.port).await.map_err(session_error)?;
+                    let mut random = [0; 32];
+                    OsRng.fill_bytes(&mut random);
+                    let id = hex_encode(&random);
+                    self.attempt = Some(Attempt {
+                        id: id.clone(),
+                        deadline: Instant::now() + OP_TTL,
+                        authorization,
+                        port: attempt.port,
+                        retried: true,
+                    });
+                    return Ok(Reply::Authorization {
+                        operation: id,
+                        url,
+                        callback_path: gleanit_fabric::account::issuer_callback_path(
+                            &session.profile().config,
+                        ),
+                    });
+                }
+                session
                     .finish(attempt.authorization, &callback)
                     .await
                     .map_err(session_error)?;

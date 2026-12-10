@@ -372,6 +372,23 @@ SQLite UPSERT，不经签名事件 append。待发布的 add/remove/proposal Com
   事件、Packfile、设备钥匙同步或导出恢复包；新设备必须重新授权。原子操作由加法能力
   `AtomicPrivateBlobStore` 提供，既有 `MaterializedStore` 必需接口保持不变。
 
+### 账号登录回调与被打断后的重试
+
+`glit login` 在 `127.0.0.1` 起一次性回环监听（`network_account/login.rs`），回调路径固定为
+`issuer_callback_path`；授权请求、PKCE verifier 与 `state` 只在 daemon 内存里。
+
+- 登录被打断后自动重试一次，依赖 CausallyID 以 `error=login_required`（或 `interaction_required`）
+  带原 `state` 回调：用户在账号中心点「回到 GleanIt」时浏览器回到这个回环地址。daemon 校验回调属于
+  当前尝试（精确回调地址、`state` 一致、无 `code`），随即重新生成 PKCE 与 `state` 发起一次授权，
+  CLI 用同一个监听把浏览器 302 过去；浏览器已有会话，会立即带着 `code` 回来，沿用原有的换令牌与核身路径。
+- 同一次登录只自动重试一次（`Attempt.retried`）。第二次再收到，或收到 `access_denied` 等其他
+  `error`、`state` 不匹配，回调直接失败，不再跳转，CLI 报「登录被打断，请重新运行 `glit login`」。
+- 监听在整个登录期限（300 秒）内保持，重试期间不关闭；超时、被 `glit login --cancel` 取消时 CLI
+  同样给出上述提示并释放监听。
+- 自定义 scheme `xyz.causally.gleanit://auth` 只用于 `glit sayit|jellit connect` 的产品连接：浏览器无法
+  把它交给 CLI，由用户把完整回调粘贴到隐藏输入，没有监听可保持。该流程不自动重试，收到任何 `error`
+  都失败，用户重新运行 connect 命令即可；账号登录不使用这个 scheme。
+
 ## 14. 客户端
 
 自有界面只有两类，都不是对话客户端：
