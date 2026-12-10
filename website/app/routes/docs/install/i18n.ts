@@ -20,7 +20,7 @@ export const messages: Messages = {
         { kind: "cmd", label: "Linux · preview：", head: "Terminal", text: `${INSTALL_COMMAND} -s -- --channel preview` },
         {
           kind: "p",
-          text: "Linux 安装器自动识别 x64 或 arm64，先验证签名和文件内容再安装。Windows 用户到[下载页](/download)选择实际可用的安装包；安装器暂未做 Authenticode 签名，SmartScreen 可能提示。",
+          text: "Linux 安装器自动识别 x64 或 arm64，先验证签名和文件内容再安装。目前只提供 Linux（x64、arm64）。",
         },
 
         {
