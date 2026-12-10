@@ -266,7 +266,7 @@ cargo build --release --locked -p gleanit-daemon --bins \
 STAGE="$WORK/stage/gleanit-$VERSION-linux-x64"
 mkdir -p "$STAGE/bin"
 (cd surfaces/web && npm ci && npm run build) && cp -r surfaces/web/dist "$STAGE/bin/web"
-for b in glit gleanitd gleanit-sandbox-exec gleanit-tray; do install -m 0755 "target/release/$b" "$STAGE/bin/$b"; done
+for b in gleanitd gleanit-sandbox-exec gleanit-tray glit; do install -m 0755 "target/release/$b" "$STAGE/bin/$b"; done
 tar -czf "$DIST/gleanit-$VERSION-linux-x64.tar.gz" -C "$STAGE" .
 
 # 3) 签名 + 自校验
