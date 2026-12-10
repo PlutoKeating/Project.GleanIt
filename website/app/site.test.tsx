@@ -414,7 +414,7 @@ describe("copy matches the product", () => {
       expect(install).toContain("glit connect");
       expect(install).not.toMatch(/\bqz\b/);
       expect(install).toMatch(/arm64/);
-      expect(install).toMatch(/CI/);
+      expect(install).toMatch(/发布不等于已在你的设备上验证|has not necessarily been verified on your device/);
     }
   });
 
