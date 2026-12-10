@@ -480,6 +480,18 @@ impl PendingAuthorization {
         Ok(url)
     }
 
+    /// True when `callback` is a well-formed callback of this attempt carrying its
+    /// `state`. A replayed or foreign callback is false, so the caller can reject
+    /// it without consuming the attempt.
+    pub fn owns_callback(&self, callback: &str) -> bool {
+        self.callback_url(callback).is_ok_and(|url| {
+            url.query_pairs()
+                .filter(|(key, _)| key == "state")
+                .map(|(_, value)| value == self.state.as_str())
+                .eq([true])
+        })
+    }
+
     /// True only for this attempt's own interruption callback: exact redirect,
     /// matching `state`, no `code`, and `error=login_required|interaction_required`.
     /// CausallyID sends it when the user returns to the app after a login was

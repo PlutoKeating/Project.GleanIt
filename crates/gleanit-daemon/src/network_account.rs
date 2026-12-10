@@ -106,6 +106,9 @@ pub enum Reply {
         url: String,
         callback_path: String,
     },
+    /// The callback does not belong to the current attempt (replayed or foreign
+    /// state); it was ignored and the attempt is unchanged.
+    Stale,
     Cancelled,
     Pair(Box<PairStatus>),
     Ingress(Vec<SourceView>),

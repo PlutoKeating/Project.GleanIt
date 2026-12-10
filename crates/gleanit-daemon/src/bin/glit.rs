@@ -669,6 +669,7 @@ fn run_login(args: &[String]) -> Result<()> {
         Reply::Status(status) => println!("{}", status.state),
         Reply::Cancelled => println!("cancelled"),
         Reply::Authorization { .. }
+        | Reply::Stale
         | Reply::Pair(_)
         | Reply::Ingress(_)
         | Reply::IngressResult(_) => return Err(invalid()),

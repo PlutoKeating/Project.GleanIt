@@ -428,6 +428,15 @@ impl Actor {
                 {
                     return Err(error("invalid login operation"));
                 }
+                // Only a callback carrying this attempt's state consumes it. A browser
+                // back/replay with an older state must not kill the live attempt.
+                if !self
+                    .attempt
+                    .as_ref()
+                    .is_some_and(|a| a.authorization.owns_callback(&callback))
+                {
+                    return Ok(Reply::Stale);
+                }
                 let attempt = self
                     .attempt
                     .take()
