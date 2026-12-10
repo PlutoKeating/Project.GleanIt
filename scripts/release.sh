@@ -33,8 +33,9 @@ bash scripts/check-release-key.sh --key "$KEY"
 
 # Pinned build tools, kept outside the repository.
 [ -x "$TOOLS/venv/bin/python" ] || python3 -m venv "$TOOLS/venv"
-"$TOOLS/venv/bin/python" -m ziglang version >/dev/null 2>&1 || "$TOOLS/venv/bin/pip" install -q ziglang==0.13.0
-[ -x "$TOOLS/bin/cargo-zigbuild" ] || cargo install -q --locked --root "$TOOLS" cargo-zigbuild@0.20.1
+[ "$("$TOOLS/venv/bin/python" -m ziglang version 2>/dev/null)" = 0.13.0 ] || "$TOOLS/venv/bin/pip" install -q ziglang==0.13.0
+# 0.24 drops rustc's aarch64 --fix-cortex-a53-843419, which zig's linker rejects.
+[ "$("$TOOLS/bin/cargo-zigbuild" --version 2>/dev/null)" = "cargo-zigbuild 0.24.1" ] || cargo install -q --locked --force --root "$TOOLS" cargo-zigbuild@0.24.1
 export PATH="$TOOLS/bin:$TOOLS/venv/bin:$PATH" CARGO_TARGET_DIR="$HOME_DIR/target"
 rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu >/dev/null
 
