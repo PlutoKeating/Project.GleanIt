@@ -15,6 +15,8 @@ const genesis = {schemaVersion: 1, product: "gleanit", generation: 1, lastSequen
 it("drives the producer, writer transport and public reader through real workerd/R2", async () => {
   const dir = mkdtempSync(join(tmpdir(), "gleanit-writer-"));
   const keys = generateKeyPairSync("ed25519");
+  const keyFile = join(dir, "release.pem");
+  writeFileSync(keyFile, keys.privateKey.export({format: "pem", type: "pkcs8"}), {mode: 0o600});
   const testKey = keys.publicKey.export({format: "jwk"}).x!;
   const [pub, withdraw, gc] = Array.from({length: 3}, () => randomBytes(32).toString("base64url")) as [string,string,string];
   let mf: Miniflare|undefined;
@@ -45,9 +47,9 @@ it("drives the producer, writer transport and public reader through real workerd
       execFileSync("python3", ["-B","-c", `import sys,pathlib;sys.path.insert(0,sys.argv[1]);from release_producer import ROLES as roles
 for r in roles: (pathlib.Path(sys.argv[2])/('gleanit-'+sys.argv[3][1:]+'-'+r)).write_bytes(r.encode())`,dir,dist,v]);
       execFileSync("bash",[join(scripts,"gen-sums.sh"),dist,"--tag",v,"--commit","a".repeat(40)],
-        {env:{...process.env,RELEASE_SIGNING_KEY:keys.privateKey.export({format:"pem",type:"pkcs8"}).toString()}});
+        {env:{...process.env,RELEASE_SIGNING_KEY_FILE:keyFile}});
       writeFileSync(plan,execFileSync("python3",["-B",join(dir,"release_producer.py"),"r2-plan",dist,"--tag",v,
-        "--commit","a".repeat(40),"--run-id","123","--artifact-id","456"]));
+        "--commit","a".repeat(40),"--artifact-id","456"]));
       const raw = readFileSync(plan,"utf8");
       const headers = {Authorization:`Bearer ${pub}`, "X-Release-Sums":readFileSync(join(dist,"SHA256SUMS")).toString("base64"),
         "X-Release-Signature":readFileSync(join(dist,"SHA256SUMS.sig"),"ascii")};

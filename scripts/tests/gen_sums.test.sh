@@ -76,9 +76,9 @@ cp "$WORK/asset.bak" "$REL/gleanit-1.0.0-linux-x64.tar.gz"
 printf 'not-base64!' >"$REL/SHA256SUMS.sig"
 check "gen-sums --check rejects a broken signature" expect_nonzero bash "$GEN" "$REL" --tag v1.0.0 --check --key "$WORK/keys/release.pem"
 
-# 重新签回正确状态，并验证 RELEASE_SIGNING_KEY（PEM 文本）这条路径。
-check "gen-sums accepts the key as PEM text via RELEASE_SIGNING_KEY" bash -c \
-  "RELEASE_SIGNING_KEY=\"\$(cat '$WORK/keys/release.pem')\" bash '$GEN' '$REL' --tag v1.0.0 --commit 0123456789abcdef0123456789abcdef01234567"
+# 重新签回正确状态，并验证 RELEASE_SIGNING_KEY_FILE 这条路径。
+check "gen-sums accepts the key file via RELEASE_SIGNING_KEY_FILE" bash -c \
+  "RELEASE_SIGNING_KEY_FILE='$WORK/keys/release.pem' bash '$GEN' '$REL' --tag v1.0.0 --commit 0123456789abcdef0123456789abcdef01234567"
 check "the env-key signature verifies" bash "$GEN" "$REL" --tag v1.0.0 --check --key "$WORK/keys/release.pem"
 
 # ---------------------------------------------------------------- install from it

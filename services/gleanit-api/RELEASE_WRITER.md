@@ -1,22 +1,18 @@
 # 官方发行写入合同 v1
 
-仅在现有 `gleanit-api` 的 `/api/distribution/v1/writer/*` 接收写入。writer 只拿 `RELEASES` 和发行能力令牌，沿用 reader 的索引验证、同一内置 Ed25519 公钥、同 tag 清单解析和原生 R2 SHA-256 回读。CI 不需要 Cloudflare 账号令牌、S3 key、D1、业务桶、部署权、签名私钥或撤回权。禁止桶公开访问、生命周期清理、旁路写入及缓存 writer 响应。不要新建 Worker。
+仅在现有 `gleanit-api` 的 `/api/distribution/v1/writer/*` 接收写入。writer 只拿 `RELEASES` 和发行能力令牌，沿用 reader 的索引验证、同一内置 Ed25519 公钥、同 tag 清单解析和原生 R2 SHA-256 回读。发布端不需要 Cloudflare 账号令牌、S3 key、D1、业务桶、部署权或撤回权。禁止桶公开访问、生命周期清理、旁路写入及缓存 writer 响应。不要新建 Worker。
 
 `2.1.9` 起全新命名发行仅接收 Linux x64 / arm64 两件 `gleanit-*` 运行时包及两件签名元数据。集合必须完整、无重复、无额外文件，旧包名不进入新 reader/writer。部署新 reader 前由现有受控管理员路径撤回旧两槽，不重置代数或删除历史回执；新包、reader 与正式 `/install` 同批切换。原签名对象与 GitHub 历史 tag 不变。
 
 ## 生产者接线
 
-生产者 `02f6b9d5` 的 `publish-r2` 与 `publish-github` 都从 `needs.sign.outputs.artifact_id` 下载同一不可变 artifact，`digest-mismatch: error`。两个 job 各自只等待签名。上线前为 `gleanit-official-release` 配置受保护 tag 和人工审批：维护者按发行顺序一次放行一个 R2 job，从 begin 到 clean 完成后再放行下一个；跨 tag 不能依赖按 ref 分组的 workflow 并发控制排序。
-
-`publish-r2` 的两个实际步骤：
+维护者本机按 [发版手册第 3 节](../../docs/RELEASE.md#3-本机打包与发布) 先公开 GitHub 归档，再提交 R2：
 
 ```sh
-python3 scripts/release_producer.py r2-plan dist --tag "$GITHUB_REF_NAME" \
-  --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --artifact-id "$ARTIFACT_ID" > "$RUNNER_TEMP/gleanit-release.json"
-python3 scripts/release_writer.py publish "$RUNNER_TEMP/gleanit-release.json" dist
+python3 scripts/release_producer.py r2 ~/.cache/gleanit-release/vX.Y.Z --tag vX.Y.Z
 ```
 
-仅向第二步提供 `GLEANIT_WRITER_ORIGIN=https://gleanit.plutokeating.beer` 和受保护 environment secret `GLEANIT_PUBLISH_TOKEN`（Worker secret `RELEASE_PUBLISH_TOKEN`）。CI runner 不跟重定向，不拉外部 URL，不解析源码重造清单。每个 token 独立随机 32 字节、无填充 base64url；未配置、格式不符或复用同一 token 均拒绝该能力。`GLEANIT_WITHDRAW_TOKEN`、`GLEANIT_GC_TOKEN` 分别对应 `RELEASE_WITHDRAW_TOKEN`、`RELEASE_GC_TOKEN`，仅限运维。不要将 secret 值填入 Wrangler vars 或仓库。
+它按 tag 的提交与安装器公钥重新验证目录，以已公开 GitHub 发行的数字 ID 作 artifact ID 生成 plan，再调用 `scripts/release_writer.py publish`。只向 writer 提供 `GLEANIT_WRITER_ORIGIN`（默认 `https://gleanit.plutokeating.beer`）和发布能力 `GLEANIT_PUBLISH_TOKEN`（默认读 `~/.config/gleanit-release/publish-token`，与 Worker secret `RELEASE_PUBLISH_TOKEN` 同值）。writer 客户端不跟重定向，不拉外部 URL，不解析源码重造清单。每个 token 独立随机，publish、withdraw、gc 三种能力互不相同。
 
 在同一窄前缀下：
 
@@ -39,13 +35,13 @@ python3 scripts/release_writer.py publish "$RUNNER_TEMP/gleanit-release.json" di
 {"schemaVersion":1,"product":"gleanit","generation":1,"lastSequence":0,"stable":null,"preview":null}
 ```
 
-索引缺失、损坏、缺序号水位均拒绝写入，不能用 CI 自动初始化；非空旧桶须先核对及迁移历史回执/禁发记录，不允许用空索引覆盖。`generation` 是每次成功变更的代数；`lastSequence` 只在新批次成功发布时加一，撤回不降低。首次仅填 preview，再发则旧 preview 进 stable，新版进 preview。若 preview 已撤且尚有 stable，保留该 stable；后缀和 run/artifact ID 不决定序号。
+索引缺失、损坏、缺序号水位均拒绝写入，不能自动初始化；非空旧桶须先核对及迁移历史回执/禁发记录，不允许用空索引覆盖。`generation` 是每次成功变更的代数；`lastSequence` 只在新批次成功发布时加一，撤回不降低。首次仅填 preview，再发则旧 preview 进 stable，新版进 preview。若 preview 已撤且尚有 stable，保留该 stable；后缀和 run/artifact ID 不决定序号。
 
 `writer/v1/receipts/<tag>` 钉住原始计划及准入代数。两个批次竞争同一代时只有一个能提交，另一个过期后不能自动换代重播，须维护者处置（新批次使用新 tag）。索引推进后，迟到的同 tag 提交只能确认仍在槽的相同回执，不能轮转或复活。`writer/v1/withdrawn/<tag>` 与回执永久保留。撤回期间 CAS 失败不算撤回完成；不允许手工回滚/删除索引或回执。有在途 PUT 时待传输停止再独立 GC；保留原件、人工确认归属后才处理冲突对象。
 
 ```sh
 python3 scripts/release_writer.py withdraw v2.1.6    # 仅运维，先确认目标环境与 tag
-python3 scripts/release_writer.py gc v2.1.6          # 不需 CI artifact/发布能力；不推进代数
+python3 scripts/release_writer.py gc v2.1.6          # 不需发布产物与发布能力；不推进代数
 ```
 
 ## 本次切换验收

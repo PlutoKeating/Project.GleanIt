@@ -11,7 +11,6 @@
 #
 # 私钥来源（按优先级）：
 #   --key FILE / RELEASE_SIGNING_KEY_FILE   指向 PKCS#8 PEM 文件
-#   RELEASE_SIGNING_KEY                     直接给出 PEM 文本（CI Secret 的常见形态；写入 0600 临时文件后使用）
 # 私钥绝不打印、绝不落进仓库。
 #
 # `--check` 用私钥导出公钥重新验签，并逐字节核对清单与目录内容；任何不一致都以非零退出。
@@ -39,7 +38,7 @@ usage() {
 Usage: scripts/gen-sums.sh <artifacts-dir> --tag vX.Y.Z [options]
   --tag TAG        release tag, e.g. v0.1.0 (required)
   --commit SHA     40-hex source commit (default: git rev-parse HEAD)
-  --key FILE       PKCS#8 Ed25519 private key (or RELEASE_SIGNING_KEY_FILE / RELEASE_SIGNING_KEY)
+  --key FILE       PKCS#8 Ed25519 private key (or RELEASE_SIGNING_KEY_FILE)
   --check          verify the existing SHA256SUMS + SHA256SUMS.sig against the directory
   --help
 USAGE
@@ -78,12 +77,7 @@ sha256_of() {
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/glit-gen-sums.XXXXXX") || die "could not create a temp dir"
 
-# 私钥：文件优先；否则把 RELEASE_SIGNING_KEY 的 PEM 文本写进 0600 临时文件。
-if [ -z "$KEY_FILE" ] && [ -n "${RELEASE_SIGNING_KEY:-}" ]; then
-  KEY_FILE="$TMP/release.pem"
-  ( umask 077; printf '%s\n' "$RELEASE_SIGNING_KEY" >"$KEY_FILE" )
-fi
-[ -n "$KEY_FILE" ] || die "no private key: pass --key, RELEASE_SIGNING_KEY_FILE or RELEASE_SIGNING_KEY"
+[ -n "$KEY_FILE" ] || die "no private key: pass --key or RELEASE_SIGNING_KEY_FILE"
 [ -f "$KEY_FILE" ] || die "private key file not found: $KEY_FILE"
 
 # 公钥指纹（原始 32 字节的 sha256，十六进制）只用于审计输出，不是秘密。

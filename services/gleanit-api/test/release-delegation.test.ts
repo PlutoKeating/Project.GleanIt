@@ -98,6 +98,9 @@ it("returns the exact installer lines for ordinary release tags; only a signed o
 });
 it("serves the complete manifest produced by gen-sums, including each Windows companion", async () => {
   const dir = mkdtempSync(join(tmpdir(), "gleanit-sums-"));
+  const keyDir = mkdtempSync(join(tmpdir(), "gleanit-key-"));
+  const keyFile = join(keyDir, "release.pem");
+  writeFileSync(keyFile, keys.privateKey.export({ format: "pem", type: "pkcs8" }), { mode: 0o600 });
   try {
     const roles = [
       "linux-arm64.tar.gz",
@@ -115,7 +118,7 @@ it("serves the complete manifest produced by gen-sums, including each Windows co
     execFileSync("bash", ["../../scripts/gen-sums.sh", dir, "--tag", preview, "--commit", "f".repeat(40)], {
       env: {
         ...process.env,
-        RELEASE_SIGNING_KEY: keys.privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+        RELEASE_SIGNING_KEY_FILE: keyFile,
       },
     });
     const names = [...roles.map((r) => `gleanit-2.1.6-${r}`), "SHA256SUMS", "SHA256SUMS.sig"];
@@ -131,6 +134,7 @@ it("serves the complete manifest produced by gen-sums, including each Windows co
       expect(await (await get(`/dl/${preview}/${name}`)).text()).toBe(readFileSync(join(dir, name), "utf8"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    rmSync(keyDir, { recursive: true, force: true });
   }
 });
 it("pins every byte to its tag and rechecks withdrawal before HEAD, Range or conditional requests", async () => {
