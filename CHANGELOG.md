@@ -3,6 +3,7 @@
 ## 未发布
 
 - 官网下载页与安装文档只承诺实际发行的 Linux x64 / arm64：下载页去掉操作系统页签与 Windows 安装包入口，安装页与文档首页、示意图里 Windows、macOS 的安装说明与表格行改为「目前只提供 Linux（x64、arm64）」。
+- 守护进程：入站的编辑消息处理后在本地 inbox 里也记为完成。此前编辑被直接收录为 Complete，而 inbox 只允许 Pending → Unknown → 完成，跳步写入被拒绝且错误被丢弃，编辑条目一直停在 Pending，每 5 秒被重新收录一次，并持续占用 inbox 的积压上限。现在先记 Unknown 再记完成；写回失败时记录 `stage=RECONCILE_BUSINESS_FAILED`，停在 Unknown 的条目在下一轮只查询已有结果再写回，不重新派发。
 - 测试：账号控制器夹具改为把 Node 适配器构建到私有文件再改名覆盖 `dist/node/main.mjs`。并行测试各自运行 `build:node`，esbuild 原地截断输出文件，另一个测试此时启动的夹具会加载空模块、永远不打印地址，表现为偶发的 `Error: Timeout`。
 - 测试：`ingress_cli` 的编辑用例不再偶发失败。根因在测试夹具：它把编辑更新只发一次，守护进程为发送 ACK 放弃进行中的长轮询时，这次回复落进已断开的请求就丢了；真实 Telegram 会在后续 offset 超过该更新前一直重发。夹具改按 Telegram 的确认规则重发待确认更新，重启后的重复投递阶段改为等夹具确认重复更新已送达，不再用重启前就满足的 offset 计数。夹具的观测文件改为写临时文件再改名，读者不会读到半截 JSON。
 - 发行可以显式晋升：`gleanit-api` 写入接口新增 `promote/<tag>`（独立能力 `RELEASE_PROMOTE_TOKEN`），只把当前 preview 原子地移到 stable 并清空 preview，重放不增代数；`scripts/release.sh vX.Y.Z --promote` 在真实宿主装机验证后调用。此前最新版只能等下一版发布才被轮转进 stable。

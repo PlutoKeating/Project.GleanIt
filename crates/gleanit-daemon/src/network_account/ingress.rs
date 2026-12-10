@@ -131,6 +131,29 @@ fn source_outcome_state(outcome: &crate::ingress_runtime::Result<()>) -> &'stati
     }
 }
 
+/// Inbox terminal state for an admission outcome; `None` while the core is not done.
+fn inbox_terminal(
+    phase: crate::daemon::AdmissionPhase,
+) -> Option<gleanit_channels::inbox::BusinessState> {
+    match phase {
+        crate::daemon::AdmissionPhase::Complete => {
+            Some(gleanit_channels::inbox::BusinessState::Complete)
+        }
+        crate::daemon::AdmissionPhase::DeadLetter => {
+            Some(gleanit_channels::inbox::BusinessState::DeadLetter)
+        }
+        _ => None,
+    }
+}
+
+/// Record a core outcome on an Unknown inbox item. A failure leaves it Unknown, and the
+/// next drain retries through lookup only.
+fn reconcile(slot: &SourceSlot, id: &str, terminal: gleanit_channels::inbox::BusinessState) {
+    if let Err(error) = slot.runtime.reconcile_business(id, terminal) {
+        eprintln!("[ingress] stage=RECONCILE_BUSINESS_FAILED error={error:?}");
+    }
+}
+
 impl Actor {
     pub(super) fn refresh_ingress_view(&self) -> Result<()> {
         let core = self.core.upgrade().ok_or_else(|| error("stopped"))?;
@@ -394,8 +417,25 @@ impl Actor {
                 after = Some(last.business_id.clone());
                 let count = jobs.len();
                 for item in jobs {
-                    if item.state != gleanit_channels::inbox::BusinessState::Pending {
-                        continue;
+                    match item.state {
+                        gleanit_channels::inbox::BusinessState::Pending => {}
+                        gleanit_channels::inbox::BusinessState::Unknown => {
+                            // Lookup only: an outcome already recorded by the core is
+                            // copied into the inbox; nothing is dispatched again.
+                            match core.lookup_ingress(&item.business_id) {
+                                Ok(Some(admission)) => {
+                                    if let Some(terminal) = inbox_terminal(admission.phase) {
+                                        reconcile(slot, &item.business_id, terminal);
+                                    }
+                                }
+                                Ok(None) => {}
+                                Err(error) => {
+                                    eprintln!("[ingress] stage=LOOKUP_FAILED error={error}");
+                                }
+                            }
+                            continue;
+                        }
+                        _ => continue,
                     }
                     let target = crate::daemon::IngressTarget {
                         source_id: slot.config.config.source_id.clone(),
@@ -421,19 +461,14 @@ impl Actor {
                         continue;
                     };
                     if admission.phase != crate::daemon::AdmissionPhase::Ready {
-                        if matches!(
-                            admission.phase,
-                            crate::daemon::AdmissionPhase::Complete
-                                | crate::daemon::AdmissionPhase::DeadLetter
-                        ) {
-                            let _ = slot.runtime.reconcile_business(
-                                &item.business_id,
-                                if admission.phase == crate::daemon::AdmissionPhase::Complete {
-                                    gleanit_channels::inbox::BusinessState::Complete
-                                } else {
-                                    gleanit_channels::inbox::BusinessState::DeadLetter
-                                },
-                            );
+                        // Edits are admitted straight to Complete. The inbox only moves
+                        // Pending -> Unknown -> terminal, so take the same two steps.
+                        if let Some(terminal) = inbox_terminal(admission.phase) {
+                            if let Err(error) = slot.runtime.begin_business(&item.business_id) {
+                                eprintln!("[ingress] stage=BEGIN_BUSINESS_FAILED error={error:?}");
+                                continue;
+                            }
+                            reconcile(slot, &item.business_id, terminal);
                         }
                         continue;
                     }
@@ -449,7 +484,7 @@ impl Actor {
                             } else {
                                 gleanit_channels::inbox::BusinessState::DeadLetter
                             };
-                            let _ = slot.runtime.reconcile_business(&item.business_id, terminal);
+                            reconcile(slot, &item.business_id, terminal);
                         }
                         Err(error) => {
                             // Host outcome unknown: keep durable Unknown for lookup.
