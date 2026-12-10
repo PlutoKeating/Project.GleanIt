@@ -150,8 +150,8 @@ def main():
         if release['isDraft'] or release['tagName'] != a.tag:
             raise ValueError('publish the GitHub archive of this tag first')
         intent = batch(a.dist, a.tag, tag_commit(a.tag), release['apiUrl'].rsplit('/', 1)[-1], installer_key())
-        token = os.environ.get('GLEANIT_PUBLISH_TOKEN') or \
-            (Path.home()/'.config/gleanit-release/publish-token').read_text().strip()
+        token = os.environ.get('GLEANIT_PUBLISH_TOKEN', '')
+        if not token: raise ValueError('missing GLEANIT_PUBLISH_TOKEN (run through scripts/release.sh)')
         with tempfile.TemporaryDirectory() as tmp:
             plan = Path(tmp)/'plan.json'
             plan.write_text(json.dumps(intent, indent=2))

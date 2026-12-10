@@ -5,8 +5,9 @@
 #
 # Linux x64 and arm64 runtimes are built with cargo-zigbuild against glibc 2.36, so the floor does
 # not follow this machine's glibc; arm64 is cross-compiled. The signed directory goes to
-# ~/.cache/gleanit-release/vX.Y.Z (GLEANIT_RELEASE_DIST overrides). The private key is
-# ~/.config/gleanit-release/release-signing.pem (or RELEASE_SIGNING_KEY_FILE).
+# ~/.cache/gleanit-release/vX.Y.Z (GLEANIT_RELEASE_DIST overrides). The signing key (notes) and the
+# publish-token field come from the Bitwarden secure note "gleanit-release" (unlocked with BW_SESSION,
+# or the master password when prompted) and live in /dev/shm only while this script runs.
 # Without --build-only it then pushes the tag, publishes the GitHub archive and commits to R2;
 # the writer moves the previous preview to stable. gleanit-api and the website deploy from main.
 set -euo pipefail
@@ -18,7 +19,6 @@ VERSION=${TAG#v}
 GLIBC=2.36
 HOME_DIR=$HOME/.cache/gleanit-release
 DIST=${GLEANIT_RELEASE_DIST:-$HOME_DIR/$TAG}
-KEY=${RELEASE_SIGNING_KEY_FILE:-$HOME/.config/gleanit-release/release-signing.pem}
 TOOLS=$HOME_DIR/tools
 
 cd "$(git rev-parse --show-toplevel)"
@@ -29,6 +29,17 @@ COMMIT=$(git rev-parse HEAD)
 CRATE=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
 [ "$CRATE" = "$VERSION" ] || { echo "Cargo workspace version $CRATE != $VERSION" >&2; exit 1; }
 [ ! -e "$DIST" ] || { echo "$DIST already exists" >&2; exit 1; }
+SECRETS=$(mktemp -d /dev/shm/gleanit-release.XXXXXX)
+SRC=$(mktemp -d)
+trap 'rm -rf "$SECRETS" "$SRC"' EXIT
+[ -n "${BW_SESSION:-}" ] || BW_SESSION=$(bw unlock --raw)
+export BW_SESSION
+bw sync >/dev/null
+ITEM=$(bw get item gleanit-release)
+KEY=$SECRETS/release-signing.pem
+(umask 077; jq -er .notes <<<"$ITEM" > "$KEY")
+export GLEANIT_PUBLISH_TOKEN
+GLEANIT_PUBLISH_TOKEN=$(jq -er '.fields[] | select(.name == "publish-token") | .value' <<<"$ITEM")
 bash scripts/check-release-key.sh --key "$KEY"
 
 # Pinned build tools, kept outside the repository.
@@ -40,8 +51,6 @@ export PATH="$TOOLS/bin:$TOOLS/venv/bin:$PATH" CARGO_TARGET_DIR="$HOME_DIR/targe
 rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu >/dev/null
 
 # Build from the tag's exact tree, never from workspace leftovers.
-SRC=$(mktemp -d)
-trap 'rm -rf "$SRC"' EXIT
 git archive "$TAG" | tar -x -C "$SRC"
 (cd "$SRC/surfaces/web" && npm ci --no-audit --no-fund && npm run build)
 mkdir -p "$DIST"
@@ -57,6 +66,7 @@ for pair in x64:x86_64-unknown-linux-gnu arm64:aarch64-unknown-linux-gnu; do
 done
 python3 scripts/release_producer.py inventory "$DIST" --tag "$TAG"
 bash scripts/gen-sums.sh "$DIST" --tag "$TAG" --commit "$COMMIT" --key "$KEY"
+rm -f "$KEY"
 echo "signed $TAG at $DIST"
 [ "$PUBLISH" = 1 ] || exit 0
 

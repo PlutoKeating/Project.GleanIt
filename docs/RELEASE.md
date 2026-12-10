@@ -70,8 +70,8 @@
 | 项目 | 值 / 位置 |
 | --- | --- |
 | 签名算法 | Ed25519（PKCS#8 PEM 私钥，`openssl pkeyutl -sign -rawin`） |
-| 签名私钥 | 维护者本机 `~/.config/gleanit-release/release-signing.pem`（`0600`，或 `RELEASE_SIGNING_KEY_FILE`） |
-| 发布能力 | 本机 `~/.config/gleanit-release/publish-token`，与 Worker secret `RELEASE_PUBLISH_TOKEN` 同值 |
+| 签名私钥 | Bitwarden 安全笔记 `gleanit-release` 的正文（PKCS#8 PEM）；打包时取到 `/dev/shm`，签完即删 |
+| 发布能力 | 同一笔记的隐藏字段 `publish-token`，与 Worker secret `RELEASE_PUBLISH_TOKEN` 同值 |
 | 内置公钥（安装器） | `QbWLzC1yhOWroLTHtHiAAvVWq1UtWDiQP--D9wHaLU8`（raw 32 字节 base64url） |
 | 公钥落点 | `scripts/install.sh`、官网 release-signing 文档 |
 
@@ -81,7 +81,7 @@
   才能证明「用户机器上的安装器认得这把钥匙」。
 - 一个版本在 preview 期间，维护者在真实宿主上用官网安装器（未做任何 test-pubkey 覆盖）安装它并确认
   `glit --version` 精确等于发布版本；有了这份证据才发布下一版，writer 轮转时它才进入 stable。
-- **轮换密钥**必须同一次变更内同步：本机私钥、`scripts/install.sh`、官网文档，以及已发布
+- **轮换密钥**必须同一次变更内同步：Bitwarden 笔记 `gleanit-release` 里的私钥、`scripts/install.sh`、官网文档，以及已发布
   Release 的说明。旧公钥无法验证新签名，混用会让所有安装失败。
 - 私钥绝不入库；本地演练必须用一次性的 throwaway key（第 6 节）。
 
@@ -121,7 +121,7 @@ scripts/release.sh v2.0.0 --build-only            # 演练：只构建并签名�
 
 - `release.sh` 只在 HEAD 等于该 tag 的干净 checkout 上运行；用 `git archive` 取出 tag 的源码，在宿主机以 `cargo zigbuild --target <triple>.2.36` 构建 x64 与 arm64（arm64 交叉编译），glibc 下限钉在 2.36，不随开发机升高。锁版本的 zig（PyPI `ziglang`）与 `cargo-zigbuild` 第一次运行时装进 `~/.cache/gleanit-release/tools`，编译缓存在同目录 `target/`。产物先过 `inventory`，再用本机私钥生成 `SHA256SUMS` 与 `SHA256SUMS.sig`，然后推送 tag 并依次运行下面两步。中途失败时修好原因，对同一目录单独重跑失败的那一步：`python3 scripts/release_producer.py github|r2 ~/.cache/gleanit-release/vX.Y.Z --tag vX.Y.Z`。
 - `github` 在消费前按安装器公钥、tag 的提交、清单与实际文件再验证；建草稿、逐件上传并核对服务端摘要，再公开。同名对象只有大小与 SHA-256 全部相符才复用，冲突时停止，不删除或覆盖资产。GitHub 的 prerelease 标记按版本后缀确定，不参与 R2 渠道选择。
-- `r2` 只接受已公开的 GitHub 发行，artifact ID 即该发行的数字 ID；生成 writer 输入后调用 `scripts/release_writer.py publish`，令牌取 `GLEANIT_PUBLISH_TOKEN` 或本机 `publish-token`。失败只重跑失败的那一步，用同一目录；目录丢失则停止，由维护者决定后续版本，不移动 tag。
+- `r2` 只接受已公开的 GitHub 发行，artifact ID 即该发行的数字 ID；生成 writer 输入后调用 `scripts/release_writer.py publish`，令牌取环境变量 `GLEANIT_PUBLISH_TOKEN`（`release.sh` 从 Bitwarden 取出后设置）。单独重跑时先 `export GLEANIT_PUBLISH_TOKEN=$(bw get item gleanit-release | jq -r '.fields[] | select(.name == "publish-token") | .value')`。失败只重跑失败的那一步，用同一目录；目录丢失则停止，由维护者决定后续版本，不移动 tag。
 - Writer 输入：`schemaVersion:1`、`product:gleanit`、`version`（含 v）、`sourceCommit`、`artifactId`、`manifestSha256`（原始 `SHA256SUMS` 字节）、`files`。四个 file 各有 `name`、`key=files/<tag>/<name>`、`size` 和小写十六进制 `sha256`。只接受精确的 Linux 双架构集合，拒绝旧包名、缺件、额外文件与重复。原签名文本不转码，plan 不作为发布对象。artifact ID 作追踪，不是凭据或发布序号。
 - writer 只能写 GleanIt **独立私有发行桶**。写入必须传 R2 原生 SHA-256；复用对象前核对原生摘要与大小，异字节拒绝覆盖，完整回读核验后才条件更新 `channels.json`。由 writer 分配序号、处理代数竞争和幂等重试，不从 tag 后缀推导槽位。初始化、发布/撤回/清理的凭据隔离与故障恢复见[写入合同](../services/gleanit-api/RELEASE_WRITER.md)。
 

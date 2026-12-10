@@ -12,7 +12,7 @@
 python3 scripts/release_producer.py r2 ~/.cache/gleanit-release/vX.Y.Z --tag vX.Y.Z
 ```
 
-它按 tag 的提交与安装器公钥重新验证目录，以已公开 GitHub 发行的数字 ID 作 artifact ID 生成 plan，再调用 `scripts/release_writer.py publish`。只向 writer 提供 `GLEANIT_WRITER_ORIGIN`（默认 `https://gleanit.plutokeating.beer`）和发布能力 `GLEANIT_PUBLISH_TOKEN`（默认读 `~/.config/gleanit-release/publish-token`，与 Worker secret `RELEASE_PUBLISH_TOKEN` 同值）。writer 客户端不跟重定向，不拉外部 URL，不解析源码重造清单。每个 token 独立随机，publish、withdraw、gc 三种能力互不相同。
+它按 tag 的提交与安装器公钥重新验证目录，以已公开 GitHub 发行的数字 ID 作 artifact ID 生成 plan，再调用 `scripts/release_writer.py publish`。只向 writer 提供 `GLEANIT_WRITER_ORIGIN`（默认 `https://gleanit.plutokeating.beer`）和发布能力 `GLEANIT_PUBLISH_TOKEN`（`scripts/release.sh` 从 Bitwarden 安全笔记 `gleanit-release` 的 `publish-token` 字段取出，与 Worker secret `RELEASE_PUBLISH_TOKEN` 同值）。writer 客户端不跟重定向，不拉外部 URL，不解析源码重造清单。每个 token 独立随机，publish、withdraw、gc 三种能力互不相同。
 
 在同一窄前缀下：
 
