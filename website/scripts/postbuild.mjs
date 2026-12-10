@@ -7,10 +7,10 @@
 //   4. _redirects：已删除页面的旧地址 301 到新页面（清单在 app/lib/moved.json）
 //   5. 每个 HTML 的 <head> 最前面插入按页计算的内联脚本 CSP（含每个内联脚本的 sha256），
 //      并补 <link rel="canonical">；hreflang 由 app/root.tsx 在渲染时输出
-//   6. 断言每页 CSP 覆盖了该页所有内联脚本（漏一个就会被浏览器拦掉，宁可构建失败）
-//   7. 断言每页的骨架符合设计系统：<body> 最前面是光学地平线与胶片颗粒，内容包在 .gleanit-page 里，
-//      至多一个白色主按钮；光学脚本与字体确实从 packages/design-system 进了产物
-//   8. sitemap.xml / robots.txt
+//   6. 字体许可证随字体放进 assets/
+//   7. sitemap.xml / robots.txt
+//   8. Pages 构建只允许站点文件（拒绝 _worker.js 等可执行入口）
+// 产物断言（CSP 覆盖、设计系统骨架、字体与光学脚本同源）在 scripts/pages-build.test.mjs，本地 `npm run check` 运行。
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -117,45 +117,11 @@ for (const file of pages) {
   if (!isErrorPage(file)) {
     html = html.replace(/<\/head>/i, `<link rel="canonical" href="${urlFor(file)}"></head>`);
   }
-  // Anti-regression: the CSP must cover every inline script on this page (no missing hash).
-  for (const match of html.matchAll(INLINE)) {
-    if (!csp.includes(sha(match[1] ?? ""))) throw new Error(`postbuild: inline script on ${file} is outside the CSP`);
-  }
-  // 设计系统的页面骨架：两层光学层是 <body> 最前面的两个子元素，内容包在 .gleanit-page 里。
-  if (!file.includes("__spa-fallback")) {
-    if (!/<body[^>]*><div class="gleanit-optical-horizon(?: is-reading)? gleanit-dusk" aria-hidden="true"><\/div><div class="gleanit-grain" aria-hidden="true"><\/div><div class="gleanit-page/.test(html)) {
-      throw new Error(`postbuild: ${file} does not start with the optical horizon, the grain and .gleanit-page`);
-    }
-    if ((html.match(/class="gleanit-btn-white/g) ?? []).length > 1) throw new Error(`postbuild: ${file} has more than one white primary button`);
-    if (!/<script src="\/assets\/optics-[\w-]+\.js" defer=""><\/script>/.test(html)) throw new Error(`postbuild: ${file} does not load the optics script`);
-    if (/glit chat/.test(html)) throw new Error(`postbuild: ${file} mentions an unavailable chat command`);
-    const title = html.match(/<title>([^<]*)<\/title>/i)?.[1] ?? "";
-    if (!title.includes("GleanIt") || title.includes("Quetzalcoatl")) throw new Error(`postbuild: ${file} has the wrong <title> (${title})`);
-    const siteName = html.match(/<meta property="og:site_name" content="([^"]*)"/i)?.[1];
-    if (siteName !== "GleanIt") throw new Error(`postbuild: ${file} has the wrong og:site_name (${siteName})`);
-  }
   writeFileSync(file, html);
   touched += 1;
 }
 
-// 光学脚本与字体必须原样来自设计系统：逐字节比对，防止官网里悄悄长出第二份。
 const system = fileURLToPath(new URL("../../packages/design-system", import.meta.url));
-const assets = readdirSync(join(client, "assets"));
-const optics = assets.find((name) => /^optics-[\w-]+\.js$/.test(name));
-if (!optics || !readFileSync(join(client, "assets", optics)).equals(readFileSync(join(system, "scripts", "optics.js")))) {
-  throw new Error("postbuild: the optics script in the build is not the design system's scripts/optics.js");
-}
-const favicon = readFileSync(join(client, "favicon.svg"), "utf8");
-if (!favicon.includes('aria-label="GleanIt"') || favicon.includes("Quetzalcoatl")) {
-  throw new Error("postbuild: favicon.svg does not carry the public GleanIt name");
-}
-for (const font of readdirSync(join(system, "fonts")).filter((name) => name.endsWith(".woff2"))) {
-  const stem = font.replace(/\.woff2$/, "");
-  const built = assets.find((name) => name.startsWith(`${stem}-`) && name.endsWith(".woff2"));
-  if (!built || !readFileSync(join(client, "assets", built)).equals(readFileSync(join(system, "fonts", font)))) {
-    throw new Error(`postbuild: font ${font} in the build is not the design system's copy`);
-  }
-}
 for (const license of ["LICENSE-jetbrains-mono.txt", "LICENSE-sora.txt"]) {
   copyFileSync(join(system, "fonts", license), join(client, "assets", license));
 }
@@ -174,12 +140,7 @@ const sitemap = [
 writeFileSync(join(client, "sitemap.xml"), sitemap);
 writeFileSync(join(client, "robots.txt"), `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
 
-// 两个站点都需要安装脚本、响应头和重定向规则。
-for (const name of ["install", "_headers", "_redirects"]) {
-  if (!existsSync(join(client, name))) throw new Error(`postbuild: missing ${name} in the Pages output`);
-}
-
-console.log(`postbuild: ${touched} pages got a per-page CSP and passed the shell check, ${urls.length} URLs in sitemap.xml, ${moved.length * 2} redirects`);
+console.log(`postbuild: ${touched} pages got a per-page CSP, ${urls.length} URLs in sitemap.xml, ${moved.length * 2} redirects`);
 
 // Pages 会把 _worker.js 当作可执行入口；只接受预渲染页面和本站实际使用的静态资源。
 if (standalone) {

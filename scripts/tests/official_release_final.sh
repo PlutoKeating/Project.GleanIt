@@ -6,7 +6,7 @@ case "${1:-}" in
   fixtures)
     python3 -B scripts/tests/release_producer_test.py -v
     python3 -B scripts/tests/public_release_archives_test.py -v
-    (cd website && npm ci && npm run build:pages)
+    (cd website && npm ci && npm run build:pages && npm run test:pages)
     cmp scripts/install.sh website/pages-build/client/install
     export GLEANIT_INSTALLER="$PWD/website/pages-build/client/install"
     (cd services/gleanit-api && npm ci && npm run build:worker)

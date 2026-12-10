@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 
@@ -57,4 +58,44 @@ test('download pages retain the canonical origin and permit requests to the rele
   assert.ok(read('_headers').includes(`connect-src 'self' ${canonical}`));
   const js = readdirSync(new URL('assets/', output)).filter(file => file.endsWith('.js')).map(file => read(`assets/${file}`)).join('\n');
   assert.doesNotMatch(js, /api\.github\.com|registry\.npmjs\.org|quetzal\.plutokeating\.beer\/api\/releases/);
+});
+
+const pages = readdirSync(output, { recursive: true }).filter(name => name.endsWith('.html'));
+const system = new URL('../../packages/design-system/', import.meta.url);
+
+test('every inline script is covered by its page CSP', () => {
+  const sha = (body) => `'sha256-${createHash('sha256').update(body, 'utf8').digest('base64')}'`;
+  for (const name of pages) {
+    const html = read(name);
+    const csp = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/)?.[1] ?? '';
+    for (const [, body] of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)) {
+      assert.ok(csp.includes(sha(body ?? '')), `inline script on ${name} is outside the CSP`);
+    }
+  }
+});
+
+test('every page follows the design-system shell and names', () => {
+  for (const name of pages.filter(n => !n.includes('__spa-fallback'))) {
+    const html = read(name);
+    assert.match(html, /<body[^>]*><div class="gleanit-optical-horizon(?: is-reading)? gleanit-dusk" aria-hidden="true"><\/div><div class="gleanit-grain" aria-hidden="true"><\/div><div class="gleanit-page/, name);
+    assert.ok((html.match(/class="gleanit-btn-white/g) ?? []).length <= 1, `${name} has more than one white primary button`);
+    assert.match(html, /<script src="\/assets\/optics-[\w-]+\.js" defer=""><\/script>/, name);
+    assert.doesNotMatch(html, /glit chat/, name);
+    const title = html.match(/<title>([^<]*)<\/title>/i)?.[1] ?? '';
+    assert.ok(title.includes('GleanIt') && !title.includes('Quetzalcoatl'), `${name} title ${title}`);
+    assert.equal(html.match(/<meta property="og:site_name" content="([^"]*)"/i)?.[1], 'GleanIt', name);
+  }
+});
+
+test('optics script, fonts and favicon are the design system\'s own copies', () => {
+  const assets = readdirSync(new URL('assets/', output));
+  const bytes = (url) => readFileSync(url);
+  const optics = assets.find(name => /^optics-[\w-]+\.js$/.test(name));
+  assert.ok(optics && bytes(new URL(`assets/${optics}`, output)).equals(bytes(new URL('scripts/optics.js', system))));
+  for (const font of readdirSync(new URL('fonts/', system)).filter(name => name.endsWith('.woff2'))) {
+    const built = assets.find(name => name.startsWith(`${font.replace(/\.woff2$/, '')}-`) && name.endsWith('.woff2'));
+    assert.ok(built && bytes(new URL(`assets/${built}`, output)).equals(bytes(new URL(`fonts/${font}`, system))), font);
+  }
+  const favicon = read('favicon.svg');
+  assert.ok(favicon.includes('aria-label="GleanIt"') && !favicon.includes('Quetzalcoatl'));
 });

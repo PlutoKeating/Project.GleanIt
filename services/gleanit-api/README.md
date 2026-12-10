@@ -256,7 +256,7 @@ npm run dev:devices
 |---|---|
 | Root directory | `services/gleanit-api` |
 | Node | 构建变量 `NODE_VERSION=24`（含 `node:sqlite`） |
-| Build command | `npm ci && npm run typecheck`（只使用本目录 `package-lock.json`；Wrangler 在部署步骤打包） |
+| Build command | `npm ci`（只使用本目录 `package-lock.json`；Wrangler 在部署步骤打包。类型检查与测试在本地跑：`npm run build:worker`） |
 | Deploy command | `npm run deploy -- --keep-vars`（展开为 `wrangler deploy -c wrangler.production.jsonc --keep-vars`，保留现网 vars；既有 Secret 不写入仓库） |
 
 部署凭据引用 Cloudflare 已有 Workers Builds token，不创建新令牌、不复制令牌值。构建不运行 Rust、官网或原生发行流程，不执行 D1 迁移。首次连接只保存配置，首个成功构建仍需核对构建日志的 Git SHA 与实际 Worker version；不能以连接成功代替部署验收。

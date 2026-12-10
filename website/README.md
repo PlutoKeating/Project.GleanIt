@@ -70,9 +70,10 @@ npm run check      # typecheck + test + build
 ```bash
 npm ci
 npm run build:pages
+npm run test:pages
 ```
 
-从干净 checkout 的 `website/` 执行。构建检查输出目录的文件类型与路径；发现 `_worker.js`、`.env` 或 `.map` 等非站点文件会报错。产物测试读取安装脚本、响应头、跳转规则与中英文下载页；缺少产物就失败。构建不申请绑定、不上传，也不改变镜像构建的 `build/client/`。
+从干净 checkout 的 `website/` 执行，再运行 `npm run test:pages`（本地 `npm run check` 已包含）。构建只检查输出目录的文件类型与路径：发现 `_worker.js`、`.env` 或 `.map` 等非站点文件会报错。产物测试不在 Pages 构建里跑，它读取安装脚本、响应头、跳转规则、中英文下载页、每页 CSP 覆盖、设计系统骨架，以及光学脚本、字体与 favicon 是否与设计系统同源；缺少产物就失败。构建不申请绑定、不上传，也不改变镜像构建的 `build/client/`。
 
 本地检查 Pages 响应头与跨域下载时，从仓库外的空目录运行 `npx wrangler@4.170.0 pages dev /绝对路径/website/pages-build/client`。`npm run preview` 预览的是镜像 Worker，不用于这项验收。
 
