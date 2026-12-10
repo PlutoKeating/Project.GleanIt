@@ -17,12 +17,12 @@
     "build:pages": "VITE_GLEANIT_PAGES=1 react-router build && VITE_GLEANIT_PAGES=1 node scripts/postbuild.mjs",
     "prepreview": "npm run gen:install",
     "preview": "wrangler dev",
-    "postbuild:pages": "node --test scripts/pages-build.test.mjs",
+    "test:pages": "node --test scripts/pages-build.test.mjs",
     "pretypecheck": "npm run gen:install",
     "typecheck": "tsc --noEmit",
     "pretest": "npm run gen:install",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run test && npm run build"
+    "check": "npm run typecheck && npm run test && npm run build && npm run build:pages && npm run test:pages"
   },
   "dependencies": {
     "react": "19.3.1",

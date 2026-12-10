@@ -204,7 +204,7 @@ curl 和 wget 都要求索引、清单、签名的最终 HTTP 状态为 200。�
    bash scripts/tests/official_release_final.sh fixtures
    ```
 
-   `build:pages` 含产物检查；`build:worker` 含 workerd/R2 安装夹具及打包 dry-run。网络门禁包住整个安装器套件；退出 77 表示环境阻塞，不能算通过。夹具使用临时测试钥及安全桩 `glit`，不能证明真实发行包可装。
+   `build:pages` 只构建，产物测试是 `test:pages`；`build:worker` 含 workerd/R2 安装夹具及打包 dry-run。网络门禁包住整个安装器套件；退出 77 表示环境阻塞，不能算通过。夹具使用临时测试钥及安全桩 `glit`，不能证明真实发行包可装。
 
 2. **实包联通**：从公开 GitHub Release 取得首迁 `v2.1.5`、`v2.1.6` 的原始 `SHA256SUMS`、`.sig` 及清单内**全部**原件，不能只取 Linux 包。此项只需内置公钥，无需生产签名私钥或 GitHub token。下面的入口会核对两个普通 tag、原始成功 workflow run、未过期的 `release-bundle` artifact ID、15 件 GitHub 摘要、Ed25519 清单与 commit 行，并在目标目录生成两份 writer plan；目标目录在仓库外且可断点复用已核对的原件：
 
