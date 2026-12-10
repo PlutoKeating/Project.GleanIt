@@ -155,6 +155,12 @@ macro_rules! redacted {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(concat!(stringify!($t), " { [REDACTED] }")) }
     })+};
 }
+impl SessionAuthorization {
+    /// This attempt's own `login_required`/`interaction_required` callback.
+    pub fn is_login_interrupted(&self, callback: &str) -> bool {
+        self.pending.is_login_interrupted(callback)
+    }
+}
 redacted!(AccountSession, AccountAccess, SessionAuthorization);
 
 impl AccountSession {

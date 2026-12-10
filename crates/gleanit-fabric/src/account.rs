@@ -467,7 +467,7 @@ pub fn issuer_callback_path(config: &ControlPlaneConfig) -> String {
 }
 
 impl PendingAuthorization {
-    fn callback_code(&self, callback: &str) -> AccountResult<Zeroizing<String>> {
+    fn callback_url(&self, callback: &str) -> AccountResult<Url> {
         if callback.len() > 16 * 1024
             || callback.split_once('?').map(|(base, _)| base) != Some(self.redirect.as_str())
         {
@@ -477,6 +477,38 @@ impl PendingAuthorization {
         if url.fragment().is_some() || url.as_str() != callback {
             return Err(AccountError::InvalidCallback);
         }
+        Ok(url)
+    }
+
+    /// True only for this attempt's own interruption callback: exact redirect,
+    /// matching `state`, no `code`, and `error=login_required|interaction_required`.
+    /// CausallyID sends it when the user returns to the app after a login was
+    /// interrupted; the caller may then start one fresh authorization.
+    pub fn is_login_interrupted(&self, callback: &str) -> bool {
+        let Ok(url) = self.callback_url(callback) else {
+            return false;
+        };
+        let mut keys = BTreeSet::new();
+        let (mut state_ok, mut interrupted) = (false, false);
+        for (key, value) in url.query_pairs() {
+            if !keys.insert(key.to_string()) {
+                return false;
+            }
+            match key.as_ref() {
+                "state" => state_ok = value == self.state.as_str(),
+                "error" => {
+                    interrupted =
+                        matches!(value.as_ref(), "login_required" | "interaction_required")
+                }
+                "iss" if value != self.issuer => return false,
+                _ => (),
+            }
+        }
+        state_ok && interrupted && !keys.contains("code")
+    }
+
+    fn callback_code(&self, callback: &str) -> AccountResult<Zeroizing<String>> {
+        let url = self.callback_url(callback)?;
         let mut keys = BTreeSet::new();
         let mut state = None;
         let mut code = None;

@@ -22,7 +22,7 @@ for (let i = 0; i < 4; i++) {
   writeFileSync(home + '/browser-hop.json', JSON.stringify({ hop: i, status: result.status }));
   if (result.status === 302) {
     let settings = {}; try { settings = JSON.parse(readFileSync(home + '/settings.json')); } catch {}
-    if (settings.holdBrowser) { writeFileSync(home + '/browser-held', 'held'); break; }
+    if (settings.holdBrowser) { writeFileSync(home + '/browser-location', result.location); writeFileSync(home + '/browser-held', 'held'); break; }
     next = result.location; continue;
   }
   writeFileSync(home + '/browser-result.json', JSON.stringify({ status: result.status }));

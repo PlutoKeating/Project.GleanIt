@@ -8,6 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Shown when the login window ends (timeout or cancelled) before a code arrives.
+const INTERRUPTED: &str = "登录被打断，请重新运行 `glit login`";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const READ_POLL: Duration = Duration::from_millis(100);
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(150);
@@ -39,8 +41,8 @@ pub fn authorize(
         .local_addr()
         .map_err(|_| error("callback listener unavailable"))?;
     let Reply::Authorization {
-        operation,
-        url,
+        mut operation,
+        mut url,
         callback_path,
     } = call(
         client,
@@ -117,6 +119,24 @@ pub fn authorize(
                         callback: format!("http://{addr}{target}"),
                     },
                 );
+                // An interrupted login returns with `login_required`; the daemon
+                // starts one fresh attempt and this same listener stays up for it.
+                if let Ok(Reply::Authorization {
+                    operation: next,
+                    url: next_url,
+                    ..
+                }) = &reply
+                {
+                    operation = next.clone();
+                    url = next_url.clone();
+                    respond(
+                        &mut stream,
+                        "302 Found",
+                        &format!("Location: {url}\r\n"),
+                        "Continue in your browser",
+                    );
+                    continue;
+                }
                 respond(
                     &mut stream,
                     if reply.is_ok() {
@@ -136,7 +156,7 @@ pub fn authorize(
                 respond(&mut stream, "404 Not Found", "", "Not found");
             }
         }
-        Err(error("login expired"))
+        Err(error(INTERRUPTED))
     })();
     // Closing the listener does not depend on the daemon acknowledging cleanup.
     drop(listener);
@@ -153,7 +173,7 @@ pub fn authorize(
 fn check_pending(client: &IpcClient, deadline: Instant, next: &mut Instant) -> Result<()> {
     let now = Instant::now();
     if now >= deadline {
-        return Err(error("login expired"));
+        return Err(error(INTERRUPTED));
     }
     if now < *next {
         return Ok(());
@@ -164,7 +184,7 @@ fn check_pending(client: &IpcClient, deadline: Instant, next: &mut Instant) -> R
     )?;
     if !matches!(response, IpcResponse::Account(Reply::Status(status)) if status.state == "login_pending")
     {
-        return Err(error("login cancelled or expired"));
+        return Err(error(INTERRUPTED));
     }
     *next = Instant::now() + Duration::from_millis(500);
     Ok(())

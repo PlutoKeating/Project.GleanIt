@@ -1147,3 +1147,206 @@ fn empty_home_is_offline_unconfigured_and_login_has_no_legacy_secrets() -> TestR
     assert!(!String::from_utf8_lossy(&help.stdout).contains("--token"));
     Ok(())
 }
+
+/// One raw HTTP GET to the CLI's loopback listener, as a browser would send it.
+/// Returns the status line's code and the `Location` header, if any.
+fn loopback_get(
+    addr: &str,
+    target: &str,
+) -> Result<(u16, Option<String>), Box<dyn std::error::Error>> {
+    use std::io::{Read, Write};
+    let mut socket = std::net::TcpStream::connect(addr)?;
+    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+    write!(socket, "GET {target} HTTP/1.1\r\nHost: {addr}\r\n\r\n")?;
+    let mut text = String::new();
+    socket.read_to_string(&mut text)?;
+    let status = text.split(' ').nth(1).ok_or("status")?.parse()?;
+    let location = text
+        .lines()
+        .find_map(|line| line.strip_prefix("Location: "))
+        .map(str::to_string);
+    Ok((status, location))
+}
+
+/// Starts a held login and returns the CLI, its loopback address and the first
+/// authorization URL the browser was sent to.
+fn held_login(
+    fixture: &Fixture,
+    home: &Home,
+) -> Result<(Child, String, String), Box<dyn std::error::Error>> {
+    fixture.settings(serde_json::json!({"holdBrowser":true}))?;
+    let child = fixture
+        .login_command(home)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    assert!(wait_until(Duration::from_secs(5), || fixture
+        .home
+        .0
+        .join("browser-held")
+        .exists()));
+    let argv: Vec<String> = serde_json::from_slice(&fs::read(fixture.home.0.join("opener.json"))?)?;
+    let addr = argv[0]
+        .strip_prefix("http://")
+        .and_then(|s| s.strip_suffix("/start"))
+        .ok_or("start URL")?
+        .to_string();
+    let first = fs::read_to_string(fixture.home.0.join("browser-location"))?;
+    Ok((child, addr, first))
+}
+
+/// Percent-decoded value of one query parameter of an absolute URL.
+fn query(url: &str, key: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let raw = url
+        .split_once('?')
+        .ok_or("query")?
+        .1
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(&format!("{key}=")))
+        .ok_or("query key")?;
+    let bytes = raw.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            out.push(u8::from_str_radix(&raw[i + 1..i + 3], 16)?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    Ok(String::from_utf8(out)?)
+}
+
+fn finish_cli(mut child: Child) -> Result<std::process::Output, Box<dyn std::error::Error>> {
+    if !wait_until(Duration::from_secs(5), || {
+        child.try_wait().ok().flatten().is_some()
+    }) {
+        child.kill()?;
+    }
+    Ok(child.wait_with_output()?)
+}
+
+#[test]
+fn interrupted_login_retries_once_on_the_same_listener_then_completes() -> TestResult {
+    let fixture = Fixture::new()?;
+    let home = Home::new()?;
+    assert!(home.cli(&["up"])?.status.success());
+    let (child, addr, first) = held_login(&fixture, &home)?;
+    let (redirect, state1) = (query(&first, "redirect_uri")?, query(&first, "state")?);
+    let path = redirect
+        .strip_prefix(&format!("http://{addr}"))
+        .ok_or("redirect")?;
+    // D scenario: the account center sends the user back with login_required.
+    let (status, location) = loopback_get(
+        &addr,
+        &format!(
+            "{path}?error=login_required&error_description=Sign+in+again+to+continue&state={state1}"
+        ),
+    )?;
+    assert_eq!(
+        status, 302,
+        "first interruption must start a new authorization"
+    );
+    let second = location.ok_or("Location")?;
+    assert_ne!(
+        query(&second, "state")?,
+        state1,
+        "retry needs a fresh state"
+    );
+    assert_ne!(
+        query(&second, "code_challenge")?,
+        query(&first, "code_challenge")?,
+        "retry needs a fresh PKCE challenge"
+    );
+    assert_eq!(query(&second, "redirect_uri")?, redirect);
+    // The browser has a session, so the retried authorization returns a code.
+    let hop = Command::new("curl")
+        .args(["-s", "-o", "/dev/null", "-D", "-", "--cacert"])
+        .arg(fixture.home.0.join("ca.pem"))
+        .arg(&second)
+        .output()?;
+    let hop = String::from_utf8(hop.stdout)?;
+    let callback = hop
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("location: ")
+                .or(line.strip_prefix("Location: "))
+        })
+        .ok_or("callback location")?
+        .trim()
+        .strip_prefix(&format!("http://{addr}"))
+        .ok_or("callback host")?
+        .to_string();
+    assert_eq!(loopback_get(&addr, &callback)?.0, 200);
+    let output = finish_cli(child)?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fixture.counts()?["token"], 1);
+    Ok(())
+}
+
+#[test]
+fn second_interruption_fails_with_a_clear_message() -> TestResult {
+    let fixture = Fixture::new()?;
+    let home = Home::new()?;
+    assert!(home.cli(&["up"])?.status.success());
+    let (child, addr, first) = held_login(&fixture, &home)?;
+    let redirect = query(&first, "redirect_uri")?;
+    let path = redirect
+        .strip_prefix(&format!("http://{addr}"))
+        .ok_or("redirect")?;
+    let (status, location) = loopback_get(
+        &addr,
+        &format!(
+            "{path}?error=login_required&state={}",
+            query(&first, "state")?
+        ),
+    )?;
+    assert_eq!(status, 302);
+    let state2 = query(&location.ok_or("Location")?, "state")?;
+    let (status, location) = loopback_get(
+        &addr,
+        &format!("{path}?error=interaction_required&state={state2}"),
+    )?;
+    eprintln!("D#2 interaction_required -> HTTP {status}, Location {location:?}");
+    assert_eq!((status, location), (400, None), "only one automatic retry");
+    let output = finish_cli(child)?;
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("登录被打断，请重新运行 `glit login`")
+    );
+    assert_eq!(fixture.counts()?["token"], 0);
+    assert!(!addr.is_empty() && std::net::TcpStream::connect(&addr).is_err());
+    Ok(())
+}
+
+#[test]
+fn other_errors_and_foreign_state_fail_without_a_retry() -> TestResult {
+    for query_string in [
+        "error=access_denied&state={state}",
+        "error=login_required&state=forged",
+    ] {
+        let fixture = Fixture::new()?;
+        let home = Home::new()?;
+        assert!(home.cli(&["up"])?.status.success());
+        let (child, addr, first) = held_login(&fixture, &home)?;
+        let redirect = query(&first, "redirect_uri")?;
+        let path = redirect
+            .strip_prefix(&format!("http://{addr}"))
+            .ok_or("redirect")?;
+        let target = format!(
+            "{path}?{}",
+            query_string.replace("{state}", &query(&first, "state")?)
+        );
+        assert_eq!(loopback_get(&addr, &target)?, (400, None), "{query_string}");
+        let output = finish_cli(child)?;
+        assert!(!output.status.success());
+        assert_eq!(fixture.counts()?["token"], 0);
+    }
+    Ok(())
+}

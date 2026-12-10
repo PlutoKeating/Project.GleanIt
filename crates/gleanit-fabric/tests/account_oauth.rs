@@ -443,6 +443,52 @@ async fn callback_rejections_never_exchange_a_code() -> TestResult {
 }
 
 #[tokio::test]
+async fn only_this_attempts_login_required_callback_counts_as_interrupted() -> TestResult {
+    let server = Issuer::start("127.0.0.1")?;
+    let client = server.client().await?;
+    let (url, pending) = client.begin_bound()?;
+    let valid = callback(&url)?;
+    let state = valid.split("&state=").nth(1).ok_or("state")?.to_string();
+    let base = valid.split_once('?').ok_or("base")?.0.to_string();
+    let with = |query: &str| format!("{base}?{query}");
+    for error in ["login_required", "interaction_required"] {
+        assert!(pending.is_login_interrupted(&with(&format!("error={error}&state={state}"))));
+    }
+    // CausallyID also sends error_description; it does not change the verdict.
+    assert!(pending.is_login_interrupted(&with(&format!(
+        "error=login_required&error_description=Sign+in+again+to+continue&state={state}"
+    ))));
+    for bad in [
+        format!("error=access_denied&state={state}"),
+        format!("error=login_required&state=wrong{state}"),
+        "error=login_required".to_string(),
+        format!("error=login_required&code={CODE}&state={state}"),
+        format!("error=login_required&error=login_required&state={state}"),
+        format!("error=login_required&state={state}&iss=https%3A%2F%2Fwrong.invalid"),
+        format!("state={state}"),
+    ] {
+        assert!(!pending.is_login_interrupted(&with(&bad)), "{bad}");
+    }
+    assert!(!pending.is_login_interrupted(&format!(
+        "{}#x",
+        with(&format!("error=login_required&state={state}"))
+    )));
+    assert!(!pending.is_login_interrupted(
+        &with(&format!("error=login_required&state={state}")).replace(":49123/", ":49124/")
+    ));
+    // An interruption is never a code exchange.
+    let result = client
+        .finish(
+            pending,
+            &with(&format!("error=login_required&state={state}")),
+        )
+        .await;
+    assert!(matches!(result, Err(AccountError::InvalidCallback)));
+    assert!(server.requests("/token")?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn discovery_rejects_mismatched_issuer_and_unsafe_endpoints() -> TestResult {
     let server = Issuer::start("127.0.0.1")?;
     for field in [
