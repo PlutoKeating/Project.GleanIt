@@ -34,11 +34,9 @@ struct TempDirGuard {
 
 impl TempDirGuard {
     fn new(prefix: &str) -> Result<Self, Box<dyn Error>> {
-        // Unix socket paths must stay below SUN_LEN; a long repository path can
-        // exceed it. Prefer the harness temp dir when provided.
-        let base_dir = std::env::var_os("TMPDIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
+        // Unix socket paths must stay below SUN_LEN (108 bytes); target/ under a deep
+        // checkout exceeds it, so use the system temp dir (TMPDIR, else /tmp).
+        let base_dir = std::env::temp_dir();
         let uid = Uuid::new_v4().simple().to_string();
         let path = base_dir.join(format!("{prefix}_{}", &uid[..12]));
         fs::create_dir_all(&path)?;

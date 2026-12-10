@@ -1,7 +1,8 @@
 # Changelog
 
-## 未发布
+## 2.3.3
 
+- 测试：沙箱凭据代理用例把 Unix socket 放在系统临时目录（`TMPDIR` 或 `/tmp`），不再因仓库路径太深、`target/tmp` 下的 socket 路径超过 108 字节而失败。
 - 官网下载页与安装文档只承诺实际发行的 Linux x64 / arm64：下载页去掉操作系统页签与 Windows 安装包入口，安装页与文档首页、示意图里 Windows、macOS 的安装说明与表格行改为「目前只提供 Linux（x64、arm64）」。
 - 守护进程：入站的编辑消息处理后在本地 inbox 里也记为完成。此前编辑被直接收录为 Complete，而 inbox 只允许 Pending → Unknown → 完成，跳步写入被拒绝且错误被丢弃，编辑条目一直停在 Pending，每 5 秒被重新收录一次，并持续占用 inbox 的积压上限。现在先记 Unknown 再记完成；写回失败时记录 `stage=RECONCILE_BUSINESS_FAILED`，停在 Unknown 的条目在下一轮只查询已有结果再写回，不重新派发。
 - 测试：账号控制器夹具改为把 Node 适配器构建到私有文件再改名覆盖 `dist/node/main.mjs`。并行测试各自运行 `build:node`，esbuild 原地截断输出文件，另一个测试此时启动的夹具会加载空模块、永远不打印地址，表现为偶发的 `Error: Timeout`。
@@ -9,7 +10,7 @@
 - 发行可以显式晋升：`gleanit-api` 写入接口新增 `promote/<tag>`（独立能力 `RELEASE_PROMOTE_TOKEN`），只把当前 preview 原子地移到 stable 并清空 preview，重放不增代数；`scripts/release.sh vX.Y.Z --promote` 在真实宿主装机验证后调用。此前最新版只能等下一版发布才被轮转进 stable。
 - 发行改为本机打包（eWave ADR-028）：删除 `release.yml`，仓库不再有 GitHub Actions。`scripts/release.sh vX.Y.Z` 在开发机用 cargo-zigbuild 构建 Linux x64 / arm64（glibc 下限 2.36，arm64 交叉编译），用本机私钥签名，再推送 tag、发布 GitHub 归档与 R2 preview；`--build-only` 只构建与签名。
 - `release_producer.py` 不再需要 CI 的 run / artifact ID：`github` 从 CHANGELOG 取正文，`r2` 以公开 GitHub 发行的编号作 artifact ID 并直接调用 writer；writer 计划去掉 `runId` 字段。删除只服务于工作流的 `workflow_contract` 与首迁归档核对脚本。
-- 签名私钥与发布能力只在维护者本机 `~/.config/gleanit-release/`；`gen-sums.sh` 与 `check-release-key.sh` 去掉以环境变量传私钥文本的方式；发布能力已轮换。
+- 签名私钥与发布、晋升能力存在维护者的 Bitwarden 笔记 `gleanit-release`，`scripts/release.sh` 打包时取到内存盘、用完即删；`gen-sums.sh` 与 `check-release-key.sh` 去掉以环境变量传私钥文本的方式；发布能力已轮换。
 
 ## 2.3.2
 
