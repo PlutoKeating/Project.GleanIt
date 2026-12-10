@@ -562,15 +562,6 @@ fn unused_bridge_and_deferred_mobile_ci_are_absent() -> TestResult {
     let daemon_manifest = fs::read_to_string(root.join("crates/gleanit-daemon/Cargo.toml"))?;
     assert!(!daemon_manifest.contains("gleanit-bridge"));
 
-    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
-    for forbidden in [
-        "mobile (deferred",
-        "if: false",
-        "surfaces/ios",
-        "surfaces/android",
-    ] {
-        assert!(!ci.contains(forbidden), "CI 仍保留移动端占位: {forbidden}");
-    }
     let ignore = fs::read_to_string(root.join(".gitignore"))?;
     for forbidden in [
         "surfaces/ios/",

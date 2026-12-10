@@ -1,8 +1,8 @@
 # 发版手册（Release）
 
 本文是 `GleanIt` 的唯一发版操作手册：如何打 tag、需要哪个 Secret、每个资产是什么、
-如何独立验证签名，以及出问题时如何回滚。自动化定义在
-`.github/workflows/release.yml`，本地可先按第 6 节完整演练。
+如何独立验证签名，以及出问题时如何回滚。GitHub Actions 只做上线必需的一条
+`.github/workflows/release.yml`（构建、签名、两端发布）；测试、门禁与演练都在本地完成（第 2、6 节）。
 
 仓库 `Project.GleanIt`，项目 GleanIt，CLI `glit`。2.1.9 起包名与运行时采用 `gleanit`，
 默认 `~/.gleanit`，不提供旧命令别名或目录回退。历史 tag 和签名原件保持原身份。
@@ -59,7 +59,7 @@
 - 当前验收证据与未完成项记录在 `docs/deploy/evidence/2026-12-06-gleanit-glit-rename.md`。
 
 > 红线：维护者确认并推送新 tag 后，原 run 才获准自动留档。任何自动化都不得代替人工确认
-> `main` 已通过 CI；`release.yml` 本身不做 `git push`。
+> 本地门禁已全过；`release.yml` 本身不做 `git push`。
 
 ## 1. 信任根与所需 Secret
 
@@ -75,32 +75,33 @@
 - **发版前的信任根硬门禁**：`sign` job 先运行 `scripts/check-release-key.sh`，把 Secret 派生
   的 raw-32 公钥与 `scripts/install.sh` 内置的生产公钥逐字比较，不一致立即失败。`gen-sums.sh --check` 只能证明签名没坏，这一步
   才能证明「用户机器上的安装器认得这把钥匙」。
-- 签名完成后、上传前，`sign` job 还会用**未做任何 test-pubkey 覆盖**的
-  `scripts/install.sh` 从本地静态服务安装 `dist/` 里的真实 `linux-x64` 包，并断言
-  `glit --version` 精确等于发布版本。信任根分叉或资产布局漂移都会在这一步失败。
+- 发布到 preview 后、晋升 stable 前，维护者在真实宿主上用官网安装器（未做任何 test-pubkey 覆盖）安装
+  该版本并确认 `glit --version` 精确等于发布版本；这是晋升的安装证据。
 - **轮换密钥**必须同一次变更内同步：Secret、`scripts/install.sh`、官网文档，以及已发布
   Release 的说明。旧公钥无法验证新签名，混用会让所有安装失败。
 - 私钥绝不入库；本地演练必须用一次性的 throwaway key（第 6 节）。
 
 ## 2. 发版前检查
 
-1. `main` 的 CI 全绿（见第 7 节矩阵）。
+1. 本地门禁全过（第 5 项）。
 2. `CHANGELOG.md` 顶部有 `## <version>` 小节；`release.yml` 会把它作为 Release 正文，
    缺失或为空时 `publish-github` 失败，不阻塞 R2 目标。
 3. 版本一致性：`Cargo.toml` 的 `[workspace.package] version` 必须与待发版本**完全相等**。
    - 推 tag 时若不相等，`sign` job 直接失败，绝不把 `2.0.0-alpha.1` 的二进制标成 `v2.0.0`。
-   - `workflow_dispatch` 演练只告警，并跳过「从 dist 安装」那一步（版本号不同无法通过精确版本检查）。
    - 安装器的健康检查同样按 `v?` 锚定的完整版本令牌比较：`glit 2.0.0-alpha.1` 不能满足 `2.0.0`。
-4. Rust 工具链由 `rust-toolchain.toml` 固定（`1.99.1`，含 clippy/rustfmt）；CI 的
-   `rustup show` 会读取该文件，本地与 CI 使用同一版本，避免 clippy 漂移。`Cargo.toml` 的
-   `rust-version = "1.99"` 是 MSRV 下限，不是 CI 使用的版本。
-5. 本机可复现的宿主门禁（与 CI 的 `rust` job 等价）：
+4. Rust 工具链由 `rust-toolchain.toml` 固定（`1.99.1`，含 clippy/rustfmt），本地与发行构建读同一文件。
+   `Cargo.toml` 的 `rust-version` 是 MSRV 下限。
+5. 本地门禁（提交与打 tag 前必跑；Go Hub、Web 治理面与官网各自的命令见 `AGENTS.md`「验证」）：
 
    ```bash
    cargo deny check licenses bans sources
    cargo fmt --all -- --check
    cargo clippy --workspace --all-targets -- -D warnings
-   cargo test --workspace
+   xvfb-run -a cargo test --workspace
+   K=$(mktemp -d) && bash scripts/tests/openmls_kat.sh prepare "$K" && bash scripts/tests/openmls_kat.sh test "$K"
+   python3 -B scripts/tests/release_producer_test.py -v
+   python3 -B scripts/tests/public_release_archives_test.py -v
+   bash scripts/tests/windows_installer_hooks.test.sh
    bash scripts/tests/install_verify_sig.test.sh
    bash scripts/tests/gen_sums.test.sh
    bash scripts/tests/docs_links.test.sh
@@ -116,10 +117,7 @@ git push origin v2.0.0                       # 需维护者显式授权
 ```
 
 - 仅对新建、不移动的 `v*` tag 构建。维护者应限制 tag 创建者、禁止覆盖和删除。当前 Linux-only 发行在首个 attempt 构建两件运行时包，验签后将两件包与两件签名元数据上传为不可覆盖的 `release-bundle`。`publish-github` 和 `publish-r2` 各自只依赖 `sign`，从原 run 按同一个数字 artifact ID 下载；archive digest 不符即失败。两端在消费前均按安装器公钥、源提交、tag、清单和实际文件再验证。GitHub 的 prerelease 标记按版本后缀确定，不参与 R2 渠道选择。
-- `workflow_dispatch`（输入 `version`，例如 `2.0.0`）：同一套构建与签名，**不创建 Release**，
-  资产以 `release-bundle` workflow artifact 形式保留 30 天，用于演练。
-- 演练同样需要 `RELEASE_SIGNING_KEY`；没有 Secret 时 `sign` job 会以明确错误失败，
-  绝不产出未签名资产。
+- 没有 `RELEASE_SIGNING_KEY` 时 `sign` job 以明确错误失败，绝不产出未签名资产。
 
 ### 发布失败：只重试原 run 的目标 job
 
@@ -151,7 +149,7 @@ curl -fsSL https://gleanit.plutokeating.beer/install | bash -s -- --version 2.1.
 不能通过清空 home、回退旧备份或自动重建群处理。细则见 [群组存储边界](ARCHITECTURE.md#10-群组)。
 完整跨设备 DirectIp 大 Pack、gossip、严格 NAT 联合验收仍未完成；本次发包不改变该边界。
 
-下表描述新命名下的打包位置；本轮仅产出 Linux 两个 CLI bundle、`SHA256SUMS` 和 `SHA256SUMS.sig`。其他平台行仅供源码接线，不表示本次已发行。
+`release.yml` 每次产出下表四件资产。
 
 `arch` 取值固定为 `x64` / `arm64`（与 `scripts/install.sh` 的架构识别一致；
 `x64` 对应 Go 的 `amd64`）。
@@ -160,40 +158,10 @@ curl -fsSL https://gleanit.plutokeating.beer/install | bash -s -- --version 2.1.
 | --- | --- | --- |
 | `gleanit-<version>-linux-x64.tar.gz` | `bin/glit`、`bin/gleanitd`、`bin/gleanit-sandbox-exec`、`bin/gleanit-tray` | `scripts/install.sh`（Linux x86_64） |
 | `gleanit-<version>-linux-arm64.tar.gz` | 同上，aarch64 构建 | `scripts/install.sh`（Linux arm64） |
-| `gleanit-<version>-hub-linux-x64` | `CGO_ENABLED=0` 静态 `gleanit-hub` | Hub 运维手工部署 |
-| `gleanit-<version>-hub-linux-arm64` | 同上，arm64 | Hub 运维手工部署 |
-| `gleanit-<version>-linux-desktop-x64.tar.gz` | `bin/gleanit-desktop`、`share/applications/*.desktop`、`share/icons/...` | Linux 桌面用户手工安装 |
-| `gleanit-<version>-web.tar.gz` | `surfaces/web` 的 `npm run build` 输出全部静态文件（根为 `index.html`） | 自托管 Web 控制台 |
-| `gleanit-<version>-windows-x64.zip` | Windows 完整运行时（`GleanIt.App.exe` 治理外壳、`glit.exe`、`gleanitd.exe`、沙箱包装器、Web 治理面） | Windows 便携使用 |
-| `gleanit-<version>-windows-x64-Setup.exe` | Velopack per-user 安装器 | Windows 双击安装 |
-| `gleanit-<version>-windows-x64-full.nupkg` | Velopack 更新包 | 自动更新 |
-| `gleanit-<version>-windows-arm64.zip` | Windows arm64 便携 CLI 与 tray | Windows arm64 用户 |
-| `gleanit-<version>-windows-arm64-Setup.exe` | arm64 安装器 | Windows arm64 安装 |
-| `gleanit-<version>-windows-arm64-full.nupkg` | arm64 更新包 | 自动更新 |
-| `gleanit-<version>-dsh-bundle.tgz` | 标准 dsh 适配包 | `dsh plugin add` |
 | `SHA256SUMS` | 每个资产一行 `<sha256>  <文件名>`，外加 `commit <40-hex> <tag>` | 安装器、镜像 Worker、人工复核 |
 | `SHA256SUMS.sig` | `SHA256SUMS` 的 Ed25519 签名（base64 文本） | 安装器、人工复核 |
 
-- **Windows 发布完整运行时与安装器**：x64 与 arm64 都产出便携 zip、Velopack `Setup.exe` 与
-  `full.nupkg`；x64 的 `Setup.exe` 以 `GleanIt.App.exe`（GleanIt 窗口）为主入口，
-  arm64 的 WinUI 外壳仍待验证机。未启用 Authenticode，下载页与 Release 正文写明 SmartScreen 可能提示。
-- **macOS 本轮也不发二进制资产**：SwiftPM 构建由 `macos-15` CI 验证，但 Developer ID 签名
-  与公证未接入；Release 只有 Linux/Web/Hub/Windows 资产。
-- **Web 资产是治理面**：`gleanit-<version>-web.tar.gz` 是守护进程同源托管的治理面静态资源（`glit open` 打开）。
-- **不发布 npm**：`release.yml` 只把 dsh 适配包打成 `gleanit-<version>-dsh-bundle.tgz`
-  挂在 Release；npm 发布需要凭据，未包含在流水线里。
-  正式域读取发行不查询 npm，也不使用 npm 版本封顶。
-
-### Linux 桌面包的安装方式
-
-```bash
-tar -xzf gleanit-<version>-linux-desktop-x64.tar.gz -C "$HOME/.local"
-# 得到 ~/.local/bin/gleanit-desktop 与 share/applications、share/icons
-export PATH="$HOME/.local/bin:$PATH"
-gleanit-desktop --self-test --demo-rows   # 无头自检；正常启动直接运行 gleanit-desktop
-```
-
-桌面端依赖目标发行版的 `libadwaita-1 >= 1.9`（见第 7 节系统库下限）。
+- Windows、macOS、Linux 桌面包、Hub、自托管 Web 包与 dsh 适配包不发行（第 7 节）。
 
 ### 官网 `/api/releases/latest` 的选择规则
 
@@ -216,7 +184,7 @@ curl 和 wget 都要求索引、清单、签名的最终 HTTP 状态为 200。�
 
 默认查询 stable，仅在匹配的 `none` 时查询同架构 preview，并在安装前向 stderr 报实际 tag 与原因。`--channel preview` 不尝试 stable。`--version [v]X.Y.Z[-预发布]` 跳过索引，严格按 tag 取三个文件；命令行优先于 `GLEANIT_VERSION`。自动选版不会覆盖已登记的较高版本；要降级须显式钉住目标版本。旧收据跨 prefix 共用，所以升级前会隔离运行目标 `glit --version` 核对收据。缺少 `timeout`、无法创建网络命名空间或收据不符时也须显式钉住。
 
-`--cn`、`--no-cn` 和 `--mirror` 保留为不改源的兼容开关。`--mirror` 可不带值，也可带官网 HTTPS origin（`gleanit.plutokeating.beer`，可用等号）；自定义 URL 在发请求前拒绝。`GLIT_SITE`、`GLIT_CN_MIRROR`、`GLEANIT_CN` 不能改源。打包 CI 的 `GLIT_RELEASE_BASE` 仅允许显式版本和单个 `http://127.0.0.1:端口[/目录]`；清单 tag、内置公钥和摘要校验不变。测试公钥还须双重显式开关，只能用于回环夹具。
+`--cn`、`--no-cn` 和 `--mirror` 保留为不改源的兼容开关。`--mirror` 可不带值，也可带官网 HTTPS origin（`gleanit.plutokeating.beer`，可用等号）；自定义 URL 在发请求前拒绝。`GLIT_SITE`、`GLIT_CN_MIRROR`、`GLEANIT_CN` 不能改源。本地演练的 `GLIT_RELEASE_BASE` 仅允许显式版本和单个 `http://127.0.0.1:端口[/目录]`；清单 tag、内置公钥和摘要校验不变。测试公钥还须双重显式开关，只能用于回环夹具。
 
 并发安装可以分别下载和验签。写入同一 prefix 前，安装器用 Linux `flock`（util-linux）独占锁定该目录，在锁内重新核对已装版本。备份、替换、健康检查、失败回滚及成功写入版本收据都在锁内完成；取锁失败不替换程序。
 
@@ -281,14 +249,14 @@ sha256sum -c "$ASSET.sha256"      # macOS: shasum -a 256 -c "$ASSET.sha256"
 ```
 
 顺序必须是**先验签、再核哈希**：反过来的话，不可信的清单就能定义「什么算正确」。
-`release.yml` 在上传前执行 `scripts/gen-sums.sh --check`，对签名、commit 行与逐文件哈希
-做同一套校验；任何不一致都会让 job 失败。
+`publish-github` 与 `publish-r2` 在消费签名包前按安装器公钥、源提交、tag、清单和实际文件再验证；
+任何不一致都会让 job 失败。
 
 ## 6. 本地演练（不推送、不建 Release）
 
 只验发布者适配层：`python3 -B scripts/tests/release_producer_test.py -v`（Python ≥ 3.11、OpenSSL）。合成 13 件资产经真实 `gen-sums.sh` 签名，验证 15 件 writer 输入；以本地 GitHub 替身演练上传中断及冲突。它不运行跨平台构建、GitHub Actions 或云端写入。
 
-演练使用与 CI 相同的命令，只把签名密钥换成一次性密钥，产物落在仓库外的临时目录
+演练使用与 `release.yml` 相同的命令，只把签名密钥换成一次性密钥，产物落在仓库外的临时目录
 （避免 `dist/` 变成脏文件）。
 
 ```bash
@@ -304,36 +272,20 @@ openssl genpkey -algorithm ed25519 -out "$WORK/release.pem"
 PUB=$(openssl pkey -in "$WORK/release.pem" -pubout -outform DER \
   | tail -c 32 | openssl base64 -A | tr '+/' '-_' | tr -d '=')
 
-# 2) CLI 包（与 release.yml 的 linux-x64 job 相同）
-cargo build --release -p gleanit-daemon --bins \
-  -p gleanit-sandbox --bin gleanit-sandbox-exec
+# 2) CLI 包（与 release.yml 的 linux job 相同）
+cargo build --release --locked -p gleanit-daemon --bins \
+  -p gleanit-sandbox --bin gleanit-sandbox-exec -p gleanit-tray
 STAGE="$WORK/stage/gleanit-$VERSION-linux-x64"
 mkdir -p "$STAGE/bin"
-cp target/release/glit \
-   target/release/gleanitd \
-   target/release/gleanit-sandbox-exec "$STAGE/bin/"
-chmod 0755 "$STAGE/bin/"*
+(cd surfaces/web && npm ci && npm run build) && cp -r surfaces/web/dist "$STAGE/bin/web"
+for b in glit gleanitd gleanit-sandbox-exec gleanit-tray; do install -m 0755 "target/release/$b" "$STAGE/bin/$b"; done
 tar -czf "$DIST/gleanit-$VERSION-linux-x64.tar.gz" -C "$STAGE" .
 
-# 3) Hub / 桌面 / Web 资产（glibc 目标机才需要 GTK 开发包）
-(cd hub && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
-  -o "$DIST/gleanit-$VERSION-hub-linux-x64" ./cmd/gleanit-hub)
-cargo build -p gleanit-desktop --release
-DS="$WORK/stage/gleanit-$VERSION-linux-desktop-x64"
-mkdir -p "$DS/bin" "$DS/share/applications" "$DS/share/icons/hicolor/scalable/apps"
-cp target/release/gleanit-desktop "$DS/bin/"
-cp surfaces/linux/resources/org.gleanit.Desktop.desktop "$DS/share/applications/"
-cp surfaces/linux/resources/org.gleanit.Desktop.svg \
-  "$DS/share/icons/hicolor/scalable/apps/"
-tar -czf "$DIST/gleanit-$VERSION-linux-desktop-x64.tar.gz" -C "$DS" .
-(cd surfaces/web && npm ci && npm run build && tar -czf \
-  "$DIST/gleanit-$VERSION-web.tar.gz" -C dist .)
-
-# 4) 签名 + 自校验
+# 3) 签名 + 自校验
 bash scripts/gen-sums.sh "$DIST" --tag "v$VERSION" --key "$WORK/release.pem"
 bash scripts/gen-sums.sh "$DIST" --tag "v$VERSION" --check --key "$WORK/release.pem"
 
-# 5) 用本地 HTTP 假发布源证明发布布局可安装
+# 4) 用本地 HTTP 假发布源证明发布布局可安装
 mkdir -p "$WORK/srv/v$VERSION"
 cp "$DIST"/* "$WORK/srv/v$VERSION/"
 python3 -m http.server 18080 --bind 127.0.0.1 --directory "$WORK/srv" &
@@ -351,48 +303,13 @@ HOME="$H" GLIT_PREFIX="$H/prefix" GLEANIT_HOME="$H/qzhome" \
 `every artifact matches SHA256SUMS`；安装器输出签名/sha256 已验证并安装成功；
 `glit --version` 能正常返回。清理：`kill` 掉 HTTP server 后 `rm -rf "$WORK"`。
 
-## 7. CI 矩阵与已知限制
+## 7. 已知限制
 
-| Job | Runner | 内容 | 门禁 |
-| --- | --- | --- | --- |
-| `rust` | ubuntu-26.04 | `cargo deny`、`fmt`、`clippy -D warnings`、`xvfb-run cargo test --workspace` | 阻断 |
-| `go` | ubuntu-24.04 | `CGO_ENABLED=0 go build`、`go vet`、`CGO_ENABLED=1 go test -race`（race 需要 cgo） | 阻断 |
-| `web` | ubuntu-24.04 | `surfaces/web`（typecheck + vitest + Playwright chromium）与 `website`（typecheck + vitest + prerender build）、文档链接、安装器与清单测试 | 阻断 |
-| `linux-desktop` | ubuntu-26.04 | GTK4 release 构建 + `dynamic_link_and_ui`（ELF 动态链接 LGPL-2.1 + 无头 UI 契约） | 阻断 |
-| `macos` | macos-15 | 最小治理外壳 `swift build` | 阻断 |
-| `windows` | windows-2022 | 最小治理外壳 WinUI 3 App 构建；只容忍 runner 缺 Appx/PRI 任务这一已知缺口，C#/XAML/MSBuild 编译器错误一律阻断 | 阻断（窄例外） |
-
-为什么 Rust 两个 job 用 ubuntu-26.04：`surfaces/linux` 的 `libadwaita` crate 开启了
-`v1_9` 特性（`AGENTS.md` §4.1 要求 libadwaita >= 1.9），Ubuntu 24.04 软件源只有 1.5，
-`pkg-config` 探测会直接失败。26.04 与仓库实际验证机一致（libadwaita 1.9.1 / GTK 4.22）。
-Go / Web 等不依赖 GTK 的 job 仍固定在 ubuntu-24.04。
-
-已知限制（诚实记录）：
-
-- **Linux 桌面包的系统库下限**：`gleanit-<version>-linux-desktop-x64.tar.gz` 在
-  ubuntu-26.04 上构建，要求目标发行版提供 `libadwaita-1 >= 1.9` 与兼容的 GTK 4 运行时
-  （如 Ubuntu 26.04+、Fedora 42+）。CLI/Hub 包在 ubuntu-24.04 构建，保持更低的 glibc 下限。
-- **移动端未交付**：iOS / Android 源码由计划 Task 5.1 / 5.2 落地；在源码出现前不存在
-  可运行的移动端 job。`Deferred:` 到对应任务完成。
-- **Windows App 的 Appx/PRI 依赖**：WinUI 3 App 需要 VS 2022 的
-  `Microsoft.Build.AppxPackage.dll`。`windows-2022` 镜像通常自带 UniversalBuildTools，
-  因此 CI 会真实构建；仅当失败日志**只**包含该缺失任务（无 `error CS####` / `XLS####` /
-  `WMC####` / `XamlCompiler` / `error MSB####`）时才判定为已知环境缺口并给出警告，
-  否则按真实编译错误失败。
-- **Windows arm64 构建 `Deferred:`**：本仓库没有 Windows arm64 硬件/VM，WinUI 3 的
-  arm64 交叉构建还依赖 arm64 MSIX 签名资产。当前只验证 x64 源码；恢复 arm64 验证机后
-  再补 `Platform=ARM64` job（不改 `Platforms=x64` 的现有工程契约）。
-- **arm64 CLI/Hub 构建**运行在 GitHub 托管的 `ubuntu-24.04-arm` 上；不再使用 qemu 交叉
-  编译，因此没有交叉工具链漂移。若该 runner 标签在组织策略下不可用，需改为自托管 arm64
-  runner 或启用 `cross`（会新增构建依赖，需单独评审）。
-- **`cargo-deny` 未固定版本**：仓库没有 `cargo-deny` 的版本锁文件，CI 安装当前最新版。
-  规则本身由 `deny.toml` 固定；若上游改变默认检查语义，按 PR 修复而不是放行。
-- **Rust 工具链固定**：`rust-toolchain.toml` 固定 `1.99.1`（含 clippy/rustfmt），CI 的
-  `rustup show` 读取同一文件。`Cargo.toml` 的 `rust-version = "1.91"` 只是 MSRV 下限；
-  把 CI 钉到 1.91.0 需要独立 MSRV 验证（当前依赖图要求更高），`Deferred:` 到依赖图收敛后。
-- **workflow 语法校验**：本机没有 `actionlint`；两个工作流已通过 YAML 解析与 SchemaStore
-  `github-workflow.json` 的 JSON Schema 校验，首次推送后由 GitHub 实际执行复核。
-- **Release 资产包含 Windows 安装器，不包含 macOS 安装包**：Windows 未启用 Authenticode（所有者 2026-12-01 决定）；沙箱优先使用随包的 mxc-sdk ProcessContainer 辅助进程；macOS 的 Developer ID 与公证仍未接入。
+- **只发 Linux 运行时**：`release.yml` 只构建 Linux x64 / arm64 CLI 包（含 `bin/web`）。Windows、macOS、
+  Linux 桌面包、Hub 与 dsh 适配包不在发行流水线里；它们的源码在本地构建与测试，要发行时再加回构建 job。
+- **arm64 CLI 构建**运行在 GitHub 托管的 `ubuntu-24.04-arm` 上；若该 runner 标签不可用，需改为自托管
+  arm64 runner 或启用 `cross`（会新增构建依赖，需单独评审）。
+- **`cargo-deny` 未固定版本**：本地安装当前最新版；规则由 `deny.toml` 固定。
 
 ## 8. 回滚
 

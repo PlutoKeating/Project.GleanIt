@@ -27,7 +27,7 @@ GleanIt（CLI `glit`）：把 Agent 的人格、价值、关系与记忆存成�
 | `services/` | 云端元数据与发行 Worker：账号与设备元数据、发现与名册、发行读写接口 | 长期 |
 | `website/` | 官网与安装脚本分发 | 长期 |
 | `docs/` | 架构、协议、安全、场景与评测基线 | 长期 |
-| `.github/` | CI 与发布工作流 | 长期 |
+| `.github/` | 发布工作流（只做构建、签名与发布；测试在本地） | 长期 |
 | `.opencode/` | 执行计划（`plans/`） | 随计划推进替换，过期计划删改留档 |
 | `.agents/` | 规范正本 vendored 副本，升级时整份替换 | 长期 |
 
@@ -45,7 +45,7 @@ GleanIt（CLI `glit`）：把 Agent 的人格、价值、关系与记忆存成�
 
 ## 本地硬约束
 
-- 验证机是 Linux（CI 用 `ubuntu-26.04`）：GTK4 >= 4.14、libadwaita >= 1.9、`xvfb` 缺一不可；`cargo test --workspace` 覆盖 `surfaces/linux`，要套 `xvfb-run`。
+- 验证机是 Linux（Ubuntu 26.04）：GTK4 >= 4.14、libadwaita >= 1.9、`xvfb` 缺一不可；`cargo test --workspace` 覆盖 `surfaces/linux`，要套 `xvfb-run`。
 - 提交前四道门禁全过：`cargo deny`（`deny.toml` 阻断 GPL/AGPL 进 `Apache-2.0` 工作区）、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test --workspace`。
 - 命名：仓库 `Project.GleanIt`，项目 `GleanIt`，CLI `glit`；运行时与 crate 前缀 `gleanit-*`，守护进程 `gleanitd`。全新环境直接采用新名称，不提供旧命令别名、旧目录回退或命名迁移。
 - 不做自己的对话客户端（000 号铁律）：自有界面只看和签，`gleanitd` 自身不调模型。
@@ -111,7 +111,7 @@ GleanIt（CLI `glit`）：把 Agent 的人格、价值、关系与记忆存成�
 
 1. **`Apache-2.0`（见 `LICENSE-APACHE`）**：覆盖全部 Rust 内核与共享核心（`crates/*`）、跨语言规范向量（`spec/*`）、外置通道/能力/领域/增强插件包（`packages/*`）、五端纯原生客户端（`surfaces/*`）、安装脚本与文档官网。
 2. **`AGPL-3.0-only`（见 `LICENSE-AGPL`，可附商业双许可）**：仅适用于 `hub/` 目录下的零算力零知识服务端 `gleanit-hub`。
-3. **许可证传染硬门禁**：`Apache-2.0` 工作区严禁引入任何 `GPL-2.0*`、`GPL-3.0*`、`AGPL-3.0*` 强传染依赖，由根级 `deny.toml`（`cargo deny check licenses bans sources`）在本地提交前与 CI 中强制阻断；Linux 桌面端动态链接 `libadwaita-1` 须通过 ELF 动态链接合规单测以符合 `LGPL-2.1`。
+3. **许可证传染硬门禁**：`Apache-2.0` 工作区严禁引入任何 `GPL-2.0*`、`GPL-3.0*`、`AGPL-3.0*` 强传染依赖，由根级 `deny.toml`（`cargo deny check licenses bans sources`）在本地提交前强制阻断；Linux 桌面端动态链接 `libadwaita-1` 须通过 ELF 动态链接合规单测以符合 `LGPL-2.1`。
 
 ---
 
@@ -123,7 +123,7 @@ GleanIt（CLI `glit`）：把 Agent 的人格、价值、关系与记忆存成�
    - 覆盖范围：盲微内核、密码学与签名 HLC 脊柱、`gleanit-ewave`、`iroh v1.5` 组网、OS 沙箱与零凭据代理、桌面通用双模 Harness 宿主、`glit` CLI 及 Linux 原生 `gtk4-rs` 治理面。
    - **强制门禁**：`[workspace.lints]` 全局开启 `unsafe_code = "forbid"` 与 `clippy::{unwrap_used, expect_used, panic, todo} = "deny"`，所有业务 crate 必须声明 `lints.workspace = true`（仅极少数底层 OS FFI 垫片可在独立受控边界内经显式审计豁免，核心业务 crate 一律 `#![forbid(unsafe_code)]`）。
    - 每次提交前必跑：`cargo deny check licenses bans sources && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`。
-   - 全量 `cargo clippy/test --workspace` 现已覆盖 `surfaces/linux`（`gtk4-rs` + 动态 `libadwaita`），因此 Linux 开发/CI 机器必须预装 `libgtk-4-dev`（>= 4.14）、`libadwaita-1-dev`（>= 1.9）与无头测试所需的 `xvfb`。
+   - 全量 `cargo clippy/test --workspace` 现已覆盖 `surfaces/linux`（`gtk4-rs` + 动态 `libadwaita`），因此 Linux 开发机器必须预装 `libgtk-4-dev`（>= 4.14）、`libadwaita-1-dev`（>= 1.9）与无头测试所需的 `xvfb`。
 2. **Go（Go 1.26+, `CGO_ENABLED=0`）**：
    - 覆盖范围：`hub/` 零算力零知识引导服 `gleanit-hub`（单静态二进制）。
    - **强制门禁**：`CGO_ENABLED=0 go build ./cmd/gleanit-hub && go vet ./... && go test -race ./...`。
