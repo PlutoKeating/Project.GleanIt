@@ -105,10 +105,16 @@ impl Fixture {
             fs::write(home.0.join("key.pem"), leaf_key.serialize_pem()),
         )?;
         let service = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../services/gleanit-api");
+        // Parallel tests share dist/node/main.mjs and esbuild truncates its outfile in
+        // place, so a fixture starting meanwhile could load an empty adapter. Build
+        // privately, then replace the shared file in one rename.
+        let bundle = service.join("dist/node/main.mjs");
+        let private = service.join(format!("dist/node/main.{}.mjs", uuid::Uuid::new_v4()));
         let build = io_context(
             "fixture_build_node_spawn",
             Command::new("npm")
-                .args(["run", "build:node"])
+                .args(["run", "build:node", "--"])
+                .arg(format!("--outfile={}", private.display()))
                 .current_dir(&service)
                 .env("HOME", &home.0)
                 .env("npm_config_cache", home.0.join("npm-cache"))
@@ -119,6 +125,7 @@ impl Fixture {
             "{}",
             String::from_utf8_lossy(&build.stderr)
         );
+        io_context("fixture_publish_node_bundle", fs::rename(&private, &bundle))?;
         let scripts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/account_controller");
         io_context("fixture_create_bin", fs::create_dir(home.0.join("bin")))?;
         let opener = home.0.join("bin/xdg-open");
