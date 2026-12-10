@@ -104,15 +104,21 @@ echo 'GLIT_VERIFIER_REPORT: {"executed_tests":1,"passed_tests":1,"failed_tests":
             sandbox.is_file(),
             "build and freeze the existing real sandbox executable"
         );
+        let up = home
+            .command(&["up"])
+            .env("GLEANIT_WORKER_BINARY", &self.worker)
+            .env("GLEANIT_SANDBOX_EXEC_BIN", sandbox)
+            .env("GLEANIT_UPSTREAM_BASE_URL", origin)
+            .env("GLEANIT_UPSTREAM_BEARER_TOKEN", "synthetic-host-token")
+            .output()?;
+        // A failed start must say why: stdout, stderr and the daemon log tail.
         assert!(
-            home.command(&["up"])
-                .env("GLEANIT_WORKER_BINARY", &self.worker)
-                .env("GLEANIT_SANDBOX_EXEC_BIN", sandbox)
-                .env("GLEANIT_UPSTREAM_BASE_URL", origin)
-                .env("GLEANIT_UPSTREAM_BEARER_TOKEN", "synthetic-host-token")
-                .output()?
-                .status
-                .success()
+            up.status.success(),
+            "glit up failed ({}):\nstdout: {}\nstderr: {}\ndaemon log: {}",
+            up.status,
+            String::from_utf8_lossy(&up.stdout),
+            String::from_utf8_lossy(&up.stderr),
+            std::fs::read_to_string(home.0.join("run/daemon.log")).unwrap_or_default()
         );
         Ok(())
     }
