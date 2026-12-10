@@ -7,6 +7,10 @@
 仓库 `Project.GleanIt`，项目 GleanIt，CLI `glit`。2.1.9 起包名与运行时采用 `gleanit`，
 默认 `~/.gleanit`，不提供旧命令别名或目录回退。历史 tag 和签名原件保持原身份。
 
+## 2.3.2 流水线只留发行
+
+- 运行时与 2.3.1 相同。`release.yml` 只剩构建、签名、两端发布；测试与演练在本地（第 2、6 节）。发布后按 writer 轮转：stable=`v2.3.1`、preview=`v2.3.2`。
+
 ## 2.3.1 登录被打断后自动重试
 
 - `glit login` 在 CausallyID 以 `login_required` 带原 `state` 回调时，同一回环监听自动重新发起一次授权；不属于当前尝试的回调不消费尝试。依据 eWave `20-engineering/docs/causallyid-login-handoff.md`。
@@ -75,8 +79,8 @@
 - **发版前的信任根硬门禁**：`sign` job 先运行 `scripts/check-release-key.sh`，把 Secret 派生
   的 raw-32 公钥与 `scripts/install.sh` 内置的生产公钥逐字比较，不一致立即失败。`gen-sums.sh --check` 只能证明签名没坏，这一步
   才能证明「用户机器上的安装器认得这把钥匙」。
-- 发布到 preview 后、晋升 stable 前，维护者在真实宿主上用官网安装器（未做任何 test-pubkey 覆盖）安装
-  该版本并确认 `glit --version` 精确等于发布版本；这是晋升的安装证据。
+- 一个版本在 preview 期间，维护者在真实宿主上用官网安装器（未做任何 test-pubkey 覆盖）安装它并确认
+  `glit --version` 精确等于发布版本；有了这份证据才发布下一版，writer 轮转时它才进入 stable。
 - **轮换密钥**必须同一次变更内同步：Secret、`scripts/install.sh`、官网文档，以及已发布
   Release 的说明。旧公钥无法验证新签名，混用会让所有安装失败。
 - 私钥绝不入库；本地演练必须用一次性的 throwaway key（第 6 节）。

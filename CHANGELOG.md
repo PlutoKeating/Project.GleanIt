@@ -1,7 +1,8 @@
 # Changelog
 
-## 未发布
+## 2.3.2
 
+- 运行时与 2.3.1 相同；发布它把 2.3.1 轮转为 stable（2.3.1 已在真实宿主用官网安装器验签安装，守护进程与宿主插件正常）。
 - 流水线只留上线必需的发行：删除 `ci.yml`（门禁改在本地跑，见 `AGENTS.md`「验证」与 `docs/RELEASE.md` 第 2 节）；`release.yml` 删除五个 `if: false` 任务、手动演练入口、签名前后的离线测试与安装演练，两架构构建合成矩阵。
 - 官网 `build:pages` 只构建；产物断言搬进 `test:pages`，不再随 Pages 构建运行。`gleanit-api` 的 Workers Builds 构建命令应为 `npm ci`。
 
