@@ -1,18 +1,14 @@
 import type { Lang } from "~/i18n/core";
 import type { RailCell } from "~/lib/content";
 
-export type Os = "linux" | "windows";
-
 export type DownloadMessages = {
   metaTitle: string;
   metaDescription: string;
   /** 标题里品牌名前后的文字；品牌名本身用光谱字标 */
   title: { before: string; after: string };
   lead: string;
-  os: Record<Os, string>;
-  /** 命令条或安装包下面的一行说明，按选中的系统区分。 */
-  under: Record<Os, string[]>;
-  windows: { note: string; installer: string };
+  /** 命令条下面的一行说明。 */
+  under: string[];
   steps: { title: string; lead: string; cells: RailCell[] };
   release: {
     channelNote: string;
@@ -37,15 +33,7 @@ const zh: DownloadMessages = {
   metaDescription: "选择 GleanIt 版本，在 Linux 上安装，再接入你常用的 AI 工具。稳定版与预览版分别提供安装命令。",
   title: { before: "下载 ", after: "" },
   lead: "选版本，复制命令安装，再接入你常用的 AI 工具。Linux 用户从这里开始。",
-  os: { linux: "Linux", windows: "Windows" },
-  under: {
-    linux: ["x64 与 arm64 自动识别", "先验签，后安装"],
-    windows: ["选择与你系统一致的架构", "先验签，后安装"],
-  },
-  windows: {
-    note: "Windows 安装包目前未做 Authenticode 代码签名，SmartScreen 可能提示；校验下载后再运行。",
-    installer: "下载 Windows 安装包",
-  },
+  under: ["x64 与 arm64 自动识别", "先验签，后安装"],
   steps: {
     title: "从安装到第一条记忆",
     lead: "对话仍在 Claude Code、Codex、OpenCode 等工具里进行。",
@@ -90,15 +78,7 @@ const en: DownloadMessages = {
     "Choose a GleanIt release, install on Linux, then connect your usual AI tool. Stable and preview have separate install commands.",
   title: { before: "Download ", after: "" },
   lead: "Choose a release, run the install command, then connect your usual AI tool. Start here on Linux.",
-  os: { linux: "Linux", windows: "Windows" },
-  under: {
-    linux: ["x64 and arm64 detected for you", "verified before it installs"],
-    windows: ["choose the build for your PC", "verified before it installs"],
-  },
-  windows: {
-    note: "The Windows installer is not Authenticode-signed yet, so SmartScreen may warn; check the download before running it.",
-    installer: "Download the Windows installer",
-  },
+  under: ["x64 and arm64 detected for you", "verified before it installs"],
   steps: {
     title: "From installation to your first memory",
     lead: "Keep chatting in tools such as Claude Code, Codex and OpenCode.",
