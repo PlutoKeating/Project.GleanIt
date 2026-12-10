@@ -22,9 +22,11 @@ export interface Env {
   /** production 时只认 ALLOWED_HOSTS；localhost 仅在非生产放行。 */
   APP_ENV?: string;
   APP_VERSION?: string;
-  /** 私有发行专桶；不能绑定用户数据桶。三个写能力分别配置 Worker Secret。 */
+  /** 私有发行专桶；不能绑定用户数据桶。四个写能力分别配置 Worker Secret。 */
   RELEASES?: R2Bucket;
   RELEASE_PUBLISH_TOKEN?: string;
+  /** 把当前 preview 晋升为 stable（装机验证之后）。 */
+  RELEASE_PROMOTE_TOKEN?: string;
   RELEASE_WITHDRAW_TOKEN?: string;
   RELEASE_GC_TOKEN?: string;
 }

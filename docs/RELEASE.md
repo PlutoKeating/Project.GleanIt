@@ -72,6 +72,7 @@
 | 签名算法 | Ed25519（PKCS#8 PEM 私钥，`openssl pkeyutl -sign -rawin`） |
 | 签名私钥 | Bitwarden 安全笔记 `gleanit-release` 的正文（PKCS#8 PEM）；打包时取到 `/dev/shm`，签完即删 |
 | 发布能力 | 同一笔记的隐藏字段 `publish-token`，与 Worker secret `RELEASE_PUBLISH_TOKEN` 同值 |
+| 晋升能力 | 同一笔记的隐藏字段 `promote-token`，与 Worker secret `RELEASE_PROMOTE_TOKEN` 同值 |
 | 内置公钥（安装器） | `QbWLzC1yhOWroLTHtHiAAvVWq1UtWDiQP--D9wHaLU8`（raw 32 字节 base64url） |
 | 公钥落点 | `scripts/install.sh`、官网 release-signing 文档 |
 
@@ -80,7 +81,7 @@
   的 raw-32 公钥与 `scripts/install.sh` 内置的生产公钥逐字比较，不一致立即失败。`gen-sums.sh --check` 只能证明签名没坏，这一步
   才能证明「用户机器上的安装器认得这把钥匙」。
 - 一个版本在 preview 期间，维护者在真实宿主上用官网安装器（未做任何 test-pubkey 覆盖）安装它并确认
-  `glit --version` 精确等于发布版本；有了这份证据才发布下一版，writer 轮转时它才进入 stable。
+  `glit --version` 精确等于发布版本；有了这份证据才运行 `scripts/release.sh vX.Y.Z --promote` 把它晋升 stable。
 - **轮换密钥**必须同一次变更内同步：Bitwarden 笔记 `gleanit-release` 里的私钥、`scripts/install.sh`、官网文档，以及已发布
   Release 的说明。旧公钥无法验证新签名，混用会让所有安装失败。
 - 私钥绝不入库；本地演练必须用一次性的 throwaway key（第 6 节）。
@@ -117,6 +118,8 @@ git checkout main && git pull --ff-only
 git tag v2.0.0                                    # 需维护者显式授权；无 GPG 时用轻量 tag
 scripts/release.sh v2.0.0                         # 构建、签名、推送 tag、发布 GitHub 归档与 R2 preview
 scripts/release.sh v2.0.0 --build-only            # 演练：只构建并签名到 ~/.cache/gleanit-release/v2.0.0
+# 在真实宿主上用官网安装器装 preview（--channel preview 或 --version 2.0.0），确认 glit --version 后：
+scripts/release.sh v2.0.0 --promote               # preview -> stable，preview 清空
 ```
 
 - `release.sh` 只在 HEAD 等于该 tag 的干净 checkout 上运行；用 `git archive` 取出 tag 的源码，在宿主机以 `cargo zigbuild --target <triple>.2.36` 构建 x64 与 arm64（arm64 交叉编译），glibc 下限钉在 2.36，不随开发机升高。锁版本的 zig（PyPI `ziglang`）与 `cargo-zigbuild` 第一次运行时装进 `~/.cache/gleanit-release/tools`，编译缓存在同目录 `target/`。产物先过 `inventory`，再用本机私钥生成 `SHA256SUMS` 与 `SHA256SUMS.sig`，然后推送 tag 并依次运行下面两步。中途失败时修好原因，对同一目录单独重跑失败的那一步：`python3 scripts/release_producer.py github|r2 ~/.cache/gleanit-release/vX.Y.Z --tag vX.Y.Z`。

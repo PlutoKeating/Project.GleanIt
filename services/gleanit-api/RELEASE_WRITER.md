@@ -12,7 +12,7 @@
 python3 scripts/release_producer.py r2 ~/.cache/gleanit-release/vX.Y.Z --tag vX.Y.Z
 ```
 
-它按 tag 的提交与安装器公钥重新验证目录，以已公开 GitHub 发行的数字 ID 作 artifact ID 生成 plan，再调用 `scripts/release_writer.py publish`。只向 writer 提供 `GLEANIT_WRITER_ORIGIN`（默认 `https://gleanit.plutokeating.beer`）和发布能力 `GLEANIT_PUBLISH_TOKEN`（`scripts/release.sh` 从 Bitwarden 安全笔记 `gleanit-release` 的 `publish-token` 字段取出，与 Worker secret `RELEASE_PUBLISH_TOKEN` 同值）。writer 客户端不跟重定向，不拉外部 URL，不解析源码重造清单。每个 token 独立随机，publish、withdraw、gc 三种能力互不相同。
+它按 tag 的提交与安装器公钥重新验证目录，以已公开 GitHub 发行的数字 ID 作 artifact ID 生成 plan，再调用 `scripts/release_writer.py publish`。只向 writer 提供 `GLEANIT_WRITER_ORIGIN`（默认 `https://gleanit.plutokeating.beer`）和发布能力 `GLEANIT_PUBLISH_TOKEN`（`scripts/release.sh` 从 Bitwarden 安全笔记 `gleanit-release` 的 `publish-token` 字段取出，与 Worker secret `RELEASE_PUBLISH_TOKEN` 同值）。writer 客户端不跟重定向，不拉外部 URL，不解析源码重造清单。每个 token 独立随机，publish、promote、withdraw、gc 四种能力互不相同（Worker secret `RELEASE_PROMOTE_TOKEN` 对应 Bitwarden 笔记 `gleanit-release` 的 `promote-token`）。
 
 在同一窄前缀下：
 
@@ -22,6 +22,7 @@ python3 scripts/release_producer.py r2 ~/.cache/gleanit-release/vX.Y.Z --tag vX.
 | PUT `file/<tag>/<name>` | publish | 仅收回执内的包；流式正文，`Content-Length` 等于 plan size；create-only PUT 传 R2 原生 SHA-256。复用字节须原生 SHA 与大小均相符。 |
 | POST `commit/<tag>` | publish | 回读两件签名元数据，重验签名、整批原生摘要及大小、待保留槽。仅用当前 ETag 整体切索引。返回新索引，或同一批次仍在槽内的确认。 |
 | POST `clean/<tag>` | publish | 只清该在槽批次回执记载的退场 tag，读取最新索引和退场批次的不可变回执。提交成功、清理成功分别确认。 |
+| POST `promote/<tag>` | promote | 只接受当前 preview：先核对未被禁发、回读该槽全部对象，再按当前 ETag 写 `stable=preview`、`preview=null`，代数加一、`lastSequence` 不变。该 tag 已是 stable 且没有 preview 时视为重放，原样返回。被替下的旧 stable 之后可由 `gc` 清理。 |
 | POST `withdraw/<tag>` | withdraw | 先记永久禁发标记，再条件推进代数且清空匹配槽；也可封禁未完成批次。不改其他槽或 GitHub。409 时重试同一 tag；收到 200 后回读公开索引。 |
 | POST `gc/<tag>` | gc | 无需另发新版。只处理回执准入代数已经过期且当前两槽均未引用的 tag；删前核对全部已存在的列名对象、writer 归属标记、原生 SHA 和大小。不遍历/删除未知键、回执、墓碑或业务数据。 |
 
