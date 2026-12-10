@@ -1,5 +1,10 @@
 # Changelog
 
+## 未发布
+
+- 流水线只留上线必需的发行：删除 `ci.yml`（门禁改在本地跑，见 `AGENTS.md`「验证」与 `docs/RELEASE.md` 第 2 节）；`release.yml` 删除五个 `if: false` 任务、手动演练入口、签名前后的离线测试与安装演练，两架构构建合成矩阵。
+- 官网 `build:pages` 只构建；产物断言搬进 `test:pages`，不再随 Pages 构建运行。`gleanit-api` 的 Workers Builds 构建命令应为 `npm ci`。
+
 ## 2.3.1
 
 - `glit login` 被打断后自动重试一次：CausallyID 账号中心「回到 GleanIt」会带原 `state` 与 `error=login_required` / `interaction_required` 回到回环回调，同一个回环监听重新生成 PKCE 与 `state` 再发起授权（浏览器已有会话，立即回来）；同一次登录只重试一次，第二次以「登录被打断，请重新运行 `glit login`」失败。
