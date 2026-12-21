@@ -1,0 +1,23 @@
+{
+  "_note": "发行声明（release-kit 规范 §3，平台、文件名与包身份见 release-kit.json）：version 等于 Cargo.toml 的 workspace 版本，versionCode 为 主×10000+次×100+修订（scripts/releases/check.mjs 核对）；包的大小与摘要只在封存批次里。",
+  "linuxx64": {
+    "version": "2.3.4",
+    "versionCode": 20304,
+    "minSupportedCode": 20304,
+    "date": "2026-12-21",
+    "notes": [
+      "与 2.3.3 相同的程序；安装包改由统一的发行流程发布，签名公钥不变"
+    ],
+    "minGlibc": "2.36"
+  },
+  "linuxarm64": {
+    "version": "2.3.4",
+    "versionCode": 20304,
+    "minSupportedCode": 20304,
+    "date": "2026-12-21",
+    "notes": [
+      "与 2.3.3 相同的程序；安装包改由统一的发行流程发布，签名公钥不变"
+    ],
+    "minGlibc": "2.36"
+  }
+}

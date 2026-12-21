@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.4
+
+- 程序与 2.3.3 相同；安装包改用 eWave 各产品共用的发行流程 release-kit（规范 v3）发布：发版、在同架构容器里用官网安装脚本验收、晋升、清理，和 SayIt、JellIt 一致。标签改为 `gleanit-X.Y.Z`，公开存档在 `PlutoKeating/GleanIt-releases`，签名公钥不变。
+- 安装包下载改走 release-kit 的标准路径：安装脚本经 `/dl/latest/linux<x64|arm64>` 选版本，签名清单在 `/dl/gleanit-<版本>.SHA256SUMS(.sig)`，清单末行的标签为 `gleanit-<版本>`；`--version` 只接受三段版本号。旧的 `/api/distribution/v1/...` 与 `/api/releases` 接口删除。
+- 包内新增顶层 `VERSION`；官网下载页读 `/api/version`，显示发行日期、SHA-256 与签名清单链接。
+- 删除自有的发行脚本（`scripts/release.sh`、`release_producer.py`、`release_writer.py`、`gen-sums.sh`、`check-release-key.sh`）与 `gleanit-api` 的自有发行读写实现，以及官网遗留的 GitHub 镜像 Worker。
+
 ## 2.3.3
 
 - 测试：沙箱凭据代理用例把 Unix socket 放在系统临时目录（`TMPDIR` 或 `/tmp`），不再因仓库路径太深、`target/tmp` 下的 socket 路径超过 108 字节而失败。
