@@ -25,7 +25,7 @@
     "@hono/node-server": "2.1.11",
     "@noble/curves": "1.9.7",
     "@noble/hashes": "1.8.0",
-    "@plutokeating/release-kit": "^3.2.0",
+    "@plutokeating/release-kit": "^3.2.1",
     "hono": "^4.13.16",
     "jose": "^6.2.15",
     "jsonc-parser": "3.3.1"
