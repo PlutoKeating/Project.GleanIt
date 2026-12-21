@@ -7,6 +7,8 @@
 - 包内新增顶层 `VERSION`；官网下载页读 `/api/version`，显示发行日期、SHA-256 与签名清单链接。
 - 删除自有的发行脚本（`scripts/release.sh`、`release_producer.py`、`release_writer.py`、`gen-sums.sh`、`check-release-key.sh`）与 `gleanit-api` 的自有发行读写实现，以及官网遗留的 GitHub 镜像 Worker。
 
+上线核对（2026-12-21）：x64 与 arm64 在一次性 Ubuntu 26.04 容器里（arm64 经 binfmt 模拟）用线上 `/install` 安装，验签通过，`glit --version` 报 2.3.4；验收通过后晋升 stable（新索引 generation 2），批次摘要 `294c928d…`，证据在 `PlutoKeating/GleanIt-releases`。切换时旧发行桶的 2.3.1–2.3.3 对象与收据先备份再清除，安装中断约两分钟。
+
 ## 2.3.3
 
 - 测试：沙箱凭据代理用例把 Unix socket 放在系统临时目录（`TMPDIR` 或 `/tmp`），不再因仓库路径太深、`target/tmp` 下的 socket 路径超过 108 字节而失败。
