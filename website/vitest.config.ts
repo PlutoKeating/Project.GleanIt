@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
-// 单测不起 react-router 插件（它会把 app/ 当路由树编译）：Worker 与共享逻辑是纯 TS，
+// 单测不起 react-router 插件（它会把 app/ 当路由树编译）：共享逻辑是纯 TS，
 // 页面不变量用 react-dom/server 把每个页面渲染成静态 HTML 再检查。
 export default defineConfig({
   resolve: {
@@ -13,7 +13,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["worker/**/*.test.ts", "app/**/*.test.{ts,tsx}", "shared/**/*.test.ts"],
+    include: ["app/**/*.test.{ts,tsx}", "shared/**/*.test.ts"],
     testTimeout: 20000,
   },
 });

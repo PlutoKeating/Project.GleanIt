@@ -23,5 +23,5 @@
       "@design/*": ["../packages/design-system/*"]
     }
   },
-  "include": ["app", "shared", "worker", "*.ts", "*.mjs", "scripts/**/*.mjs"]
+  "include": ["app", "shared", "*.ts", "*.mjs", "scripts/**/*.mjs"]
 }

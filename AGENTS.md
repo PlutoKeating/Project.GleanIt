@@ -53,7 +53,7 @@ GleanIt（CLI `glit`）：把 Agent 的人格、价值、关系与记忆存成�
 
 ## 谁能授权
 
-- 生产发布：维护者本人。打签名 tag、`git push origin v*`、创建 Release 都是人工确认动作，自动化不得代劳（`docs/RELEASE.md`）。
+- 生产发布：维护者本人授权。授权后按 `docs/RELEASE.md` 用 release-kit 发行（标签 `gleanit-X.Y.Z`，发版、验收、晋升、清理与 eWave 其他产品相同）；`gleanit-api` 在本机 `npm run deploy` 部署，部署前先合入最新 `main`。
 - 改仓库可见性：待补。
 
 ## 分支与评审

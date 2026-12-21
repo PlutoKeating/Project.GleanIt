@@ -1,113 +1,103 @@
 import { describe, expect, it } from "vitest";
-import {
-  capReleases,
-  compareVersions,
-  isBrandRelease,
-  isInstallableRelease,
-  isPrerelease,
-  pickLatest,
-  sortReleases,
-  type Release,
-} from "./releases";
+import { downloadHref, formatBytes, manifestLinks, parseOffers, shortSha256, versionEndpoint } from "./releases";
 
-const asset = (name: string) => ({ name, size: 1, browser_download_url: `https://example.test/${name}` });
+const ORIGIN = "https://gleanit.plutokeating.beer";
+const SHA = "a".repeat(64);
 
-function release(tag: string, names: string[], prerelease = false): Release {
-  return { tag_name: tag, draft: false, prerelease, assets: names.map(asset) };
-}
+const offer = (overrides: Record<string, unknown> = {}) => ({
+  version: "2.3.4",
+  versionCode: 20304,
+  minSupportedCode: 20304,
+  date: "2026-12-21",
+  notes: ["稳定版 2.3.4"],
+  url: `${ORIGIN}/dl/gleanit-2.3.4-linux-x64.tar.gz`,
+  fallbackUrl: "",
+  releasePage: `${ORIGIN}/download`,
+  size: 34657964,
+  sha256: SHA,
+  requestedChannel: "stable",
+  channel: "stable",
+  fallbackReason: null,
+  ...overrides,
+});
 
-/** 本产品的已签名发布：gleanit-* 资产 + 签名清单。 */
-function signed(tag: string, prerelease = false): Release {
-  const version = tag.replace(/^v/, "");
-  return release(
-    tag,
-    [`gleanit-${version}-linux-x64.tar.gz`, "SHA256SUMS", "SHA256SUMS.sig"],
-    prerelease,
-  );
-}
+describe("versionEndpoint", () => {
+  it("leaves stable as the default and adds the preview query", () => {
+    expect(versionEndpoint(ORIGIN, "stable")).toBe(`${ORIGIN}/api/version`);
+    expect(versionEndpoint(ORIGIN, "preview")).toBe(`${ORIGIN}/api/version?channel=preview`);
+  });
+});
 
-/** 非本产品发布：其他品牌资产带有签名清单。 */
-function foreignRelease(tag = "v1.11.0"): Release {
-  return release(tag, ["other-1.11.0-linux-x64.tar.gz", "SHA256SUMS", "SHA256SUMS.sig"]);
-}
-
-describe("release selection", () => {
-  it("never resolves another product even when it is the only signed release", () => {
-    const qualified = [foreignRelease()].filter(isInstallableRelease);
-    expect(qualified).toHaveLength(0);
-    expect(pickLatest(qualified)).toBeUndefined();
+describe("parseOffers", () => {
+  it("keeps the fields the page shows and allows null platforms", () => {
+    expect(parseOffers({ linuxx64: offer(), linuxarm64: null })).toEqual({
+      linuxx64: {
+        version: "2.3.4",
+        date: "2026-12-21",
+        size: 34657964,
+        sha256: SHA,
+        url: `${ORIGIN}/dl/gleanit-2.3.4-linux-x64.tar.gz`,
+        channel: "stable",
+        fallbackReason: null,
+      },
+      linuxarm64: null,
+    });
   });
 
-  it("excludes a release with gleanit-* assets but no signature", () => {
-    const unsigned = release("v2.0.0", ["gleanit-2.0.0-linux-x64.tar.gz"]);
-    expect(isBrandRelease(unsigned)).toBe(true);
-    expect(isInstallableRelease(unsigned)).toBe(false);
-
-    const mixed = [unsigned, foreignRelease()].filter(isInstallableRelease);
-    expect(mixed).toHaveLength(0);
+  it("accepts a preview substitute marked by fallbackReason", () => {
+    const parsed = parseOffers({
+      linuxx64: offer(),
+      linuxarm64: offer({ version: "2.4.0-preview.1", channel: "preview", fallbackReason: "stable_package_unavailable" }),
+    });
+    expect(parsed.linuxarm64?.fallbackReason).toBe("stable_package_unavailable");
   });
 
-  it("falls back to the newest qualifying prerelease when no stable release exists", () => {
-    const latest = pickLatest([foreignRelease(), signed("v2.0.0-alpha.1", true)].filter(isInstallableRelease));
-
-    expect(latest?.tag_name).toBe("v2.0.0-alpha.1");
-    expect(isPrerelease(latest as Release)).toBe(true);
+  it("rejects responses with a missing platform or malformed fields", () => {
+    expect(() => parseOffers({ linuxx64: offer() })).toThrow();
+    expect(() => parseOffers([])).toThrow();
+    expect(() => parseOffers(null)).toThrow();
+    for (const bad of [
+      { version: "v2.3.4" },
+      { date: "" },
+      { size: "34657964" },
+      { size: 0 },
+      { sha256: "abc" },
+      { url: 7 },
+      { channel: "nightly" },
+      { fallbackReason: "other" },
+    ])
+      expect(() => parseOffers({ linuxx64: offer(bad), linuxarm64: null }), JSON.stringify(bad)).toThrow();
   });
+});
 
-  it("prefers the newest stable release over a newer prerelease", () => {
-    const stable = signed("v2.0.0");
-    const beta = signed("v3.0.0-beta.1", true);
-    expect(pickLatest([beta, stable])?.tag_name).toBe("v2.0.0");
+describe("downloadHref", () => {
+  it("accepts only same-origin /dl/ files", () => {
+    expect(downloadHref(`${ORIGIN}/dl/gleanit-2.3.4-linux-x64.tar.gz`, ORIGIN)).toBe(`${ORIGIN}/dl/gleanit-2.3.4-linux-x64.tar.gz`);
+    expect(downloadHref("/dl/gleanit-2.3.4-linux-x64.tar.gz", ORIGIN)).toBe("/dl/gleanit-2.3.4-linux-x64.tar.gz");
+    for (const url of [
+      "https://evil.example/dl/gleanit-2.3.4-linux-x64.tar.gz",
+      `${ORIGIN}.evil.example/dl/gleanit-2.3.4-linux-x64.tar.gz`,
+      "//evil.example/dl/x.tar.gz",
+      `${ORIGIN}/api/version`,
+      `${ORIGIN}/dl/../install`,
+      `${ORIGIN}/dl/a/b.tar.gz`,
+      `${ORIGIN}/dl/x.tar.gz?y=1`,
+      "javascript:alert(1)",
+      "",
+    ])
+      expect(downloadHref(url, ORIGIN), url).toBeNull();
   });
+});
 
-  it("picks the newest stable when several qualify", () => {
-    expect(pickLatest([signed("v2.0.0"), signed("v2.0.1")])?.tag_name).toBe("v2.0.1");
-  });
-
-  it("treats the GitHub prerelease flag as authoritative", () => {
-    const flagged = signed("v2.0.0", true);
-    expect(isPrerelease(flagged)).toBe(true);
-    expect(pickLatest([flagged])?.tag_name).toBe("v2.0.0");
-  });
-
-  it("also detects a prerelease from the tag suffix", () => {
-    expect(isPrerelease(signed("v2.0.0-rc.1"))).toBe(true);
-    expect(isPrerelease(signed("v2.0.0"))).toBe(false);
-  });
-
-  it("orders mixed releases newest first, stable before its own prerelease", () => {
-    const order = sortReleases([
-      signed("v2.0.0"),
-      signed("v2.0.0-alpha.2", true),
-      signed("v2.0.1"),
-    ]).map((r) => String(r.tag_name));
-    expect(order).toEqual(["v2.0.1", "v2.0.0", "v2.0.0-alpha.2"]);
-  });
-
-  it("orders multi-digit prerelease identifiers numerically", () => {
-    const releases = [
-      signed("v2.0.0-alpha.9", true),
-      signed("v2.0.0-alpha.10", true),
-      signed("v2.0.0-alpha.13", true),
-      signed("v2.0.0-alpha.14", true),
-    ];
-    expect(sortReleases(releases).map((r) => String(r.tag_name))).toEqual([
-      "v2.0.0-alpha.14",
-      "v2.0.0-alpha.13",
-      "v2.0.0-alpha.10",
-      "v2.0.0-alpha.9",
-    ]);
-    expect(pickLatest(releases)?.tag_name).toBe("v2.0.0-alpha.14");
-  });
-
-  it("compares prerelease identifiers using SemVer rules", () => {
-    expect(compareVersions("v2.0.0-alpha.2", "v2.0.0-alpha.10")).toBeLessThan(0);
-    expect(compareVersions("v2.0.0-beta.11", "v2.0.0-rc.1")).toBeLessThan(0);
-    expect(compareVersions("v2.0.0-alpha.1", "v2.0.0-alpha.1.1")).toBeLessThan(0);
-    expect(compareVersions("v2.0.0", "v2.0.0-rc.1")).toBeGreaterThan(0);
-  });
-
-  it("does not cap when the npm package is missing", () => {
-    expect(capReleases([signed("v2.0.0")], undefined)).toHaveLength(1);
+describe("formatting", () => {
+  it("formats sizes, manifest links and short digests", () => {
+    expect(formatBytes(512)).toBe("512 B");
+    expect(formatBytes(1024)).toBe("1.0 KiB");
+    expect(formatBytes(34657964)).toBe("33.1 MiB");
+    expect(manifestLinks(ORIGIN, "2.3.4")).toEqual({
+      sums: `${ORIGIN}/dl/gleanit-2.3.4.SHA256SUMS`,
+      sig: `${ORIGIN}/dl/gleanit-2.3.4.SHA256SUMS.sig`,
+    });
+    expect(shortSha256(SHA)).toBe("aaaaaaaaaaaa…");
   });
 });

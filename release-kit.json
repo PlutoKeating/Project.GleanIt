@@ -1,0 +1,51 @@
+{
+  "spec": 3,
+  "product": "gleanit",
+  "name": "GleanIt",
+  "origin": "https://gleanit.plutokeating.beer",
+  "source": "PlutoKeating/Project.GleanIt",
+  "archive": "PlutoKeating/GleanIt-releases",
+  "downloadPage": "/download",
+  "stylesheet": "/release.css",
+  "pageClass": "release-page",
+  "check": "node scripts/releases/check.mjs",
+  "sbom": {
+    "locks": [
+      {
+        "path": "Cargo.lock",
+        "kind": "cargo"
+      },
+      {
+        "path": "surfaces/web/package-lock.json",
+        "kind": "npm"
+      }
+    ],
+    "note": "The C library (glibc 2.36 or newer) and the Linux user session the programs run in are not inventoried."
+  },
+  "signing": {
+    "manifest": "ed25519",
+    "publicKey": "QbWLzC1yhOWroLTHtHiAAvVWq1UtWDiQP--D9wHaLU8"
+  },
+  "platforms": {
+    "linuxx64": {
+      "format": "tar",
+      "title": "Linux x64",
+      "file": "gleanit-{version}-linux-x64.tar.gz",
+      "arch": "x86_64",
+      "package": "glit",
+      "installer": "/install",
+      "build": "scripts/releases/linux.sh x64",
+      "output": "target/release-kit/gleanit-{version}-linux-x64.tar.gz"
+    },
+    "linuxarm64": {
+      "format": "tar",
+      "title": "Linux arm64",
+      "file": "gleanit-{version}-linux-arm64.tar.gz",
+      "arch": "aarch64",
+      "package": "glit",
+      "installer": "/install",
+      "build": "scripts/releases/linux.sh arm64",
+      "output": "target/release-kit/gleanit-{version}-linux-arm64.tar.gz"
+    }
+  }
+}

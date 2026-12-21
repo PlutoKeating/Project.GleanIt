@@ -28,7 +28,7 @@ GleanIt 不是聊天应用，也不是又一个 agent 框架。它把一个 Agen
 
 2.2.0 面向全新安装：不提供 2.1.9 旧 Hub 的迁移路径，旧 Hub 服务与 `sync.quetzal` 入口已停用。
 维护者本机开发环境的历史数据由一次性手工操作保留，不属于产品安装或升级合同；详见
-[发版手册](docs/RELEASE.md#220-默认直连群签名候选与原生入站)。
+[版本记录](CHANGELOG.md)。
 
 本分支固定使用带逐连接选路补丁的 iroh 1.5.0；来源、校验与退出条件见 [依赖补丁说明](vendor/README.md)。
 
@@ -185,8 +185,8 @@ CGO_ENABLED=0 go build ./cmd/gleanit-hub  # 在 hub/ 目录
 
 仓库中的候选安装脚本使用新发行端点；**端点上线并通过验收前不要替换线上 `/install`**。
 候选脚本默认选 stable，仅在索引明确记录本架构无包时选 preview；`--channel preview` 直选预览，
-`--version vX.Y.Z` 钉住版本，也允许显式降级。参数、接入限制和后端合同见 [发行说明](docs/RELEASE.md#linux-安装脚本的候选只读合同)。
-验签、渠道选择、回滚、升级与卸载由 `scripts/tests/install_verify_sig.test.sh` 覆盖；签名工具是 `scripts/gen-sums.sh`。
+`--version vX.Y.Z` 钉住版本，也允许显式降级。参数、接入限制和后端合同见 [发行说明](docs/RELEASE.md#4-linux-安装脚本合同)。
+验签、渠道选择、回滚、升级与卸载由 `scripts/tests/install_verify_sig.test.sh` 覆盖；签名清单由 release-kit 在封存时生成。
 
 ### 2.0.0 的边界
 
@@ -247,7 +247,7 @@ glit import-v1 --soul-dir /path/to/v1-soul --db /path/to/v1-sessions.sqlite
    Hub bootstrap 只做 relay / QAD / health，不存密文 Packfile、租约、群提交或 Webhook 队列；
    记忆正文、群原件与 Welcome 密钥材料不经云端存储。
 8. **供应链**：`deny.toml` 硬阻断 GPL/AGPL 进入 `Apache-2.0` 工作区；发布产物经
-   `scripts/gen-sums.sh` 生成 `SHA256SUMS` + Ed25519 签名；仓库零密钥、零真实个人数据。
+   release-kit 封存时生成 `SHA256SUMS` 与 Ed25519 签名；仓库零密钥、零真实个人数据。
 
 完整威胁模型与边界见 [docs/SECURITY.md](docs/SECURITY.md)。
 

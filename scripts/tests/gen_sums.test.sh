@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# scripts/gen-sums.sh 的测试：用一次性 Ed25519 密钥签发真实格式的清单，
-# 再用 scripts/install.sh 从这个「假发布源」完成一次验签安装。
+# 签名清单格式测试：用一次性 Ed25519 密钥直接以 openssl 签发 release-kit 格式的
+# gleanit-<版本>.SHA256SUMS 与 .sig，核对格式，再用 scripts/install.sh 从一个提供
+# /dl/... 路径的本地「假发布源」完成一次验签安装。
 # 不联网、不 sudo；缺依赖以 77 跳过。
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-GEN="$ROOT/scripts/gen-sums.sh"
 INSTALLER="$ROOT/scripts/install.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/glit-gen-sums-test.XXXXXX") || exit 1
 N=0
 FAILED=0
 SERVER_PID=""
+VERSION=2.3.4
+TAG="gleanit-$VERSION"
+COMMIT=0123456789abcdef0123456789abcdef01234567
 
 cleanup() {
   if [ -n "$SERVER_PID" ]; then kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; fi
@@ -25,7 +28,6 @@ for tool in openssl python3 curl; do
   command -v "$tool" >/dev/null 2>&1 || skip_all "missing dependency: $tool"
 done
 command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || skip_all "missing dependency: sha256sum or shasum"
-[ -x "$GEN" ] || { printf 'FAIL: generator not executable: %s\n' "$GEN"; exit 1; }
 [ -f "$INSTALLER" ] || { printf 'FAIL: installer not found\n'; exit 1; }
 
 check() {
@@ -41,48 +43,56 @@ check() {
   fi
 }
 expect_nonzero() { if "$@" >"$WORK/run.out" 2>&1; then printf 'expected a non-zero exit\n'; sed 's/^/    /' "$WORK/run.out"; return 1; fi; }
-expect_contains() { grep -q -- "$2" "$1" || { printf 'want %s in %s\n' "$2" "$1"; return 1; }; }
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
 
-mkdir -p "$WORK/keys" "$WORK/srv/v1.0.0"
+DL="$WORK/srv/dl"
+mkdir -p "$WORK/keys" "$DL"
 openssl genpkey -algorithm ed25519 -out "$WORK/keys/release.pem" >/dev/null 2>&1 || skip_all "openssl cannot generate Ed25519 keys"
+openssl pkey -in "$WORK/keys/release.pem" -pubout -out "$WORK/keys/release.pub" >/dev/null 2>&1 || skip_all "openssl cannot export an Ed25519 public key"
 PUB=$(openssl pkey -in "$WORK/keys/release.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | openssl base64 -A | tr '+/' '-_' | tr -d '=')
 
-# 假资产：bin/glit 健康（打印版本），与 install.sh 的资产命名一致。
-REL="$WORK/srv/v1.0.0"
+# 假包：两个架构，顶层 VERSION 加 bin/glit（打印版本），与 release-kit 发布的包一致。
 STAGE="$WORK/stage"
 mkdir -p "$STAGE/bin"
-cat >"$STAGE/bin/glit" <<'STUB'
+printf '%s\n' "$VERSION" >"$STAGE/VERSION"
+cat >"$STAGE/bin/glit" <<STUB
 #!/bin/sh
-if [ "${1:-}" = "--version" ]; then printf 'glit 1.0.0\n'; exit 0; fi
+if [ "\${1:-}" = "--version" ]; then printf 'glit $VERSION\n'; exit 0; fi
 exit 0
 STUB
 printf '#!/bin/sh\nexit 0\n' >"$STAGE/bin/gleanitd"
 printf '#!/bin/sh\nexit 0\n' >"$STAGE/bin/gleanit-sandbox-exec"
 chmod 0755 "$STAGE/bin/glit" "$STAGE/bin/gleanitd" "$STAGE/bin/gleanit-sandbox-exec"
-tar -czf "$REL/gleanit-1.0.0-linux-x64.tar.gz" -C "$STAGE" bin
+for arch in x64 arm64; do
+  tar -czf "$DL/$TAG-linux-$arch.tar.gz" -C "$STAGE" VERSION bin
+done
 
 # ---------------------------------------------------------------- signing
-check "gen-sums signs a release directory" bash "$GEN" "$REL" --tag v1.0.0 --commit 0123456789abcdef0123456789abcdef01234567 --key "$WORK/keys/release.pem"
-check "SHA256SUMS lists the artifact with a 64-hex hash" bash -c "grep -Eq '^[0-9a-f]{64}  gleanit-1.0.0-linux-x64\\.tar\\.gz$' '$REL/SHA256SUMS'"
-check "SHA256SUMS carries the commit line for the tag" expect_contains "$REL/SHA256SUMS" "commit 0123456789abcdef0123456789abcdef01234567 v1.0.0"
-check "SHA256SUMS.sig is base64 text" bash -c "openssl base64 -d -A -in '$REL/SHA256SUMS.sig' -out '$WORK/sig.bin' && [ \$(wc -c <'$WORK/sig.bin') -eq 64 ]"
-check "gen-sums --check accepts the freshly signed release" bash "$GEN" "$REL" --tag v1.0.0 --check --key "$WORK/keys/release.pem"
+SUMS="$DL/$TAG.SHA256SUMS"
+{
+  for arch in x64 arm64; do printf '%s  %s\n' "$(sha256 "$DL/$TAG-linux-$arch.tar.gz")" "$TAG-linux-$arch.tar.gz"; done
+  printf 'commit %s %s\n' "$COMMIT" "$TAG"
+} >"$SUMS"
+openssl pkeyutl -sign -inkey "$WORK/keys/release.pem" -rawin -in "$SUMS" -out "$WORK/sig.bin" >/dev/null 2>&1 \
+  || skip_all "openssl cannot sign with Ed25519"
+openssl base64 -A -in "$WORK/sig.bin" | tr -d '\n' >"$SUMS.sig"
 
-# ---------------------------------------------------------------- tamper detection
-cp "$REL/gleanit-1.0.0-linux-x64.tar.gz" "$WORK/asset.bak"
-printf 'tampered' >>"$REL/gleanit-1.0.0-linux-x64.tar.gz"
-check "gen-sums --check rejects a tampered artifact" expect_nonzero bash "$GEN" "$REL" --tag v1.0.0 --check --key "$WORK/keys/release.pem"
-cp "$WORK/asset.bak" "$REL/gleanit-1.0.0-linux-x64.tar.gz"
-printf 'not-base64!' >"$REL/SHA256SUMS.sig"
-check "gen-sums --check rejects a broken signature" expect_nonzero bash "$GEN" "$REL" --tag v1.0.0 --check --key "$WORK/keys/release.pem"
-
-# 重新签回正确状态，并验证 RELEASE_SIGNING_KEY_FILE 这条路径。
-check "gen-sums accepts the key file via RELEASE_SIGNING_KEY_FILE" bash -c \
-  "RELEASE_SIGNING_KEY_FILE='$WORK/keys/release.pem' bash '$GEN' '$REL' --tag v1.0.0 --commit 0123456789abcdef0123456789abcdef01234567"
-check "the env-key signature verifies" bash "$GEN" "$REL" --tag v1.0.0 --check --key "$WORK/keys/release.pem"
+check "each package line is <64 hex>  <file>" bash -c \
+  "[ \"\$(grep -Ec '^[0-9a-f]{64}  $TAG-linux-(x64|arm64)\\.tar\\.gz$' '$SUMS')\" = 2 ]"
+check "the last line is the commit line for gleanit-<version>" bash -c \
+  "[ \"\$(tail -n 1 '$SUMS')\" = 'commit $COMMIT $TAG' ]"
+check "the manifest ends with a newline" bash -c "[ \"\$(tail -c 1 '$SUMS' | od -An -tx1 | tr -d ' ')\" = 0a ]"
+check "the signature is standard base64 without a newline" bash -c \
+  "grep -Eq '^[A-Za-z0-9+/]+={0,2}$' '$SUMS.sig' && [ \"\$(tail -c 1 '$SUMS.sig')\" = = ] && [ \$(wc -l <'$SUMS.sig') -eq 0 ]"
+check "the signature decodes to 64 bytes" bash -c \
+  "openssl base64 -d -A -in '$SUMS.sig' -out '$WORK/sig.check' && [ \$(wc -c <'$WORK/sig.check') -eq 64 ]"
+check "the signature verifies with the public key" \
+  openssl pkeyutl -verify -pubin -inkey "$WORK/keys/release.pub" -rawin -in "$SUMS" -sigfile "$WORK/sig.check"
 
 # ---------------------------------------------------------------- install from it
-SERVER_PID=""
 start_server() {
   local port try i
   for try in 1 2 3 4 5; do
@@ -106,10 +116,21 @@ start_server() {
 }
 start_server
 
-HOME_DIR="$WORK/home"
-check "install.sh installs from the generated manifest" bash -c \
-  "HOME='$HOME_DIR' GLIT_PREFIX='$HOME_DIR/prefix' GLEANIT_HOME='$HOME_DIR/gleanit-home' GLIT_RELEASE_BASE='$BASE/v1.0.0' GLIT_TEST_RELEASE_PUBKEY='$PUB' GLIT_ALLOW_TEST_PUBKEY=1 GLIT_SKIP_SERVICE=1 bash '$INSTALLER' --version 1.0.0 --no-desktop"
-check "installed glit comes from the signed fake release" bash -c "'$HOME_DIR/prefix/bin/glit' --version | grep -q '1.0.0'"
+install_from() { # home arch
+  HOME="$1" GLIT_OS=Linux GLIT_ARCH="$2" GLIT_PREFIX="$1/prefix" GLEANIT_HOME="$1/gleanit-home" GLIT_RELEASE_BASE="$BASE" \
+    GLIT_TEST_RELEASE_PUBKEY="$PUB" GLIT_ALLOW_TEST_PUBKEY=1 GLIT_SKIP_SERVICE=1 GLIT_SKIP_CONNECT=1 \
+    bash "$INSTALLER" --version "$VERSION" --no-desktop
+}
+for arch in x64 arm64; do
+  check "install.sh installs linux-$arch from the signed manifest" install_from "$WORK/home-$arch" "$arch"
+  check "installed linux-$arch glit reports $VERSION" bash -c "[ \"\$('$WORK/home-$arch/prefix/bin/glit' --version)\" = 'glit $VERSION' ]"
+  check "the VERSION file is not installed as a binary" test ! -e "$WORK/home-$arch/prefix/bin/VERSION"
+done
+check "the installer fetched only /dl/ paths" bash -c "! grep -E '\"GET ' '$WORK/server.log' | grep -v '\"GET /dl/$TAG' | grep -v '\"GET / '"
+
+printf 'tampered' >>"$DL/$TAG-linux-x64.tar.gz"
+check "a package that no longer matches the signed digest is refused" expect_nonzero install_from "$WORK/home-tampered" x64
+check "nothing installed from the tampered package" test ! -e "$WORK/home-tampered/prefix/bin/glit"
 
 printf '\n%d checks, %d failed\n' "$N" "$FAILED"
 [ "$FAILED" -eq 0 ] || exit 1

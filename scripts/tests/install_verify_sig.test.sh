@@ -13,7 +13,6 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 INSTALLER="$ROOT/scripts/install.sh"
-KEYCHECK="$ROOT/scripts/check-release-key.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/glit-installer-test.XXXXXX") || exit 1
 SRV="$WORK/srv"
 N=0
@@ -38,7 +37,6 @@ for tool in openssl python3; do
 done
 command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || skip_all "missing dependency: sha256sum or shasum"
 [ -f "$INSTALLER" ] || { printf 'FAIL: installer not found: %s\n' "$INSTALLER"; exit 1; }
-[ -x "$KEYCHECK" ] || { printf 'FAIL: release key checker not executable: %s\n' "$KEYCHECK"; exit 1; }
 
 # Record health-check timers started by the installer. A killed wrapper shell must
 # not leave its sleep child adopted by the test runner after installation returns.
@@ -114,13 +112,15 @@ PUB=$(tail -c 32 "$WORK/keys/pub.der" | openssl base64 -A | tr '+/' '-_' | tr -d
 export GLIT_ALLOW_TEST_PUBKEY=1
 
 # ---------------------------------------------------------------- fake release
-# mk_release <version> <healthy 0|1> [target-dir] [reported-version]
+# mk_release <version> <healthy 0|1> [origin-root] [reported-version] [archs]
+# Publishes <root>/dl/gleanit-<version>-linux-<arch>.tar.gz for each arch and one signed
+# <root>/dl/gleanit-<version>.SHA256SUMS(.sig) covering them, as release-kit serves them.
 mk_release() {
-  local version=$1 healthy=$2 dir=${3:-"$SRV/v$1"} name base stage reported=${4:-$1}
-  base="gleanit-$version-linux-${5:-x64}"
+  local version=$1 healthy=$2 dir=${3:-"$SRV/v$1"}/dl stage reported=${4:-$1} arch
   stage="$WORK/stage-$version"
   rm -rf "$stage"
   mkdir -p "$stage/bin" "$dir"
+  printf '%s\n' "$version" >"$stage/VERSION"
   if [ "$healthy" = 1 ]; then
     cat >"$stage/bin/glit" <<STUB
 #!/bin/sh
@@ -147,14 +147,19 @@ STUB
   mkdir -p "$stage/bin/web"
   printf '<!doctype html><meta charset="utf-8"><title>GleanIt console</title>\n' >"$stage/bin/web/index.html"
   chmod 0755 "$stage/bin/glit" "$stage/bin/gleanitd" "$stage/bin/gleanit-sandbox-exec"
-  tar -czf "$dir/$base.tar.gz" -C "$stage" bin
   {
-    printf '%s  %s\n' "$(sha256 "$dir/$base.tar.gz")" "$base.tar.gz"
-    printf 'commit %s v%s\n' "0123456789abcdef0123456789abcdef01234567" "$version"
-  } >"$dir/SHA256SUMS"
-  openssl pkeyutl -sign -inkey "$WORK/keys/release.pem" -rawin -in "$dir/SHA256SUMS" -out "$WORK/sig.bin" >/dev/null 2>&1 \
+    for arch in ${5:-x64}; do
+      tar -czf "$dir/gleanit-$version-linux-$arch.tar.gz" -C "$stage" VERSION bin
+      printf '%s  %s\n' "$(sha256 "$dir/gleanit-$version-linux-$arch.tar.gz")" "gleanit-$version-linux-$arch.tar.gz"
+    done
+    printf 'commit %s gleanit-%s\n' "0123456789abcdef0123456789abcdef01234567" "$version"
+  } >"$dir/gleanit-$version.SHA256SUMS"
+  sign_sums "$dir/gleanit-$version.SHA256SUMS"
+}
+sign_sums() { # manifest -> manifest.sig (standard base64, no newline)
+  openssl pkeyutl -sign -inkey "$WORK/keys/release.pem" -rawin -in "$1" -out "$WORK/sig.bin" >/dev/null 2>&1 \
     || { printf 'FAIL: openssl cannot sign with Ed25519\n'; exit 1; }
-  openssl base64 -A -in "$WORK/sig.bin" >"$dir/SHA256SUMS.sig"
+  openssl base64 -A -in "$WORK/sig.bin" >"$1.sig"
 }
 
 mk_release 1.0.0 1
@@ -165,8 +170,7 @@ cp -R "$SRV/v1.0.0" "$SRV/tampered-sums"
 cp -R "$SRV/v1.0.0" "$SRV/tampered-artifact"
 cp -R "$SRV/v1.0.0" "$SRV/bad-signature"
 # 清单被改（签名不再匹配）
-sed 's/^\(.\)/\1/' "$SRV/tampered-sums/SHA256SUMS" >/dev/null 2>&1
-python3 - "$SRV/tampered-sums/SHA256SUMS" <<'PY'
+python3 - "$SRV/tampered-sums/dl/gleanit-1.0.0.SHA256SUMS" <<'PY'
 import sys
 path = sys.argv[1]
 lines = open(path, encoding="utf-8").read().splitlines()
@@ -178,9 +182,9 @@ for i, line in enumerate(lines):
 open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 PY
 # 产物被改（清单签名仍有效，哈希不再匹配）
-printf 'tampered' >>"$SRV/tampered-artifact/gleanit-1.0.0-linux-x64.tar.gz"
+printf 'tampered' >>"$SRV/tampered-artifact/dl/gleanit-1.0.0-linux-x64.tar.gz"
 # 签名本身是垃圾
-printf 'bm90IGEgc2lnbmF0dXJl' >"$SRV/bad-signature/SHA256SUMS.sig"
+printf 'bm90IGEgc2lnbmF0dXJl' >"$SRV/bad-signature/dl/gleanit-1.0.0.SHA256SUMS.sig"
 
 # ---------------------------------------------------------------- fake server
 SERVER_PID=""
@@ -191,6 +195,8 @@ start_server() {
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+import re
 import sys
 
 class ReleaseFixture(SimpleHTTPRequestHandler):
@@ -226,11 +232,11 @@ class ReleaseFixture(SimpleHTTPRequestHandler):
                 return
             self.send_error(416)
             return
-        cut = Path(self.directory) / 'cut-index'
-        if cut.exists() and self.path == '/api/distribution/v1/channels/stable/linux-arm64':
+        cut = Path(self.directory) / 'cut-manifest'
+        if cut.exists() and self.path == cut.read_text().splitlines()[0]:
             data = Path(self.translate_path(self.path)).read_bytes()
             requested = self.headers.get('Range')
-            with cut.open('a') as log:
+            with (Path(self.directory) / 'cut-manifest.log').open('a') as log:
                 print(requested or 'full', file=log)
             if requested is None:
                 self.send_response(200)
@@ -250,17 +256,38 @@ class ReleaseFixture(SimpleHTTPRequestHandler):
             return
         part = Path(self.directory) / 'partial-path'
         if part.exists() and self.path == part.read_text().strip():
-            data = Path(self.translate_path(self.path)).read_bytes()
+            path = Path(self.translate_path(self.path))
+            data = path.read_bytes() if path.is_file() else b''
             self.send_response(206)
             self.send_header('Content-Length', str(len(data)))
             self.send_header('Content-Range', f'bytes 0-{len(data)-1}/{len(data)+1}')
             self.end_headers()
             self.wfile.write(data)
             return
-        if (Path(self.directory) / 'redirect-head').exists() and '/channels/' in self.path:
+        redirect = Path(self.directory) / 'redirect-away'
+        if redirect.exists() and (self.path.startswith('/dl/latest/') or '.SHA256SUMS' in self.path):
             self.send_response(302)
             self.send_header('Location', 'https://github.com/should-never-be-contacted')
+            self.send_header('Content-Length', '0')
             self.end_headers()
+            return
+        # release-kit /dl/latest/<platform>[?channel=preview]: 302 to a relative /dl/<file>.
+        # heads/<channel>/<platform> holds the Location; stable falls back to preview.
+        url = urlsplit(self.path)
+        latest = re.fullmatch(r'/dl/latest/([a-z0-9]+)', url.path)
+        if latest:
+            channel = parse_qs(url.query).get('channel', ['stable'])[0]
+            heads = Path(self.directory) / 'heads'
+            order = ['preview'] if channel == 'preview' else ['stable', 'preview']
+            for c in order:
+                head = heads / c / latest.group(1)
+                if head.is_file():
+                    self.send_response(302)
+                    self.send_header('Location', head.read_text().strip())
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return
+            self.send_error(404)
             return
         super().do_GET()
 
@@ -318,14 +345,10 @@ check "platform detection: unknown OS is rejected" bash -c \
   "! GLIT_OS=Plan9 GLIT_ARCH=x86_64 bash '$INSTALLER' --print-platform >/dev/null 2>&1"
 
 # ---------------------------------------------------------------- 1b. release-key trust root
-check "check-release-key derives the expected raw public key" bash -c \
-  "[ \"\$('$KEYCHECK' --key '$WORK/keys/release.pem' --print-pubkey)\" = '$PUB' ]"
-check "check-release-key accepts a matching expected key" \
-  bash "$KEYCHECK" --key "$WORK/keys/release.pem" --expect-key "$PUB"
-check "check-release-key rejects a diverged expected key" expect_nonzero \
-  bash "$KEYCHECK" --key "$WORK/keys/release.pem" --expect-key "QbWLzC1yhOWroLTHtHiAAvVWq1UtWDiQP--D9wHaLU8"
-check "check-release-key rejects a key that is not the installer trust root" expect_nonzero \
-  bash "$KEYCHECK" --key "$WORK/keys/release.pem"
+# release-kit signs the manifest with the key whose public half is release-kit.json signing.publicKey; the release
+# check holds the installer and gleanit-install to that same key.
+check "the installer, gleanit-install and release-kit.json carry the same public key" bash -c \
+  "cd '$ROOT' && RELEASE_VERSION=\$(sed -n 's/^version = \"\\(.*\\)\"/\\1/p' Cargo.toml | head -n 1) RELEASE_PLATFORMS='linuxx64 linuxarm64' node scripts/releases/check.mjs"
 
 # ---------------------------------------------------------------- 2. good signature installs
 C1="$WORK/c1"

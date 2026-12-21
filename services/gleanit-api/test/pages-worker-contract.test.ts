@@ -140,30 +140,31 @@ describe("prebuilt Worker and built Pages request matrix", () => {
     }
   });
 
-  it("matches the real /dl release handler contract for every exact variant", async () => {
+  it("serves release-kit's release routes under /dl and /api", async () => {
+    // The local RELEASES bucket is empty: every route that reads the index says the release store is unavailable.
     for (const [path, status] of [
       ["/dl", 404], ["/dl?q=1", 404], ["/dl/", 404], ["/dl/?q=1", 404],
-      ["/dl/missing", 404], ["/dl/missing?q=1", 404], ["/dl/missing/", 404], ["/dl/missing/?q=1", 404],
-      ["/dl/v0.0.0/missing.tar.gz", 503], ["/dl/v0.0.0/missing.tar.gz?q=1", 503],
-      ["/dl/v0.0.0/missing.tar.gz/", 404], ["/dl/v0.0.0/missing.tar.gz/?q=1", 404],
+      ["/dl/missing", 404], ["/dl/missing?q=1", 404], ["/dl/missing/", 404], ["/dl/v2.3.3/gleanit-2.3.3-linux-x64.tar.gz", 404],
+      ["/dl/gleanit-2.3.4-linux-x64.tar.gz", 503], ["/dl/gleanit-2.3.4.SHA256SUMS", 503], ["/dl/gleanit-2.3.4.SHA256SUMS.sig", 503],
+      ["/dl/latest/linuxx64", 503], ["/dl/latest/linuxarm64?channel=preview", 503], ["/dl/latest/windows", 404],
+      ["/api/version", 503], ["/api/releases/channels", 503],
     ] as const) {
       for (const method of ["GET", "HEAD"] as const) {
         const response = await call(path, { method });
         expect(response.status, `${method} ${path}`).toBe(status);
         expect(response.headers.get("x-preview-origin"), `${method} ${path}`).toBeNull();
-        expect(response.headers.get("content-type"), `${method} ${path}`).toBeNull();
+        expect(response.headers.get("content-type"), `${method} ${path}`).toMatch(/^application\/json/);
         expect(response.headers.get("cache-control"), `${method} ${path}`).toBe("private, no-store");
-        expect(response.headers.get("x-content-type-options"), `${method} ${path}`).toBe("nosniff");
-        expect((await response.arrayBuffer()).byteLength, `${method} ${path}`).toBe(0);
       }
     }
-    for (const path of ["/dl", "/dl/", "/dl/v0.0.0/missing.tar.gz"]) {
+    for (const path of ["/dl/gleanit-2.3.4-linux-x64.tar.gz", "/api/version"]) {
       const response = await call(path, { method: "POST" });
-      expect(response.status, `POST ${path}`).toBe(405);
-      expect(response.headers.get("content-type"), `POST ${path}`).toBeNull();
-      expect(response.headers.get("cache-control"), `POST ${path}`).toBe("private, no-store");
-      expect((await response.arrayBuffer()).byteLength, `POST ${path}`).toBe(0);
+      expect(response.status, `POST ${path}`).toBe(404);
     }
+    // The old distribution API is gone.
+    expect((await call("/api/distribution/v1/channels/stable/linux-x64")).status).toBe(404);
+    // The writer refuses a request without its token.
+    expect((await call("/api/release-write/state")).status).toBe(403);
   });
 
   it("serves static and lexical near-miss routes from built Pages", async () => {

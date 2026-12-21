@@ -3,4 +3,3 @@ build/
 pages-build/
 .wrangler/
 .react-router/
-worker/generated/

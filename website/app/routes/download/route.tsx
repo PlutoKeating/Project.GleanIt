@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import {
-  findPlatformAsset,
-  isInstallableRelease,
-  assetsOf,
+  PLATFORMS,
+  downloadHref,
+  formatBytes,
+  manifestLinks,
+  parseOffers,
+  shortSha256,
+  versionEndpoint,
+  type Channel,
+  type Offer,
+  type Offers,
   type PlatformId,
-  type Release,
-  type ReleaseAsset,
 } from "@shared/releases";
 import { Inline, Rail } from "~/components/Blocks";
 import { CommandBar } from "~/components/CommandBar";
 import { ArrowRight } from "~/components/icons";
-import { INSTALL_COMMAND, SITE_ORIGIN, langFromPath, localized, useLang } from "~/i18n/core";
+import { INSTALL_COMMAND, SITE_ORIGIN, type Lang, langFromPath, localized, useLang } from "~/i18n/core";
 import { pageMeta } from "~/lib/meta";
 import { type DownloadMessages, messages } from "./i18n";
 
@@ -20,15 +25,14 @@ export function meta({ location }: { location: { pathname: string } }) {
   return pageMeta(`${m.metaTitle} · GleanIt`, m.metaDescription);
 }
 
-const PACKAGED: PlatformId[] = ["linux-x64", "linux-arm64"];
-const ARCH_LABEL: Partial<Record<PlatformId, string>> = {
-  "linux-x64": "Linux x64",
-  "linux-arm64": "Linux arm64",
+const ARCH_LABEL: Record<PlatformId, string> = {
+  linuxx64: "Linux x64",
+  linuxarm64: "Linux arm64",
 };
 
-/** 一个下载按钮，没有地址时什么都不画。 */
-export function AssetDownload({ asset, m }: { asset: ReleaseAsset; m: DownloadMessages }) {
-  const href = String(asset.browser_download_url ?? "");
+/** 下载按钮：只接受同源 /dl/ 地址，其他地址什么都不画。 */
+export function AssetDownload({ url, m }: { url: string; m: DownloadMessages }) {
+  const href = downloadHref(url, SITE_ORIGIN);
   if (!href) return null;
   return (
     <a href={href} className="gleanit-btn-outline" rel="noreferrer noopener">
@@ -37,21 +41,7 @@ export function AssetDownload({ asset, m }: { asset: ReleaseAsset; m: DownloadMe
   );
 }
 
-function formatBytes(size: unknown): string {
-  const n = typeof size === "number" ? size : Number(size);
-  if (!Number.isFinite(n) || n <= 0) return "";
-  const units = ["B", "KiB", "MiB", "GiB"];
-  let value = n;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit] ?? "B"}`;
-}
-
-export type LoadState =
-  { status: "loading" } | { status: "error" } | { status: "ready"; releases: Release[] };
+export type LoadState = { status: "loading" } | { status: "error" } | { status: "ready"; offers: Offers };
 
 /** 加载中的版本区是 live region；请求结束（成功或失败）后把三个属性全部移除。 */
 export function releaseRegionProps(loading: boolean): {
@@ -62,54 +52,106 @@ export function releaseRegionProps(loading: boolean): {
   return loading ? { role: "status", "aria-live": "polite", "aria-busy": "true" } : {};
 }
 
-/** 先区分请求状态，再区分版本与资产；加载中绝不显示“这个架构没有安装包”。 */
-export function releaseStatus(
-  state: LoadState,
-  latest: Release | undefined,
-  asset: ReleaseAsset | undefined,
-  m: DownloadMessages,
-): string {
+/** 先区分请求状态，再区分有没有包；加载中绝不显示“这个架构没有安装包”。 */
+export function releaseStatus(state: LoadState, offer: Offer | null, m: DownloadMessages): string {
   if (state.status === "loading") return m.release.loading;
   if (state.status === "error") return m.release.failed;
-  if (!latest) return m.release.none;
-  if (!asset) return m.release.missing;
-  const size = formatBytes(asset.size);
-  return size ? `${m.release.size} ${size}` : m.release.signed;
+  if (!offer) return m.release.missing;
+  if (offer.fallbackReason) return `${m.release.fallback} ${offer.version}`;
+  return `${m.release.size} ${formatBytes(offer.size)}`;
 }
 
-type Channel = "stable" | "preview";
-type OfficialRelease = Release & { channel: Channel };
-
-export function offerFor(platform: PlatformId, channel: Channel, selected?: Release, preview?: Release) {
-  const pick = (r?: Release) => (r ? findPlatformAsset(r, platform) : undefined);
-  const asset = pick(selected);
-  if (asset || channel === "preview") return { release: selected, asset, fallback: false };
-  const alternative = pick(preview);
-  return { release: alternative ? preview : selected, asset: alternative, fallback: !!alternative };
-}
-
-export async function loadReleases(): Promise<Release[]> {
-  const res = await fetch(`${SITE_ORIGIN}/api/releases`, {
+export async function loadOffers(channel: Channel): Promise<Offers> {
+  const res = await fetch(versionEndpoint(SITE_ORIGIN, channel), {
     headers: { Accept: "application/json" },
     cache: "no-store",
     redirect: "error",
   });
   if (!res.ok) throw new Error(`Release API ${res.status}`);
-  const data: unknown = await res.json();
-  if (
-    !Array.isArray(data) ||
-    data.length > 2 ||
-    new Set(data.map((r) => r.channel)).size !== data.length ||
-    !data.every(
-      (r: OfficialRelease) =>
-        r &&
-        ["stable", "preview"].includes(r.channel) &&
-        isInstallableRelease(r) &&
-        assetsOf(r).every((a) => a.browser_download_url === `${SITE_ORIGIN}/dl/${r.tag_name}/${a.name}`),
-    )
-  )
-    throw new Error("Invalid official release list");
-  return data;
+  return parseOffers(await res.json());
+}
+
+/** 一个架构的安装包：状态行、版本与日期、SHA-256、下载与签名清单。 */
+function PackageCell({ platform, state, m }: { platform: PlatformId; state: LoadState; m: DownloadMessages }) {
+  const offer = state.status === "ready" ? state.offers[platform] : null;
+  const manifest = offer ? manifestLinks(SITE_ORIGIN, offer.version) : null;
+  return (
+    <div className="gleanit-cell">
+      <h3 dir="ltr">{ARCH_LABEL[platform]}</h3>
+      <p>{releaseStatus(state, offer, m)}</p>
+      {offer && manifest ? (
+        <>
+          <p className="gleanit-meta" dir="ltr">
+            {[`v${offer.version}`, offer.channel, offer.date].join(" · ")}
+          </p>
+          <p className="gleanit-meta">
+            SHA-256{" "}
+            <code dir="ltr" title={offer.sha256}>
+              {shortSha256(offer.sha256)}
+            </code>
+          </p>
+          <p className="gleanit-meta" dir="ltr">
+            <a href={manifest.sums}>SHA256SUMS</a> · <a href={manifest.sig}>SHA256SUMS.sig</a>
+          </p>
+          {downloadHref(offer.url, SITE_ORIGIN) ? (
+            <div className="site-cell-action">
+              <AssetDownload url={offer.url} m={m} />
+            </div>
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/** 版本区：标题行显示所选频道的版本，下面是两个架构的安装包。 */
+export function ReleasePanel({
+  state,
+  channel,
+  m,
+  lang,
+  onRetry,
+}: {
+  state: LoadState;
+  channel: Channel;
+  m: DownloadMessages;
+  lang: Lang;
+  onRetry: () => void;
+}) {
+  const loading = state.status === "loading";
+  const offers = state.status === "ready" ? PLATFORMS.map((p) => state.offers[p]) : [];
+  const current = offers.find((o): o is Offer => !!o && o.channel === channel);
+  const releaseMeta = current
+    ? [channel, m.release.signed, current.date].join(" · ")
+    : loading
+      ? m.release.loading
+      : "";
+  return (
+    <div className="gleanit-hero-stage site-panel" {...releaseRegionProps(loading)}>
+      <div className="gleanit-rail-head">
+        <span className="gleanit-caret" dir="ltr" aria-hidden="true">
+          &gt;
+        </span>
+        <span dir="ltr" className="site-nowrap">
+          {current ? `v${current.version}` : "Linux"}
+        </span>
+        {releaseMeta ? <span className="gleanit-meta">{releaseMeta}</span> : null}
+      </div>
+      <div className="gleanit-rail is-2">
+        {PLATFORMS.map((platform) => (
+          <PackageCell key={platform} platform={platform} state={state} m={m} />
+        ))}
+      </div>
+      {state.status === "error" ? (
+        <button type="button" className="gleanit-btn-outline site-gap" onClick={onRetry}>
+          {m.release.retry}
+        </button>
+      ) : null}
+      <p className="gleanit-meta site-gap">
+        <Inline text={m.release.lead} lang={lang} />
+      </p>
+    </div>
+  );
 }
 
 export default function Download() {
@@ -117,30 +159,22 @@ export default function Download() {
   const m = messages[lang];
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [channel, setChannel] = useState<Channel>("stable");
+  const [attempt, setAttempt] = useState(0);
   const link = (path: string) => localized(lang, path);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
-  const load = useCallback(() => {
+  useEffect(() => {
+    let current = true;
     setState({ status: "loading" });
-    loadReleases()
-      .then((releases) => setState({ status: "ready", releases }))
-      .catch(() => setState({ status: "error" }));
-  }, []);
+    loadOffers(channel)
+      .then((offers) => current && setState({ status: "ready", offers }))
+      .catch(() => current && setState({ status: "error" }));
+    return () => {
+      current = false;
+    };
+  }, [channel, attempt]);
 
-  useEffect(() => load(), [load]);
-
-  const releases = state.status === "ready" ? (state.releases as OfficialRelease[]) : [];
-  const latest = releases.find((r) => r.channel === channel);
-  const preview = releases.find((r) => r.channel === "preview");
-  const version = latest ? String(latest.tag_name ?? "").replace(/^v/, "") : "";
-  const published = latest ? String(latest.published_at ?? "").slice(0, 10) : "";
   const command = channel === "stable" ? INSTALL_COMMAND : `${INSTALL_COMMAND} -s -- --channel preview`;
-  const loading = state.status === "loading";
-
-  const releaseMeta = latest
-    ? [channel, m.release.signed, published].filter(Boolean).join(" · ")
-    : loading
-      ? m.release.loading
-      : "";
 
   return (
     <>
@@ -186,44 +220,7 @@ export default function Download() {
             </p>
           </div>
 
-          <div className="gleanit-hero-stage site-panel" {...releaseRegionProps(loading)}>
-            <div className="gleanit-rail-head">
-              <span className="gleanit-caret" dir="ltr" aria-hidden="true">
-                &gt;
-              </span>
-              <span dir="ltr" className="site-nowrap">
-                {version ? `v${version}` : "Linux"}
-              </span>
-              {releaseMeta ? <span className="gleanit-meta">{releaseMeta}</span> : null}
-            </div>
-            <div className="gleanit-rail is-2">
-              {PACKAGED.map((platform) => {
-                const { release, asset, fallback } = offerFor(platform, channel, latest, preview);
-                const url = asset ? String(asset.browser_download_url ?? "") : "";
-                return (
-                  <div key={platform} className="gleanit-cell">
-                    <h3 dir="ltr">{ARCH_LABEL[platform] ?? platform}</h3>
-                    <p>
-                      {fallback
-                        ? `${m.release.fallback} ${release?.tag_name}`
-                        : releaseStatus(state, release, asset, m)}
-                    </p>
-                    {asset && url ? (
-                      <div className="site-cell-action">
-                        <AssetDownload asset={asset} m={m} />
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-            {state.status === "error" ? (
-              <button type="button" className="gleanit-btn-outline site-gap" onClick={load}>
-                {m.release.retry}
-              </button>
-            ) : null}
-            <p className="gleanit-meta site-gap"><Inline text={m.release.lead} lang={lang} /></p>
-          </div>
+          <ReleasePanel state={state} channel={channel} m={m} lang={lang} onRetry={retry} />
         </div>
       </section>
 

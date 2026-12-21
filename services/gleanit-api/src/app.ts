@@ -13,12 +13,15 @@ import {
 } from "./causally";
 import { csv, DEFAULTS, type Env } from "./config";
 import { accountMetadataRoute } from './account-metadata';
-import { releaseResponse } from "./releases";
-import { releaseWriter } from "./release-writer";
+import { parseConfig } from "@plutokeating/release-kit";
+import { createReleases } from "@plutokeating/release-kit/server";
+import releaseConfig from "../../../release-kit.json";
 import { registryRoute } from "./registry";
 import { onboardingRoute } from './onboarding';
 import { ingressRoute } from './ingress';
 import { groupsRoute } from './groups';
+
+const releases = createReleases(parseConfig(releaseConfig));
 
 export type AppEnv = {
   Bindings: Env;
@@ -144,14 +147,13 @@ export function makeApp(env: Env): Hono<AppEnv> {
     app.post("/api/devices/:id/revoke", requireAuth, requireScope("gleanit.devices.write"), accountMetadataRoute);
   }
 
-  const release = (c: Context<AppEnv>) => releaseResponse(c.req.raw, c.env.RELEASES);
-  app.all("/api/distribution/v1/writer/*", (c) => {
-    const { RELEASES, RELEASE_PUBLISH_TOKEN, RELEASE_PROMOTE_TOKEN, RELEASE_WITHDRAW_TOKEN, RELEASE_GC_TOKEN } = c.env;
-    return releaseWriter(c.req.raw, { RELEASES, RELEASE_PUBLISH_TOKEN, RELEASE_PROMOTE_TOKEN, RELEASE_WITHDRAW_TOKEN, RELEASE_GC_TOKEN });
-  });
-  app.all("/api/distribution/v1/*", release);
-  app.all("/api/releases", release);
-  app.all("/api/releases/latest", release);
+  // Installers and the download page: release-kit's standard routes over the private RELEASES bucket (docs/RELEASE.md).
+  const release = async (c: Context<AppEnv>) =>
+    (await releases.route(c.req.raw, { bucket: c.env.RELEASES, publishToken: c.env.RELEASE_PUBLISH_TOKEN, promoteToken: c.env.RELEASE_PROMOTE_TOKEN }))
+      ?? c.json({ detail: "not found" }, 404, { "cache-control": "private, no-store" });
+  app.all("/api/version", release);
+  app.all("/api/releases/*", release);
+  app.all("/api/release-write/*", release);
   app.all("/dl/*", release);
 
   app.onError((err, c) => {

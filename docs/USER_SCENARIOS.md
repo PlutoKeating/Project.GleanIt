@@ -665,7 +665,7 @@ GleanIt 在产品系列里负责长期保存、治理与供给：SayIt 负责收
 |---|---|---|
 | bootstrap 进程的环境变量（`GLEANIT_BOOTSTRAP_*`，入口 `hub/cmd/gleanit-bootstrap`） | 监听地址、TLS 证书对与主机名、UDP QAD 地址、连接上限、队列深度、认证超时 | 所有经这台 bootstrap 连接与发现地址的设备 |
 | 元数据面的环境变量（`services/gleanit-api`） | 控制面 origin、issuer、客户端 ID、设备名册存储、删除事件信任公钥 | 所有用到该 origin 的账号与设备 |
-| 官网的 Cloudflare Worker（`website/worker/index.ts`） | 域名、访问 GitHub 的令牌 | 所有新安装和升级：安装脚本、发布镜像、最新版本接口都从这里出 |
+| `gleanit-api` 的发行路由（release-kit）与 Pages 上的 `/install` | 域名、私有发行桶 `gleanit-releases` | 所有新安装和升级：安装脚本、安装包、签名清单与最新版本接口都从这里出 |
 | 每台设备自己 | 用哪个 origin/issuer/client/bootstrap/QAD（登录时给出或默认官方值）；用哪家模型（环境变量，否则沿用本机宿主的登录） | 只影响这一台 |
 
 ## 附录 C：证据位置

@@ -2,13 +2,13 @@
 
 GleanIt 的云端元数据与发行 Worker。静态官网、文档与 `/install` 属于 Git Pages `gleanit-site`。本发布分支从 `7633aaa1` 构建；正式配置为 `wrangler.production.jsonc`，`npm run deploy` 和构建 dry-run 均显式使用该文件。仅 HTTPS 正式域的 `/health`、`/api/*`、`/dl/*` 接入同一 Worker；绑定私有桶 `gleanit-releases`、D1 `gleanit` 和 SQLite `DeviceRegistry`。没有发行索引或凭据时不提供相应读写能力。下述阶段模板用于本地演练。
 
-同一 Worker 的窄写路由、生产者命令、独立撤回/清理、初始化和最终验收见 [release writer v1](RELEASE_WRITER.md)。
+发行读写路由由共用包 `@plutokeating/release-kit` 提供（`src/app.ts` 挂载，配置为仓库根的 `release-kit.json`），协议见该包发行规范 SPEC.md 的 §4–§5，发版流程见 [发版手册](../../docs/RELEASE.md)。
 
-当前 Linux-only 发行使用两件 `gleanit-<version>-linux-{x64,arm64}.tar.gz` 运行时包加两件签名元数据；writer 精确接受该集合，不接收旧包名。reader 的签名与对象校验不变，缺失、重复或额外文件仍拒绝。部署新 reader 前按既有管理员路径撤回旧槽，保留代数、回执与禁发记录；不改设备、账号、D1 或 DO 业务。
+发行包是 `gleanit-<version>-linux-{x64,arm64}.tar.gz` 两件，加 SBOM、溯源与 Ed25519 签名清单 `SHA256SUMS`/`.sig`。
 
 ## 两阶段部署边界
 
-1. **仅发行**：默认 `wrangler.jsonc` 不声明 D1、DO 或迁移。设备开关缺省或不等于字符串 `1` 时，连账号删除回调在内的元数据路由均不注册。获准后仅绑定私有 `RELEASES`、三个独立发行 Secret 和下述窄发行 Route。发行 reader 只接收桶，writer 只接收该桶与三项发行能力，不传入整个 Worker 环境。
+1. **仅发行**：默认 `wrangler.jsonc` 不声明 D1、DO 或迁移。设备开关缺省或不等于字符串 `1` 时，连账号删除回调在内的元数据路由均不注册。获准后仅绑定私有 `RELEASES`、两个发行 Secret（`RELEASE_PUBLISH_TOKEN`、`RELEASE_PROMOTE_TOKEN`）和下述窄发行 Route。release-kit 的路由只接收桶与这两个令牌，不传入整个 Worker 环境。
 2. **启用设备**：另获批准后，在保留阶段一绑定和路由的同一部署配置上，加入 `wrangler.devices.example.jsonc` 的 D1、`DEVICE_REGISTRY`、DO migration 与 CausallyID 参数，应用 D1 0000–0003，再设置 `DEVICE_METADATA_ENABLED="1"` 并开放已验收的元数据路由。不要把仅设备的示例配置直接覆盖发行配置。发行 token 不代替设备 JWT/scope 或删除事件签名；产品开始持有设备数据后，回滚必须保留删除回路及 DO 命名空间。
 
 ## 边界与已完成切片
@@ -50,9 +50,10 @@ ADR-019 把 GleanIt 云端收缩为账号、设备登记、签名名册、租约
 | GET | `/api/devices` | scope `gleanit.devices.read`；只列本账号活跃设备 |
 | DELETE | `/api/devices/:id` | scope `gleanit.devices.write`；删除本账号设备，跨账号 404 |
 | POST | `/api/devices/:id/revoke` | scope `gleanit.devices.write`；撤销本账号设备，跨账号 404；保留公钥/显示名并写独立撤销指纹 |
-| GET | `/api/releases`, `/api/releases/latest` | 当前渠道和整版资产清单；latest 优先 stable |
-| GET | `/api/distribution/v1/channels/{stable,preview}/linux-{x64,arm64}` | 单行 `v1 <channel> <platform> <tag或none>\n`；只有明确空槽或签名清单缺该架构才是 none |
-| GET/HEAD | `/api/distribution/v1/releases/<tag>/<file>`、`/dl/<tag>/<file>` | 同版原件，包括 `SHA256SUMS` 和 `.sig`；不跳转、不跨版 |
+| GET | `/api/version`、`/api/releases/channels` | release-kit：各平台推荐包（默认 stable，缺平台时补位 preview；`?channel=preview`），完整渠道索引 |
+| GET | `/dl/latest/{linuxx64,linuxarm64}` | release-kit：302 到推荐包（安装器用）；`/dl/choose/:platform` 是给人看的选择页 |
+| GET/HEAD | `/dl/<文件名>`、`/dl/gleanit-<版本>.SHA256SUMS(.sig)` | release-kit：槽内原件，支持 Range 与条件请求；不在任一槽的版本 404 |
+| * | `/api/release-write/*` | release-kit 写入端，只认 `RELEASE_PUBLISH_TOKEN` / `RELEASE_PROMOTE_TOKEN` |
 
 访问令牌先验 RS256 签名、issuer、受众与客户端；`deleted_subs` 有墓碑时返回 410。缺少 scope 时 403，
 令牌缺失/无效时 401。公开的发布代理不要求登录，但同样受 Host allowlist 约束。
@@ -132,9 +133,7 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 
 `DEVICE_REGISTRY` 是每账号一个 SQLite-backed DO，只存公开签名日志、成员公钥索引、租约和短效发现元数据；不存用户 payload。
 
-发行读取仅依赖私有 R2 `RELEASES`。`channels.json` 含 `schemaVersion:1`、`product:"gleanit"`、正整数 `generation` 和两个必填字段 `stable`、`preview`；空槽显式为 `null`。非空槽为 `{version,sequence,manifestSha256}`：version 含 `v`，sequence 为正整数，两槽并存时 stable 序号较小；manifestSha256 为原始 `SHA256SUMS` 的小写十六进制 SHA-256。渠道由槽位决定，与版本后缀无关。
-
-`files/<version>/` 下是 `scripts/gen-sums.sh` 的原始签名清单、base64 签名及所有签名产物。每次上传必须指定 R2 的 SHA-256 校验值（非 custom metadata）。读取先核对槽中清单摘要、内置 Ed25519 公钥、签名 commit 行的 tag、每个文件的名称和 R2 校验和，再发送整版列表或指定对象。读取失败/不一致为 503；未授权 tag 或未列文件为 404；所有响应禁止共享缓存，每次重新鉴权，包括 Range 和条件请求。不读取用户桶或账号库，不需要 GitHub 或 npm。
+发行读取仅依赖私有 R2 `RELEASES`，桶布局（`channels.json` 索引、`files/<标签>/` 下的原件、写入端收据）与校验规则见 release-kit 规范 §4–§5：每次读取都按当前索引重新核对对象的 R2 SHA-256；读取失败或不一致为 503，未授权的文件为 404；所有响应禁止共享缓存，包括 Range 与条件请求。不读取用户桶或账号库，不需要 GitHub 或 npm。
 
 ## 尚未实现（完整 Task 4 未通过）
 

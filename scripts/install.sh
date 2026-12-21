@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # GleanIt one-line installer for Linux.
 #
-#   bash scripts/install.sh [options]  (new release API must be live before publishing /install)
+#   bash scripts/install.sh [options]
+#
+# Downloads come from the official origin only:
+#   GET /dl/latest/linux<arch>[?channel=preview]  302 Location: /dl/gleanit-X.Y.Z-linux-<arch>.tar.gz
+#   GET /dl/gleanit-X.Y.Z.SHA256SUMS[.sig]       signed manifest (final 200 only)
+#   GET /dl/gleanit-X.Y.Z-linux-<arch>.tar.gz    package (206 resume allowed)
+# The redirect is never followed; only the version is read from it.
 #
 # The release signature is the root of trust: SHA256SUMS is signed with Ed25519
 # (SHA256SUMS.sig, base64) and the public key is embedded below, so a compromised
@@ -10,7 +16,8 @@
 #
 # Options (also accepted as environment variables):
 #   --version X.Y.Z        GLEANIT_VERSION      exact pin, also authorizes downgrade
-#   --channel stable|preview                         default: stable with same-arch preview backfill
+#   --channel stable|preview                         default: stable (the server substitutes preview
+#                                                    when stable has no package for this platform)
 #   --prefix DIR           GLEANIT_PREFIX       install prefix (default: ~/.local); binaries go to DIR/bin
 #   --no-desktop           GLEANIT_NO_DESKTOP=1 do not write the desktop entry
 #   --cn | --no-cn | --mirror                        legacy flags; always the official origin
@@ -20,7 +27,7 @@
 #   --help
 #
 # Environment knobs used by tests and packagers:
-#   GLIT_RELEASE_BASE        local signing/CI fixture only: one http://127.0.0.1:PORT[/dir], requires a pin
+#   GLIT_RELEASE_BASE        local signing/CI fixture only: one http://127.0.0.1:PORT[/dir] serving /dl/..., requires a pin
 #   GLIT_TEST_RELEASE_PUBKEY raw-32-byte Ed25519 public key (base64url) replacing the embedded one
 #   GLIT_VERIFIER            auto (default) | openssl | perl
 #   GLIT_SKIP_SERVICE=1      write the unit but do not call systemctl
@@ -34,11 +41,11 @@ set -u
 set -o pipefail
 
 SITE="https://gleanit.plutokeating.beer"
-RELEASE_API="$SITE/api/distribution/v1"
+ORIGIN=$SITE
 BRAND="gleanit"
-# Ed25519, raw 32 bytes, base64url. Public half of the maintainer's release signing key
-# (scripts/check-release-key.sh). Rotating the key means updating this file and the docs
-# page reference/release-signing in lockstep.
+# Ed25519, raw 32 bytes, base64url. Public half of the release manifest key (release-kit.json signing.publicKey,
+# Bitwarden note gleanit-release field manifest-key; scripts/releases/check.mjs holds the three in step). Rotating the
+# key means updating this file, release-kit.json, crates/gleanit-install and docs/RELEASE.md together.
 RELEASE_PUBKEY="QbWLzC1yhOWroLTHtHiAAvVWq1UtWDiQP--D9wHaLU8"
 
 OS=""
@@ -112,7 +119,7 @@ trap cleanup EXIT
 usage() {
   cat <<'USAGE'
 Usage: bash install.sh [options]
-  --version [v]X.Y.Z     exact pin (includes prereleases); permits an explicit downgrade
+  --version [v]X.Y.Z     exact pin; permits an explicit downgrade
   --channel CHANNEL      stable (default) or preview; never substitutes for a pin
   --prefix DIR           install prefix, binaries land in DIR/bin (default: ~/.local)
   --no-desktop           do not write a desktop entry
@@ -236,36 +243,65 @@ sha256_of() { # file -> lowercase hex on stdout, non-zero when no tool is availa
   else return 1; fi
 }
 
+# Installed receipts written by older installers may carry a SemVer prerelease suffix.
 valid_version() {
   local LC_ALL=C n='(0|[1-9][0-9]*)' id='(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)'
   [[ $1 =~ ^$n\.$n\.$n(-$id(\.$id)*)?$ ]]
 }
 
-channel_head() { # checked wire record, not an executable URL (see docs/RELEASE.md)
-  local channel=$1 file="$TMP/head" tag
-  fetch_file "$RELEASE_API/channels/$channel/$OS-$ARCH" "$file" 20 || die "could not read $channel index for $OS-$ARCH"
-  read -r _ _ _ tag <"$file" || die "incomplete $channel index"
-  printf 'v1 %s %s-%s %s\n' "$channel" "$OS" "$ARCH" "$tag" | cmp -s - "$file" || die "invalid $channel index"
-  if [ "$tag" = none ]; then VERSION=''; return; fi
-  [[ $tag = v* ]] && valid_version "${tag#v}" || die "invalid indexed version"
-  VERSION=${tag#v}
+# Releases are plain X.Y.Z.
+release_version() {
+  local LC_ALL=C n='(0|[1-9][0-9]*)'
+  [[ $1 =~ ^$n\.$n\.$n$ ]]
+}
+
+# Status code and the single Location header of the final response in a header dump
+# (curl -D, or wget -S whose server lines are indented by two spaces).
+redirect_of() { # dump -> "status location"
+  awk '{ sub(/\r$/, ""); sub(/^  /, "") }
+    /^HTTP\// { status = $2; loc = ""; hits = 0; next }
+    tolower($1) == "location:" { hits++; loc = (NF == 2) ? $2 : "" }
+    END { if (hits != 1) loc = ""; print status, loc }' "$1"
+}
+
+latest_version() {
+  local url="$ORIGIN/dl/latest/$OS$ARCH" dump="$TMP/latest.headers" status location n='(0|[1-9][0-9]*)'
+  [ "$CHANNEL" = preview ] && url="$url?channel=preview"
+  : >"$dump"
+  if have curl; then
+    curl -q -sS -m 20 -o /dev/null -D "$dump" "$url" 2>>"$LOG" || die "could not reach $ORIGIN to resolve the $CHANNEL version"
+  else
+    # wget exits non-zero on the 302 it must not follow; the headers decide.
+    wget --no-config --tries=1 --max-redirect=0 -S -q -T 20 -O /dev/null "$url" 2>"$dump"
+  fi
+  read -r status location < <(redirect_of "$dump")
+  case "${status:-}" in
+    302) : ;;
+    404) die "no $CHANNEL package for $OS-$ARCH" ;;
+    '') die "could not reach $ORIGIN to resolve the $CHANNEL version" ;;
+    *) die "could not resolve the $CHANNEL version for $OS-$ARCH (HTTP $status)" ;;
+  esac
+  [[ ${location:-} =~ ^/dl/$BRAND-($n\.$n\.$n)-$OS-(x64|arm64)\.tar\.gz$ ]] || die "invalid latest redirect for $OS-$ARCH"
+  [ "${BASH_REMATCH[5]}" = "$ARCH" ] || die "latest redirect names another architecture: $location"
+  VERSION=${BASH_REMATCH[1]}
+  if [ "$CHANNEL" = preview ]; then
+    printf '  - preview channel selected %s for %s-%s\n' "$VERSION" "$OS" "$ARCH" >&2
+  else
+    printf '  - stable channel selected %s for %s-%s (preview when stable has no package for this platform)\n' "$VERSION" "$OS" "$ARCH" >&2
+  fi
 }
 
 resolve_version() {
   if [ -n "${GLIT_RELEASE_BASE:-}" ]; then
     [[ $GLIT_RELEASE_BASE =~ ^http://127\.0\.0\.1:[0-9]+(/[A-Za-z0-9._-]+)*$ && -n $VERSION ]] || die 'GLIT_RELEASE_BASE requires a single pinned loopback fixture'
+    ORIGIN=$GLIT_RELEASE_BASE
   elif [ -n "${GLIT_TEST_RELEASE_PUBKEY:-}" ]; then
     die 'a test key requires a pinned loopback fixture'
   fi
   if [ -n "$VERSION" ]; then
-    VERSION=${VERSION#v}; valid_version "$VERSION" || die 'invalid version pin'; PINNED=1; return
+    VERSION=${VERSION#v}; release_version "$VERSION" || die 'invalid version pin (expected X.Y.Z)'; PINNED=1; return
   fi
-  channel_head "$CHANNEL"
-  if [ -z "$VERSION" ] && [ "$CHANNEL" = stable ]; then
-    channel_head preview
-    [ -z "$VERSION" ] || warn "no stable package for $OS-$ARCH; selecting preview v$VERSION"
-  fi
-  [ -n "$VERSION" ] || die "no package for $CHANNEL on $OS-$ARCH"
+  latest_version
 }
 
 # SemVer precedence: numeric components compare by length then bytes, release > prerelease.
@@ -298,7 +334,7 @@ guard_downgrade() {
     # itself before trusting the receipt; never let an older prefix authorize a downgrade.
     banner=$(timeout -k 1 5 "$PREFIX/bin/glit" --version 2>>"$LOG") &&
       version_banner_matches "$current" "$banner" || die 'cannot confirm installed version for this prefix; use --version to replace explicitly'
-    if version_is_older "$VERSION" "$current"; then die "keeping installed v$current; use --version $VERSION to downgrade explicitly"; fi
+    if version_is_older "$VERSION" "$current"; then die "keeping installed $current; use --version $VERSION to downgrade explicitly"; fi
   fi
 }
 
@@ -498,9 +534,9 @@ sums_hash() { # sums asset tag -> hex, fails when the commit line or the asset i
 
 # ---------------------------------------------------------------- download + verify
 fetch_release() {
-  local base=${GLIT_RELEASE_BASE:-$RELEASE_API/releases/$TAG} expected got
+  local base="$ORIGIN/dl" expected got
   note "source: $base"
-  fetch_file "$base/SHA256SUMS" "$TMP/SHA256SUMS" 60 && fetch_file "$base/SHA256SUMS.sig" "$TMP/SHA256SUMS.sig" 60 || die "could not download the signed manifest for $TAG"
+  fetch_file "$base/$TAG.SHA256SUMS" "$TMP/SHA256SUMS" 60 && fetch_file "$base/$TAG.SHA256SUMS.sig" "$TMP/SHA256SUMS.sig" 60 || die "could not download the signed manifest for $TAG"
   verify_signature "$TMP/SHA256SUMS" "$TMP/SHA256SUMS.sig" || die "SHA256SUMS signature verification failed for $TAG"
   expected=$(sums_hash "$TMP/SHA256SUMS" "$ASSET" "$TAG") || die "no unique signed entry for $ASSET at $TAG"
   fetch_large "$base/$ASSET" "$TMP/$ASSET" || die "could not download $ASSET"
@@ -680,7 +716,7 @@ connect_hosts() {
 }
 
 do_install() {
-  TAG="v$VERSION"
+  TAG="$BRAND-$VERSION"
   ASSET="$BRAND-$VERSION-$OS-$ARCH.tar.gz"
 
   say ""

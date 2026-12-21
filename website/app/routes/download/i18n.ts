@@ -18,7 +18,6 @@ export type DownloadMessages = {
     lead: string;
     loading: string;
     failed: string;
-    none: string;
     retry: string;
     signed: string;
     archive: string;
@@ -58,12 +57,11 @@ const zh: DownloadMessages = {
     lead: "仅列出已签名发布。发布不等于每台设备都已实测；安装后请确认后台运行与记忆读写，自动自启和工具接入也需在你的环境检查。详见[安装说明](/docs/start/install)。",
     loading: "正在读取版本信息",
     failed: "暂时无法验证发行信息，请稍后重试。",
-    none: "目前还没有带完整签名清单的发布。",
     retry: "重试",
     signed: "已签名",
     archive: "下载压缩包",
     size: "大小",
-    missing: "这个版本没有这个架构的安装包。",
+    missing: "所选频道暂时没有这个架构的安装包。",
   },
   close: {
     title: "试着让 AI 记住一件小事",
@@ -112,12 +110,11 @@ const en: DownloadMessages = {
     lead: "Only signed releases are listed. Publishing a release is not a test on every device. After installation, check background operation and memory reads and writes, plus autostart and tool connections in your environment. See the [installation guide](/docs/start/install).",
     loading: "Reading release information",
     failed: "Release information could not be verified. Please retry later.",
-    none: "There is no release with a complete signed manifest yet.",
     retry: "Retry",
     signed: "signed",
     archive: "Download the archive",
     size: "Size",
-    missing: "This release has no package for this architecture.",
+    missing: "The selected channel has no package for this architecture yet.",
   },
   close: {
     title: "Try one small thing to remember",

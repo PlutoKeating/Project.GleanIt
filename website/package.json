@@ -4,23 +4,16 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "description": "GleanIt product site: React Router (prerendered static pages) + a Cloudflare Worker for signed release mirroring",
+  "description": "GleanIt product site: React Router (prerendered static pages) on Cloudflare Pages",
   "engines": {
     "node": ">=22.13.0"
   },
   "scripts": {
-    "gen:install": "node scripts/gen-install-bundle.mjs",
-    "predev": "npm run gen:install",
     "dev": "react-router dev",
-    "prebuild": "npm run gen:install",
     "build": "react-router build && node scripts/postbuild.mjs",
     "build:pages": "VITE_GLEANIT_PAGES=1 react-router build && VITE_GLEANIT_PAGES=1 node scripts/postbuild.mjs",
-    "prepreview": "npm run gen:install",
-    "preview": "wrangler dev",
     "test:pages": "node --test scripts/pages-build.test.mjs",
-    "pretypecheck": "npm run gen:install",
     "typecheck": "tsc --noEmit",
-    "pretest": "npm run gen:install",
     "test": "vitest run",
     "check": "npm run typecheck && npm run test && npm run build && npm run build:pages && npm run test:pages"
   },
@@ -36,7 +29,6 @@
     "@types/react-dom": "19.3.0",
     "typescript": "5.9.3",
     "vite": "8.3.8",
-    "vitest": "5.1.1",
-    "wrangler": "4.168.0"
+    "vitest": "5.1.1"
   }
 }

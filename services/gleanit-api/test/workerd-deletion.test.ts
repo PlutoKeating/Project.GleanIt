@@ -102,8 +102,6 @@ describe("workerd + D1 账号删除", () => {
         bindings: {
           DEVICE_METADATA_ENABLED: "1",
           RELEASE_PUBLISH_TOKEN: "p".repeat(43),
-          RELEASE_WITHDRAW_TOKEN: "w".repeat(43),
-          RELEASE_GC_TOKEN: "g".repeat(43),
           APP_ENV: "development",
           ALLOWED_HOSTS: "gleanit.plutokeating.beer",
           CORS_ORIGINS: "https://gleanit.plutokeating.beer",

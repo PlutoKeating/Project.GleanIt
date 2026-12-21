@@ -1,0 +1,8 @@
+{
+  "name": "gleanit-release",
+  "private": true,
+  "description": "Release tooling: npx release-kit (release-kit.json, release.json, docs/RELEASE.md).",
+  "devDependencies": {
+    "@plutokeating/release-kit": "^3.1.1"
+  }
+}

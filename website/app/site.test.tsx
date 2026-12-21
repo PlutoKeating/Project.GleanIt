@@ -8,7 +8,6 @@ import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { CommandBar } from "./components/CommandBar";
 import { OpticalLayers, SiteShell } from "./components/SiteShell";
-import { GITHUB_RELEASES_API, NPM_PACKAGE } from "@shared/releases";
 import { INSTALL_COMMAND, LANGS, SITE_ORIGIN, type Lang, localized } from "./i18n/core";
 import { officialHubNote } from "./i18n/hub";
 import type { Block, Messages } from "./lib/content";
@@ -254,8 +253,6 @@ describe("page shell", () => {
   it("uses GleanIt names across the installation and build interfaces", () => {
     expect(INSTALL_COMMAND).toBe("curl -fsSL https://gleanit.plutokeating.beer/install | bash");
     expect(SITE_ORIGIN).toBe("https://gleanit.plutokeating.beer");
-    expect(GITHUB_RELEASES_API).toBe("https://api.github.com/repos/PlutoKeating/Project.GleanIt/releases");
-    expect(NPM_PACKAGE).toBe("@plutokeating/gleanit");
     expect(readFileSync(here("./root.tsx"), "utf8")).toContain("GleanItOptics");
   });
 });
@@ -370,24 +367,31 @@ describe("copy matches the product", () => {
   });
 
   it("labels the download as an archive", () => {
-    const tar = { name: "gleanit-1.2.3-linux-x64.tar.gz", browser_download_url: "https://example.test/tar" };
+    const tar = `${SITE_ORIGIN}/dl/gleanit-1.2.3-linux-x64.tar.gz`;
     for (const lang of LANGS) {
       const m = downloadMessages[lang];
-      const html = renderToStaticMarkup(<AssetDownload asset={tar} m={m} />);
-      expect(html, lang).toContain('href="https://example.test/tar"');
+      const html = renderToStaticMarkup(<AssetDownload url={tar} m={m} />);
+      expect(html, lang).toContain(`href="${tar}"`);
       expect(html, lang).toContain(m.release.archive);
     }
   });
 
   it("shows loading, not unsupported, while release information is in flight", () => {
     const m = downloadMessages.zh;
-    expect(releaseStatus({ status: "loading" }, undefined, undefined, m)).toBe(m.release.loading);
-    expect(releaseStatus({ status: "error" }, undefined, undefined, m)).toBe(m.release.failed);
-    expect(releaseStatus({ status: "ready", releases: [] }, undefined, undefined, m)).toBe(m.release.none);
-    const release = { tag_name: "v1.2.3", assets: [] };
-    expect(releaseStatus({ status: "ready", releases: [release] }, release, undefined, m)).toBe(m.release.missing);
-    const asset = { name: "gleanit-1.2.3-linux-x64.tar.gz", size: 1024 };
-    expect(releaseStatus({ status: "ready", releases: [release] }, release, asset, m)).toContain("1.0 KiB");
+    expect(releaseStatus({ status: "loading" }, null, m)).toBe(m.release.loading);
+    expect(releaseStatus({ status: "error" }, null, m)).toBe(m.release.failed);
+    const ready = { status: "ready", offers: { linuxx64: null, linuxarm64: null } } as const;
+    expect(releaseStatus(ready, null, m)).toBe(m.release.missing);
+    const offer = {
+      version: "1.2.3",
+      date: "2026-12-21",
+      size: 1024,
+      sha256: "a".repeat(64),
+      url: `${SITE_ORIGIN}/dl/gleanit-1.2.3-linux-x64.tar.gz`,
+      channel: "stable",
+      fallbackReason: null,
+    } as const;
+    expect(releaseStatus(ready, offer, m)).toContain("1.0 KiB");
   });
 
   it("keeps installation commands on the download page, after the home CTA", () => {

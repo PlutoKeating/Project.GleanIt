@@ -143,11 +143,11 @@ flowchart LR
 - `deny.toml`：许可证白名单、`wildcards = "deny"`、源白名单；`GPL-2.0*`/`GPL-3.0*`/`AGPL-3.0*`
   无法进入 `Apache-2.0` 工作区。
 - Linux 桌面动态链接 `libadwaita-1` 属 `LGPL-2.1`，通过 ELF 动态链接合规单测约束，不做静态链接。
-- 发布：`scripts/gen-sums.sh` 生成 `SHA256SUMS` 与 Ed25519 `SHA256SUMS.sig`；`scripts/install.sh`
+- 发布：release-kit 封存批次时生成 `SHA256SUMS` 与 Ed25519 `SHA256SUMS.sig`（[发版手册](RELEASE.md)）；`scripts/install.sh`
   在落盘前验签、验哈希，失败即中止并回滚。Windows 沙箱优先使用随包的 mxc-sdk ProcessContainer 辅助进程。安装器未启用 Authenticode，校验信任根仍是 Ed25519 清单签名；macOS 当前不提供安装包。
 - 验签与回滚行为由 `scripts/tests/install_verify_sig.test.sh` 与
   `scripts/tests/gen_sums.test.sh` 覆盖（本地假发布源，不联网）。
-- 仓库零密钥：签名私钥与发布令牌存在维护者的 Bitwarden 安全笔记 `gleanit-release`；`scripts/release.sh` 打包时取到 `/dev/shm`，结束即删，硬盘、仓库与 GitHub 都不存放。
+- 仓库零密钥：签名私钥（字段 `manifest-key`）与发布令牌存在维护者的 Bitwarden 安全笔记 `gleanit-release`；release-kit 只在进程内存里读用，硬盘、仓库与 GitHub 都不存放。
 
 ### 依赖告警豁免与时间处理
 
