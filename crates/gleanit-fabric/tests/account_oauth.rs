@@ -164,8 +164,7 @@ impl Issuer {
             &self.base,
             &self.base,
             "synthetic-client",
-            &self.base,
-            7842,
+            &[],
         )?)
     }
     async fn client(&self) -> TestResult<AccountClient> {
@@ -808,8 +807,7 @@ async fn authorities_cannot_mix_pending_or_refresh_including_rehydration() -> Te
         "https://other-control.invalid",
         &server.base,
         "synthetic-client",
-        &server.base,
-        7842,
+        &[],
     )?;
     let other = AccountClient::new(&config, Some(&server.ca)).await?;
     let (url, pending) = client.begin_bound()?;
@@ -1077,8 +1075,7 @@ async fn userinfo_auth_failure_is_typed_without_trusting_id_token() -> TestResul
 async fn self_hosted_realm_uses_discovered_endpoints_not_guessed_paths() -> TestResult {
     let server = Issuer::start("127.0.0.1")?;
     let realm = format!("{}realm/synthetic/", server.base);
-    let config =
-        ControlPlaneConfig::custom(&server.base, &realm, "realm-client", &server.base, 7842)?;
+    let config = ControlPlaneConfig::custom(&server.base, &realm, "realm-client", &[])?;
     server.reply(
         "/realm/synthetic/.well-known/openid-configuration",
         Reply::json(json!({
@@ -1291,8 +1288,7 @@ async fn stored_pending_rechecks_authority_expected_owner_and_response_owner() -
         "https://other-control.invalid",
         &server.base,
         "synthetic-client",
-        &server.base,
-        7842,
+        &[],
     )?;
     let other = AccountClient::new(&other_config, Some(&server.ca)).await?;
     assert_eq!(
@@ -1427,8 +1423,7 @@ async fn bound_redirect_hash_is_exact_and_ports_do_not_change_issuer_path() -> T
         &server.base,
         server.base.trim_end_matches('/'),
         "synthetic-client",
-        &server.base,
-        7842,
+        &[],
     )?;
     assert_ne!(issuer_callback_path(&no_slash), path);
     for port in [12345, 54321] {

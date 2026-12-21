@@ -132,8 +132,7 @@ impl Server {
             &format!("https://{}", listener.local_addr()?),
             "https://issuer.invalid/",
             "synthetic-client",
-            "https://bootstrap.invalid",
-            7842,
+            &[],
         )?;
         let state = Arc::new(Mutex::new((
             Reply {

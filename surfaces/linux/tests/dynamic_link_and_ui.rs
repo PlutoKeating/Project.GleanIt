@@ -8,10 +8,10 @@
 //!
 //! ## 为什么必须断言 `libadwaita-1` 是**动态**链接（LGPL-2.1 合规说明）
 //!
-//! `libadwaita-1` 以 LGPL-2.1-or-later 发布。LGPL 允许专有/`Apache-2.0` 程序链接它，
+//! `libadwaita-1` 以 LGPL-2.1-or-later 发布。LGPL 允许专有/`MITNC-1.0` 程序链接它，
 //! 但前提是终端用户能够用修改过的库版本替换该库（LGPL-2.1 §6）。这一可替换性只有在
 //! **动态链接**（`DT_NEEDED` 记录 soname、符号在运行时由 `ld.so` 解析）时才成立；
-//! 一旦把 Adwaita 的符号静态并入我们的 `Apache-2.0` 可执行文件，就构成 LGPL §6 意义上的
+//! 一旦把 Adwaita 的符号静态并入我们的 `MITNC-1.0` 可执行文件，就构成 LGPL §6 意义上的
 //! 组合作品，整个二进制必须按 LGPL 分发，与本仓库的双层许可边界冲突。
 //!
 //! 因此本文件同时断言三件事：
@@ -505,6 +505,23 @@ fn desktop_entry_icon_and_readme_install_rules_are_present() {
     assert!(svg.contains("<svg"));
     assert!(svg.contains("aria-label=\"GleanIt"));
 
+    // freedesktop hicolor：安装器按这七档装 PNG，每一档都是对应边长的 PNG。
+    for size in [16_u32, 32, 48, 64, 128, 256, 512] {
+        let png = resources.join(format!(
+            "icons/hicolor/{size}x{size}/apps/org.gleanit.Desktop.png"
+        ));
+        let bytes = fs::read(&png).unwrap_or_else(|e| panic!("缺少 {}: {e}", png.display()));
+        assert_eq!(
+            &bytes[..8],
+            b"\x89PNG\r\n\x1a\n",
+            "{} 不是 PNG",
+            png.display()
+        );
+        let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        assert_eq!((width, height), (size, size), "{} 尺寸不对", png.display());
+    }
+
     let readme = fs::read_to_string(manifest_dir().join("README.md")).expect("缺少 README");
     for required in [
         "gleanit-desktop",
@@ -559,8 +576,38 @@ fn public_brand_is_gleanit_and_internal_identifiers_stay() {
     }
 
     let shell = read("src/shell.rs");
-    for required in ["spectrum_wordmark(\"GleanIt\", 18.0)", "\"GleanIt · {}\""] {
+    for required in ["crate::ui::family_wordmark()", "\"GleanIt · {}\""] {
         assert!(shell.contains(required), "shell.rs 缺少 `{required}`");
+    }
+
+    // 家族字标：「Glean」身份色（深底 #9097F5、晨光 #4950C2）、「It」不着色取文字色；Sora 500，字距 -0.02em。
+    assert_eq!(
+        gleanit_desktop::ui::wordmark_markup(true),
+        "<span foreground=\"#9097F5\">Glean</span>It"
+    );
+    assert_eq!(
+        gleanit_desktop::ui::wordmark_markup(false),
+        "<span foreground=\"#4950C2\">Glean</span>It"
+    );
+    let ui = read("src/ui.rs");
+    assert!(!ui.contains("spectrum"), "ui.rs 仍留着六色光谱字标");
+    let css = read("src/style/governance.css");
+    let rule = css
+        .split(".gleanit-wordmark {")
+        .nth(1)
+        .and_then(|rest| rest.split('}').next())
+        .expect("governance.css 缺少 .gleanit-wordmark");
+    for required in [
+        "font-family: \"Sora\"",
+        "font-size: 18px;",
+        "font-weight: 500;",
+        "letter-spacing: -0.36px;",
+        "color: @glit_ink;",
+    ] {
+        assert!(
+            rule.contains(required),
+            ".gleanit-wordmark 缺少 `{required}`"
+        );
     }
 
     let pages = read("src/pages/mod.rs");
@@ -983,16 +1030,17 @@ fn gtk_colors_stay_in_sync_with_the_design_system_tokens() {
             "GTK 的 {gtk_name} 与设计系统的 {token} 不一致"
         );
     }
-    // 纯黑底、两种语义色：这三个值是整套视觉的地基。
-    assert_eq!(gtk_color(css, "glit_void"), "#000000");
-    assert_eq!(gtk_color(css, "glit_ice"), "#bae6fd");
+    // 产品家族定稿的深靛底、身份色与琥珀：这三个值是整套视觉的地基。
+    assert_eq!(gtk_color(css, "glit_void"), "#161827");
+    assert_eq!(gtk_color(css, "glit_ice"), "#9097f5");
     assert_eq!(gtk_color(css, "glit_amber"), "#e5a03d");
 }
 
 #[test]
-fn only_ice_and_amber_are_chromatic_and_weights_stay_in_the_scale() {
+fn only_design_system_colors_appear_and_weights_stay_in_the_scale() {
     let css = governance_css();
-    // 每一个十六进制颜色：要么无彩（R=G=B），要么正是冰蓝或琥珀。
+    let tokens = design_tokens().to_lowercase();
+    // 每一个十六进制颜色：要么无彩（R=G=B），要么是设计系统 colors.css 里的值。
     let mut hex_seen = 0;
     for (index, _) in css.match_indices('#') {
         let hex: String = css[index + 1..]
@@ -1006,21 +1054,19 @@ fn only_ice_and_amber_are_chromatic_and_weights_stay_in_the_scale() {
         let (r, g, b) = (&hex[0..2], &hex[2..4], &hex[4..6]);
         let achromatic = r == g && g == b;
         assert!(
-            achromatic || hex == "bae6fd" || hex == "e5a03d",
-            "样式层出现了第三种颜色 #{hex}"
+            achromatic || tokens.contains(&format!("#{}", hex.to_lowercase())),
+            "样式层出现了设计系统之外的颜色 #{hex}"
         );
     }
     assert!(hex_seen > 20, "颜色清点可能空转");
-    // rgba 只允许白（线与填充）、黑（模糊底）与琥珀/冰蓝的发光。
+    // rgba 只允许无彩的线与填充，或设计系统 colors.css 里原样出现的值。
     for (index, _) in css.match_indices("rgba(") {
         let args: String = css[index + 5..].chars().take_while(|c| *c != ')').collect();
         let parts: Vec<&str> = args.split(',').map(str::trim).collect();
         let (r, g, b) = (parts[0], parts[1], parts[2]);
         assert!(
-            (r == g && g == b)
-                || args.starts_with("229, 160, 61")
-                || args.starts_with("186, 230, 253"),
-            "rgba({args}) 不是无彩色"
+            (r == g && g == b) || tokens.contains(&format!("rgba({args})")),
+            "rgba({args}) 不在设计系统里"
         );
     }
     for (index, _) in css.match_indices("font-weight:") {
@@ -1035,7 +1081,7 @@ fn only_ice_and_amber_are_chromatic_and_weights_stay_in_the_scale() {
             "字重 {value} 不在 400/500/600 之内"
         );
     }
-    // 每一对「文字色 + 黑底」都要够读：冰蓝与琥珀对纯黑的对比度。
+    // 每一对「文字色 + 底色」都要够读：身份色、琥珀与次要文字对深靛底的对比度。
     fn luminance(hex: &str) -> f64 {
         let channel = |at: usize| {
             let v = f64::from(u8::from_str_radix(&hex[at..at + 2], 16).expect("hex")) / 255.0;
@@ -1047,10 +1093,51 @@ fn only_ice_and_amber_are_chromatic_and_weights_stay_in_the_scale() {
         };
         0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
     }
-    for hex in ["bae6fd", "e5a03d", "8a8a8a", "b5b5b5"] {
-        let ratio = (luminance(hex) + 0.05) / 0.05;
-        assert!(ratio >= 4.5, "#{hex} 对纯黑的对比度只有 {ratio:.2}");
+    let ground = luminance("161827") + 0.05;
+    for hex in ["9097f5", "e5a03d", "a7a9bf", "c9c8d8", "8b8da4"] {
+        let ratio = (luminance(hex) + 0.05) / ground;
+        assert!(ratio >= 4.5, "#{hex} 对底色的对比度只有 {ratio:.2}");
     }
+}
+
+/// 维护者规则：永远不用状态圆点。状态只用文字或版式表达，样式层与视图代码都不留圆点。
+#[test]
+fn no_status_dots_anywhere_in_the_surface() {
+    let css = governance_css();
+    for banned in [".gleanit-dot", ".gleanit-ring"] {
+        assert!(!css.contains(banned), "样式层仍有状态圆点 `{banned}`");
+    }
+    assert!(
+        css.contains(".gleanit-meta.is-amber { color: @glit_amber; }"),
+        "需要人的那一行应改用琥珀色文字"
+    );
+    let mut stack = vec![manifest_dir().join("src")];
+    let mut scanned = 0;
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).expect("读取 src") {
+            let path = entry.expect("目录项").path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let source = fs::read_to_string(&path).expect("读取源码");
+                for banned in [
+                    "ui::dot(",
+                    "fn dot(",
+                    "\"gleanit-dot\"",
+                    "\"gleanit-ring\"",
+                    "●",
+                ] {
+                    assert!(
+                        !source.contains(banned),
+                        "{} 仍有状态圆点 `{banned}`",
+                        path.display()
+                    );
+                }
+                scanned += 1;
+            }
+        }
+    }
+    assert!(scanned > 10, "源码清点可能空转");
 }
 
 #[test]

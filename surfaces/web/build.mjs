@@ -64,19 +64,8 @@ function themeDeclarations(source) {
     );
 }
 
-function lightDusk(source) {
-  const block = source.match(/\.gleanit-dusk\s*\{([\s\S]*?)\}/u)?.[1];
-  const horizon = block?.match(/--gleanit-optical-horizon:\s*([\s\S]*?);/u)?.[1];
-  if (!horizon) throw new Error("设计系统缺少 dusk 光学调色板");
-  const tinted = horizon.replace(/#[\da-f]{6}\b/giu, (color) =>
-    `color-mix(in srgb,${color},var(--gleanit-void) 68%)`,
-  );
-  return `html[data-theme="light"] .gleanit-dusk{--gleanit-optical-horizon:${tinted}}`;
-}
-
 const morning = await readFile(join(design, "tokens/morning.css"), "utf8");
 const product = await readFile(join(design, "tokens/product.css"), "utf8");
-const dusk = await readFile(join(design, "tokens/dusk.css"), "utf8");
 const lightPalette = `html[data-theme="light"]{${[
   ...themeDeclarations(morning),
   ...themeDeclarations(product),
@@ -85,7 +74,7 @@ const stylesPath = join(assets, "styles.css");
 const styles = await readFile(stylesPath, "utf8");
 const withoutMorning = styles.replace(/[^{}]*\[data-theme=morning\][^{}]*\{[^{}]*\}/gu, "");
 await writeFile(stylesPath, withoutMorning, "utf8");
-await appendFile(stylesPath, `${lightPalette}${lightDusk(dusk)}`, "utf8");
+await appendFile(stylesPath, lightPalette, "utf8");
 
 await copyFile(join(design, "scripts/optics.js"), join(assets, "optics.js"));
 await copyFile(join(here, "theme.js"), join(assets, "theme.js"));
@@ -97,6 +86,9 @@ for (const name of await readdir(join(design, "fonts"))) {
   }
 }
 
+// 品牌标志取自仓库根的 design/brand：圆角应用图标，页头与标签页图标共用。
+await copyFile(resolve(here, "../../design/brand/gleanit-rounded.svg"), join(assets, "favicon.svg"));
+
 await copyFile(join(here, "index.html"), join(dist, "index.html"));
 
-console.log("surfaces/web/dist 已生成（index.html + assets/{app.js,styles.css,optics.js,fonts/*}）");
+console.log("surfaces/web/dist 已生成（index.html + assets/{app.js,styles.css,optics.js,favicon.svg,fonts/*}）");

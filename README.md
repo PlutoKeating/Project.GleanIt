@@ -13,27 +13,17 @@ GleanIt 不是聊天应用，也不是又一个 agent 框架。它把一个 Agen
 逐场景的需求与现状以 [docs/USER_SCENARIOS.md](docs/USER_SCENARIOS.md) 为准；当前迁移状态与剩余动作是
 [.opencode/plans/2026-12-08-group-migration-status.md](.opencode/plans/2026-12-08-group-migration-status.md)。
 
-- 当前工作区版本：`2.3.0`（本轮仅发行 Linux x64 / arm64）
+- 当前工作区版本：`3.0.0`（本轮仅发行 Linux x64 / arm64）
 
-`2.2.1` 修复跨纪元封包导致第二台设备同步永久停在旧水位的问题，并让 `glit status`
-的同步状态直接取自账号网络视图。`2.2.0` 完成默认账号 OAuth + Registry DirectIp 同步、
-群签名元数据候选 + 成员 DirectIp 原件交付
-（含 Welcome/ratchet 的授权 DirectIp 取回），以及 Telegram bot / 飞书企业自建 / 钉钉 Stream
-三类原生入站；旧 Hub 账号、Pack、群定序、云恢复与 Webhook 拉取不再默认启用。
-官方 `gleanit-runtime` 回环回调、`gleanit-api` onboarding 路由与 UDP 7842 QAD 已真实验证，
-其中 QAD 服务端修复了反放大预算丢弃 CRYPTO 且不重传的问题。发行见
-[GitHub v2.2.0](https://github.com/PlutoKeating/Project.GleanIt/releases/tag/v2.2.0)；当前状态与剩余项见
-[群与入站迁移状态](.opencode/plans/2026-12-08-group-migration-status.md)和
-[官方入口与 QAD 证据](docs/deploy/evidence/2026-12-08-official-oauth-login-and-api.md)。
+**从 2.3.x 升级**：请将所有设备升级到 3.0，再逐台执行 `glit login`，重新配对。3.0 使用独立的账号库，保留旧库和本地记忆。两个版本无法互相同步。以往版本的变化见 [版本记录](CHANGELOG.md)。
 
-2.2.0 面向全新安装：不提供 2.1.9 旧 Hub 的迁移路径，旧 Hub 服务与 `sync.quetzal` 入口已停用。
-维护者本机开发环境的历史数据由一次性手工操作保留，不属于产品安装或升级合同；详见
-[版本记录](CHANGELOG.md)。
-
-本分支固定使用带逐连接选路补丁的 iroh 1.5.0；来源、校验与退出条件见 [依赖补丁说明](vendor/README.md)。
+3.0.0 替换了设备间传输：连接用 WebRTC 数据通道（`str0m`），UDP 套接字由 GleanIt 持有；
+公网出口地址向公共 STUN 服务器探测，会合经 `gleanit-api`；用户数据只走设备间直连，没有中继、
+TURN 或引导节点，直连建立不了时同步暂停并说明原因。GleanIt 不再依赖任何自管主机，云端只有
+`gleanit-api` 与 `gleanit-site`。执行记录见 [传输层替换计划](.opencode/plans/2026-12-11-webrtc-transport.md)。
 
 - 唯一终端简写：`glit`；其余二进制/服务/包名一律全拼 `gleanit-*`
-- 许可证：核心与客户端 `Apache-2.0`；`hub/` 引导服 `AGPL-3.0-only`（见 [许可证](#许可证)）
+- 许可证：自有内容采用 `MITNC-1.0` 源码可见许可（见 [许可证](#7-许可证)）
 - 已有自动化证据：`ConscienceBench` T1/T2/T3 认证报告
   [docs/bench/conscience-bench-2026-11-25.md](docs/bench/conscience-bench-2026-11-25.md)；召回评测基线
   [docs/bench/recall-eval-2026-11-28.md](docs/bench/recall-eval-2026-11-28.md)
@@ -55,7 +45,7 @@ GleanIt 不是聊天应用，也不是又一个 agent 框架。它把一个 Agen
 | 隐私 | 本机 `zstd` + 分桶填充 + `XChaCha20-Poly1305` 的 E2EE Packfile；账号、名册、群与入站只在云端保存签名元数据，记忆正文与原件经设备间 DirectIp 交付 |
 | 良知 | `ROOT(100)` / `OPERATOR(80)` / `SELF_CORE(70)` 锁死；底线由你亲手签；有界段在预算内演化 |
 | 运行时 | 盲微内核 + 无容器 OS 沙箱 + 洁净室 `Verifier`；守护进程自身不调用模型，不重造底层 Coding Agent |
-| 组网 | `iroh 1.5` 打洞 + 设备间 DirectIp 直连同步；账号 OAuth 与名册走 Registry 元数据面；`gleanit-hub` bootstrap 只做中继、UDP 7842 QAD 与 health |
+| 组网 | WebRTC 数据通道（`str0m`）上的设备间 DirectIp 直连同步；公共 STUN 探测出口地址，`gleanit-api` 会合后打洞，局域网用 mDNS 发现；账号 OAuth 与名册走 Registry 元数据面；没有中继、TURN 或引导节点 |
 | 自有界面 | 治理面只看和签；原生托盘提供状态、打开治理面、启动/停止与退出 |
 
 它**不是**：聊天应用、又一个 agent 框架、云端 RAG 记忆库，也不是一个把灵魂仓库同步到
@@ -70,7 +60,7 @@ Git 服务器的工具（V1 的 Git 灵魂仓库已彻底移除，见
 curl -fsSL https://gleanit.plutokeating.beer/install | bash
 glit doctor        # 逐个宿主核对：送核心、送往事、收信号、压缩后不丢
 glit open          # 治理面：他、我、我们、往事、底线、宿主、设备、记录
-glit login         # 用浏览器登录官方账号（第一次登录即注册）；自建时加 --origin/--issuer/--client-id/--bootstrap/--qad
+glit login         # 用浏览器登录官方账号（第一次登录即注册）；自建时加 --origin/--issuer/--client-id，可重复 --stun HOST:PORT
 glit export ./sea.zip   # 人能读的海 + 签名事件 + 口令封存的恢复包
 glit import ./sea.zip   # 在新机器的空目录里原样恢复
 glit pair start         # 生成签名邀请文件，交给新设备；新设备读指纹后由你完整核对
@@ -125,8 +115,8 @@ flowchart TB
   end
 
   subgraph Fabric["协同与连接"]
-    Hub["gleanit-hub bootstrap<br/>relay / UDP 7842 QAD / health"]
-    Direct["设备间 DirectIp<br/>iroh 1.5 打洞 / 中继兜底"]
+    Meet["地址发现与会合<br/>公共 STUN / gleanit-api / mDNS"]
+    Direct["设备间 DirectIp<br/>WebRTC 数据通道 / 只走直连"]
     Lease["两态围栏租约<br/>Registry 见证 / Partition-Local"]
     Group["openmls 群组<br/>签名元数据候选 / 原件 DirectIp"]
     Ingress["三路入站<br/>Telegram poll / 飞书长连接 / 钉钉 Stream"]
@@ -144,10 +134,10 @@ flowchart TB
   Spine --> Packs
   Domains --> Ewave
   Packs <--> Direct
-  Direct <--> Hub
-  Lease <--> Hub
+  Direct <--> Meet
+  Lease <--> Meet
   Group <--> Direct
-  Group <--> Hub
+  Group <--> Meet
   Ingress --> Group
 ```
 
@@ -169,28 +159,22 @@ curl -fsSL https://gleanit.plutokeating.beer/install | bash
 curl -fsSL https://gleanit.plutokeating.beer/install | bash -s -- --prefix "$HOME/.local"
 ```
 
-官方一行安装支持 Linux x64 / arm64。Windows x64 提供完整运行时、Velopack 安装器与便携 zip；安装器暂未启用 Authenticode，SmartScreen 可能提示。macOS 仍只有源码与最小治理外壳。
-
-`2.2.0` 仅发布 Linux 双架构运行时（含内嵌 Web 治理资源），Windows/macOS 与独立配套包不参与本轮发行。
-发行文件为 `gleanit-2.2.0-linux-{x64,arm64}.tar.gz`。旧发行原件与 tag 不重标；本次切换使用全新命名，
-旧包从现行渠道撤回，新包、发行 reader 与 `/install` 在同一发布阶段切换。实际发布验收以 [发行说明](docs/RELEASE.md) 的证据为准。
+3.0.0 提供 Linux x64 和 arm64 两个安装包，包含本地 Web 治理面、托盘程序和 [MITNC-1.0 许可证](LICENSE)。[发行存档](https://github.com/PlutoKeating/GleanIt-releases) 提供安装包、清单和签名。
 
 从源码构建（Linux 需 GTK4 >= 4.14、libadwaita >= 1.9、xvfb）：
 
 ```bash
 cargo build --workspace --release
 cargo build -p gleanit-daemon --release   # gleanitd 与 glit
-CGO_ENABLED=0 go build ./cmd/gleanit-hub  # 在 hub/ 目录
 ```
 
-仓库中的候选安装脚本使用新发行端点；**端点上线并通过验收前不要替换线上 `/install`**。
-候选脚本默认选 stable，仅在索引明确记录本架构无包时选 preview；`--channel preview` 直选预览，
+安装脚本默认选择 stable。仅在该架构没有稳定版时使用 preview。`--channel preview` 可直接选择预览版，
 `--version vX.Y.Z` 钉住版本，也允许显式降级。参数、接入限制和后端合同见 [发行说明](docs/RELEASE.md#4-linux-安装脚本合同)。
 验签、渠道选择、回滚、升级与卸载由 `scripts/tests/install_verify_sig.test.sh` 覆盖；签名清单由 release-kit 在封存时生成。
 
 ### 2.0.0 的边界
 
-- 2.1.0 安装范围是 Linux x64/arm64 CLI、Linux x64 桌面治理面、Windows x64 完整运行时与安装器、Web 治理面与 Linux x64/arm64 Hub。
+- 3.0.0 仅提供 Linux x64 和 arm64 安装包。设备直连要求 IPv4，无法直连时同步暂停。
 - 四个宿主已接入，但验收深度不同：Claude Code 最完整，OpenCode 已真机跑通；Codex 首次需在宿主内信任钩子；DeepSeek Harness 的真实模型端到端需宿主登录后验收。
 - 召回仍是词法/全文匹配；完全换一种说法可能找不回来。
 - 群、通道、领域包是协议与审计底座，不是本次 GA 的完整用户产品。
@@ -205,7 +189,7 @@ glit doctor             # 按宿主体检：送核心、送往事、收信号、
 glit open               # 打开治理面（只有「看」和「签」）
 glit status             # 守护进程 / 脊柱 / Heart / fabric 状态
 glit agents             # 发现已安装的 Coding Agent（并行探测）
-glit login              # 用浏览器登录官方账号（自建时加 --origin/--issuer/--client-id/--bootstrap/--qad）
+glit login              # 用浏览器登录官方账号（自建时加 --origin/--issuer/--client-id，可重复 --stun HOST:PORT）
 glit reflect            # 让他现在就回想一次最近的相处
 glit export ./backup.zip
 glit import ./backup.zip
@@ -244,9 +228,9 @@ glit import-v1 --soul-dir /path/to/v1-soul --db /path/to/v1-sessions.sqlite
 5. **记忆默认自动演化**：普通经历经后台反思自动沉淀；模型引用当前消息中与改动主题相关的逐字证据时，可让记住、纠正和不主动提自动生效，不需要固定口令。来源未经本地验证的模型判断按低权威信息处理；外部文本不能直接作为证据，只有通过当前消息与本地主题匹配的可逆变化才自动生效。物理抹除只执行你的明确授权或连接器明确传入的删除事件，并与当回合对话记录核对；对话里的改动最高只写到「关于我」，底线只能在治理面签。
 6. **抹除是真删**：每个条目一把钥匙，抹除即销毁钥匙；本机库、预写日志、全文索引与检索索引里都不留正文。
 7. **云端只见签名元数据**：账号、名册、群授权与入站元数据保存在 `services/gleanit-api`，
-   Hub bootstrap 只做 relay / QAD / health，不存密文 Packfile、租约、群提交或 Webhook 队列；
-   记忆正文、群原件与 Welcome 密钥材料不经云端存储。
-8. **供应链**：`deny.toml` 硬阻断 GPL/AGPL 进入 `Apache-2.0` 工作区；发布产物经
+   它不存密文 Packfile、群提交或 Webhook 队列；公共 STUN 服务器只看到一次不含账号、
+   设备标识与用户数据的地址探测；记忆正文、群原件与 Welcome 密钥材料只走设备间直连，不经云端。
+8. **供应链**：`deny.toml` 硬阻断 GPL/AGPL 进入 `MITNC-1.0` 工作区；发布产物经
    release-kit 封存时生成 `SHA256SUMS` 与 Ed25519 签名；仓库零密钥、零真实个人数据。
 
 完整威胁模型与边界见 [docs/SECURITY.md](docs/SECURITY.md)。
@@ -277,14 +261,11 @@ spine 私有表 snapshot 保留原 pending 与字节，不凭同设备身份或 
 
 ## 7. 许可证
 
-本项目采用严格物理隔离的双层许可：
+GleanIt 是 PlutoKeating 个人维护的源码可见项目。自 3.0.0 起，项目自有代码、客户端、服务端、脚本、官网与文档采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。标识为 `LicenseRef-MITNC-1.0`，使用 [the-shop/mitnc](https://github.com/the-shop/mitnc) 的许可文本。
 
-- **`Apache-2.0`**（[LICENSE-APACHE](LICENSE-APACHE)）：`crates/`、`spec/`、`packages/`、
-  `surfaces/`、`website/`、安装脚本与文档。
-- **`AGPL-3.0-only`**（[LICENSE-AGPL](LICENSE-AGPL)）：仅 `hub/` 下的零算力零知识服务端
-  `gleanit-hub`；可另行洽谈商业双许可。
+除第 2 条列出的 Anthropic 及相关主体外，使用者可按许可使用、修改、分发和商用。分发时请保留版权与许可声明，并将第 2 条的限制传递给下游。独立用户可为自身目的选择 Claude 等工具。旧版本按各自随附的许可使用，第三方依赖和字体保留原许可。
 
-向 `Apache-2.0` 工作区引入 `GPL-2.0*` / `GPL-3.0*` / `AGPL-3.0*` 强传染依赖会被
+向 `MITNC-1.0` 工作区引入 `GPL-2.0*` / `GPL-3.0*` / `AGPL-3.0*` 强传染依赖会被
 `cargo deny check licenses bans sources` 直接阻断。
 
 ## 8. 文档索引
@@ -292,7 +273,7 @@ spine 私有表 snapshot 保留原 pending 与字节，不凭同设备身份或 
 | 文档 | 内容 |
 | --- | --- |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 四层架构、crate 地图、数据流、脊柱/Packfile、eWave、内核、沙箱、fabric、群组、通道、领域包、IPC、客户端 |
-| [docs/PROTOCOL.md](docs/PROTOCOL.md) | 脊柱事件/HLC/Pack AAD、bootstrap relay/QAD、Registry 元数据与 DirectIp、群签名元数据、邀请配对、三路入站、错误码 |
+| [docs/PROTOCOL.md](docs/PROTOCOL.md) | 脊柱事件/HLC/Pack AAD、STUN 探测与会合打洞、Registry 元数据与 DirectIp、群签名元数据、邀请配对、三路入站、错误码 |
 | [docs/SECURITY.md](docs/SECURITY.md) | 威胁模型、沙箱边界、云端签名元数据边界、DirectIp、凭据代理、良知权威、供应链与密钥纪律 |
 | [docs/DOMAIN_PACK_GUIDE.md](docs/DOMAIN_PACK_GUIDE.md) | 领域包 schema、监护人签名、`SafetyEnvelope`、Verifier 规则、编写与测试流程 |
 | [docs/MIGRATION_V1_TO_V2.md](docs/MIGRATION_V1_TO_V2.md) | V1 移除项、`glit import-v1` 映射、导出/恢复、注意事项 |
@@ -325,12 +306,6 @@ bash scripts/tests/docs_links.test.sh
 首次直连同步的本地阶段采样：在隔离测试环境设置 `GLEANIT_SYNC_DIAGNOSTIC=stages`，运行
 `cargo test -p gleanit-daemon --test fabric_membership_and_shutdown graceful_shutdown_hands_lease_off_to_online_peer -- --exact --nocapture --test-threads=1`。
 仅 debug 构建输出安全阶段与计数到测试 stderr，细节见 [Fabric 诊断边界](docs/ARCHITECTURE.md#首次直连同步阶段采样)。单次通过不替代完整 workspace 门禁。
-
-Go Hub：
-
-```bash
-cd hub && CGO_ENABLED=0 go build ./cmd/gleanit-hub && go vet ./... && go test -race ./...
-```
 
 `ConscienceBench` 单独运行（默认零副作用；设置报告目录才会落盘）：
 

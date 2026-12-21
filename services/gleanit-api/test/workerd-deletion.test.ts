@@ -168,7 +168,7 @@ describe("workerd + D1 账号删除", () => {
       const nonce = crypto.randomUUID();
       const candidates = [`192.0.2.10:${port}`, `[2001:db8::1]:${port}`];
       const nat = "unknown",
-        relay = true;
+        port_step = 2;
       return {
         device_id,
         tip,
@@ -176,9 +176,9 @@ describe("workerd + D1 账号删除", () => {
         nonce,
         candidates,
         nat,
-        relay,
+        port_step,
         signature: sign(n, [
-          "gleanit/presence/v1",
+          "gleanit/presence/v2",
           vector.sub_hash,
           vector.agent_id,
           device_id,
@@ -187,16 +187,15 @@ describe("workerd + D1 账号删除", () => {
           nonce,
           candidates,
           nat,
-          relay,
+          port_step,
         ]),
       };
     };
     const a = beat(0),
       b = beat(1);
-    const meet = (n: number, now = Date.now()) => {
+    const meet = (n: number, now = Date.now(), nonce = n === 0 ? a.nonce : b.nonce) => {
       const device_id = ids[n]!,
-        peer = ids[1 - n]!,
-        nonce = n === 0 ? a.nonce : b.nonce;
+        peer = ids[1 - n]!;
       const slot = Math.floor(now / 10000);
       return {
         device_id,
@@ -237,15 +236,44 @@ describe("workerd + D1 账号删除", () => {
       "[ff02::1]:1",
     ])
       expect((await call("discovery", { ...a, candidates: [socket] })).status).toBe(400);
-    expect((await call("discovery", { ...a, relay: false })).status).toBe(403);
+    // 改动已签名的字段：签名不再匹配。
+    expect((await call("discovery", { ...a, port_step: 3 })).status).toBe(403);
+    expect((await call("discovery", { ...a, port_step: null })).status).toBe(403);
+    // 端口步长不得为零、非整数、越界，也不能与旧的 relay 字段混用。
+    for (const bad of [0, 1.5, 4097, -4097, "2", true])
+      expect((await call("discovery", { ...a, port_step: bad })).status).toBe(400);
+    expect((await call("discovery", { ...a, relay: false })).status).toBe(400);
     for (const [owner, agent] of [["ff".repeat(32),vector.agent_id],[vector.sub_hash,crypto.randomUUID()]]) {
-      const signature = sign(0,["gleanit/presence/v1",owner,agent,a.device_id,tip,
-        a.issued_at,a.nonce,a.candidates,a.nat,a.relay]);
+      const signature = sign(0,["gleanit/presence/v2",owner,agent,a.device_id,tip,
+        a.issued_at,a.nonce,a.candidates,a.nat,a.port_step]);
       expect((await call("discovery", {...a, signature})).status).toBe(403);
     }
     expect((await call("discovery", beat(0, Date.now() - 61000))).status).toBe(409);
     expect((await call("discovery", a, await fake.signAccess("other-user"))).status).toBe(403);
-    for (const p of [a, a, b]) expect((await call("discovery", p)).status).toBe(200);
+    // 2.3.x has no version field. Sign the original wire shape, including relay=false.
+    const legacy = (n: number) => {
+      const { port_step, signature, ...common } = beat(n, a.issued_at - 10000);
+      const relay = n === 1;
+      return { ...common, relay, signature: sign(n, [
+        "gleanit/presence/v1", vector.sub_hash, vector.agent_id, common.device_id,
+        tip, common.issued_at, common.nonce, common.candidates, common.nat, relay,
+      ]) };
+    };
+    const oldA = legacy(0), oldB = legacy(1);
+    expect((await call("discovery", { ...oldA, relay: 1 })).status).toBe(400);
+    expect((await call("discovery", { ...oldA, relay: true })).status).toBe(403);
+    for (const p of [oldA, oldB]) expect((await call("discovery", p)).status).toBe(200);
+    if (Date.now() % 10000 > 8000) await new Promise((r) => setTimeout(r, 10005 - (Date.now() % 10000)));
+    const oldRound = await call("rendezvous", meet(0, Date.now(), oldA.nonce));
+    expect(oldRound.status).toBe(200);
+    const oldHint = await oldRound.json();
+    expect(oldHint).toMatchObject({ members: [oldA, oldB].sort((x, y) => x.device_id.localeCompare(y.device_id)) });
+    expect(await (await call("rendezvous", meet(1, Date.now(), oldB.nonce))).json()).toEqual(oldHint);
+    expect((await call("discovery", a)).status).toBe(200);
+    expect((await call("rendezvous", meet(0))).status).toBe(409);
+    expect((await call("rendezvous", meet(1, Date.now(), oldB.nonce))).status).toBe(409);
+    expect((await call("discovery", oldA)).status).toBe(409);
+    for (const p of [a, b]) expect((await call("discovery", p)).status).toBe(200);
     expect((await call("discovery", beat(0, a.issued_at))).status).toBe(409);
     expect((await call("rendezvous", meet(1, Date.now() - 20000))).status).toBe(409);
     // Keep both real HTTP calls inside the same UTC slot, including slow CI.

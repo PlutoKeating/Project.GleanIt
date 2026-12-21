@@ -2,7 +2,7 @@
   "name": "gleanit-dsh-bundle-linux-x64",
   "version": "2.1.9",
   "description": "GleanIt 的 glit 载荷（Linux x64），由 gleanit-dsh-bundle 按需解析",
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN LICENSE",
   "os": [
     "linux"
   ],

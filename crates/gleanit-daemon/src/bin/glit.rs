@@ -561,9 +561,7 @@ fn run_login(args: &[String]) -> Result<()> {
     let mut origin = None;
     let mut issuer = None;
     let mut client_id = None;
-    let mut bootstrap = None;
-    let mut qad = None;
-    let mut qad_port = 7842;
+    let mut stun_servers = Vec::new();
     let mut ca = None;
     let mut json_mode = false;
     let mut action = "login";
@@ -576,7 +574,7 @@ fn run_login(args: &[String]) -> Result<()> {
         match args[i].as_str() {
             "--help" | "-h" => {
                 println!(
-                    "glit login [--home DIR] [--json] [--status | --cancel | --retry | --refresh]\n  --origin HTTPS --issuer HTTPS --client-id ID --bootstrap HTTPS --qad HTTPS\n  --qad-port PORT --ca-file DER    Explicit self-hosted deployment (saved on this device)\n  --passphrase-stdin              Unlock the local root through private stdin when required"
+                    "glit login [--home DIR] [--json] [--status | --cancel | --retry | --refresh]\n  --origin HTTPS --issuer HTTPS --client-id ID [--stun HOST:PORT]...\n  --ca-file DER                   Explicit self-hosted deployment (saved on this device)\n  --passphrase-stdin              Unlock the local root through private stdin when required"
                 );
                 return Ok(());
             }
@@ -592,15 +590,7 @@ fn run_login(args: &[String]) -> Result<()> {
             "--client-id" => {
                 client_id = Some(parse_flag_value(args, &mut i, "--client-id")?.clone())
             }
-            "--bootstrap" => {
-                bootstrap = Some(parse_flag_value(args, &mut i, "--bootstrap")?.clone())
-            }
-            "--qad" => qad = Some(parse_flag_value(args, &mut i, "--qad")?.clone()),
-            "--qad-port" => {
-                qad_port = parse_flag_value(args, &mut i, "--qad-port")?
-                    .parse()
-                    .map_err(|_| invalid())?
-            }
+            "--stun" => stun_servers.push(parse_flag_value(args, &mut i, "--stun")?.clone()),
             "--ca-file" => {
                 ca = Some(
                     fs::read(parse_flag_value(args, &mut i, "--ca-file")?)
@@ -614,17 +604,14 @@ fn run_login(args: &[String]) -> Result<()> {
     let deployment = if origin.is_some()
         || issuer.is_some()
         || client_id.is_some()
-        || bootstrap.is_some()
-        || qad.is_some()
+        || !stun_servers.is_empty()
         || ca.is_some()
     {
         Some(Deployment {
             origin: origin.ok_or_else(invalid)?,
             issuer: issuer.ok_or_else(invalid)?,
             client_id: client_id.ok_or_else(invalid)?,
-            bootstrap: bootstrap.ok_or_else(invalid)?,
-            qad: qad.ok_or_else(invalid)?,
-            qad_port,
+            stun_servers,
             ca_der: ca,
         })
     } else {

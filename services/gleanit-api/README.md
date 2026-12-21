@@ -35,6 +35,7 @@ ADR-019 把 GleanIt 云端收缩为账号、设备登记、签名名册、租约
 | 方法 | 路径 | 行为 |
 |---|---|---|
 | GET | `/health` | 存活检查；不要求 D1 |
+| GET | `/api/stun` | 免登录；返回 `{"servers": ["host:port", ...]}`，即设备用来探测公网出口地址的公共 STUN 服务器清单，按探测顺序排列；`Cache-Control: no-store`；清单来自 `STUN_SERVERS`，只含服务器地址，不含账号或设备信息 |
 | POST | `/api/auth/events` | CausallyID RISC 账号删除事件（secevent+jwt、ES256、typ/iss/aud/subject）。校验失败 400 且零写入；账号门内 intent 封写、分步清理与 `complete` 后 202；不可用则 503 |
 | GET / POST | `/api/agents/default` | `gleanit.devices.read` / `.write`；查找默认 Agent 或提交本机生成并签署的公开首次登记材料；原请求幂等，另一登记 409 |
 | GET / POST | `/api/agents/:agent/pairings/:pairing_id` | 同上读/写 scope；仅公开 start/join 会合；600 秒 TTL；不提供 approve/complete 秘密接口 |
@@ -43,7 +44,7 @@ ADR-019 把 GleanIt 云端收缩为账号、设备登记、签名名册、租约
 | GET / POST | `/api/agents/:agent/ingress/:source` | `.read` / `.write`；opaque source 的签名 ACK 检查点元数据；4 KiB 严格 JSON；GET `?run_id=R&seq=S` 精确读回历史回执；[合同](../../.opencode/plans/2026-12-07-ingress-metadata-contract.md)；未接客户端 Inbox/来源 ACK |
 | POST | `/api/agents/:agent/groups/:room/intents`、`.../candidates` | `.write`；当前名册设备签署群管理意图或候选摘要；4 KiB 固定 DTO，不接受 MLS/payload |
 | GET | `/api/agents/:agent/groups/:room/{key,members,intents,candidates}`、`.../invitations/:invite_id` | `.read` + 新鲜设备签名；按权限有界分页/精确回执；受邀者仅看指定有限邀请 |
-| POST | `/api/agents/:agent/discovery` | `gleanit.devices.write`；当前名册成员登记签名候选地址、NAT 类型和 bootstrap relay 可达位，心跳续期 |
+| POST | `/api/agents/:agent/discovery` | `gleanit.devices.write`；当前名册成员登记签名候选地址、NAT 类型和端口步长（v2）或中继标记（v1），心跳续期 |
 | POST | `/api/agents/:agent/rendezvous` | 同一 scope；需请求设备签名与双方有效登记，仅返回这一对设备的同轮打洞提示 |
 | GET | `/api/me` | 需 CausallyID 访问令牌；返回 `sha256(sub)` 派生 `account_id` 与 `status`，不返回原始 sub |
 | POST | `/api/devices` | scope `gleanit.devices.write`；登记/更新设备（幂等），活跃设备上限 16；请求体 16 KiB 上限；墓碑 410、撤销指纹 409、同 ID 换钥 409 |
@@ -67,10 +68,9 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 
 ## 设备公钥格式与信任边界
 
-- 核对 Rust 对端：`DeviceIdentity::ed25519_public_key()` 是 32 字节 Ed25519 公钥；Hub 用
-  `device_ed25519_pubkey_hex` 传递。本 API 的 `public_key` 只接受 **64 位 hex**（大小写均可），
+- 核对 Rust 对端：`DeviceIdentity::ed25519_public_key()` 是 32 字节 Ed25519 公钥。本 API 的 `public_key` 只接受 **64 位 hex**（大小写均可），
   统一规范化为小写；`ed25519:` 前缀、`0x`、长度错误与非 hex 一律 400。
-- 撤销指纹就是规范化后的小写 64 hex，不引入新的哈希算法，避免与 Rust/Hub 对端产生协议分歧。
+- 撤销指纹就是规范化后的小写 64 hex，不引入新的哈希算法，避免与 Rust 对端产生协议分歧。
   如果以后要求 SHA-256/BLAKE3 指纹，那是需要双方确认的协议决策。
 - **元数据不授予设备信任**：这里只登记公钥/设备 ID 供名册与撤销使用，不验证设备签名、
   不把登记当作授权；设备信任由用户设备之间同步的本地签名名册决定。
@@ -108,15 +108,20 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 
 服务端此处只验公开登记/会合/名册，不代表 daemon 登录、带外批准、DirectIp 钥匙交付或正文同步已通过联合验收。租约响应也不授予数据面访问权。
 
+### STUN 清单
+
+`GET /api/stun` 下发的清单优先于客户端内置清单。环境变量 `STUN_SERVERS` 是逗号分隔的 `host:port`（主机为域名或 IPv4 字面量，端口 1–65535），按探测顺序排列，最多 8 个；未设置时为 `stun.cloudflare.com:3478,stun.miwifi.com:3478,stun.chat.bilibili.com:3478`。任何一项格式不符、重复或总数超过 8 个时整份清单作废，接口返回空数组，设备改用内置清单。STUN 请求由设备直接发往这些服务器，不经本服务，请求里没有账号、设备标识或用户数据。
+
 ### ADR-020 发现控制面（本地候选）
 
-两个 POST 复用名册的 4 KiB 请求上限、sub/agent 根锚、删除墓碑与 DO 串行门。只接受表中协议对象；不接受扩展字段、URL、主机名、正文或客户端指定的 relay 服务。`relay` 只表示本机配置的引导服务可达，不允许通过它发送数据。
+两个 POST 复用名册的 4 KiB 请求上限、sub/agent 根锚、删除墓碑与 DO 串行门。只接受表中协议对象；不接受扩展字段、URL、主机名或正文。元数据 API 不转发任何设备间数据；旧版和新版均不传版本号。登记仅接受 v1 的布尔字段 `relay` 或 v2 的 `port_step`，同时出现或都缺失返回 400。
 
 签名输入为下列数组的紧凑 JSON（UTF-8，无换行）；签名用名册中的 Ed25519 钥匙，结果为小写 hex。`sub_hash` 取认证令牌，`agent` 取路径，均不由请求体指定。其余数组元素按同名字段构成请求体，另附 `signature`：
 
-- 登记：`["gleanit/presence/v1",sub_hash,agent,device_id,tip,issued_at,nonce,candidates,nat,relay]`。`issued_at` 为 Unix 毫秒，最多超前 2 秒，有效期 60 秒；`nonce` 为随机 UUID v4。候选最多 8 个不重复的 UDP `IPv4:port` / `[IPv6]:port`，端口 1–65535，排除回环、未指定、多播、IPv4 映射与带作用域的 IPv6 地址。`nat` 取 `unknown/open/cone/symmetric`，`relay` 为布尔值。原请求重试返回同一 `{nonce,expires_at}`，不延长有效期；时间倒退或同一时刻不同声明拒绝。
-- 协调：`["gleanit/meet/v1",sub_hash,agent,device_id,peer,tip,slot,nonce]`。`nonce` 必须匹配自己的最新登记，`slot=floor(Unix毫秒/10000)`。同一账号、Agent、当前 tip 下的两个活跃成员均须登记至打洞时刻之后。返回 `slot`、`punch_at=(slot+1)*10000`、该设备对本轮随机 `handshake_nonce` 与按设备 ID 排序的两份 `members` 签名声明。重试/对向查询共用一次轮次；任一方重新登记后本轮失效，等下一轮。过期或名册变化返回 409，撤销或签名不符返回 403。
-- 保存与清除：唯一写者是同一账号的 DeviceRegistry；每个设备仅保留最新声明，每对设备只保留当前轮次与两份签名引用。DO alarm 按过期索引分批清理；请求独立检查有效期，不依赖 alarm 准时。账号删除清空同一 DO 和 alarm。D1 不增表、不保存候选；发现不使用 R2。
+- 登记：`["gleanit/presence/v2",sub_hash,agent,device_id,tip,issued_at,nonce,candidates,nat,port_step]`。`issued_at` 为 Unix 毫秒，最多超前 2 秒，有效期 60 秒；`nonce` 为随机 UUID v4。候选最多 8 个不重复的 UDP `IPv4:port` / `[IPv6]:port`，端口 1–65535，排除回环、未指定、多播、IPv4 映射与带作用域的 IPv6 地址。`nat` 取 `unknown/open/cone/symmetric`；`port_step` 是对称型 NAT 上相邻映射的端口差，`null` 表示未知或不适用，否则为非零、绝对值不超过 4096 的整数。原请求重试返回同一 `{nonce,expires_at}`，不延长有效期；时间倒退或同一时刻不同声明拒绝。
+- 2.3.x 登记：`["gleanit/presence/v1",sub_hash,agent,device_id,tip,issued_at,nonce,candidates,nat,relay]`。按原协议验签，签名声明原样返回给同版本设备。
+- 协调：`["gleanit/meet/v1",sub_hash,agent,device_id,peer,tip,slot,nonce]`。`nonce` 必须匹配自己的最新登记，`slot=floor(Unix毫秒/10000)`。同一账号、Agent、当前 tip 下的两个活跃成员均须登记至打洞时刻之后。返回 `slot`、`punch_at=(slot+1)*10000`、该设备对本轮随机 `handshake_nonce` 与按设备 ID 排序的两份 `members` 签名声明。重试/对向查询共用一次轮次；任一方重新登记后本轮失效，等下一轮。双方最新登记版本不一致、过期或名册变化返回 409，撤销或签名不符返回 403。
+- 保存与清除：唯一写者是同一账号的 DeviceRegistry；每个设备仅保留最新声明，每对设备按协议分别保留当前轮次与两份签名引用。DO alarm 按过期索引分批清理；请求独立检查有效期，不依赖 alarm 准时。账号删除清空同一 DO 和 alarm。D1 不增表、不保存候选；发现不使用 R2。
 - Rust 接入：[`DiscoveryClient`](../../crates/gleanit-fabric/src/registry_witness/discovery.rs) 借用固定 HTTPS 源、禁重定向的 registry 客户端。[daemon 的协调循环](../../crates/gleanit-fabric/src/rendezvous.rs) 使用已重放并固定检查点的名册，在地址变化及周期 tick 调 `heartbeat`，对尚未直连的成员调 `rendezvous`。地址不变时半个 TTL 续期，丢失回执原样重试。`PunchHint` 只启动本轮拨号；每个 peer 保持 `DirectWait`，失败按 1 到 60 秒退避。切换条件及未验收项见[直连接入交接](../../crates/gleanit-fabric/tests/directip-acceptance.md)。元数据 API 不接受用户 payload。
 
 ## 绑定与资源
@@ -144,7 +149,6 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 - 真机地址变化、双端时钟偏差、严格 NAT 下的重新打洞与 DirectIp 传输联合验证。
 - 设备公钥轮换/重配对：普通更新不能换钥；需要显式的撤销 + 新登记流程，本切片未提供。
 - 管理 API、账号数据导出、删除 capability 查询端点。
-- Hub pack 排空/关闭（另走审批）。
 - 生产 CausallyID 真实令牌形状的在线验证（见「测试说明」）。
 
 ## 本地
@@ -192,7 +196,7 @@ npm run start:node
 [Dockerfile](Dockerfile) 构建同一 Node bundle；[compose.yaml](compose.yaml) 只把端口暴露到本机，
 元数据使用独立持久卷。设置 issuer/client/Host/CORS 环境后可运行 `docker compose up --build -d`。
 外部 HTTPS 由反向代理终止，保留原 Host；身份发现/JWKS 与删除事件入口都应使用受信 TLS。
-容器停止宽限须覆盖正在进行的请求，不在关机过程中删除卷。bootstrap/QAD 独立部署，此容器不承载 P2P 数据。
+容器停止宽限须覆盖正在进行的请求，不在关机过程中删除卷。此容器不承载 P2P 数据：设备间数据只走直连，没有需要另行部署的中继或引导节点。
 
 验证：`npm test` 包含同一套合成 TLS issuer 的跨适配 HTTP 合同（真实 workerd 与生产 Node adapter）、Rust v2 逐字向量、登记/删除各持久点回执丢失与重试矩阵、磁盘重启、回滚、
 跨账号隔离、alarm、pending 删除恢复、Node build/spawn、双进程互斥与停机检查；

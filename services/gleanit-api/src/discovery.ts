@@ -30,6 +30,10 @@ export function socket(s: unknown): s is string {
   );
 }
 
+// 对称型 NAT 上相邻映射的端口差：null 表示未知或不适用；否则是非零、绝对值不超过 4096 的整数。
+const step = (v: unknown): v is number | null =>
+  v === null || (typeof v === "number" && Number.isInteger(v) && v !== 0 && Math.abs(v) <= 4096);
+
 interface Timed {
   expires: number;
 }
@@ -55,16 +59,15 @@ export async function expireDiscovery(store: RegistryStorage) {
   });
 }
 
-interface Presence {
+type Presence = {
   device_id: string;
   tip: string;
   issued_at: number;
   nonce: string;
   candidates: string[];
   nat: string;
-  relay: boolean;
   signature: string;
-}
+} & ({ relay: boolean } | { port_step: number | null });
 interface Advertisement extends Timed {
   proof: Presence;
 }
@@ -83,6 +86,8 @@ export async function discovery(
   body: unknown,
 ) {
   const presence = action === "discovery";
+  // Neither wire format has a version field. Strict fields() also rejects a mixed proof.
+  const legacy = presence && typeof body === "object" && body !== null && Object.hasOwn(body, "relay");
   if (
     !fields(
       body,
@@ -90,7 +95,7 @@ export async function discovery(
       "tip",
       "nonce",
       "signature",
-      ...(presence ? ["issued_at", "candidates", "nat", "relay"] : ["peer", "slot"]),
+      ...(presence ? ["issued_at", "candidates", "nat", legacy ? "relay" : "port_step"] : ["peer", "slot"]),
     )
   )
     return invalid();
@@ -110,10 +115,13 @@ export async function discovery(
   if (!signer?.active) return denied();
   const now = Date.now();
   if (presence) {
-    const { issued_at, candidates, nat, relay } = body;
+    const { issued_at, candidates, nat, port_step, relay } = body;
+    const transport = legacy
+      ? (typeof relay === "boolean" ? { relay } : null)
+      : (step(port_step) ? { port_step } : null);
     if (
       !uint(issued_at) ||
-      typeof relay !== "boolean" ||
+      !transport ||
       typeof nat !== "string" ||
       !["unknown", "open", "cone", "symmetric"].includes(nat) ||
       !Array.isArray(candidates) ||
@@ -126,7 +134,7 @@ export async function discovery(
       !checkSignature(
         signature,
         message(
-          "gleanit/presence/v1",
+          legacy ? "gleanit/presence/v1" : "gleanit/presence/v2",
           owner,
           agent,
           device_id,
@@ -135,7 +143,7 @@ export async function discovery(
           nonce,
           candidates,
           nat,
-          relay,
+          legacy ? relay : port_step,
         ),
         signer.key,
       )
@@ -146,7 +154,7 @@ export async function discovery(
     if (previous?.proof.signature !== signature) {
       if (previous && (previous.proof.issued_at >= issued_at || previous.proof.nonce === nonce))
         return stale();
-      const proof: Presence = { device_id, tip, issued_at, nonce, candidates, nat, relay, signature };
+      const proof: Presence = { device_id, tip, issued_at, nonce, candidates, nat, ...transport, signature };
       await save(
         store,
         key(device_id),
@@ -183,7 +191,10 @@ export async function discovery(
       return stale();
     members.push(ad.proof);
   }
-  const pair = `${agent}:pair:${ids.join(":")}`;
+  // Keep the original v1 round key for existing devices. Never return a mixed pair.
+  const v1 = "relay" in members[0]!;
+  if (v1 !== ("relay" in members[1]!)) return stale();
+  const pair = `${agent}:pair:${v1 ? "" : "v2:"}${ids.join(":")}`;
   let round = await store.get<Round>(pair);
   const signatures = members.map((m) => m.signature);
   if (round?.slot === slot) {

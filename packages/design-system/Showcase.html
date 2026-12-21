@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Quetzalcoatl design system — 五彩斑斓的黑</title>
-    <meta name="description" content="GleanIt 品牌设计系统的活样张：纯黑画布、固定的冰蓝与琥珀光学地平线、1px 高光线。" />
+    <meta name="description" content="GleanIt 品牌设计系统的活样张：深靛画布、固定的身份色与琥珀光学地平线、1px 高光线。" />
     <link rel="stylesheet" href="styles.css" />
     <style>
       /* Specimen-only helpers. These are not part of the system. */
@@ -61,7 +61,7 @@
     <div class="gleanit-page">
       <header class="gleanit-nav">
         <div class="gleanit-nav-inner">
-          <a href="#top" class="gleanit-brand" aria-label="GleanIt" dir="ltr"><span class="gleanit-wordmark">GleanIt</span></a>
+          <a href="#top" class="gleanit-brand" aria-label="GleanIt" dir="ltr"><span class="gleanit-wordmark"><span class="gleanit-wordmark-accent">Glean</span>It</span></a>
           <nav class="gleanit-nav-links" aria-label="样张目录">
             <a href="#foundations">基础</a>
             <a href="#components">组件</a>
@@ -127,8 +127,8 @@
                     </div>
                     <div class="gleanit-choices">
                       <div class="gleanit-choice is-selected">
-                        <div class="gleanit-choice-head"><span>纯黑</span><span class="gleanit-led" aria-hidden="true"></span></div>
-                        <p>画布永远是 #000000</p>
+                        <div class="gleanit-choice-head"><span>深靛</span><span class="gleanit-state is-ice">已选</span></div>
+                        <p>画布永远是 #161827</p>
                       </div>
                       <div class="gleanit-choice">
                         <div class="gleanit-choice-head"><span>深灰</span><span class="gleanit-ring" aria-hidden="true"></span></div>
@@ -147,7 +147,7 @@
                   </div>
                   <div class="gleanit-stage-divider" aria-hidden="true"></div>
                   <div class="gleanit-stage-pane">
-                    <div class="gleanit-stage-label"><span class="gleanit-led" aria-hidden="true"></span><span>实时预览</span></div>
+                    <div class="gleanit-stage-label"><span>实时预览</span></div>
                     <svg viewBox="0 0 460 250" fill="none" xmlns="http://www.w3.org/2000/svg" class="gleanit-diagram" role="img" aria-label="线框画法的界面示意">
                       <line x1="0" y1="0.5" x2="460" y2="0.5" stroke="rgba(255,255,255,0.08)" />
                       <line x1="92.5" y1="0" x2="92.5" y2="250" stroke="rgba(255,255,255,0.07)" />
@@ -183,20 +183,20 @@
         <section class="gleanit-section" id="foundations" data-gleanit-lit>
           <div class="gleanit-container">
             <div class="gleanit-section-head">
-              <h2 class="gleanit-title">96% 是黑白，4% 是光</h2>
-              <p>每一屏 96% 的面积严格零饱和度。剩下的 4% 只有两种颜色：冰蓝表示已验证与进行中，琥珀表示需要人介入。没有第三种。</p>
+              <h2 class="gleanit-title">一种底色，两种信号</h2>
+              <p>产品家族的深色配色。信号只有两种颜色：身份色表示已验证与进行中，琥珀表示需要人介入。没有第三种。</p>
             </div>
 
             <div class="gleanit-rail">
               <div class="gleanit-cell">
-                <span class="sp-swatch" style="background: #000000"></span>
-                <span class="gleanit-cell-num">#000000</span>
+                <span class="sp-swatch" style="background: #161827"></span>
+                <span class="gleanit-cell-num">#161827</span>
                 <h3>Void</h3>
-                <p>页面画布，永不抬升。</p>
+                <p>页面画布。</p>
               </div>
               <div class="gleanit-cell">
-                <span class="sp-swatch" style="background: #0a0a0a"></span>
-                <span class="gleanit-cell-num">#0A0A0A</span>
+                <span class="sp-swatch" style="background: #0e0f1c"></span>
+                <span class="gleanit-cell-num">#0E0F1C</span>
                 <h3>Well</h3>
                 <p>代码块、命令框、引用。</p>
               </div>
@@ -207,83 +207,45 @@
                 <p>提示符、偏离、手动。</p>
               </div>
               <div class="gleanit-cell is-accent">
-                <span class="sp-swatch" style="background: #bae6fd"></span>
-                <span class="gleanit-cell-num is-ice">#BAE6FD</span>
-                <h3>Optical Ice</h3>
-                <p>高光、已验证、激活。</p>
+                <span class="sp-swatch" style="background: #9097f5"></span>
+                <span class="gleanit-cell-num is-ice">#9097F5</span>
+                <h3>Identity</h3>
+                <p>字标、高光、已验证、激活。</p>
               </div>
             </div>
 
             <div class="gleanit-rail sp-gap">
               <div class="gleanit-cell">
-                <span class="sp-swatch" style="background: #ffffff"></span>
-                <span class="gleanit-cell-num">#FFFFFF</span>
+                <span class="sp-swatch" style="background: #e9e7f2"></span>
+                <span class="gleanit-cell-num">#E9E7F2</span>
                 <h3>Ink</h3>
                 <p>标题、激活文字、主按钮。</p>
               </div>
               <div class="gleanit-cell">
-                <span class="sp-swatch" style="background: #d4d4d4"></span>
-                <span class="gleanit-cell-num">#D4D4D4</span>
+                <span class="sp-swatch" style="background: #d4d3e2"></span>
+                <span class="gleanit-cell-num">#D4D3E2</span>
                 <h3>Ink soft</h3>
                 <p>长文正文与代码文字。</p>
               </div>
               <div class="gleanit-cell">
-                <span class="sp-swatch" style="background: #8a8a8a"></span>
-                <span class="gleanit-cell-num">#8A8A8A</span>
+                <span class="sp-swatch" style="background: #a7a9bf"></span>
+                <span class="gleanit-cell-num">#A7A9BF</span>
                 <h3>Ink secondary</h3>
                 <p>副标题、导航、元信息。</p>
               </div>
               <div class="gleanit-cell">
-                <span class="sp-swatch" style="background: #525252"></span>
-                <span class="gleanit-cell-num">#525252</span>
+                <span class="sp-swatch" style="background: #6f7189"></span>
+                <span class="gleanit-cell-num">#6F7189</span>
                 <h3>Ink muted</h3>
                 <p>未激活的刻度与坐标。</p>
               </div>
             </div>
 
             <div class="gleanit-section-head sp-gap">
-              <h2 class="gleanit-title">唯一的例外：光谱字标</h2>
-              <p>品牌名可以带六条横向色带，色序来自 Apple 1977 年的彩虹标，大字号下的细缝来自 IBM 的八条纹标。六个颜色各有各的亮度和浓度，按人眼的感知校准到看起来接近等亮。除了名字，它们不出现在任何地方。</p>
+              <h2 class="gleanit-title">字标</h2>
+              <p>「Glean」用身份色，「It」用文字色；Sora 500，字距 -0.02em。</p>
             </div>
-            <p class="gleanit-display" dir="ltr"><span class="gleanit-wordmark">GleanIt</span></p>
-            <div class="gleanit-rail is-grid is-3 sp-gap">
-              <div class="gleanit-cell">
-                <span class="sp-swatch" style="background: var(--gleanit-spectrum-1)"></span>
-                <span class="gleanit-cell-num">#69DD4A</span>
-                <h3>Spectrum 1</h3>
-                <p>绿。压在自身亮度上限之下。</p>
-              </div>
-              <div class="gleanit-cell">
-                <span class="sp-swatch" style="background: var(--gleanit-spectrum-2)"></span>
-                <span class="gleanit-cell-num">#F9D343</span>
-                <h3>Spectrum 2</h3>
-                <p>黄。再暗就会变成芥末色。</p>
-              </div>
-              <div class="gleanit-cell">
-                <span class="sp-swatch" style="background: var(--gleanit-spectrum-3)"></span>
-                <span class="gleanit-cell-num">#FFAC61</span>
-                <h3>Spectrum 3</h3>
-                <p>橙。</p>
-              </div>
-              <div class="gleanit-cell">
-                <span class="sp-swatch" style="background: var(--gleanit-spectrum-4)"></span>
-                <span class="gleanit-cell-num">#FF8D88</span>
-                <h3>Spectrum 4</h3>
-                <p>红。提亮，避免压过相邻色带。</p>
-              </div>
-              <div class="gleanit-cell">
-                <span class="sp-swatch" style="background: var(--gleanit-spectrum-5)"></span>
-                <span class="gleanit-cell-num">#DE87FE</span>
-                <h3>Spectrum 5</h3>
-                <p>紫。提亮。</p>
-              </div>
-              <div class="gleanit-cell">
-                <span class="sp-swatch" style="background: var(--gleanit-spectrum-6)"></span>
-                <span class="gleanit-cell-num">#2FC4FF</span>
-                <h3>Spectrum 6</h3>
-                <p>蓝。</p>
-              </div>
-            </div>
+            <p class="gleanit-display" dir="ltr"><span class="gleanit-wordmark"><span class="gleanit-wordmark-accent">Glean</span>It</span></p>
           </div>
         </section>
 
@@ -292,14 +254,14 @@
           <div class="gleanit-container">
             <div class="gleanit-section-head">
               <h2 class="gleanit-title">光有来处，而且不动</h2>
-              <p>滚动这个页面：背景里的冰蓝与琥珀光晕固定在视口里，每个区块经过它时，顶边的高光线变亮，正文也随之亮起。只有不透明度在变化。</p>
+              <p>滚动这个页面：背景里的身份色与琥珀光晕固定在视口里，每个区块经过它时，顶边的高光线变亮，正文也随之亮起。只有不透明度在变化。</p>
             </div>
 
             <div class="gleanit-rail is-3">
               <div class="gleanit-cell">
                 <span class="gleanit-cell-num">HORIZON</span>
                 <h3>光学地平线</h3>
-                <p>两个极宽极扁的径向渐变，固定在视口 58% 高处。冰蓝不超过 0.14，琥珀不超过 0.11。</p>
+                <p>两个极宽极扁的径向渐变，固定在视口 58% 高处。身份色不超过 0.14，琥珀不超过 0.11。</p>
               </div>
               <div class="gleanit-cell">
                 <span class="gleanit-cell-num">GRAIN</span>
@@ -309,7 +271,7 @@
               <div class="gleanit-cell is-accent">
                 <span class="gleanit-cell-num is-ice">SPECULAR</span>
                 <h3>高光线</h3>
-                <p>永远 1px：透明、冰蓝、白、琥珀、透明。出现在接住光的边缘上。</p>
+                <p>永远 1px：透明、身份色、白、琥珀、透明。出现在接住光的边缘上。</p>
                 <div class="sp-line"><span class="gleanit-specular" style="top: 0; left: 0; right: 0"></span></div>
               </div>
             </div>
@@ -375,8 +337,8 @@
                 <button type="button" role="tab" aria-selected="true" class="gleanit-segment is-active">macOS / Linux</button>
                 <button type="button" role="tab" aria-selected="false" class="gleanit-segment">Windows</button>
               </div>
-              <span class="gleanit-state is-ice" dir="ltr"><i aria-hidden="true"></i>AUTO</span>
-              <span class="gleanit-state is-amber" dir="ltr"><i aria-hidden="true"></i>MANUAL</span>
+              <span class="gleanit-state is-ice" dir="ltr">AUTO</span>
+              <span class="gleanit-state is-amber" dir="ltr">MANUAL</span>
               <span class="gleanit-meta" dir="ltr">v1.0.0 · MIT</span>
             </div>
 
@@ -401,7 +363,7 @@
           <div class="gleanit-container">
             <div class="gleanit-section-head">
               <h2 class="gleanit-title">发丝线，不是盒子</h2>
-              <p>并列的内容放在发丝线栅格里：没有外框、没有底色、没有圆角。代表结果的那一格顶边换成冰蓝，一条栅格最多一个。</p>
+              <p>并列的内容放在发丝线栅格里：没有外框、没有底色、没有圆角。代表结果的那一格顶边换成身份色，一条栅格最多一个。</p>
             </div>
 
             <div class="gleanit-rail">
@@ -423,7 +385,7 @@
               <div class="gleanit-cell is-accent">
                 <span class="gleanit-cell-num is-ice">04</span>
                 <h3>验证完成</h3>
-                <p>结果被验证之后，才出现冰蓝。</p>
+                <p>结果被验证之后，才出现身份色。</p>
               </div>
             </div>
 
@@ -445,14 +407,14 @@
                 <div class="gleanit-cell">
                   <div class="gleanit-cell-head">
                     <h3>命令批准</h3>
-                    <span class="gleanit-state is-ice" dir="ltr"><i aria-hidden="true"></i>AUTO</span>
+                    <span class="gleanit-state is-ice" dir="ltr">AUTO</span>
                   </div>
-                  <p>冰蓝状态词：系统自己处理。</p>
+                  <p>身份色状态词：系统自己处理。</p>
                 </div>
                 <div class="gleanit-cell">
                   <div class="gleanit-cell-head">
                     <h3>方向提问</h3>
-                    <span class="gleanit-state is-amber" dir="ltr"><i aria-hidden="true"></i>MANUAL</span>
+                    <span class="gleanit-state is-amber" dir="ltr">MANUAL</span>
                   </div>
                   <p>琥珀状态词：等待人来决定。</p>
                 </div>
@@ -466,7 +428,7 @@
           <div class="gleanit-container">
             <div class="gleanit-section-head">
               <h2 class="gleanit-title">一图胜千言</h2>
-              <p>图直接画在黑色画布上，没有底板和外框。偏离的路径是灰色虚线和琥珀，达成的路径是白色实线和一层冰蓝辉光。</p>
+              <p>图直接画在页面底色上，没有底板和外框。偏离的路径是灰色虚线和琥珀，达成的路径是白色实线和一层身份色辉光。</p>
             </div>
 
             <svg viewBox="0 0 760 288" fill="none" xmlns="http://www.w3.org/2000/svg" class="gleanit-diagram" role="img" aria-label="上方：没有约束的路径逐渐偏离并失败。下方：有约束的路径逐个里程碑到达目标。">
@@ -500,9 +462,9 @@
               <text x="744" y="178" text-anchor="end" fill="#E5E5E5" font-family="var(--gleanit-font-mono)" font-size="12">verified</text>
               <path d="M 24 234 L 256 224 L 468 214 L 736 202" stroke="#BAE6FD" stroke-opacity="0.45" stroke-width="4" filter="url(#iceGlow)" />
               <path d="M 24 234 L 256 224 L 468 214 L 736 202" stroke="#FFFFFF" stroke-width="1.8" />
-              <circle cx="24" cy="234" r="5" fill="#000000" stroke="#FFFFFF" stroke-width="1.8" />
-              <circle cx="256" cy="224" r="5" fill="#000000" stroke="#FFFFFF" stroke-width="1.8" />
-              <circle cx="468" cy="214" r="5" fill="#000000" stroke="#FFFFFF" stroke-width="1.8" />
+              <circle cx="24" cy="234" r="5" fill="#161827" stroke="#FFFFFF" stroke-width="1.8" />
+              <circle cx="256" cy="224" r="5" fill="#161827" stroke="#FFFFFF" stroke-width="1.8" />
+              <circle cx="468" cy="214" r="5" fill="#161827" stroke="#FFFFFF" stroke-width="1.8" />
               <circle cx="736" cy="202" r="6" fill="#FFFFFF" />
               <circle cx="736" cy="202" r="11" stroke="rgba(186,230,253,0.45)" stroke-width="1" />
               <text x="20" y="270" fill="#E5E5E5" font-family="var(--gleanit-font-sans)" font-size="13.5">澄清</text>
@@ -524,7 +486,7 @@
             <article class="gleanit-prose">
               <h1>安装与第一次运行</h1>
               <hr class="gleanit-seam" style="margin-top: 2rem" />
-              <p>这是正文段落的样子。颜色是 <code>#D4D4D4</code> 而不是纯白，这样长时间阅读不刺眼。行内链接<a href="#reading">保持中性的浅灰</a>，不使用冰蓝。</p>
+              <p>这是正文段落的样子。颜色是 <code>#D4D4D4</code> 而不是纯白，这样长时间阅读不刺眼。行内链接<a href="#reading">保持中性的浅灰</a>，不使用身份色。</p>
 
               <h2><span class="gleanit-step-no">1</span>准备环境</h2>
               <p>教程步骤的编号是琥珀色的等宽数字，放在标题前面。</p>
@@ -541,7 +503,7 @@
               </div>
 
               <h2><span class="gleanit-step-no">2</span>确认结果</h2>
-              <p>截图上的标注框有两种颜色：琥珀框出需要你操作的位置，冰蓝框出系统给出的结果。</p>
+              <p>截图上的标注框有两种颜色：琥珀框出需要你操作的位置，身份色框出系统给出的结果。</p>
 
               <figure class="gleanit-shot">
                 <div class="gleanit-shot-canvas" dir="ltr">

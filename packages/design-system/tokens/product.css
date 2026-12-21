@@ -1,7 +1,7 @@
 /* Reading and governance roles beyond the upstream showcase. */
 html[data-theme="morning"] {
-  --gleanit-line-rgb: 85, 67, 80;
-  --gleanit-ice-rgb: 34, 99, 120;
+  --gleanit-line-rgb: 27, 26, 23;
+  --gleanit-ice-rgb: 73, 80, 194;
   --gleanit-amber-rgb: 151, 66, 12;
   --gleanit-glass-nav-reading: var(--gleanit-glass-nav);
   --gleanit-inline-code: var(--gleanit-well);

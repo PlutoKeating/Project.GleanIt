@@ -113,19 +113,19 @@ const server = https.createServer({ key: readFileSync(home + '/key.pem'), cert: 
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 origin = `https://127.0.0.1:${server.address().port}`;
-// An owned, non-answering UDP endpoint: fixture QAD is explicitly unavailable,
-// never an accidental probe of a real service on the standard UDP port.
-const qad = createSocket('udp4');
-const qadSources = new Set();
-qad.on('message', (_bytes, remote) => {
-  qadSources.add(remote.port);
-  writeFileSync(home + '/qad-sources.json', JSON.stringify([...qadSources]));
+// An owned, non-answering UDP endpoint stands in for the STUN list: the daemon
+// under test never probes a real public server, and its probes are observable.
+const stun = createSocket('udp4');
+const stunSources = new Set();
+stun.on('message', (_bytes, remote) => {
+  stunSources.add(`${remote.address}:${remote.port}`);
+  writeFileSync(home + '/stun-sources.json', JSON.stringify([...stunSources]));
 });
-await new Promise(resolve => qad.bind(0, '127.0.0.1', resolve));
-writeFileSync(home + '/qad-port', String(qad.address().port));
+await new Promise(resolve => stun.bind(0, '127.0.0.1', resolve));
 save();
 child = spawn(process.execPath, [service + '/dist/node/main.mjs'], { env: {
   PATH: process.env.PATH, APP_ENV: 'production', GLEANIT_HOME: home + '/metadata',
+  STUN_SERVERS: `127.0.0.1:${stun.address().port}`,
   CONTROL_ORIGIN: origin, CAUSALLY_ISSUER: origin, CAUSALLY_CLIENT_IDS: 'gleanit-runtime',
   ALLOWED_HOSTS: new URL(origin).hostname, CORS_ORIGINS: origin, PORT: '0', LISTEN_HOST: '127.0.0.1', NODE_EXTRA_CA_CERTS: home + '/ca.pem',
 }, stdio: ['ignore', 'pipe', 'inherit'] });
@@ -135,7 +135,7 @@ child.stdout.on('data', bytes => {
 });
 child.on('exit', code => { if (code) process.exit(code); });
 let closing = false;
-function close() { if (closing) return; closing = true; child.kill('SIGTERM'); server.close(); qad.close(); }
+function close() { if (closing) return; closing = true; child.kill('SIGTERM'); server.close(); stun.close(); }
 process.on('SIGTERM', close);
 process.stdin.resume();
 process.stdin.on('end', close);

@@ -51,4 +51,4 @@ npm pack --dry-run
 ```
 
 类型来源：`src/dsh-types.ts` 按 dsh 0.2.2-rc.5 的公开声明手写，并在 0.2.1 上做了真实启动验证。
-工具定义使用 dsh 自带的 `@deepseek-ai/dsh-tools`。许可证：Apache-2.0。
+工具定义使用 dsh 自带的 `@deepseek-ai/dsh-tools`。本适配包采用 [MITNC-1.0](LICENSE)，第三方依赖遵循各自的许可。

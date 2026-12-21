@@ -1,7 +1,8 @@
-//! No public blob router, downloader, ticket address, permanent tag, or Hub fallback.
+//! 按引用交付加密包：RPC 里只带每块的 BLAKE3 哈希与长度，接收方在同一对设备的直连上
+//! 另开一个会话逐块取回并校验。没有公共路由、下载器、票据地址或永久标签。
 use super::*;
 
-pub(super) const ALPN: &[u8] = b"/gleanit/scoped-pack/2";
+pub(super) const ALPN: &[u8] = b"/gleanit/scoped-pack/3";
 const MAX_REFS: usize = 256;
 const MAX_BATCH: u64 = 64 << 20;
 #[cfg(feature = "direct-objects")]
@@ -92,8 +93,7 @@ impl Message for FabricRpcResponse {
 #[cfg(feature = "direct-objects")]
 struct Grant {
     expires: Instant,
-    bytes: u64,
-    store: iroh_blobs::store::mem::MemStore,
+    bytes: Arc<[u8]>,
 }
 
 #[cfg(feature = "direct-objects")]
@@ -198,9 +198,7 @@ impl ObjectPlane {
                             bytes.extend_from_slice(&prefix);
                             bytes.extend_from_slice(chunk);
                             let len = bytes.len() as u64;
-                            let store = iroh_blobs::store::mem::MemStore::new();
-                            let tag = store.add_bytes(bytes).await.map_err(|_| refused())?;
-                            let hash = *tag.hash.as_bytes();
+                            let hash = *blake3::hash(&bytes).as_bytes();
                             if self.scope(conn)? != epoch {
                                 return Err(refused());
                             }
@@ -210,7 +208,8 @@ impl ObjectPlane {
                             let key = (conn.remote_id(), epoch, hash);
                             if !grants.contains_key(&key)
                                 && (grants.len() >= MAX_REFS
-                                    || grants.values().map(|g| g.bytes).sum::<u64>() + len
+                                    || grants.values().map(|g| g.bytes.len() as u64).sum::<u64>()
+                                        + len
                                         > MAX_BATCH)
                             {
                                 return Err(refused());
@@ -219,8 +218,7 @@ impl ObjectPlane {
                                 key,
                                 Grant {
                                     expires: now + Duration::from_secs(30),
-                                    bytes: len,
-                                    store,
+                                    bytes: Arc::from(bytes),
                                 },
                             );
                             out.push(PackRef {
@@ -370,55 +368,32 @@ impl ObjectPlane {
     }
     #[cfg(feature = "direct-objects")]
     async fn fetch(&self, rpc: &Connection, r: &PackRef, output: &mut Vec<u8>) -> Result<()> {
-        use iroh_blobs::{Hash, get::fsm, protocol::GetRequest};
         let mut diagnostic = SyncDiagnostic::new("GET_REVERSE_OUTBOUND", "CANCELLED");
         let result = async {
-            diagnostic.stage("DIRECT_PATH_CHECK");
-            let PeerPathKind::DirectIp { addr, .. } = inspect_connection_best_path(rpc) else {
-                diagnostic.stage("DIRECT_PATH_UNAVAILABLE");
-                return Err(refused());
-            };
-            // Never consume a ticket URL or endpoint from the peer. Use the TLS identity
-            // and selected data socket of *this* RPC, and only our relay-disabled endpoint.
-            diagnostic.stage("GET_CONNECT_RPC_DIRECT_IP");
+            // 不采用对端给出的任何地址：取回走的是与这条 RPC 相同的、已确认身份的对等连接。
+            diagnostic.stage("GET_CONNECT");
             let conn = self
                 .endpoint
-                .connect(EndpointAddr::new(rpc.remote_id()).with_ip_addr(addr), ALPN)
+                .connect(EndpointAddr::new(rpc.remote_id()), ALPN)
                 .await
                 .map_err(|_| refused())?;
-            diagnostic.stage("GET_WAIT_DIRECT_IP");
-            self.await_selected(&conn).await?;
             diagnostic.stage("GET_SCOPE");
             if self.scope(&conn)? != r.epoch {
                 diagnostic.stage("OBJECT_EPOCH_MISMATCH");
                 return Err(refused());
             }
             diagnostic.stage("GET_TRANSFER");
-            let linked = fsm::start(
-                conn.clone(),
-                GetRequest::blob(Hash::from_bytes(r.hash)),
-                Default::default(),
-            )
-            .next()
-            .await
-            .map_err(|_| refused())?;
-            let fsm::ConnectedNext::StartRoot(root) = linked.next().await.map_err(|_| refused())?
-            else {
-                return Err(refused());
-            };
-            let (content, size) = root.next().next().await.map_err(|_| refused())?;
-            if size != r.bytes {
+            let (mut send, mut recv) = conn.open_bi().await.map_err(|_| refused())?;
+            send.write_all(&r.hash).await.map_err(|_| refused())?;
+            send.finish().map_err(|_| refused())?;
+            let limit = usize::try_from(r.bytes).map_err(|_| refused())?;
+            let bytes = recv.read_to_end(limit).await.map_err(|_| refused())?;
+            conn.close(0u32.into(), b"scoped GET complete");
+            if bytes.len() as u64 != r.bytes || blake3::hash(&bytes).as_bytes() != &r.hash {
+                diagnostic.stage("OBJECT_HASH_MISMATCH");
                 return Err(refused());
             }
-            let (end, bytes) = content
-                .concatenate_into_vec()
-                .await
-                .map_err(|_| refused())?;
-            let fsm::EndBlobNext::Closing(closing) = end.next() else {
-                return Err(refused());
-            };
-            closing.next().await.map_err(|_| refused())?;
-            if self.scope(&conn)? != r.epoch {
+            if self.scope(rpc)? != r.epoch {
                 return Err(refused());
             }
             let (prefix, body) = bytes.split_at_checked(32).ok_or_else(refused)?;
@@ -448,46 +423,23 @@ impl ObjectPlane {
         }
         Ok(pack)
     }
-    #[cfg(feature = "direct-objects")]
-    async fn await_selected(&self, conn: &Connection) -> Result<()> {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while require_direct(conn).is_err() {
-                if conn.close_reason().is_some() {
-                    return Err(refused());
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            Ok(())
-        })
-        .await
-        .map_err(|_| refused())?
-    }
     pub(super) async fn serve(&self, conn: Connection) {
         #[cfg(feature = "direct-objects")]
         {
-            use iroh_blobs::{
-                protocol::{GetRequest, Request},
-                provider::{StreamPair, events::EventSender, handle_get},
-            };
             let mut diagnostic = SyncDiagnostic::new("GET_INBOUND", "CANCELLED");
             let transfer = async {
-                diagnostic.stage("GET_WAIT_DIRECT_IP");
-                self.await_selected(&conn).await?;
                 diagnostic.stage("GET_SCOPE");
                 let epoch = self.scope(&conn)?;
                 diagnostic.stage("GET_REQUEST_READ");
-                let mut pair = StreamPair::accept(&conn, EventSender::DEFAULT)
-                    .await
-                    .map_err(|_| refused())?;
-                let Request::Get(get) = pair.read_request().await.map_err(|_| refused())? else {
-                    return Err(refused());
-                };
-                if get != GetRequest::blob(get.hash) || self.scope(&conn)? != epoch {
+                let (mut send, mut recv) = conn.accept_bi().await.map_err(|_| refused())?;
+                let request = recv.read_to_end(32).await.map_err(|_| refused())?;
+                let hash = <[u8; 32]>::try_from(request.as_slice()).map_err(|_| refused())?;
+                if self.scope(&conn)? != epoch {
                     return Err(refused());
                 }
-                let key = (conn.remote_id(), epoch, *get.hash.as_bytes());
+                let key = (conn.remote_id(), epoch, hash);
                 diagnostic.stage("GRANT_LOOKUP");
-                let (store, expires) = {
+                let (bytes, expires) = {
                     let grants = self.grants.lock().map_err(|_| refused())?;
                     if SyncDiagnostic::enabled() {
                         let grant = grants.get(&key);
@@ -506,12 +458,12 @@ impl ObjectPlane {
                         .get(&key)
                         .filter(|g| g.expires > Instant::now())
                         .ok_or_else(refused)?;
-                    (grant.store.clone(), grant.expires)
+                    (grant.bytes.clone(), grant.expires)
                 };
                 diagnostic.stage("GET_TRANSFER");
-                handle_get(pair, store.into(), get)
-                    .await
-                    .map_err(|_| refused())?;
+                send.write_all(&bytes).await.map_err(|_| refused())?;
+                send.finish().map_err(|_| refused())?;
+                send.stopped().await.map_err(|_| refused())?;
                 let mut grants = self.grants.lock().map_err(|_| refused())?;
                 if grants
                     .get(&key)
@@ -527,7 +479,8 @@ impl ObjectPlane {
                 Err(_) => diagnostic.end("GET_TIMEOUT"),
             }
             if matches!(result, Ok(Ok(()))) {
-                conn.closed().await;
+                // 等请求方读完并关闭会话，再释放本端的流。
+                let _ = tokio::time::timeout(Duration::from_secs(30), conn.closed()).await;
                 return;
             }
         }

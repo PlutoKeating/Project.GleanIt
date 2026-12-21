@@ -2,7 +2,7 @@
 # release-kit build command for one Linux tarball (release-kit.json): scripts/releases/linux.sh x64|arm64.
 # Built with cargo-zigbuild against glibc 2.36, so the floor does not follow this machine's glibc; arm64 is
 # cross-compiled. Pinned zig and cargo-zigbuild live in the ignored target/release-tools; staging happens in
-# $RELEASE_RUN_DIR. The tarball holds bin/ (the four programs and the web console) and VERSION.
+# $RELEASE_RUN_DIR. The tarball holds bin/ (the four programs and the web console), icons, LICENSE and VERSION.
 set -euo pipefail
 
 arch=${1:?usage: scripts/releases/linux.sh x64|arm64}
@@ -26,5 +26,10 @@ stage=$RELEASE_RUN_DIR/gleanit-$RELEASE_VERSION-linux-$arch
 mkdir -p "$stage/bin" target/release-kit
 for b in glit gleanitd gleanit-sandbox-exec gleanit-tray; do install -m 0755 "target/$target/release/$b" "$stage/bin/$b"; done
 cp -r surfaces/web/dist "$stage/bin/web"
+install -m 0644 LICENSE "$stage/LICENSE"
+icons="$stage/share/icons/hicolor"
+mkdir -p "$icons/scalable/apps"
+cp -R surfaces/linux/resources/icons/hicolor/. "$icons/"
+install -m 0644 surfaces/linux/resources/org.gleanit.Desktop.svg "$icons/scalable/apps/"
 printf '%s\n' "$RELEASE_VERSION" > "$stage/VERSION"
 tar -czf "target/release-kit/gleanit-$RELEASE_VERSION-linux-$arch.tar.gz" -C "$stage" .

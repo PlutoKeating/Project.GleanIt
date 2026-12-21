@@ -23,7 +23,7 @@ test("设备深链离线用本地字体；日月按钮原页切换深浅色并�
   await expect(theme).toHaveAttribute("aria-pressed", "false");
   await expect(glyph).toHaveAttribute("d", SUN_PATH);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(body).toHaveCSS("background-color", "rgb(0, 0, 0)");
+  await expect(body).toHaveCSS("background-color", "rgb(22, 24, 39)");
   expect(await page.evaluate(async () => (await document.fonts.load('400 16px "Sora"', 'GleanIt')).length)).toBeGreaterThan(0);
   await info.attach("devices-dark", { body: await page.screenshot(), contentType: "image/png" });
   await theme.click();
@@ -31,14 +31,14 @@ test("设备深链离线用本地字体；日月按钮原页切换深浅色并�
   await expect(glyph).toHaveAttribute("d", MOON_PATH);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   expect(await page.evaluate(key => localStorage.getItem(key), THEME_KEY)).toBe("morning");
-  await expect(body).toHaveCSS("background-color", "rgb(255, 252, 247)");
-  await expect(body).toHaveCSS("color", "rgb(40, 32, 57)");
+  await expect(body).toHaveCSS("background-color", "rgb(246, 245, 241)");
+  await expect(body).toHaveCSS("color", "rgb(27, 26, 23)");
   await page.emulateMedia({ colorScheme: "dark" });
   await page.reload();
   await expect(theme).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await expect(body).toHaveCSS("background-color", "rgb(255, 252, 247)");
-  await expect(body).toHaveCSS("color", "rgb(40, 32, 57)");
+  await expect(body).toHaveCSS("background-color", "rgb(246, 245, 241)");
+  await expect(body).toHaveCSS("color", "rgb(27, 26, 23)");
   await expect(page.getByRole("heading", { level: 2, name: "这台设备", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await info.attach("devices-light", { body: await page.screenshot(), contentType: "image/png" });
@@ -47,7 +47,7 @@ test("设备深链离线用本地字体；日月按钮原页切换深浅色并�
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.reload();
   await expect(theme).toHaveAttribute("aria-pressed", "false");
-  await expect(body).toHaveCSS("background-color", "rgb(0, 0, 0)");
+  await expect(body).toHaveCSS("background-color", "rgb(22, 24, 39)");
   expect(foreign).toEqual([]);
 });
 
@@ -61,10 +61,10 @@ test("未知外观回深色，禁用持久化仍可手动切换", async ({ page 
   await expect(theme).toHaveAttribute("aria-pressed", "false");
   await theme.click();
   await expect(theme).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(255, 252, 247)");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(246, 245, 241)");
   await theme.click();
   await expect(theme).toHaveAttribute("aria-pressed", "false");
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(22, 24, 39)");
 });
 
 test("旧 light 偏好首次读取即迁移到治理面自己的 morning 命名空间", async ({ page }) => {
@@ -101,8 +101,9 @@ test("网站与回环治理面的浏览器来源不共享显式选择", async ({
 test("深浅主题之间只改变颜色、阴影与日月 glyph", async ({ page }) => {
   await page.goto("/#/devices");
   await page.evaluate(() => document.fonts.ready);
-  const horizon = page.locator(".gleanit-optical-horizon");
-  const darkHorizon = await horizon.evaluate((element) => getComputedStyle(element).backgroundImage);
+  await expect(page.locator(".gleanit-optical-horizon")).toHaveCount(0);
+  const ground = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  expect(await ground()).toBe("rgb(22, 24, 39)");
   const inspect = () =>
     page.evaluate(() =>
       Array.from(document.querySelectorAll<HTMLElement>("html, body, body *")).map((element, index) => {
@@ -130,7 +131,8 @@ test("深浅主题之间只改变颜色、阴影与日月 glyph", async ({ page 
   const dark = await inspect();
   await page.getByRole("button", { name: "晨光主题" }).click();
   expect(await inspect()).toEqual(dark);
-  await expect(horizon).not.toHaveCSS("background-image", darkHorizon);
+  expect(await ground()).toBe("rgb(246, 245, 241)");
+  expect(await page.evaluate(() => getComputedStyle(document.body).backgroundImage)).toBe("none");
 });
 
 test("辅助治理面只经回环 sea 接口读取且没有对话输入", async ({ page, baseURL }) => {
@@ -186,6 +188,7 @@ test("辅助治理面只经回环 sea 接口读取且没有对话输入", async 
       (url.pathname === "/" ||
         /^\/assets\/(?:app|theme|optics)\.js$/u.test(url.pathname) ||
         url.pathname === "/assets/styles.css" ||
+        url.pathname === "/assets/favicon.svg" ||
         /^\/assets\/fonts\/(?:[a-z0-9-]+\.woff2|LICENSE-[a-z0-9-]+\.txt)$/u.test(url.pathname));
     if (url.origin === origin && staticResource) return;
     if (url.origin === origin && url.pathname === "/auth/local" && request.method() === "POST") return;

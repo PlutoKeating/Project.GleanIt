@@ -32,8 +32,8 @@ pub(super) struct Store {
     _lock: File,
 }
 
-/// A includes origin/issuer/client; the sealed binding additionally covers QAD,
-/// bootstrap and revision so equal A does not make different profiles interchangeable.
+/// The sealed binding also covers the STUN configuration and revision, so
+/// identical issuer, client and origin do not make profiles interchangeable.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Binding {
@@ -43,23 +43,19 @@ pub(super) struct Binding {
     origin: String,
     issuer: String,
     client: String,
-    bootstrap: String,
-    qad_url: String,
-    qad_port: u16,
+    stun_servers: Vec<String>,
     custom_ca_der: Option<Vec<u8>>,
 }
 impl From<&SessionProfile> for Binding {
     fn from(p: &SessionProfile) -> Self {
         Self {
-            version: 1,
+            version: 2,
             authority: p.config.authority_binding_digest(),
             revision: p.revision,
             origin: p.config.control_origin().into(),
             issuer: p.config.issuer().into(),
             client: p.config.client_id().into(),
-            bootstrap: p.config.bootstrap_url().into(),
-            qad_url: p.config.qad_url().into(),
-            qad_port: p.config.qad_port(),
+            stun_servers: p.config.stun_servers().to_vec(),
             custom_ca_der: p.custom_ca_der.clone(),
         }
     }
@@ -73,10 +69,8 @@ impl Binding {
             &self.origin,
             &self.issuer,
             &self.client,
-            &self.bootstrap,
-            self.qad_port,
+            &self.stun_servers,
         )
-        .and_then(|config| config.with_qad_url(&self.qad_url))
         .map_err(|_| SessionError::ProfileMismatch)?;
         let profile = SessionProfile {
             config,
@@ -297,7 +291,9 @@ impl Store {
         }
         let lock = private_file(&dir.join("account.lock"))?;
         lock.try_lock().map_err(|_| SessionError::Busy)?;
-        let path = dir.join("account.sqlite");
+        // WebRTC uses a different sealed profile. Keep v1 sessions and their
+        // pins intact for rollback, but require a new login under the same lock.
+        let path = dir.join("account-v2.sqlite");
         let exists = match fs::symlink_metadata(&path) {
             Ok(m) if m.is_file() && !m.file_type().is_symlink() => true,
             Ok(_) => return Err(SessionError::Storage),

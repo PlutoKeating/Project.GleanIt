@@ -35,15 +35,14 @@ function surfaceSources(): Array<{ path: string; text: string }> {
 describe("页面骨架按设计系统的规范", () => {
   const page = new DOMParser().parseFromString(read(join(WEB, "index.html")), "text/html");
 
-  it("光学地平线与胶片颗粒是 body 最前面的两个元素，内容在 .gleanit-page 里", () => {
-    const [first, second, third] = Array.from(page.body.children);
-    expect(first?.className).toBe("gleanit-optical-horizon gleanit-dusk");
+  it("胶片颗粒是 body 的第一个元素，背景没有光效层，内容在 .gleanit-page 里", () => {
+    const [first, second] = Array.from(page.body.children);
+    expect(first?.className).toBe("gleanit-grain");
     expect(first?.getAttribute("aria-hidden")).toBe("true");
-    expect(second?.className).toBe("gleanit-grain");
-    expect(second?.getAttribute("aria-hidden")).toBe("true");
-    expect(third?.className).toBe("gleanit-page");
-    expect(third?.querySelector("#app")?.classList.contains("gleanit-app")).toBe(true);
-    expect(page.body.children).toHaveLength(3);
+    expect(second?.className).toBe("gleanit-page");
+    expect(second?.querySelector("#app")?.classList.contains("gleanit-app")).toBe(true);
+    expect(page.body.children).toHaveLength(2);
+    expect(page.querySelector(".gleanit-optical-horizon, .gleanit-dusk")).toBeNull();
   });
 
   it("首屏默认深色，晨光只由显式选择开启", () => {
@@ -77,7 +76,7 @@ describe("页面骨架按设计系统的规范", () => {
     expect(page.querySelectorAll("style")).toHaveLength(0);
     expect(page.querySelectorAll("[style]")).toHaveLength(0);
     const links = Array.from(page.querySelectorAll("link")).map((link) => link.getAttribute("href"));
-    expect(links).toEqual(["/assets/styles.css"]);
+    expect(links).toEqual(["/assets/favicon.svg", "/assets/styles.css"]);
     expect(read(join(WEB, "index.html"))).not.toMatch(/https?:\/\/|\/\/cdn|@import/u);
   });
 

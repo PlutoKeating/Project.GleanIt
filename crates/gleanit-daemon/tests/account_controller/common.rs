@@ -66,7 +66,6 @@ pub struct Fixture {
     pub home: Home,
     process: Child,
     pub origin: String,
-    qad_port: String,
 }
 impl Fixture {
     pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
@@ -172,15 +171,10 @@ impl Fixture {
             origin.starts_with("https://127.0.0.1:"),
             "fixture failed: {origin}"
         );
-        let qad_port = io_context(
-            "fixture_read_qad_port",
-            fs::read_to_string(home.0.join("qad-port")),
-        )?;
         Ok(Self {
             home,
             process,
             origin,
-            qad_port,
         })
     }
     #[allow(dead_code)]
@@ -235,12 +229,6 @@ impl Fixture {
             &self.origin,
             "--client-id",
             "gleanit-runtime",
-            "--bootstrap",
-            &self.origin,
-            "--qad",
-            &self.origin,
-            "--qad-port",
-            &self.qad_port,
         ]);
         cmd.arg("--ca-file")
             .arg(self.home.0.join("ca.der"))

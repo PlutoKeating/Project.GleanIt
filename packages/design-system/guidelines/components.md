@@ -1,6 +1,6 @@
 # 组件规范
 
-全部样式在 `components/components.css`。类名以 `.gleanit-` 开头；状态用 `.is-*`。所有组件都假定放在 `#000000` 的页面上，并且页面最底层有 `.gleanit-optical-horizon`。
+全部样式在 `components/components.css`。类名以 `.gleanit-` 开头；状态用 `.is-*`。所有组件都假定放在 `--gleanit-void`（深色 `#161827`）的页面上，背景是纯底色，不放光学地平线。下文的「冰蓝」是 `--gleanit-ice` 这个信号角色的历史名字，按产品家族定稿取身份色（深色 `#9097F5`，浅色 `#4950C2`）。
 
 通用规则：
 
@@ -13,7 +13,6 @@
 ## 页面骨架
 
 ```html
-<div class="gleanit-optical-horizon" aria-hidden="true"></div>
 <div class="gleanit-grain" aria-hidden="true"></div>
 <div class="gleanit-page">
   <header class="gleanit-nav">…</header>
@@ -22,32 +21,29 @@
 </div>
 ```
 
-`.gleanit-page` 必须是透明背景且 `z-index: 1`，否则光学层会被盖住。`.gleanit-container` 提供 1180px 的内容宽度。
+`.gleanit-page` 是透明背景且 `z-index: 1`，压在颗粒层上。`.gleanit-container` 提供 1180px 的内容宽度。
 
 ## 导航栏 `.gleanit-nav`
 
-- 结构：`.gleanit-nav-inner` 内左侧 `.gleanit-brand`（标记 SVG 26px 高 + 字标），右侧 `.gleanit-nav-links`。
-- 74px 高，sticky，84% 黑 + 16px 模糊，底部一条发丝线。
-- 链接默认 `--gleanit-ink-secondary`，悬停变白，150ms。没有下划线，没有当前项背景。
-- 字标：Sora 600、1.28rem、字距 -0.025em。品牌名始终 LTR。可以包一层 `.gleanit-wordmark` 成为光谱字标（见下）。
+- 结构：`.gleanit-nav-inner` 内左侧 `.gleanit-brand`（标志 SVG 28px 高 + 字标），右侧 `.gleanit-nav-links`。
+- 74px 高，sticky，84% 底色 + 16px 模糊，底部一条发丝线。
+- 链接默认 `--gleanit-ink-secondary`，悬停变主墨色，150ms。没有下划线，没有当前项背景。
+- 字标：Sora 500、字距 -0.02em，「Glean」身份色、「It」主墨色（见下）。品牌名始终 LTR。
 - 移动端不折叠成汉堡菜单：间距从 2.25rem 收到 1.05rem，所有入口保持可见。
 
-## 光谱字标 `.gleanit-wordmark`
-
-系统里唯一不是信号的颜色。把它包在品牌名或所有者名的文字外面：
+## 字标 `.gleanit-wordmark`
 
 ```html
-<a class="gleanit-brand" href="/"><span class="gleanit-wordmark">GleanIt</span></a>
-<h1 class="gleanit-display">I'm <span class="gleanit-wordmark">PlutoKeating</span>.</h1>
+<a class="gleanit-brand" href="/">
+  <svg aria-hidden="true">…design/brand/gleanit-rounded.svg…</svg>
+  <span class="gleanit-wordmark"><span class="gleanit-wordmark-accent">Glean</span>It</span>
+</a>
 ```
 
-- 六条横向色带，自上而下为 `--gleanit-spectrum-1` 到 `-6`（绿、黄、橙、红、紫、蓝），正好铺满大写字母高度；下伸部分延续蓝色。
-- 在 `.gleanit-display` / `.gleanit-monument` 内自动带 0.02em 的镂空细缝，透出底色；其他尺寸不切缝。需要在别处强制切缝时加 `.is-slit`，字号小于约 2.5rem 时不要加。
-- 只包名字本身，周围的文字和标点保持白色。
-- 每页至多两处：导航栏品牌名，加上一个大标题中的名字。正文、按钮、页脚、标签里的同一个名字保持白色。
-- 不要改色带顺序、不要改成渐变、不要加动效、不要用于图标或插图。
-- 色带位置按 Sora 测量；CJK 字形没有大写高度的概念，不要用于中文名。
-- `forced-colors` 模式下退回普通文字颜色。
+- 「Glean」用 `--gleanit-identity`（深色 `#9097F5`，浅色 `#4950C2`），「It」用 `--gleanit-ink`。
+- Sora 500、字距 -0.02em；放进 `.gleanit-display` / `.gleanit-monument` 时继承标题的字号与字距。
+- 每页至多两处：导航栏品牌名，加上一个大标题中的名字。正文、按钮、页脚、标签里的同一个名字用普通文字颜色。
+- 品牌名始终 LTR。
 
 ## 菜单 `.gleanit-menu`
 
@@ -132,15 +128,14 @@
 
 | 元素 | 类 | 含义 |
 | --- | --- | --- |
-| 6px 发光圆点 | `.gleanit-led` | 正在运行、实时 |
-| 6px 圆点 | `.gleanit-dot` `.is-ice` / `.is-amber` | 状态标记 |
-| 6px 空心环 | `.gleanit-ring` | 未选中的选项 |
+| 6px 空心环 | `.gleanit-ring` | 选项列表里未选中的一项（控件，不表示状态） |
 | 5px 方刻度 | `.gleanit-tick`（`.is-ice` 为当前） | 里程碑 |
-| 状态词 | `.gleanit-state.is-ice` / `.is-amber` | `● AUTO` / `● MANUAL`，等宽全大写 |
+| 状态词 | `.gleanit-state.is-ice` / `.is-amber` / `.is-quiet` | `AUTO` / `MANUAL`，等宽文字，不带圆点 |
+| 提醒元信息 | `.gleanit-meta.is-amber` | 行末等宽小字改用琥珀色：这一行需要人 |
 | 步骤编号 | `.gleanit-step-no` | 标题前的琥珀等宽数字 |
 | 元信息 | `.gleanit-meta` | 等宽灰色小字 |
 
-颜色不能是唯一信号：状态词必须有文字，圆点旁必须有标签。
+不用状态圆点（彩色小圆点表示状态）。状态一律用文字或版式表达：中性的用次要色文字，需要人的用琥珀文字；颜色不能是唯一信号。
 
 ## 展示舞台 `.gleanit-stage`
 
@@ -174,7 +169,7 @@
 
 ## 侧栏导航 `.gleanit-sidenav` 与目录 `.gleanit-toc`
 
-- 侧栏背景是**不透明**的 `#000000`，右侧一条发丝线。
+- 侧栏背景是**不透明**的 `--gleanit-void`，右侧一条发丝线。
 - 分组标签 `.gleanit-sidenav-label`：0.79rem / 500 / 字距 +0.04em / `#666666`。分组之间 2rem。
 - 链接：0.936rem、`#8F8F8F`、5px 圆角；悬停白字 + 0.035 白填充。
 - 当前页 `aria-current="page"`：0.06 白填充、白字、500 字重、`inline-start` 一条 1.5px 白线。
@@ -213,7 +208,7 @@
       <div class="gleanit-app-nav-inner">
         <div class="gleanit-app-status" role="status" hidden>…</div>
         <div class="gleanit-app-bar">
-          <div class="gleanit-app-brand"><a class="gleanit-brand"><span class="gleanit-wordmark">GleanIt</span></a></div>
+          <div class="gleanit-app-brand"><a class="gleanit-brand"><span class="gleanit-wordmark"><span class="gleanit-wordmark-accent">Glean</span>It</span></a></div>
           <nav class="gleanit-sidenav"><ul class="gleanit-app-nav-list"><li><a aria-current="page">…</a></li></ul></nav>
         </div>
       </div>
@@ -224,8 +219,8 @@
 </div>
 ```
 
-- 左栏 `.gleanit-app-nav` 与右栏 `.gleanit-app-aside` 是不透明的 `--gleanit-void`，光学地平线只落在中间的 `.gleanit-app-main`。两栏内容各自 sticky。
-- 导航入口沿用 `.gleanit-sidenav` 的链接样式；入口旁的 `.gleanit-nav-signal`（琥珀圆点加可选数字）只表示「这一页有事在等你」，必须带读屏文字。
+- 左栏 `.gleanit-app-nav` 与右栏 `.gleanit-app-aside` 是不透明的 `--gleanit-void`，与透明的 `.gleanit-app-main` 之间只用 1px 分隔线分开。两栏内容各自 sticky。
+- 导航入口沿用 `.gleanit-sidenav` 的链接样式；入口旁的 `.gleanit-nav-signal`（琥珀色等宽短词，如「待签署」「2 处」）只表示「这一页有事在等你」，并带一句读屏文字。
 - `.gleanit-app-status`：导航上方的一行，由琥珀状态词、一句下一步和一个紧凑描边按钮组成。只在后端联系不上时出现。
 - `.gleanit-app-main` 是一个 `container`（名为 `gleanit-main`）：其中的 `.gleanit-rail.is-grid` 按这一栏的宽度换列（四格在 38rem 以下成对，三格在 30rem 以下直接单列，24rem 以下全部单列），而不是按视口。
 - ≤ 900px：导航收成顶部一行，入口横向滚动、不折叠成汉堡菜单；右栏变成正文下方的一段。此时 `.gleanit-app` 上的 `--gleanit-app-layout` 为 `narrow`，脚本读它而不是重述断点。

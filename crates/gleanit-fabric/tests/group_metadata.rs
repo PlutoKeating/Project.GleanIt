@@ -758,8 +758,7 @@ fn every_management_action_projection_matches_independent_node_crypto() -> TestR
         "https://metadata.invalid",
         "https://issuer.invalid/",
         "synthetic-client",
-        "https://bootstrap.invalid",
-        7842,
+        &[],
     )?;
     let a = account(&c);
     let d = device()?;

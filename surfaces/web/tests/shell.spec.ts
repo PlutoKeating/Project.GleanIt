@@ -144,25 +144,28 @@ describe("出处栏永不留空", () => {
   });
 });
 
-describe("导航上的信号点：只表示有事在等你", () => {
+describe("导航上的信号词：只表示有事在等你", () => {
   it("他变了、底线没签、没有宿主、同步落后，各在自己的入口旁", () => {
     const overview = fullFixture().overview;
     expect(Object.keys(navSignals(overview))).toEqual(["self"]);
-    expect(navSignals(overview).self).toEqual({ count: 1, text: "1 处变化等你看" });
+    expect(navSignals(overview).self).toEqual({ word: "1 处", text: "1 处变化等你看" });
 
     const fresh = freshFixture().overview;
     expect(Object.keys(navSignals(fresh)).sort()).toEqual(["baseline", "hosts"]);
 
     const behind = { ...overview, sync: { ...overview.sync, state: "behind" as const } };
-    expect(navSignals(behind).devices?.text).toBe("同步落后");
+    expect(navSignals(behind).devices).toEqual({ word: "落后", text: "同步落后" });
+    expect(navSignals(fresh).baseline).toEqual({ word: "待签署", text: "待签署" });
+    expect(navSignals(fresh).hosts).toEqual({ word: "未接上", text: "没有接上任何宿主" });
     expect(navSignals(null)).toEqual({});
   });
 
-  it("信号点带着读屏能读到的文字，颜色不是唯一信号", async () => {
+  it("信号是看得见的琥珀短词加读屏文字，没有圆点", async () => {
     const ui = await mount();
     const signal = ui.q('nav a[data-nav="self"] [data-role="nav-signal"]');
     expect(signal.querySelector(".gleanit-sr-only")?.textContent).toBe("1 处变化等你看");
-    expect(signal.querySelector(".gleanit-dot.is-amber")).not.toBeNull();
+    expect(signal.querySelector('[aria-hidden="true"]')?.textContent).toBe("1 处");
+    expect(ui.all("nav .gleanit-dot, nav .gleanit-ring, nav .gleanit-state i")).toHaveLength(0);
     expect(ui.all('[data-role="nav-signal"]')).toHaveLength(1);
   });
 });

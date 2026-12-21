@@ -28,7 +28,7 @@
 | --- | --- | --- |
 | L0 状态与密码脊柱 | 事件、HLC、密文包、根密钥、设备纪元 | `crates/gleanit-types`、`crates/gleanit-crypto`、`crates/gleanit-spine` |
 | L1 运行时与治理 | 良知、盲内核、沙箱、洁净室 | `crates/gleanit-ewave`、`crates/gleanit-kernel`、`crates/gleanit-sandbox` |
-| L2 连接与协同 | 打洞/同步/租约、群组、通道、领域包 | `crates/gleanit-fabric`、`crates/gleanit-group`、`crates/gleanit-channels`、`crates/gleanit-domains`、`hub/` |
+| L2 连接与协同 | 打洞/同步/租约、群组、通道、领域包 | `crates/gleanit-fabric`、`crates/gleanit-group`、`crates/gleanit-channels`、`crates/gleanit-domains` |
 | L3 宿主与表面 | 守护进程、Harness 宿主、Linux/Web 治理面、源码外壳 | `crates/gleanit-daemon`、`crates/gleanit-harness`、`surfaces/`、`packages/harness-enhancers/` |
 
 依赖方向严格自上而下：L0 不依赖 L1+；`gleanit-kernel` 的依赖白名单由
@@ -45,7 +45,7 @@
 | `gleanit-domains` | `crates/gleanit-domains` | 五大领域包、`SafetyEnvelope`、Verifier 规则、外发安全执行器 |
 | `gleanit-sandbox` | `crates/gleanit-sandbox` | `bwrap` / Seatbelt / AppContainer 后端、凭据代理、洁净室命令 |
 | `gleanit-kernel` | `crates/gleanit-kernel` | RunMachine、Heart 生物钟、能力授权、洁净室 DAG `Mark` |
-| `gleanit-fabric` | `crates/gleanit-fabric` | `iroh` 端点、密文同步 actor、两态租约 Router、远端 Worker 池 |
+| `gleanit-fabric` | `crates/gleanit-fabric` | WebRTC 数据通道传输（`str0m`）、STUN 探测与打洞、mDNS 局域网发现、密文同步 actor、两态租约 Router、远端 Worker 池 |
 | `gleanit-group` | `crates/gleanit-group` | `openmls` 房间、Facilitator、ANP-P9、提交屏障、Squad、Steward |
 | `gleanit-channels` | `crates/gleanit-channels` | 七通道描述符、入站规范化、出站分片、长连接监管 |
 | `gleanit-semantic` | `crates/gleanit-semantic` | 语义检索与按需零遥测端侧模型实验（非 GA 用户链路） |
@@ -54,11 +54,9 @@
 | `gleanit-desktop` | `surfaces/linux` | Linux GTK4 客户端 |
 | `gleanit-tray` | `crates/gleanit-tray` | 原生托盘：Linux StatusNotifierItem（ksni），Windows Win32（native-windows-gui） |
 
-云端分成两部分。bootstrap 在 `hub/`：入口 `hub/cmd/gleanit-bootstrap`，复用
-`hub/internal/relay` 的 iroh WebSocket 与 QAD，只提供健康与中继，部署包在 `hub/deploy/bootstrap`。
-账号、名册、群与入站元数据在 `services/gleanit-api`（Hono），按平台适配官方 Worker 与自托管
-持久 SQLite。旧 `hub/internal/{auth,lease,spine,groupds,ops,store}` 与 `hub/cmd/gleanit-hub`
-的 `/v1/*` 业务保留源码，但不在当前用户路径上。
+云端只有 `gleanit-api` 与 `gleanit-site`，没有自管主机。账号、名册、群与入站元数据、设备会合与
+STUN 清单下发在 `services/gleanit-api`（Hono），按平台适配官方 Worker 与自托管持久 SQLite；
+官网与安装脚本分发在 `website/`。设备的公网出口地址向公共 STUN 服务器探测，用户数据只走设备间直连。
 
 ## 4. 数据流
 
@@ -90,11 +88,13 @@ sequenceDiagram
   participant A as 设备 A
   participant R as Registry 元数据面
   participant B as 设备 B
-  participant H as bootstrap relay/QAD
+  participant S as 公共 STUN 服务器
 
   A->>R: OAuth 会话 + 设备签名（账号/名册/群/入站）
-  A->>H: QAD 发现公网地址；必要时经 relay
-  A->>B: DirectIp（iroh 1.5）交换签名事件与封存钥匙
+  A->>S: 从数据端口探测公网出口地址（不含账号、设备标识或用户数据）
+  A->>R: 在线声明与会合（候选地址、NAT 判定、端口步长）
+  A->>B: 按打洞计划建立 DirectIp（WebRTC 数据通道），连接内互签确认设备身份
+  A->>B: 交换签名事件与封存钥匙
   B->>B: 校验 AAD → 解包 → 重放事件链
   Note over A,B: 记忆正文与群原件走 DirectIp；云端只见签名元数据
 ```
@@ -242,10 +242,21 @@ bundled SQLite 固定为 **3.54.1**（rusqlite `=0.43.0` / libsqlite3-sys 0.40.0
   不持全局 state 锁。返回后复核 owner pin 与操作，一次 SQLite 事务发布 token、manifest、权威 tuple
   和完成记录。SayIt Product pull 经该权威记录加载 vault；JellIt 数据消费仍未接通。字段合同、失败分类与验证入口见
   [Product connections](contracts/product-connections.md)。
-- `iroh 1.5` 负责 QUIC 打洞与 DirectIp 直连同步；公网反射地址发现完全依赖 bootstrap 的
-  UDP `:7842` QAD（ALPN `/iroh-qad/0`），relay 只在中继兜底时转发。QAD 的 relay 与 UDP 主机
-  可以分开；服务端在 3× 反放大限制下保留未发送 CRYPTO、地址验证后续发并按 ACK/PTO 重传，
-  避免大证书链或小 ClientHello 被截断。
+- 设备间连接用 WebRTC 数据通道（`str0m`，`crates/gleanit-fabric/src/transport/`），UDP 套接字由
+  GleanIt 持有。数据端口在本机每个 IPv4 地址上各绑一个同端口的套接字，局域网、Tailscale / ZeroTier
+  一类虚拟网与默认出口上的对端都能直达。
+- 地址发现：设备从数据端口向公共 STUN 服务器探测公网出口地址并判定 NAT 类型。内置清单以
+  `stun.cloudflare.com:3478` 为首，`stun.miwifi.com:3478`、`stun.chat.bilibili.com:3478` 作备选；
+  `gleanit-api` 的 `GET /api/stun` 下发的清单优先。STUN 请求里没有账号、设备标识或用户数据。
+- 会合与打洞：经 `gleanit-api` 的 `/api/agents/:agent/discovery` 与 `/rendezvous` 交换签名的在线声明
+  （`gleanit/presence/v2`）。两端映射稳定时直接互发；一端对称且端口按固定步长递增时做端口预测；
+  一端对称且端口随机时做生日打洞（对称端临时多开端口，稳定端散射端口）；两端都对称且端口随机时
+  判定无法直连。设备间连接目前只走 IPv4。
+- 身份确认：握手后双方在连接内各用设备 Ed25519 密钥对“双方设备公钥 + 握手两端实际的证书指纹”
+  签名并互验，通过前不交付任何其他流。
+- 只走直连：没有中继、TURN 或引导节点；直连建立不了时同步暂停并说明原因。
+- 局域网发现用标准 mDNS（`mdns-sd`，服务类型 `_gleanit._udp.local.`，`crates/gleanit-fabric/src/lan.rs`），
+  只把被认可设备的地址记下；能否建连仍由授权判定与连接内身份确认决定。
 - Registry 见证的租约允许全量外部通道写；断网超宽限期进入 `PartitionLocal`：本地对话与紧急本地告警
   可用，非幂等公网外发进入 Outbox，重获见证后再对账发送。租约不阻止设备间同步。
 - 单物理主机唯一脊柱持有者：GUI 与 `glit` 检测到 `gleanitd` 在线时只走 IPC；离线时才允许
@@ -342,7 +353,7 @@ SQLite UPSERT，不经签名事件 append。待发布的 add/remove/proposal Com
 ## 13. Daemon 与本地 IPC
 
 - `gleanitd`（`crates/gleanit-daemon/src/bin/gleanitd.rs`）是唯一脊柱写入者：
-  持有 `spine.sqlite` WAL、`iroh` 节点密钥、租约与运行编排。
+  持有 `spine.sqlite` WAL、设备密钥与数据端口、租约与运行编排。
 - 家目录由 `GLEANIT_HOME` 决定（POSIX 默认 `~/.gleanit`）；运行态文件在
   `$GLEANIT_HOME/run/`（`daemon.json`、`daemon.token`、`daemon.log`）。
 - 本地 IPC：POSIX `0600` Unix Domain Socket，回退 `127.0.0.1` 回环 HTTP；严格 `Host` 校验 +
@@ -409,8 +420,8 @@ SQLite UPSERT，不经签名事件 append。待发布的 add/remove/proposal Com
 crates/                 Rust 内核与守护进程
 packages/               声明式插件包（通道/能力/领域/桥接/宿主插件）
 surfaces/               治理面（Web、Linux）与 macOS、Windows 外壳
-hub/                    Go 零知识引导服 gleanit-hub
-spec/vectors/           跨语言规范向量（Rust 与 Go 共用）
+services/               云端元数据与发行 Worker（gleanit-api）
+spec/vectors/           跨语言规范向量
 scripts/                安装器、发布签名、生成器与脚本测试
 website/                官网与发布镜像 Worker
 docs/                   架构、协议、安全、领域包、迁移与基准报告
@@ -425,4 +436,4 @@ docs/                   架构、协议、安全、领域包、迁移与基准�
 5. 洁净室 `Verifier` 必须在 Worker 不可写的只读断网目录中运行。
 6. 群聊非主人消息只计 `S8`，绝不进入 `S1`/`S4`。
 7. 自有界面只有治理面；没有聊天输入框，没有自建 agent 循环。
-8. `Apache-2.0` 工作区不得出现 GPL/AGPL 强传染依赖。
+8. `MITNC-1.0` 工作区不得出现 GPL/AGPL 强传染依赖。

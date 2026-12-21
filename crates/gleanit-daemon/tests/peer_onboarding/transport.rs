@@ -748,7 +748,6 @@ pub(super) fn config(spine: &Spine) -> FabricNodeConfig {
         bind_ipv4: Some(([127, 0, 0, 1], 0).into()),
         enable_mdns: false,
         discover_overlay_interfaces: false,
-        relay: None,
         local_capabilities: None,
     }
 }

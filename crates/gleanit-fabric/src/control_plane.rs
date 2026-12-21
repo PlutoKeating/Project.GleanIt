@@ -12,9 +12,34 @@ pub struct ControlPlaneConfig {
     control_origin: String,
     issuer: String,
     client_id: String,
-    bootstrap_url: String,
-    qad_url: String,
-    qad_port: u16,
+    stun_servers: Vec<String>,
+}
+
+/// 内置的公共 STUN 服务器，按探测顺序排列。第一项之外是国内可达的备选，没有可用性承诺；
+/// `gleanit-api` 下发的清单优先于它。
+const OFFICIAL_STUN_SERVERS: [&str; 3] = [
+    "stun.cloudflare.com:3478",
+    "stun.miwifi.com:3478",
+    "stun.chat.bilibili.com:3478",
+];
+const MAX_STUN_SERVERS: usize = 8;
+
+/// `主机:端口`：主机是域名或 IPv4 字面量，端口非零。不接受用户信息、路径或空白。
+fn stun_server(raw: &str) -> Result<String> {
+    let (host, port) = raw.rsplit_once(':').ok_or_else(|| invalid("STUN server"))?;
+    if host.is_empty()
+        || host.len() > 253
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        || host.starts_with(['.', '-'])
+        || host.ends_with(['.', '-'])
+        || port.parse::<u16>().ok().is_none_or(|p| p == 0)
+        || port.starts_with('0')
+    {
+        return Err(invalid("STUN server"));
+    }
+    Ok(raw.to_ascii_lowercase())
 }
 
 fn invalid(field: &str) -> GleanItError {
@@ -48,46 +73,46 @@ impl ControlPlaneConfig {
             control_origin: "https://gleanit.plutokeating.beer".into(),
             issuer: "https://id.causally.xyz/".into(),
             client_id: "gleanit-runtime".into(),
-            bootstrap_url: "https://gleanit-hub.plutokeating.beer".into(),
-            qad_url: "https://gleanit-qad.plutokeating.beer".into(),
-            qad_port: 7842,
+            stun_servers: OFFICIAL_STUN_SERVERS.map(String::from).to_vec(),
         }
     }
 
-    /// No missing/invalid field falls back to the official deployment.
-    /// The issuer is kept byte-for-byte for exact OIDC issuer comparison.
-    /// Bootstrap accepts an HTTPS relay URL, including an explicit path/port.
-    /// QAD initially uses that URL's origin (without the relay path). Deployments
-    /// with a separate UDP host must explicitly set it with `with_qad_url`.
+    /// 任何字段缺失或无效都报错，不回退到官方部署。
+    /// issuer 逐字节保留，用于 OIDC issuer 的精确比较。
+    /// `stun_servers` 是 `主机:端口` 清单，可以为空（只在局域网或虚拟网内直连的部署）。
     pub fn custom(
         control_origin: &str,
         issuer: &str,
         client_id: &str,
-        bootstrap_url: &str,
-        qad_port: u16,
+        stun_servers: &[String],
     ) -> Result<Self> {
         let origin = https_url(control_origin, "origin")?;
         if origin.path() != "/" {
             return Err(invalid("origin"));
         }
         https_url(issuer, "issuer")?;
-        let bootstrap = https_url(bootstrap_url, "bootstrap URL")?;
         if client_id.trim().is_empty()
             || client_id.trim() != client_id
             || client_id.chars().any(char::is_control)
         {
             return Err(invalid("client ID"));
         }
-        if qad_port == 0 {
-            return Err(invalid("QAD port"));
+        if stun_servers.len() > MAX_STUN_SERVERS {
+            return Err(invalid("STUN server"));
+        }
+        let mut servers = Vec::new();
+        for raw in stun_servers {
+            let server = stun_server(raw)?;
+            if servers.contains(&server) {
+                return Err(invalid("STUN server"));
+            }
+            servers.push(server);
         }
         Ok(Self {
             control_origin: origin.origin().ascii_serialization(),
             issuer: issuer.into(),
             client_id: client_id.into(),
-            bootstrap_url: bootstrap_url.into(),
-            qad_url: bootstrap.origin().ascii_serialization(),
-            qad_port,
+            stun_servers: servers,
         })
     }
 
@@ -103,30 +128,9 @@ impl ControlPlaneConfig {
         &self.client_id
     }
 
-    /// HTTPS relay/bootstrap entry; it may be served through an HTTP tunnel.
-    pub fn bootstrap_url(&self) -> &str {
-        &self.bootstrap_url
-    }
-
-    /// HTTPS origin naming the QAD TLS identity and direct UDP discovery host.
-    /// QAD uses `qad_port`, independently of the bootstrap relay/tunnel entry.
-    pub fn qad_url(&self) -> &str {
-        &self.qad_url
-    }
-
-    /// Explicitly select a QAD origin. Invalid input errors without fallback;
-    /// this does not change the relay URL, UDP port or account authority binding.
-    pub fn with_qad_url(mut self, qad_url: &str) -> Result<Self> {
-        let origin = https_url(qad_url, "QAD URL")?;
-        if origin.path() != "/" {
-            return Err(invalid("QAD URL"));
-        }
-        self.qad_url = origin.origin().ascii_serialization();
-        Ok(self)
-    }
-
-    pub fn qad_port(&self) -> u16 {
-        self.qad_port
+    /// 公共 STUN 服务器清单，按探测顺序排列。
+    pub fn stun_servers(&self) -> &[String] {
+        &self.stun_servers
     }
 
     pub fn registry_agent_url(&self, agent: AgentId) -> String {
@@ -137,8 +141,8 @@ impl ControlPlaneConfig {
     ///
     /// SHA-256 of `b"gleanit/control-plane/authority/v1\0"` followed by origin,
     /// exact issuer and client ID, in that order. Each UTF-8 string is prefixed
-    /// with its byte length as an unsigned 64-bit big-endian integer. Bootstrap
-    /// and QAD are deliberately excluded: they do not issue account authority.
+    /// with its byte length as an unsigned 64-bit big-endian integer. STUN servers
+    /// are deliberately excluded: they do not issue account authority.
     pub fn authority_binding_digest(&self) -> [u8; 32] {
         let mut hash = Sha256::new();
         hash.update(b"gleanit/control-plane/authority/v1\0");

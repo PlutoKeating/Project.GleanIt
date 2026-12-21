@@ -21,7 +21,9 @@ pub enum Tone {
 }
 
 impl Tone {
-    const fn class(self) -> &'static str {
+    /// 挂在文字上的语气类名（`is-ice` / `is-amber` / `is-quiet`）。
+    #[must_use]
+    pub const fn class(self) -> &'static str {
         match self {
             Self::Ice => "is-ice",
             Self::Amber => "is-amber",
@@ -94,28 +96,12 @@ pub fn heading(content: &str, classes: &[&str]) -> gtk::Label {
     label
 }
 
-/// 6px 圆点；`Quiet` 是空心环（没有发生、没有选中）。
-#[must_use]
-pub fn dot(tone: Tone) -> gtk::Box {
-    let mark = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    mark.set_valign(gtk::Align::Center);
-    mark.set_halign(gtk::Align::Start);
-    mark.add_css_class(if tone == Tone::Quiet {
-        "gleanit-ring"
-    } else {
-        "gleanit-dot"
-    });
-    mark.add_css_class(tone.class());
-    mark
-}
-
-/// 状态词：一个圆点加一句话。颜色从不单独承担含义。
+/// 状态词：一句话，语气由文字颜色承担（中性用次要色）。不用状态圆点。
 #[must_use]
 pub fn state_word(tone: Tone, word: &str) -> gtk::Box {
-    let holder = hbox(8);
+    let holder = hbox(0);
     holder.set_valign(gtk::Align::Center);
     holder.add_css_class("gleanit-state-word");
-    holder.append(&dot(tone));
     let label = gtk::Label::new(Some(word));
     label.set_xalign(0.0);
     label.set_wrap(true);
@@ -641,84 +627,39 @@ pub fn cap_label_width(root: &impl IsA<gtk::Widget>, chars: i32) {
     }
 }
 
-/// 设计系统的六色字标（`.gleanit-wordmark`）：自上而下六条色带，裁进字形里。
-/// GTK 的样式表做不到「背景裁进文字」，这里用快照逐条裁剪、按带着色画同一段文字，
-/// 结果是矢量的渲染节点，放大缩小都清晰。数值与 `tokens/colors.css` 的 `--gleanit-spectrum-*`
-/// 及 `components.css` 的 `--gleanit-wm-top`、`--gleanit-wm-band` 一致。
+/// 产品家族字标的身份色：深底用 `#9097F5`，晨光用 `#4950C2`（与 `tokens/colors.css`、`morning.css` 的 `--gleanit-ice` 一致）。
+const WORDMARK_IDENTITY_DARK: &str = "#9097F5";
+const WORDMARK_IDENTITY_MORNING: &str = "#4950C2";
+
+/// 字标的 Pango 标记：「Glean」身份色，「It」不着色，随样式取文字色。
 #[must_use]
-pub fn spectrum_wordmark(text: &str, size_px: f64) -> gtk::Picture {
-    const DARK: [(f32, f32, f32); 6] = [
-        (0x69 as f32, 0xdd as f32, 0x4a as f32),
-        (0xf9 as f32, 0xd3 as f32, 0x43 as f32),
-        (0xff as f32, 0xac as f32, 0x61 as f32),
-        (0xff as f32, 0x8d as f32, 0x88 as f32),
-        (0xde as f32, 0x87 as f32, 0xfe as f32),
-        (0x2f as f32, 0xc4 as f32, 0xff as f32),
-    ];
-    const MORNING: [(f32, f32, f32); 6] = [
-        (84., 184., 62.),
-        (246., 197., 42.),
-        (255., 136., 44.),
-        (255., 53., 68.),
-        (179., 66., 181.),
-        (38., 107., 255.),
-    ];
-    let probe = gtk::Label::new(None);
-    let layout = probe.create_pango_layout(Some(text));
-    let mut font = pango::FontDescription::from_string("Sora");
-    font.set_absolute_size(size_px * f64::from(pango::SCALE));
-    font.set_weight(pango::Weight::Semibold);
-    layout.set_font_description(Some(&font));
-    let spacing = pango::AttrInt::new_letter_spacing((-0.4 * f64::from(pango::SCALE)) as i32);
-    let attrs = pango::AttrList::new();
-    attrs.insert(spacing);
-    layout.set_attributes(Some(&attrs));
-    let (width, height) = layout.pixel_size();
-    let (width, height) = (width as f32, height as f32);
-    let paint = |spectrum: &[(f32, f32, f32); 6], top_em: f64, band_em: f64| {
-        let edge = |k: usize| ((top_em + k as f64 * band_em) * size_px) as f32;
-        let snapshot = gtk::Snapshot::new();
-        for (index, (r, g, b)) in spectrum.iter().enumerate() {
-            let top = if index == 0 { 0.0 } else { edge(index) };
-            let bottom = if index == spectrum.len() - 1 {
-                height
-            } else {
-                edge(index + 1)
-            };
-            snapshot.push_clip(&gtk::graphene::Rect::new(
-                0.0,
-                top,
-                width,
-                (bottom - top).max(0.0),
-            ));
-            snapshot.append_layout(
-                &layout,
-                &gtk::gdk::RGBA::new(r / 255.0, g / 255.0, b / 255.0, 1.0),
-            );
-            snapshot.pop();
-        }
-        snapshot.to_paintable(Some(&gtk::graphene::Size::new(width, height)))
+pub fn wordmark_markup(dark: bool) -> String {
+    let identity = if dark {
+        WORDMARK_IDENTITY_DARK
+    } else {
+        WORDMARK_IDENTITY_MORNING
     };
-    let dark = paint(&DARK, 0.3, 0.118);
-    let morning = paint(&MORNING, 0.17, 0.113);
-    let picture = gtk::Picture::new();
+    format!("<span foreground=\"{identity}\">Glean</span>It")
+}
+
+/// 产品家族字标（`.gleanit-wordmark`）：「Glean」身份色、「It」文字色，Sora 500，字距 -0.02em。
+/// 字号、字重与字距在 `governance.css` 的 `.gleanit-wordmark`；身份色随深浅主题切换。
+#[must_use]
+pub fn family_wordmark() -> gtk::Label {
+    let label = gtk::Label::new(None);
+    label.add_css_class("gleanit-wordmark");
+    label.set_xalign(0.0);
+    label.set_halign(gtk::Align::Start);
     let manager = libadwaita::StyleManager::default();
-    let weak = picture.downgrade();
+    let weak = label.downgrade();
     let update = move |manager: &libadwaita::StyleManager| {
-        if let Some(picture) = weak.upgrade() {
-            picture.set_paintable(if manager.is_dark() {
-                dark.as_ref()
-            } else {
-                morning.as_ref()
-            });
+        if let Some(label) = weak.upgrade() {
+            label.set_markup(&wordmark_markup(manager.is_dark()));
         }
     };
     update(&manager);
     let handler = manager.connect_dark_notify(update);
-    picture.add_weak_ref_notify_local(move || manager.disconnect(handler));
-    picture.set_can_shrink(false);
-    picture.set_halign(gtk::Align::Start);
-    picture.set_alternative_text(Some(text));
-    picture.update_property(&[gtk::accessible::Property::Label(text)]);
-    picture
+    label.add_weak_ref_notify_local(move || manager.disconnect(handler));
+    a11y::set_label(&label, "GleanIt");
+    label
 }

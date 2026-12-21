@@ -126,7 +126,7 @@ export class DevicesView extends BaseView<DevicesPayload> {
           hub.url === null
             ? h("p", null, "没有接同步，他只在这台设备上。设备丢了，他也就丢了。")
             : hub.connected
-              ? h("p", null, "各台设备经它互相找到对方。它只转发密文，读不到内容。")
+              ? h("p", null, "各台设备经它互相找到对方。内容只在设备之间直接传，不经过它。")
               : h("p", null, "连不上同步服务。这台设备上的改动会先留在本机，连上之后再对账。"),
           hub.url === null ? null : h("p", { class: "gleanit-cell-note", dir: "ltr" }, hubHost(hub.url)),
         ),

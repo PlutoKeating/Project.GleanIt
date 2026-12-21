@@ -1,15 +1,17 @@
 /* GleanIt — typography tokens
-   Two families. Weights 400 / 500 / 600 only; display type is 500, never bold.
+   Product-family type: Sora for Latin and figures, Noto Sans SC for Chinese,
+   Noto Sans / Noto Sans Arabic for other scripts; JetBrains Mono for code.
+   Sans-serif throughout. Weights 400 / 500 / 600 only; display type is 500, never bold.
    Size is built from tight negative tracking, not from weight. */
 
 :root {
-  --gleanit-font-display: "Sora", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", "Geeza Pro", "SF Arabic", "Noto Sans Arabic", "Segoe UI", sans-serif;
+  --gleanit-font-display: "Sora", "Noto Sans SC", "Noto Sans CJK SC", "Noto Sans", "Noto Sans Arabic", "PingFang SC", "Microsoft YaHei", "Geeza Pro", "Segoe UI", sans-serif;
   --gleanit-font-sans: var(--gleanit-font-display);
-  --gleanit-font-mono: "JetBrains Mono", "Geeza Pro", "SF Arabic", "Noto Sans Arabic", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", "Noto Sans CJK TC", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --gleanit-font-mono: "JetBrains Mono", "Noto Sans SC", "Noto Sans CJK SC", "Noto Sans Arabic", "PingFang SC", "Geeza Pro", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --gleanit-weight-regular: 400;
   --gleanit-weight-medium: 500;   /* every heading, every button               */
-  --gleanit-weight-semibold: 600; /* wordmark and numbered pins only           */
+  --gleanit-weight-semibold: 600; /* numbered pins only                        */
 
   /* Root size: 17.5px on desktop, 16px at ≤720px (set in base.css) */
   --gleanit-root-size: 17.5px;
@@ -39,7 +41,7 @@
 
   --gleanit-tracking-display: -0.04em;
   --gleanit-tracking-title: -0.035em;
-  --gleanit-tracking-wordmark: -0.025em;
+  --gleanit-tracking-wordmark: -0.02em;
   --gleanit-tracking-label: 0.04em;   /* small group labels only              */
 
   --gleanit-measure-lead: 58ch;

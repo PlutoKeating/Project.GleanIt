@@ -160,16 +160,20 @@ pub fn goto_link(ctx: &Rc<Ctx>, label: &str, key: PageKey) -> gtk::Button {
     link
 }
 
-/// 一个标记、一句话、一个靠右的安静事实：格子里的短清单。
+/// 一句话与一个靠右的事实：格子里的短清单。不用状态圆点；
+/// 需要人的那一行（`Tone::Amber`），靠右的事实用琥珀色文字。
 #[must_use]
 pub fn signal_row(tone: Tone, content: &str, meta: Option<&str>) -> gtk::Box {
     let row = hbox(10);
-    row.append(&crate::ui::dot(tone));
     let label = crate::ui::text(content, &["gleanit-body"]);
     label.set_hexpand(true);
     row.append(&label);
     if let Some(meta) = meta {
-        let fact = crate::ui::text(meta, &["gleanit-meta"]);
+        let fact = if tone == Tone::Amber {
+            crate::ui::text(meta, &["gleanit-meta", tone.class()])
+        } else {
+            crate::ui::text(meta, &["gleanit-meta"])
+        };
         fact.set_halign(gtk::Align::End);
         fact.set_xalign(1.0);
         row.append(&fact);

@@ -2,15 +2,11 @@ import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import { HTML_LANG, alternatePath, chrome, langFromPath, localized } from "~/i18n/core";
 import { FOOTER_PAGES, isKnownPath, isReadingPath } from "~/lib/pages";
+import { BrandMark } from "./BrandMark";
 
-/** 固定在视口里的两层：光学地平线与胶片颗粒。必须是 <body> 最前面的两个子元素。 */
-export function OpticalLayers({ reading }: { reading: boolean }) {
-  return (
-    <>
-      <div className={reading ? "gleanit-optical-horizon is-reading gleanit-dusk" : "gleanit-optical-horizon gleanit-dusk"} aria-hidden="true" />
-      <div className="gleanit-grain" aria-hidden="true" />
-    </>
-  );
+/** 固定在视口里的胶片颗粒：<body> 的第一个子元素。背景不加光效，层次只靠分隔线与留白。 */
+export function Grain() {
+  return <div className="gleanit-grain" aria-hidden="true" />;
 }
 
 function ThemeSwitch({ label }: { label: string }) {
@@ -36,10 +32,8 @@ function SiteNav() {
     <header className="gleanit-nav site-header">
       <div className="site-frame site-header-row">
         <Link to={localized(lang, "/")} className="gleanit-brand" aria-label="GleanIt" dir="ltr">
-          <svg className="site-brand-icon" aria-hidden="true" width="24" height="24" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="2.6">
-            <circle cx="16" cy="15" r="8" /><path d="M18.5 19.5L24 25" strokeLinecap="round" />
-          </svg>
-          <span className="gleanit-wordmark">GleanIt</span>
+          <BrandMark className="site-brand-icon" />
+          <span className="gleanit-wordmark"><span className="gleanit-wordmark-accent">Glean</span>It</span>
         </Link>
         <nav className="gleanit-nav-links site-header-links" aria-label={t.nav.label}>
           <Link to={localized(lang, "/#highlights")}>{lang === "zh" ? "亮点" : "Highlights"}</Link>
@@ -67,7 +61,7 @@ function SiteFooter() {
   );
 }
 
-/** 页面骨架：内容全部包在 .gleanit-page 里（透明、z-index 1），光学层从它后面透出来。 */
+/** 页面骨架：内容全部包在 .gleanit-page 里（透明、z-index 1），颗粒层从它后面透出来。 */
 export function SiteShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const t = chrome[langFromPath(pathname)];

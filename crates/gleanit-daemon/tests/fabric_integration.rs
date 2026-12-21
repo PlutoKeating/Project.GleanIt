@@ -3,9 +3,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
 //! 守护进程与 `glit` CLI 的接入回归测试：
-//! 1. 未配置账号时不建网络节点、不写 Hub 会话；本地签名成员历史持久化后可重启；
+//! 1. 未配置账号时不建网络节点、不写会话文件；本地签名成员历史持久化后可重启；
 //! 2. 公开 Registry 的 `glit login` / `glit pair` / `glit nodes` / `glit status`；
-//! 3. Go Hub 二进制缓存生命周期。
 
 #[path = "account_controller/common.rs"]
 mod account_fixture;
@@ -46,93 +45,6 @@ impl Drop for TempDirGuard {
     }
 }
 
-/// Go Hub 构建缓存：并行 runner 共享同一目标目录，串行化避免互相抢文件。
-fn hub_serial() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn hub_bin_name() -> &'static str {
-    static NAME: OnceLock<String> = OnceLock::new();
-    NAME.get_or_init(|| {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos() as u64);
-        format!("gleanit-hub-{}-{:08x}", std::process::id(), nanos as u32)
-    })
-}
-
-fn prune_stale_hub_binaries(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let self_name = hub_bin_name();
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name == self_name {
-            continue;
-        }
-        if !name.starts_with("gleanit-hub") {
-            continue;
-        }
-        // 旧共享路径（gleanit-hub）与无法解析 PID 的历史文件一律清理。
-        let pid_alive = name
-            .strip_prefix("gleanit-hub-")
-            .and_then(|rest| rest.split('-').next())
-            .and_then(|pid| pid.parse::<u32>().ok())
-            .is_some_and(|pid| Path::new(&format!("/proc/{pid}")).exists());
-        if !pid_alive {
-            let _ = fs::remove_file(entry.path());
-        }
-    }
-}
-
-fn repo_root() -> Result<PathBuf, Box<dyn Error + Send + Sync>> {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest_dir
-        .parent()
-        .and_then(Path::parent)
-        .ok_or("cannot locate workspace root")?;
-    Ok(root.to_path_buf())
-}
-
-fn build_hub_binary(bin_path: &Path) -> Result<(), String> {
-    let root = repo_root().map_err(|e| e.to_string())?;
-    let output = Command::new("go")
-        .current_dir(root.join("hub"))
-        .env("CGO_ENABLED", "0")
-        .args([
-            "build",
-            "-o",
-            &bin_path.to_string_lossy(),
-            "./cmd/gleanit-hub",
-        ])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "go build gleanit-hub failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ))
-    }
-}
-
-/// 为单次 spawn 复制一份唯一可执行文件：并行测试绝不共享同一 inode/路径。
-fn spawn_copy_of_hub_binary(master: &Path) -> Result<PathBuf, Box<dyn Error + Send + Sync>> {
-    let unique = format!(
-        "{}-run-{}",
-        master.file_name().and_then(|n| n.to_str()).unwrap_or("hub"),
-        Uuid::new_v4()
-    );
-    let path = master.with_file_name(unique);
-    fs::copy(master, &path)?;
-    Ok(path)
-}
-
 fn glit_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_glit"))
 }
@@ -168,7 +80,6 @@ fn offline_config(glit_home: &Path) -> DaemonConfig {
 
 #[test]
 fn default_offline_start_preserves_membership_without_creating_network_sessions() -> TestResult {
-    let _serial = hub_serial();
     let tmp = TempDirGuard::new("glit_fabric_disabled")?;
     let glit_home = tmp.path().join("home");
     let mut daemon = GleanItDaemon::start(offline_config(&glit_home))?;
@@ -224,7 +135,7 @@ fn default_offline_start_preserves_membership_without_creating_network_sessions(
         );
     }
 
-    // 3. 本地签名成员历史不依赖联网；未登录不能隐式创建账号或旧 Hub 会话。
+    // 3. 本地签名成员历史不依赖联网；未登录不能隐式创建账号或会话文件。
     let membership_path = glit_home.join("fabric/membership_state.json");
     let original_membership = fs::read(&membership_path)?;
     let membership: serde_json::Value = serde_json::from_slice(&original_membership)?;
@@ -232,7 +143,7 @@ fn default_offline_start_preserves_membership_without_creating_network_sessions(
         membership["membership_log"].as_array().map(Vec::len),
         Some(1)
     );
-    assert!(!glit_home.join("fabric/account.sqlite").exists());
+    assert!(!glit_home.join("fabric/account-v2.sqlite").exists());
     assert!(!glit_home.join("fabric/hub_session.json").exists());
     match client.call(&IpcRequest::Account(
         gleanit_daemon::network_account::Command::Status,
@@ -270,7 +181,7 @@ fn default_offline_start_preserves_membership_without_creating_network_sessions(
     let mut restarted = GleanItDaemon::start(offline_config(&glit_home))?;
     assert_eq!(restarted.runtime_info().agent_id, original_agent);
     assert_eq!(fs::read(&membership_path)?, original_membership);
-    assert!(!glit_home.join("fabric/account.sqlite").exists());
+    assert!(!glit_home.join("fabric/account-v2.sqlite").exists());
     assert!(!glit_home.join("fabric/hub_session.json").exists());
     restarted.shutdown()?;
     Ok(())
@@ -341,7 +252,7 @@ fn glit_login_pair_nodes_and_status_via_public_registry() -> TestResult {
         );
         assert!(
             !home.0.join("fabric/hub_session.json").exists(),
-            "public account must not create a Hub token session"
+            "public account must not create a legacy token session"
         );
     }
     assert_eq!(fixture.counts().map_err(|e| e.to_string())?["enroll"], 1);
@@ -349,54 +260,5 @@ fn glit_login_pair_nodes_and_status_via_public_registry() -> TestResult {
         fixture.counts().map_err(|e| e.to_string())?["appendPosts"],
         1
     );
-    Ok(())
-}
-
-#[test]
-fn go_hub_binary_cache_is_bounded_to_one_copy() -> TestResult {
-    let _serial = hub_serial();
-    // 生命周期：构建 1 份主副本 → 每次 spawn 用唯一副本（spawn 后立即 unlink）
-    // → 进程内始终只有 1 份；死 PID 与旧共享路径在下次启动被清理。
-    let dir = std::env::temp_dir().join(format!("glit-hub-cache-{}", Uuid::new_v4()));
-    fs::create_dir_all(&dir)?;
-    let prefix = format!("gleanit-hub-{}-", std::process::id());
-    let count = |dir: &Path| -> usize {
-        fs::read_dir(dir)
-            .map(|entries| {
-                entries
-                    .flatten()
-                    .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
-                    .count()
-            })
-            .unwrap_or(0)
-    };
-
-    let master = dir.join(hub_bin_name());
-    build_hub_binary(&master)?;
-    assert_eq!(count(&dir), 1, "build must leave exactly one master copy");
-
-    let run_copy = spawn_copy_of_hub_binary(&master)?;
-    assert_eq!(count(&dir), 2, "spawn uses a private copy");
-    let mut child = Command::new(&run_copy)
-        .env("GLEANIT_HUB_ADDR", "127.0.0.1:0")
-        .env("GLEANIT_HUB_DATA_DIR", dir.join("hub-data"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    fs::remove_file(&run_copy)?;
-    let _ = child.kill();
-    let _ = child.wait();
-    assert_eq!(count(&dir), 1, "only the master copy may remain in-process");
-
-    let stale = dir.join("gleanit-hub-999999-deadbeef");
-    fs::write(&stale, b"stale")?;
-    let legacy = dir.join("gleanit-hub");
-    fs::write(&legacy, b"legacy")?;
-    prune_stale_hub_binaries(&dir);
-    assert!(!stale.exists(), "dead-pid copies must be pruned");
-    assert!(!legacy.exists(), "legacy shared-path copy must be pruned");
-    let _ = fs::remove_file(&master);
-    let _ = fs::remove_dir_all(&dir);
     Ok(())
 }

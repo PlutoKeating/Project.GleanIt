@@ -1,0 +1,14 @@
+{
+  "name": "GleanIt",
+  "short_name": "GleanIt",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#161827",
+  "theme_color": "#161827",
+  "icons": [
+    { "src": "/favicon.svg", "type": "image/svg+xml", "sizes": "any" },
+    { "src": "/icon-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "/icon-512.png", "type": "image/png", "sizes": "512x512" },
+    { "src": "/icon-maskable-512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+  ]
+}

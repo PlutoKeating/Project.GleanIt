@@ -58,7 +58,7 @@ fn approve(source: &Home, recipient: &Home) -> TestResult<String> {
 
 fn credentials(home: &Home) -> TestResult<(String, String)> {
     let db = rusqlite::Connection::open_with_flags(
-        home.0.join("fabric/account.sqlite"),
+        home.0.join("fabric/account-v2.sqlite"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )?;
     Ok((

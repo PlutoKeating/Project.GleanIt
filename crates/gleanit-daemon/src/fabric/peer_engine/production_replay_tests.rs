@@ -376,7 +376,7 @@ fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
         let wr = registry.witness(ring.agent_id(), root.verifying_key_bytes()?, &remote)?;
         wl.refresh_roster().await?; wr.refresh_roster().await?;
         let scope = KeyScope {authority:registry.config.authority_binding_digest(),subject:[2;32],agent_id:ring.agent_id(),checkpoint};
-        let cfg = |device: DeviceIdentity, ring: EpochKeyRing| FabricNodeConfig {agent_id:ring.agent_id(), device, epoch_ring:ring, bind_ipv4:Some(([127,0,0,1],0).into()), enable_mdns:false, discover_overlay_interfaces:false, relay:None, local_capabilities:None};
+        let cfg = |device: DeviceIdentity, ring: EpochKeyRing| FabricNodeConfig {agent_id:ring.agent_id(), device, epoch_ring:ring, bind_ipv4:Some(([127,0,0,1],0).into()), enable_mdns:false, discover_overlay_interfaces:false, local_capabilities:None};
         let pn = FabricNode::bind_with_membership(cfg(remote.clone(), ring.clone()), Some(provider.clone()), Some(wr.verified_peers())).await?;
         let ln = FabricNode::bind_with_membership(cfg(local.clone(), ring), None, Some(wl.verified_peers())).await?;
         let sender = Arc::new(PeerEngine::new(home.0.clone(), provider.clone(), scope.clone(), entries.clone())?);

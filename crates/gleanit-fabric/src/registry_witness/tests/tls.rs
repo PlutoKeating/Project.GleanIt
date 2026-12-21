@@ -27,8 +27,7 @@ fn tls_server(san: &str, replies: Vec<Value>) -> TestResult<TlsServer> {
         &format!("https://{}", net.local_addr()?),
         "https://synthetic-issuer.invalid/",
         "synthetic-client",
-        "https://bootstrap.invalid",
-        7842,
+        &[],
     )?;
     let worker = std::thread::spawn(move || {
         let mut requests = 0;

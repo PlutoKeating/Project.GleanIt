@@ -1,44 +1,45 @@
 /* GleanIt — colour tokens
-   The 96 / 4 rule: 96% of every screen is strictly achromatic (S = 0%).
-   The remaining 4% is light: Ice and Tungsten Amber, and nothing else. */
+   Product-family palette (dark product): ground #161827, ink #e9e7f2,
+   secondary #a7a9bf, separator #2a2c40, identity #9097f5 on dark grounds.
+   Two signal colours only: identity (named ice for history) and amber. */
 
 :root {
   color-scheme: dark;
 
-  /* ── Grounds (S = 0%) ─────────────────────────────────────────────── */
-  --gleanit-void: #000000;              /* page canvas; never lifted to grey   */
-  --gleanit-surface: #070707;           /* popovers, floating sheets            */
-  --gleanit-well: #0a0a0a;              /* code blocks, command frames, quotes  */
-  --gleanit-surface-elevated: #0e0e0e;  /* raised neutral surface               */
-  --gleanit-inline-code: #141414;       /* inline code chip                     */
-  --gleanit-scroll-thumb: #242424;
-  --gleanit-scroll-thumb-hover: #3d3d3d;
+  /* ── Grounds (navy) ─────────────────────────────────────────────── */
+  --gleanit-void: #161827;              /* page canvas                         */
+  --gleanit-surface: #1c1e31;           /* popovers, floating sheets            */
+  --gleanit-well: #0e0f1c;              /* code blocks, command frames, quotes  */
+  --gleanit-surface-elevated: #202236;  /* raised neutral surface               */
+  --gleanit-inline-code: #222438;       /* inline code chip                     */
+  --gleanit-scroll-thumb: #2a2c40;
+  --gleanit-scroll-thumb-hover: #3d3f57;
 
   /* Translucent grounds — the only places blur is allowed */
-  --gleanit-glass-nav: rgba(0, 0, 0, 0.84);        /* sticky header, blur 16px  */
-  --gleanit-glass-nav-reading: rgba(0, 0, 0, 0.88);/* docs header, blur 14px    */
-  --gleanit-glass: rgba(10, 10, 10, 0.78);         /* generic smoked glass      */
-  --gleanit-glass-control: rgba(8, 8, 8, 0.72);    /* segmented control tray    */
-  --gleanit-glass-bar: rgba(8, 8, 8, 0.9);         /* command / install bar     */
+  --gleanit-glass-nav: rgba(22, 24, 39, 0.84);      /* sticky header, blur 16px  */
+  --gleanit-glass-nav-reading: rgba(22, 24, 39, 0.88);/* docs header, blur 14px    */
+  --gleanit-glass: rgba(28, 30, 49, 0.78);       /* generic smoked glass      */
+  --gleanit-glass-control: rgba(20, 22, 36, 0.72);  /* segmented control tray    */
+  --gleanit-glass-bar: rgba(20, 22, 36, 0.9);       /* command / install bar     */
 
-  /* ── Ink (S = 0%) ─────────────────────────────────────────────────── */
-  --gleanit-ink: #ffffff;            /* headlines, active text, primary action  */
-  --gleanit-ink-bright: #e5e5e5;     /* emphasised labels in diagrams           */
-  --gleanit-ink-soft: #d4d4d4;       /* long-form body, code text               */
-  --gleanit-ink-support: #b5b5b5;    /* supporting copy inside cells and SVG    */
-  --gleanit-ink-subtle: #a3a3a3;     /* captions, legends, quiet labels         */
-  --gleanit-ink-secondary: #8a8a8a;  /* subtitles, nav links, meta              */
-  --gleanit-ink-quiet: #666666;      /* group labels, table-of-contents         */
-  --gleanit-ink-muted: #525252;      /* inactive ticks, coordinates             */
-  --gleanit-ink-drift: #737373;      /* a diagram's drifting (wrong) path       */
-  --gleanit-ink-invert: #000000;     /* text on white or on a light accent      */
+  /* ── Ink ─────────────────────────────────────────────────── */
+  --gleanit-ink: #e9e7f2;            /* headlines, active text, primary action  */
+  --gleanit-ink-bright: #dfdde9;     /* emphasised labels in diagrams           */
+  --gleanit-ink-soft: #d4d3e2;       /* long-form body, code text               */
+  --gleanit-ink-support: #c9c8d8;    /* supporting copy inside cells and SVG    */
+  --gleanit-ink-subtle: #a7a9bf;     /* captions, legends, quiet labels         */
+  --gleanit-ink-secondary: #a7a9bf;  /* subtitles, nav links, meta              */
+  --gleanit-ink-quiet: #8b8da4;      /* group labels, table-of-contents         */
+  --gleanit-ink-muted: #6f7189;      /* inactive ticks, coordinates             */
+  --gleanit-ink-drift: #7a7c94;      /* a diagram's drifting (wrong) path       */
+  --gleanit-ink-invert: #0e0f1c;     /* text on white or on a light accent      */
 
   /* ── Lines (white at low alpha; always 1px unless stated) ─────────── */
   --gleanit-line-rgb: 255, 255, 255;
   --gleanit-line-ghost: rgba(255, 255, 255, 0.045);   /* diagram grid columns   */
   --gleanit-hairline: rgba(255, 255, 255, 0.075);     /* structural divisions   */
   --gleanit-line-edge: rgba(255, 255, 255, 0.08);     /* diagram canvas edges   */
-  --gleanit-border: rgba(255, 255, 255, 0.085);       /* cell separators        */
+  --gleanit-border: #2a2c40;                          /* cell separators        */
   --gleanit-line-frame: rgba(255, 255, 255, 0.09);    /* code / image frames    */
   --gleanit-line-rail: rgba(255, 255, 255, 0.1);      /* top/bottom of a rail   */
   --gleanit-line-control: rgba(255, 255, 255, 0.14);  /* inputs, bars, popovers */
@@ -53,42 +54,25 @@
   --gleanit-fill-current: rgba(255, 255, 255, 0.08);
   --gleanit-fill-active: rgba(255, 255, 255, 0.1);
 
-  /* ── Light: the 4% ────────────────────────────────────────────────── */
-  --gleanit-ice: #bae6fd;                          /* verified, active, focus   */
-  --gleanit-ice-rgb: 186, 230, 253;
-  --gleanit-ice-glow: rgba(125, 211, 252, 0.22);
+  /* ── Signals ───────────────────────────────────────────────────────── */
+  --gleanit-ice: #9097f5;                          /* identity on dark: verified, active, focus */
+  --gleanit-ice-rgb: 144, 151, 245;
+  --gleanit-ice-glow: rgba(144, 151, 245, 0.22);
   --gleanit-amber: #e5a03d;                        /* prompt caret, drift, manual */
   --gleanit-amber-rgb: 229, 160, 61;
   --gleanit-amber-glow: rgba(229, 160, 61, 0.18);
 
-  /* Semantic roles — there is no green, red or blue in this system */
+  /* Semantic roles — identity and amber, nothing else */
   --gleanit-signal-positive: var(--gleanit-ice);   /* done, verified, auto, success  */
   --gleanit-signal-attention: var(--gleanit-amber);/* needs a human, warning, manual */
   --gleanit-signal-neutral: var(--gleanit-ink-muted);
 
-  /* ── Wordmark spectrum ────────────────────────────────────────────────
-     Six bands for .gleanit-wordmark and nothing else. They are not signals and
-     carry no meaning. Each hue has its own lightness and chroma so the six
-     look close in brightness; do not normalise them to one value.        */
-  --gleanit-spectrum-1: #69dd4a; /* green  */
-  --gleanit-spectrum-2: #f9d343; /* yellow */
-  --gleanit-spectrum-3: #ffac61; /* orange */
-  --gleanit-spectrum-4: #ff8d88; /* red    */
-  --gleanit-spectrum-5: #de87fe; /* purple */
-  --gleanit-spectrum-6: #2fc4ff; /* blue   */
+  /* ── Wordmark ─────────────────────────────────────────────────────────
+     "Glean" takes the identity colour, "It" the ink. On light grounds the
+     identity steps down to #4950c2 (see morning.css).                    */
+  --gleanit-identity: var(--gleanit-ice);
 
   --gleanit-selection: rgba(var(--gleanit-ice-rgb), 0.24);
   --gleanit-selection-reading: rgba(255, 255, 255, 0.18);
   --gleanit-focus: var(--gleanit-ice);
-}
-
-/* Wide-gamut screens: the four hues sRGB cannot make both light and saturated
-   get more chroma at the same lightness. */
-@media (color-gamut: p3) {
-  :root {
-    --gleanit-spectrum-3: color(display-p3 0.986 0.674 0.366);
-    --gleanit-spectrum-4: color(display-p3 0.99 0.547 0.518);
-    --gleanit-spectrum-5: color(display-p3 0.834 0.534 0.993);
-    --gleanit-spectrum-6: color(display-p3 0.345 0.76 0.994);
-  }
 }

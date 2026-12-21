@@ -4,10 +4,10 @@ use gleanit_crypto::{
     seal_packfile, verify_ed25519_signature,
 };
 use gleanit_fabric::{
-    FabricNode, FabricNodeConfig, FabricRpcHandler, FabricRpcRequest, FabricRpcResponse,
+    EndpointAddr, EndpointId, FabricNode, FabricNodeConfig, FabricRpcHandler, FabricRpcRequest,
+    FabricRpcResponse,
 };
 use gleanit_types::{AgentId, DeviceId, Epoch, HlcTimestamp};
-use iroh::{EndpointAddr, EndpointId};
 use std::{
     env,
     error::Error,
@@ -102,7 +102,6 @@ async fn namespace_device() -> Result<(), Box<dyn Error>> {
             bind_ipv4: Some(env::var("FABRIC_BIND")?.parse()?),
             enable_mdns: false,
             discover_overlay_interfaces: false,
-            relay: None,
             local_capabilities: None,
         },
         Some(seen.clone()),

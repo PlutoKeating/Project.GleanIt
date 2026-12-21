@@ -144,7 +144,7 @@ console.log(`postbuild: ${touched} pages got a per-page CSP, ${urls.length} URLs
 
 // Pages 会把 _worker.js 当作可执行入口；只接受预渲染页面和本站实际使用的静态资源。
 if (standalone) {
-  const allowed = /^(?:_headers|_redirects|favicon\.svg|install|release\.css|robots\.txt|sitemap\.xml|__spa-fallback\.html|(?:en\/)?404\.html|(?:[a-z0-9-]+\/)*index\.html|assets\/LICENSE-(?:jetbrains-mono|sora)\.txt|assets\/(?:entry\.client|[\w-]+)-[\w-]+\.(?:css|js|woff2))$/;
+  const allowed = /^(?:_headers|_redirects|favicon\.(?:svg|ico)|apple-touch-icon\.png|icon-(?:192|512|maskable-512)\.png|manifest\.webmanifest|install|release\.css|robots\.txt|sitemap\.xml|__spa-fallback\.html|(?:en\/)?404\.html|(?:[a-z0-9-]+\/)*index\.html|assets\/LICENSE-(?:jetbrains-mono|sora)\.txt|assets\/(?:entry\.client|[\w-]+)-[\w-]+\.(?:css|js|woff2))$/;
   for (const entry of readdirSync(client, { recursive: true, withFileTypes: true })) {
     const path = relative(client, join(entry.parentPath, entry.name));
     if (entry.isDirectory() && /^(?:assets|en|docs|download|about|terms|privacy|404)(?:\/[a-z0-9-]+)*$/.test(path)) continue;

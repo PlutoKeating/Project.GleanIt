@@ -47,66 +47,37 @@
 .gleanit-brand {
   display: inline-flex;
   align-items: center;
-  gap: 0.72rem;
-  font-weight: 600;
+  gap: 0.6rem;
+  font-weight: 500;
   font-size: var(--gleanit-text-wordmark);
   letter-spacing: var(--gleanit-tracking-wordmark);
   line-height: 1;
   color: var(--gleanit-ink);
 }
 
-/* Spectrum wordmark: the one place the system shows colour that is not a
-   signal. Six horizontal bands in the order of the 1977 Apple rainbow, cut by
-   thin slits (after the IBM 8-bar mark) where the type is large enough.
-   The band geometry is measured for Sora: cap line 0.3em below the top of
-   the glyph box, cap height 0.708em split in six. */
+/* Wordmark: "Glean" in the identity colour, "It" in ink; Sora 500, -0.02em.
+   Markup: <span class="gleanit-wordmark"><span class="gleanit-wordmark-accent">Glean</span>It</span> */
 .gleanit-wordmark {
-  --gleanit-wm-top: 0.3em;
-  --gleanit-wm-band: 0.118em;
-  --gleanit-wm-slit: 0em;
-  --gleanit-wm-b1: calc(var(--gleanit-wm-top) + var(--gleanit-wm-band));
-  --gleanit-wm-b2: calc(var(--gleanit-wm-top) + 2 * var(--gleanit-wm-band));
-  --gleanit-wm-b3: calc(var(--gleanit-wm-top) + 3 * var(--gleanit-wm-band));
-  --gleanit-wm-b4: calc(var(--gleanit-wm-top) + 4 * var(--gleanit-wm-band));
-  --gleanit-wm-b5: calc(var(--gleanit-wm-top) + 5 * var(--gleanit-wm-band));
-  background-image: linear-gradient(
-    to bottom,
-    var(--gleanit-spectrum-1) 0 calc(var(--gleanit-wm-b1) - var(--gleanit-wm-slit)),
-    transparent calc(var(--gleanit-wm-b1) - var(--gleanit-wm-slit)) var(--gleanit-wm-b1),
-    var(--gleanit-spectrum-2) var(--gleanit-wm-b1) calc(var(--gleanit-wm-b2) - var(--gleanit-wm-slit)),
-    transparent calc(var(--gleanit-wm-b2) - var(--gleanit-wm-slit)) var(--gleanit-wm-b2),
-    var(--gleanit-spectrum-3) var(--gleanit-wm-b2) calc(var(--gleanit-wm-b3) - var(--gleanit-wm-slit)),
-    transparent calc(var(--gleanit-wm-b3) - var(--gleanit-wm-slit)) var(--gleanit-wm-b3),
-    var(--gleanit-spectrum-4) var(--gleanit-wm-b3) calc(var(--gleanit-wm-b4) - var(--gleanit-wm-slit)),
-    transparent calc(var(--gleanit-wm-b4) - var(--gleanit-wm-slit)) var(--gleanit-wm-b4),
-    var(--gleanit-spectrum-5) var(--gleanit-wm-b4) calc(var(--gleanit-wm-b5) - var(--gleanit-wm-slit)),
-    transparent calc(var(--gleanit-wm-b5) - var(--gleanit-wm-slit)) var(--gleanit-wm-b5),
-    var(--gleanit-spectrum-6) var(--gleanit-wm-b5) 100%
-  );
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  color: transparent;
+  font-family: var(--gleanit-font-display);
+  font-weight: var(--gleanit-weight-medium);
+  letter-spacing: var(--gleanit-tracking-wordmark);
+  color: var(--gleanit-ink);
 }
 
-/* Slits only at display size; below that the bands are too thin to cut. */
+.gleanit-wordmark-accent {
+  color: var(--gleanit-identity);
+}
+
 .gleanit-display .gleanit-wordmark,
-.gleanit-monument .gleanit-wordmark,
-.gleanit-wordmark.is-slit {
-  --gleanit-wm-slit: 0.02em;
+.gleanit-monument .gleanit-wordmark {
+  letter-spacing: inherit;
 }
 
-@media (forced-colors: active) {
-  .gleanit-wordmark {
-    background: none;
-    -webkit-text-fill-color: currentColor;
-    color: inherit;
-  }
-}
-
-.gleanit-brand svg {
-  height: 26px;
+.gleanit-brand svg,
+.gleanit-brand img {
+  height: 32px;
   width: auto;
+  flex: none;
 }
 
 .gleanit-nav-links {
@@ -804,33 +775,12 @@ html[dir="rtl"] .gleanit-rail.is-grid > .gleanit-cell {
   color: var(--gleanit-ink-secondary);
 }
 
-/* 6px LED: the one element allowed to emit light */
-.gleanit-led {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--gleanit-radius-dot);
-  background: var(--gleanit-ice);
-  box-shadow: var(--gleanit-led-glow);
-  flex-shrink: 0;
+/* Meta text that reports something needing a human: amber words, never a dot */
+.gleanit-meta.is-amber {
+  color: var(--gleanit-amber);
 }
 
-/* 6px dots without glow, and an empty ring for "not chosen" */
-.gleanit-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--gleanit-radius-dot);
-  background: var(--gleanit-ink-secondary);
-  flex-shrink: 0;
-}
-
-.gleanit-dot.is-ice {
-  background: var(--gleanit-ice);
-}
-
-.gleanit-dot.is-amber {
-  background: var(--gleanit-amber);
-}
-
+/* An empty ring for "not chosen" in a choice list (a control, not a status) */
 .gleanit-ring {
   width: 6px;
   height: 6px;
@@ -852,7 +802,7 @@ html[dir="rtl"] .gleanit-rail.is-grid > .gleanit-cell {
   box-shadow: var(--gleanit-led-glow);
 }
 
-/* Mono state label: "● AUTO" / "● MANUAL" */
+/* Mono state label: "AUTO" / "MANUAL". The words carry the state; no status dot. */
 .gleanit-state {
   display: inline-flex;
   align-items: center;
@@ -861,14 +811,6 @@ html[dir="rtl"] .gleanit-rail.is-grid > .gleanit-cell {
   font-size: 0.82rem;
   font-weight: 500;
   white-space: nowrap;
-}
-
-.gleanit-state i {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--gleanit-radius-dot);
-  display: inline-block;
-  background: currentColor;
 }
 
 /* Milestone list */

@@ -14,42 +14,39 @@ workspace = true
 product-test-support = []
 
 # Local acceptance only. Default builds cannot carry packs on the RPC wire.
-direct-objects = ["dep:iroh-blobs", "dep:postcard"]
-# Only the topic type and signed wire contract. Never enables gossip's network actor.
-notice-contract = ["dep:iroh-gossip"]
+direct-objects = ["dep:postcard"]
 
 [[test]]
 name = "sayit_read_contract"
 required-features = ["product-test-support"]
 
 [dependencies]
+base64.workspace = true
 blake3.workspace = true
 ed25519-dalek.workspace = true
-iroh.workspace = true
-iroh-blobs = { version = "=0.105.0", default-features = false, optional = true }
-iroh-gossip = { version = "=0.103.0", default-features = false, features = ["experimental-proto-internals"], optional = true }
 postcard = { version = "1", features = ["alloc"], optional = true }
-iroh-mdns-address-lookup.workspace = true
-iroh-relay.workspace = true
 gleanit-crypto.workspace = true
 gleanit-kernel.workspace = true
 gleanit-sandbox.workspace = true
 gleanit-spine.workspace = true
 gleanit-types.workspace = true
+if-addrs.workspace = true
+mdns-sd.workspace = true
 rand_core.workspace = true
 oauth2.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
 rustls-pki-types.workspace = true
+webpki-roots.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+str0m.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
 rcgen.workspace = true
 rusqlite.workspace = true

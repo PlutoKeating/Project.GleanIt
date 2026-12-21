@@ -222,7 +222,7 @@ impl DevicesPage {
         hub_cell.append(&text(
             match (&hub.url, hub.connected) {
                 (None, _) => "没有接同步，他只在这台设备上。设备丢了，他也就丢了。",
-                (Some(_), true) => "各台设备经它互相找到对方。它只转发密文，读不到内容。",
+                (Some(_), true) => "各台设备经它互相找到对方。内容只在设备之间直接传，不经过它。",
                 (Some(_), false) => {
                     "连不上同步服务。这台设备上的改动会先留在本机，连上之后再对账。"
                 }

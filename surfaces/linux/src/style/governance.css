@@ -1,20 +1,20 @@
 /* GleanIt 治理面 · GTK 样式层
    全部取值来自 packages/design-system/tokens（colors / typography / scale）；
    各视图只挂类名，不在代码里写任何颜色、字号或间距。
-   只有两种语义色：冰蓝（已生效、通）与琥珀（需要你、你说的、不通），且颜色永远配文字。 */
+   只有两种语义色：身份色（沿用名 ice，已生效、通）与琥珀（需要你、你说的、不通），且颜色永远配文字。 */
 
 /* ── 颜色 token ───────────────────────────────────────────────────── */
-@define-color glit_void #000000;
-@define-color glit_surface #070707;
-@define-color glit_well #0a0a0a;
-@define-color glit_ink #ffffff;
-@define-color glit_ink_soft #d4d4d4;
-@define-color glit_ink_support #b5b5b5;
-@define-color glit_ink_secondary #8a8a8a;
-@define-color glit_ink_quiet #666666;
-@define-color glit_ink_muted #525252;
+@define-color glit_void #161827;
+@define-color glit_surface #1c1e31;
+@define-color glit_well #0e0f1c;
+@define-color glit_ink #e9e7f2;
+@define-color glit_ink_soft #d4d3e2;
+@define-color glit_ink_support #c9c8d8;
+@define-color glit_ink_secondary #a7a9bf;
+@define-color glit_ink_quiet #8b8da4;
+@define-color glit_ink_muted #6f7189;
 @define-color glit_line_hairline rgba(255, 255, 255, 0.075);
-@define-color glit_line_border rgba(255, 255, 255, 0.085);
+@define-color glit_line_border #2a2c40;
 @define-color glit_line_rail rgba(255, 255, 255, 0.1);
 @define-color glit_line_control rgba(255, 255, 255, 0.14);
 @define-color glit_line_strong rgba(255, 255, 255, 0.18);
@@ -23,30 +23,30 @@
 @define-color glit_fill_hover rgba(255, 255, 255, 0.035);
 @define-color glit_fill_selected rgba(255, 255, 255, 0.06);
 @define-color glit_fill_active rgba(255, 255, 255, 0.1);
-@define-color glit_ice #bae6fd;
+@define-color glit_ice #9097f5;
 @define-color glit_amber #e5a03d;
 
-/* libadwaita 的命名颜色全部落回纯黑与白：这里没有任何别的底色。 */
-@define-color window_bg_color #000000;
-@define-color window_fg_color #ffffff;
-@define-color view_bg_color #000000;
-@define-color view_fg_color #ffffff;
-@define-color headerbar_bg_color #000000;
-@define-color headerbar_fg_color #8a8a8a;
-@define-color headerbar_backdrop_color #000000;
+/* libadwaita 的命名颜色全部落回产品家族的深靛底与淡紫白字。 */
+@define-color window_bg_color #161827;
+@define-color window_fg_color #e9e7f2;
+@define-color view_bg_color #161827;
+@define-color view_fg_color #e9e7f2;
+@define-color headerbar_bg_color #161827;
+@define-color headerbar_fg_color #a7a9bf;
+@define-color headerbar_backdrop_color #161827;
 @define-color headerbar_border_color rgba(255, 255, 255, 0.075);
 @define-color headerbar_shade_color rgba(0, 0, 0, 0);
-@define-color dialog_bg_color #070707;
-@define-color dialog_fg_color #ffffff;
-@define-color popover_bg_color #070707;
-@define-color popover_fg_color #ffffff;
-@define-color accent_bg_color #ffffff;
-@define-color accent_fg_color #000000;
-@define-color accent_color #bae6fd;
+@define-color dialog_bg_color #1c1e31;
+@define-color dialog_fg_color #e9e7f2;
+@define-color popover_bg_color #1c1e31;
+@define-color popover_fg_color #e9e7f2;
+@define-color accent_bg_color #e9e7f2;
+@define-color accent_fg_color #0e0f1c;
+@define-color accent_color #9097f5;
 
-@define-color glit_inline_code #141414;
-@define-color glit_glass_control rgba(8, 8, 8, 0.72);
-@define-color glit_glass_bar rgba(8, 8, 8, 0.9);
+@define-color glit_inline_code #222438;
+@define-color glit_glass_control rgba(20, 22, 36, 0.72);
+@define-color glit_glass_bar rgba(20, 22, 36, 0.9);
 
 /* ── 基底 ─────────────────────────────────────────────────────────── */
 window.gleanit-window,
@@ -109,10 +109,16 @@ headerbar.gleanit-header windowcontrols button {
   border-right: 1px solid @glit_line_border;
 }
 
-.gleanit-app-brand {
+/* 字标：「Glean」身份色（由 ui::wordmark_markup 着色）、「It」文字色，Sora 500，字距 -0.02em。 */
+.gleanit-wordmark {
+  font-family: "Sora", sans-serif;
   font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.4px;
+  font-weight: 500;
+  letter-spacing: -0.36px;
+  color: @glit_ink;
+}
+
+.gleanit-app-brand {
   padding: 22px 24px 18px 24px;
 }
 
@@ -284,23 +290,8 @@ button.gleanit-nav-item.is-current {
 .gleanit-state.is-amber { color: @glit_amber; }
 .gleanit-state.is-quiet { color: @glit_ink_secondary; }
 
-.gleanit-dot {
-  min-width: 6px;
-  min-height: 6px;
-  border-radius: 50%;
-  background: @glit_ink_secondary;
-}
-
-.gleanit-dot.is-ice { background: @glit_ice; }
-.gleanit-dot.is-amber { background: @glit_amber; }
-.gleanit-dot.is-quiet { background: @glit_ink_quiet; }
-
-.gleanit-ring {
-  min-width: 4px;
-  min-height: 4px;
-  border-radius: 50%;
-  border: 1px solid @glit_ink_muted;
-}
+/* 不用状态圆点：需要人的那一行，靠右的事实改用琥珀色文字。 */
+.gleanit-meta.is-amber { color: @glit_amber; }
 
 .gleanit-tick {
   min-width: 5px;

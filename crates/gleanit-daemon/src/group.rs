@@ -1923,9 +1923,9 @@ pub fn submit_prepared(prepared: &PreparedSend) -> Result<Option<AppliedSend>> {
 }
 
 /// Runtime for outbound DirectIp dials issued from the blocking join path. It must
-/// keep running after `block_on` returns: iroh spawns per-connection driver tasks on
-/// the dialing runtime, and a runtime that stops being driven would leave the
-/// endpoint close waiting forever at daemon shutdown.
+/// keep running after `block_on` returns: session tasks (close notices, stream
+/// plumbing) are spawned on the dialing runtime, and a runtime that stops being
+/// driven would leave the endpoint close waiting forever at daemon shutdown.
 fn group_peer_runtime() -> Result<&'static tokio::runtime::Runtime> {
     static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     if let Some(runtime) = RUNTIME.get() {

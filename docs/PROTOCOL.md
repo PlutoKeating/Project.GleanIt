@@ -2,7 +2,7 @@
 
 本文描述跨进程、跨设备、跨语言边界上真实存在的线格式。实现事实源为 Rust
 `crates/gleanit-crypto` / `crates/gleanit-spine` / `crates/gleanit-group` /
-`crates/gleanit-fabric`、Go `hub/internal/relay`（bootstrap）与 `services/gleanit-api`
+`crates/gleanit-fabric` 与 `services/gleanit-api`
 （签名元数据面）；跨语言测试向量位于 `spec/vectors/`。
 
 项目名 GleanIt，crate 使用 `gleanit-*`。本次工程命名不重新生成原规范向量或重签原领域包，
@@ -16,8 +16,7 @@
 - **错误信封**：云端元数据接口统一返回 `{"code": "<ERROR_CODE>", "detail": "<人类可读说明>"}`，HTTP 状态
   另行表达传输语义（如 `403`、`409`、`429`）。`code` 取值与
   `crates/gleanit-types` 的 `ErrorCode` 完全一致，见 §12。
-- **认证**：`gleanit-hub` bootstrap 只提供 `/healthz`、`/ping`、`/generate_204` 与 `/relay`，其余
-  旧 `/v1/*` 业务路径一律 `404`。账号、名册、群与入站元数据由 `services/gleanit-api` 用 CausallyID
+- **认证**：账号、名册、群与入站元数据由 `services/gleanit-api` 用 CausallyID
   OAuth 会话与设备签名鉴权，身份必须与请求中的 `agent_id` / `device_id` 完全一致，否则
   `PERMISSION_DENIED`。
 - **幂等**：所有写操作都携带自然幂等键（事件 `seq`、`(target_id, evidence_hash)`、群候选
@@ -50,7 +49,7 @@ Ed25519 对该摘要的签名；`payload` 是内联 JSON 值（不是字符串�
 
 > **字段名属于冻结契约**：JSONL 顶层只有 `header`、`event_blake3`、`sig`、`payload` 四个键，
 > 头内只有上述 7 个键。事实源是 `crates/gleanit-spine/src/ledger.rs` 的
-> `SpineEvent::to_pack_jsonl_line`；Rust/Go 解析与 `spec/vectors/spine_pack_aad.json` 必须同步，
+> `SpineEvent::to_pack_jsonl_line`；Rust 解析与 `spec/vectors/spine_pack_aad.json` 必须同步，
 > `scripts/tests/docs_links.test.sh` 会检查本文档中的键名仍存在于该实现。
 
 硬约束：
@@ -105,61 +104,62 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
 
 ## 5. 云端端点
 
-云端分成两部分：`gleanit-hub` bootstrap（Go，无状态）和 `services/gleanit-api` 元数据面（Hono）。
-
-bootstrap 默认监听 `127.0.0.1:8443`（`GLEANIT_BOOTSTRAP_ADDR`）。生产部署成对设置
-`GLEANIT_BOOTSTRAP_TLS_CERT_FILE` 与 `GLEANIT_BOOTSTRAP_TLS_KEY_FILE`，并设置
-`GLEANIT_BOOTSTRAP_TLS_SERVER_NAME`；没有可信证书时不自动生成自签名证书。
+云端只有 `services/gleanit-api` 元数据面（Hono）与官网 `gleanit-site`；没有自管主机，也没有中继或引导节点。
+客户端默认元数据 origin 为 `https://gleanit.plutokeating.beer`，issuer 为 `https://id.causally.xyz/`。
+`gleanit-api` 的路由在 `services/gleanit-api/src/app.ts` 挂载，与设备互连有关的是：
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET`/`HEAD` | `/healthz` | 存活探针（免认证） |
-| `GET`/`HEAD` | `/ping` | 延迟探针（免认证、无正文） |
-| `GET`/`HEAD` | `/generate_204` | 连通探针，返回 `204` |
-| `GET` | `/relay` | iroh 中继 WebSocket 升级（见 §6） |
-| `*` | `/v1/*`、`/metrics`、`/blob*` | 一律 `404`。旧 Hub 的账号、密文 Packfile、租约、群提交、Webhook 队列与恢复业务已不可达 |
-
-元数据面与 Relay/QAD 分开部署。客户端默认元数据 origin 为 `https://gleanit.plutokeating.beer`，
-issuer 为 `https://id.causally.xyz/`，bootstrap 为 `https://gleanit-hub.plutokeating.beer`，
-QAD 为 `https://gleanit-qad.plutokeating.beer`。`gleanit-api` 的写实现在
-`services/gleanit-api/src/app.ts` 挂载：
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
+| `GET` | `/api/stun` | 公共 STUN 服务器清单 `{"servers": ["host:port", ...]}`；只含服务器地址，免登录，`Cache-Control: no-store` |
+| `POST` | `/api/agents/{agent}/discovery` | 提交设备签名的在线声明（`gleanit/presence/v2`，见 §6；`gleanit.devices.write`） |
+| `POST` | `/api/agents/{agent}/rendezvous` | 为一对设备约定打洞时隙并返回双方的在线声明（`gleanit/meet/v1`，见 §6；`gleanit.devices.write`） |
 | `GET`/`POST` | `/api/agents/{agent}/ingress/{source}` | 入站 checkpoint 状态与发布（设备签名，`gleanit.devices.read/write`） |
 | `GET`/`POST` | `/api/agents/{agent}/groups/{room}/{resource}` | 群签名元数据：`key`、`members`、`intents`、`candidates`、`presence`、`invitations/{id}` |
 
 群与入站端点只返回签名授权、候选顺序、head/摘要与短期签名地址 presence；正文、群原件、Welcome
-和密钥材料不经这些接口。`/v1/pair/*`、`/v1/lease/*`、`/v1/spine/*`、`/v1/groups/*`、`/v1/webhook/*`
-与 `/v1/recovery/*` 均不再由 bootstrap 提供。
+和密钥材料不经这些接口。旧的 `/v1/pair/*`、`/v1/lease/*`、`/v1/spine/*`、`/v1/groups/*`、`/v1/webhook/*`
+与 `/v1/recovery/*` 及其服务端已删除。
 
-## 6. 中继与 QAD
+## 6. 设备间传输
 
-- **中继**：`GET /relay` 的 WebSocket 升级；`iroh-relay-v2` 混合帧：
-  - `0..=3`：`postcard`/ULEB128 握手帧；
-  - `4..=13`：原始二进制数据/控制帧。
-  反代导致 TLS Exporter 不匹配时优雅回退 `ServerChallenge`。
-- **延迟探针**：`GET /ping`、`GET /generate_204`（免认证、无正文）。
-- **QAD**：UDP `:7842`（`GLEANIT_BOOTSTRAP_QAD_ADDR` 可覆写），ALPN `/iroh-qad/0`。
-  `iroh 1.x` 已移除 STUN，公网反射地址发现完全依赖该响应器；HTTP 隧道与反向代理转发不了 UDP，
-  因此 QAD 端口必须直连公网。QAD 主机与 relay 主机可以分开（客户端用独立的 `--qad`/`qad_url`），
-  不能假设 relay 域名指向 QAD 源站。服务端保留 RFC 9000 的 3× 反放大限制：地址验证前不超发，
-  预算不足时保留未发送的 CRYPTO、地址验证后继续发送，并按 ACK/PTO 重传；大证书链和小
-  ClientHello 也不应被静默截断。
-- **数据面**：bootstrap 只帮助设备建立连接。设备数据经 DirectIp 直连同步，relay 只在中继兜底时转发；
-  不提供对象存储或云端 Packfile 上传。
+事实源是 `crates/gleanit-fabric/src/transport/`、`crates/gleanit-fabric/src/net.rs`、
+`crates/gleanit-fabric/src/rendezvous.rs` 与 `crates/gleanit-fabric/src/lan.rs`。
+
+- **连接**：WebRTC 数据通道（`str0m`），不走 SDP；UDP 套接字由 GleanIt 持有。数据端口在本机每个 IPv4
+  地址上各绑一个同端口的套接字。一对设备一条对等连接，其上每个协议会话是一条可靠有序的数据通道，
+  通道标签为 `协议标识#会话编号`。
+- **地址发现**：设备从数据端口向公共 STUN 服务器发绑定请求，得到公网出口地址并判定 NAT 类型
+  （`unknown` / `open` / `cone` / `symmetric`）。内置清单依次为 `stun.cloudflare.com:3478`、
+  `stun.miwifi.com:3478`、`stun.chat.bilibili.com:3478`；`GET /api/stun` 下发的清单优先。
+  STUN 请求里没有账号、设备标识或用户数据。
+- **在线声明**（`POST /api/agents/{agent}/discovery`）：请求体字段为 `device_id`、`tip`、`issued_at`、
+  `nonce`（UUID v4）、`candidates`（至多 8 个互不相同的 `ip:port`，不接受回环、链路本地与组播地址）、
+  `nat`、`port_step` 与 `signature`。`port_step` 是对称型 NAT 上相邻映射的端口差：`null` 表示未知或不适用，
+  否则为非零、绝对值不超过 4096 的整数。签名内容是 JSON 数组
+  `["gleanit/presence/v2", owner, agent, device_id, tip, issued_at, nonce, candidates, nat, port_step]`
+  的 UTF-8 字节，由设备 Ed25519 密钥签出。声明有效期 60 秒；`tip` 与名册头不符或声明过期返回 `409`，
+  服务端按旧版 `relay` 或新版 `port_step` 分别验证 v1、v2 声明。混用两种字段返回 `400`。不同版本的设备不能会合。
+- **会合**（`POST /api/agents/{agent}/rendezvous`）：请求体字段为 `device_id`、`peer`、`tip`、`slot`、`nonce`
+  与 `signature`，签名内容是 `["gleanit/meet/v1", owner, agent, device_id, peer, tip, slot, nonce]`。时隙长
+  10 秒，`slot` 必须是当前时隙。响应为 `{slot, punch_at, handshake_nonce, members}`：`punch_at` 是下一时隙的
+  起点，`members` 是双方仍有效的在线声明。
+- **打洞**：两端映射稳定时直接互发；一端对称且端口按固定步长递增时，稳定端向预测出的端口发包；
+  一端对称且端口随机时做生日打洞（对称端临时多开端口，稳定端散射端口）；两端都对称且端口随机时
+  判定无法直连。设备间连接目前只走 IPv4。
+- **身份确认**：握手后双方在标签为 `/gleanit/transport/auth/1` 的通道上，各用设备 Ed25519 密钥对
+  “双方设备公钥 + 握手两端实际的证书指纹”（域标签 `gleanit/dtls-binding/v1`）签名并互验；
+  通过前不交付任何其他流。
+- **数据路径**：用户数据只走设备间直连。没有中继、TURN 或引导节点，从不构造中继候选；
+  直连建立不了时同步暂停并说明原因。不提供对象存储或云端 Packfile 上传。
+- **局域网发现**：标准 mDNS（`mdns-sd`），服务类型 `_gleanit._udp.local.`，公布内容只有设备公钥与数据端口；
+  只把被认可设备的地址记下，能否建连仍由授权判定与连接内身份确认决定。
 
 ## 7. 健康检查
 
-bootstrap 没有数据库、账户或内容，管理面只有健康端点：
+`gleanit-api` 的 `GET /health` 返回 HTTP `200` 与 `{"status": "ok", "name": "gleanit-api", "version": ...}`，不要求 D1，见 `services/gleanit-api/README.md`。
+旧的 `/healthz`、`/ping`、`/generate_204`、`/v1/meta` 与 `/metrics` 已随旧服务端删除。
 
-- **`GET /healthz`**：返回 HTTP `200`、服务名与运行状态；`gleanit-bootstrap healthcheck`
-  用它做容器健康检查，参数错误退出 `2`，检查失败退出 `1`。
-- **`GET /ping` / `GET /generate_204`**：免认证延迟与连通探针。
-- 旧 Hub 的 `/v1/meta`（最低客户端版本、公告）、`/metrics`（账户与 Agent 数量、密文包字节、
-  配额、租约、入站队列深度）与对象存储上传下载均已随旧业务下线，返回 `404`。
-
-bootstrap 不提供模型代理：模型调用永远发生在用户自己的宿主里。
+云端不提供模型代理：模型调用永远发生在用户自己的宿主里。
 
 ## 8. 群组签名元数据
 
@@ -217,8 +217,7 @@ bootstrap 不提供模型代理：模型调用永远发生在用户自己的宿�
    经 DirectIp 同步并重放出同一片海。
 6. **纪元轮换**：设备吊销、成员移除或群成员变更后，立即生成 `EpochKey[e+1]` 并以剩余设备
    公钥重新包裹；旧纪元密文不再可解。
-7. **吊销**：`glit pair revoke --device UUID` 在端上切断该设备，并更新名册与纪元；不依赖
-   Hub 的 `/v1/auth/devices/revoke`。
+7. **吊销**：`glit pair revoke --device UUID` 在端上切断该设备，并更新名册与纪元。
 
 ### 9.1 封存钥匙通道
 
@@ -248,8 +247,7 @@ bootstrap 不提供模型代理：模型调用永远发生在用户自己的宿�
 - `glit export ./sea.zip` 输出可读 Markdown、签名事件，以及口令封存的可恢复密文。
 - `glit import ./sea.zip` 只恢复进空目录，在新机器上以同一个身份继续。
 - 根私钥、纪元钥匙、条目钥匙都在导出包里由你设置的口令封存，不经过任何云端服务。
-- 旧的应急码与云端恢复命令已删除（旧 `recovery-code` / `recover` 子命令）；旧 Hub 的
-  `/v1/recovery/*` 也随旧业务下线。
+- 旧的应急码与云端恢复命令已删除（旧 `recovery-code` / `recover` 子命令）。
 
 ## 10. 入站来源
 
@@ -330,7 +328,7 @@ CLI `glit sayit pull [--home DIR]` 调用同一 master IPC SayItPull，要求目
 ## 13. 版本与兼容
 
 - 脊柱事件、Packfile AAD、群签名元数据与 `spec/vectors/*.json` 中的向量是**冻结契约**；改动必须
-  同步 Rust 与 Go 两侧测试。
+  同步更新对应测试。
 - 领域包 schema 为 `quetzalcoatl.domain-pack.v1`，安全信封为
   `quetzalcoatl.domain-safety-envelope.v1`。
 - 良知清单与指令摘要使用域分离 BLAKE3 上下文：`quetzalcoatl/v2/conscience-directive-v1`、

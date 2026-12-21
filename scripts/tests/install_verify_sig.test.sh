@@ -146,10 +146,19 @@ STUB
   printf '#!/bin/sh\nexit 0\n' >"$stage/bin/gleanit-sandbox-exec"
   mkdir -p "$stage/bin/web"
   printf '<!doctype html><meta charset="utf-8"><title>GleanIt console</title>\n' >"$stage/bin/web/index.html"
-  chmod 0755 "$stage/bin/glit" "$stage/bin/gleanitd" "$stage/bin/gleanit-sandbox-exec"
+  printf '#!/bin/sh\nexit 0\n' >"$stage/bin/gleanit-tray"
+  chmod 0755 "$stage/bin/glit" "$stage/bin/gleanitd" "$stage/bin/gleanit-sandbox-exec" "$stage/bin/gleanit-tray"
+  if [ "$version" != 0.9.0 ]; then
+    cp "$ROOT/LICENSE" "$stage/LICENSE" || exit 1
+  fi
+  # 与 releases/linux.sh 相同的 hicolor 布局：scalable SVG 加 7 档 PNG。
+  local icons="$stage/share/icons/hicolor"
+  mkdir -p "$icons/scalable/apps"
+  cp -R "$ROOT/surfaces/linux/resources/icons/hicolor/." "$icons/"
+  cp "$ROOT/surfaces/linux/resources/org.gleanit.Desktop.svg" "$icons/scalable/apps/"
   {
     for arch in ${5:-x64}; do
-      tar -czf "$dir/gleanit-$version-linux-$arch.tar.gz" -C "$stage" VERSION bin
+      tar -czf "$dir/gleanit-$version-linux-$arch.tar.gz" -C "$stage" .
       printf '%s  %s\n' "$(sha256 "$dir/gleanit-$version-linux-$arch.tar.gz")" "gleanit-$version-linux-$arch.tar.gz"
     done
     printf 'commit %s gleanit-%s\n' "0123456789abcdef0123456789abcdef01234567" "$version"
@@ -162,6 +171,7 @@ sign_sums() { # manifest -> manifest.sig (standard base64, no newline)
   openssl base64 -A -in "$WORK/sig.bin" >"$1.sig"
 }
 
+mk_release 0.9.0 1  # legacy archive without LICENSE
 mk_release 1.0.0 1
 mk_release 1.1.0 0
 # 资产名是 1.2.0，但二进制自报 1.2.0-alpha.1：精确版本门禁必须拒绝（防 alpha 冒充正式版）。
@@ -356,6 +366,8 @@ mkdir -p "$C1"
 check "good signature + sha256 installs" run_installer "$C1" good "$BASE/v1.0.0" --version 1.0.0 --no-desktop
 check "installed glit reports the requested version" bash -c \
   "'$C1/prefix/bin/glit' --version | grep -q '1.0.0'"
+check "tray lands alongside the daemon" test -x "$C1/prefix/bin/gleanit-tray"
+check "license survives a headless install" cmp "$ROOT/LICENSE" "$C1/prefix/share/licenses/gleanit/LICENSE"
 check "web console lands in bin/web next to the daemon" test -f "$C1/prefix/bin/web/index.html"
 check "systemd user unit written (not enabled)" bash -c \
   "test -f '$C1/.config/systemd/user/gleanitd.service' || { \
@@ -516,11 +528,35 @@ mkdir -p "$C10C"
 check "GLIT_SKIP_CONNECT=1 installs without touching any host" bash -c \
   "GLIT_SKIP_CONNECT=1 HOME='$C10C' GLIT_PREFIX='$C10C/prefix' GLEANIT_HOME='$C10C/gleanit-home' GLIT_RELEASE_BASE='$BASE/v1.0.0' GLIT_TEST_RELEASE_PUBKEY='$PUB' GLIT_SKIP_SERVICE=1 bash '$INSTALLER' --version 1.0.0 --no-desktop >/dev/null 2>&1 && test ! -e '$C10C/prefix/bin/glit.calls'"
 
+# ---------------------------------------------------------------- 10e. desktop entry and hicolor app icon
+C14="$WORK/c14"
+# The four-program release has no desktop executable. Test a separately installed desktop.
+mkdir -p "$C14/prefix/bin"
+printf '#!/bin/sh\nexit 0\n' >"$C14/prefix/bin/gleanit-desktop"
+chmod 0755 "$C14/prefix/bin/gleanit-desktop"
+ICON_SIZES="16 32 48 64 128 256 512"
+check "install with the desktop entry succeeds" run_installer "$C14" desktop "$BASE/v1.0.0" --version 1.0.0
+check "desktop entry names the app icon" expect_contains "$C14/.local/share/applications/gleanit.desktop" "^Icon=org.gleanit.Desktop$"
+check "desktop entry ties the window to the entry" expect_contains "$C14/.local/share/applications/gleanit.desktop" "^StartupWMClass=org.gleanit.Desktop$"
+check "desktop entry launches the installed binary" expect_contains "$C14/.local/share/applications/gleanit.desktop" "^Exec=$C14/prefix/bin/gleanit-desktop$"
+check "scalable icon lands in hicolor" cmp "$ROOT/surfaces/linux/resources/org.gleanit.Desktop.svg" "$C14/.local/share/icons/hicolor/scalable/apps/org.gleanit.Desktop.svg"
+for size in $ICON_SIZES; do
+  check "${size}px icon lands in hicolor" cmp "$ROOT/surfaces/linux/resources/icons/hicolor/${size}x${size}/apps/org.gleanit.Desktop.png" "$C14/.local/share/icons/hicolor/${size}x${size}/apps/org.gleanit.Desktop.png"
+done
+check "uninstall after a desktop install succeeds" bash -c \
+  "HOME='$C14' GLIT_PREFIX='$C14/prefix' GLEANIT_HOME='$C14/gleanit-home' GLIT_SKIP_SERVICE=1 GLIT_SKIP_CONNECT=1 bash '$INSTALLER' --uninstall >/dev/null 2>&1"
+check "uninstall removed the desktop entry" expect_absent "$C14/.local/share/applications/gleanit.desktop"
+check "uninstall removed every app icon" bash -c "! find '$C14/.local/share/icons' -name 'org.gleanit.Desktop.*' | grep -q ."
+check "--no-desktop installs no app icon" expect_absent "$C10/.local/share/icons"
+check "explicit downgrade to a legacy archive succeeds" run_installer "$C10" legacy "$BASE/v0.9.0" --version 0.9.0 --no-desktop
+check "a legacy archive does not inherit the newer license" expect_absent "$C10/prefix/share/licenses/gleanit/LICENSE"
+
 # ---------------------------------------------------------------- 11. uninstall
 check "uninstall removes binaries and the unit, keeps the home" bash -c \
   "HOME='$C1' GLIT_PREFIX='$C1/prefix' GLEANIT_HOME='$C1/gleanit-home' GLIT_SKIP_SERVICE=1 bash '$INSTALLER' --uninstall"
 check "uninstall detached from the hosts before removing glit" grep -qx 'connect --undo' "$C1/prefix/bin/glit.calls"
 check "uninstall removed glit" expect_absent "$C1/prefix/bin/glit"
+check "uninstall removed the license" expect_absent "$C1/prefix/share/licenses/gleanit/LICENSE"
 check "uninstall removed the web console" expect_absent "$C1/prefix/bin/web"
 check "uninstall removed the unit" expect_absent "$C1/.config/systemd/user/gleanitd.service"
 check "uninstall kept GLEANIT_HOME without --purge" test -d "$C1/gleanit-home"

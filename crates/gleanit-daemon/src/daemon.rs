@@ -754,6 +754,7 @@ fn load_or_init_sovereign_bundle(
             "spine/spine.sqlite",
             "fabric/membership_state.json",
             "fabric/account.sqlite",
+            "fabric/account-v2.sqlite",
         ] {
             if glit_home
                 .join(relative)
@@ -1095,7 +1096,7 @@ mod peer_identity_seam_tests {
         assert!(!home.0.join("identity").exists());
         write_peer_adopted_identity(&home.0, &root, &device, &ring)?;
         assert!(!home.0.join("spine").exists());
-        assert!(!home.0.join("fabric/account.sqlite").exists());
+        assert!(!home.0.join("fabric/account-v2.sqlite").exists());
         let (actual, restored, public) = read_peer_identity(&home.0)?;
         assert_eq!(actual, agent);
         assert_eq!(restored.ed25519_seed(), device.ed25519_seed());

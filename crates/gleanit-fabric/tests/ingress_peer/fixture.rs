@@ -5,6 +5,7 @@ use gleanit_crypto::{
 use gleanit_fabric::{
     ControlPlaneConfig, FabricNode, FabricNodeConfig,
     ingress_peer::*,
+    net,
     registry_witness::{RegistryPinStore, RegistryWitness},
 };
 use gleanit_types::{AgentId, DeviceId, GleanItError, Result};
@@ -132,8 +133,7 @@ impl Fixture {
             }
             Ok(())
         });
-        let control =
-            ControlPlaneConfig::custom(&origin, &format!("{origin}/"), "synthetic", &origin, 7842)?;
+        let control = ControlPlaneConfig::custom(&origin, &format!("{origin}/"), "synthetic", &[])?;
         let scope = IngressScope {
             authority: control.authority_binding_digest(),
             owner: sub,
@@ -228,7 +228,6 @@ pub fn config(device: &DeviceIdentity, ring: &EpochKeyRing) -> FabricNodeConfig 
         bind_ipv4: Some(([127, 0, 0, 1], 0).into()),
         enable_mdns: false,
         discover_overlay_interfaces: false,
-        relay: None,
         local_capabilities: None,
     }
 }
@@ -354,15 +353,19 @@ impl IngressHandler for Material {
         Ok(())
     }
 }
-pub async fn raw(device: &DeviceIdentity) -> TestResult<iroh::Endpoint> {
-    Ok(iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-        .secret_key(iroh::SecretKey::from_bytes(device.ed25519_seed()))
-        .alpns(vec![INGRESS_ALPN.to_vec()])
-        .relay_mode(iroh::RelayMode::Disabled)
-        .bind()
-        .await?)
+/// A bare loopback endpoint holding `device`'s key. It accepts any peer; whether the
+/// node under test serves it is decided by that node's own authorization.
+pub async fn raw(device: &DeviceIdentity) -> TestResult<net::Endpoint> {
+    Ok(net::Endpoint::bind_local(device.ed25519_seed(), &[INGRESS_ALPN]).await?)
 }
-pub async fn frame(send: &mut iroh::endpoint::SendStream, bytes: &[u8]) -> TestResult {
+/// Dial with a short outer bound: an unpermitted dial gets no answer at all.
+pub async fn dial(
+    raw: &net::Endpoint,
+    addr: gleanit_fabric::EndpointAddr,
+) -> TestResult<net::Connection> {
+    Ok(tokio::time::timeout(Duration::from_secs(5), raw.connect(addr, INGRESS_ALPN)).await??)
+}
+pub async fn frame(send: &mut net::SendStream, bytes: &[u8]) -> TestResult {
     send.write_all(&(bytes.len() as u32).to_be_bytes()).await?;
     send.write_all(bytes).await?;
     send.finish()?;

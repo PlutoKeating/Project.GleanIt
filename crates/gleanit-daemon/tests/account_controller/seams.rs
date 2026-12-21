@@ -786,8 +786,7 @@ fn adoption_resume_before_initialization_preserves_device_account_and_missing_ep
         "https://127.0.0.1:65530",
         "https://127.0.0.1:65530",
         "gleanit-runtime",
-        "https://127.0.0.1:65530",
-        7842,
+        &[],
     )?;
     let lock = fs::OpenOptions::new()
         .read(true)
@@ -804,7 +803,7 @@ fn adoption_resume_before_initialization_preserves_device_account_and_missing_ep
         None,
     )?;
     drop(account);
-    let account_bytes = fs::read(home.0.join("fabric/account.sqlite"))?;
+    let account_bytes = fs::read(home.0.join("fabric/account-v2.sqlite"))?;
     let fixture = adoption_fixture(&device, config.authority_binding_digest())?;
     prepare_adoption(&home.0, &fixture.confirmed, fixture.pages.clone())?;
     drop(lock);
@@ -835,7 +834,7 @@ fn adoption_resume_before_initialization_preserves_device_account_and_missing_ep
     assert!(denied.contains("daemon.lock"));
     assert_eq!(fs::read(home.0.join("fabric/peer_adoption.json"))?, journal);
     assert_eq!(
-        fs::read(home.0.join("fabric/account.sqlite"))?,
+        fs::read(home.0.join("fabric/account-v2.sqlite"))?,
         account_bytes
     );
     worker.0.kill()?;
@@ -879,7 +878,7 @@ fn adoption_resume_before_initialization_preserves_device_account_and_missing_ep
     assert_eq!(account.status()?.seal_agent_id, original_agent);
     assert_eq!(account.profile().config, config);
     drop(account);
-    let db = rusqlite::Connection::open(home.0.join("fabric/account.sqlite"))?;
+    let db = rusqlite::Connection::open(home.0.join("fabric/account-v2.sqlite"))?;
     assert_eq!(
         db.query_row("SELECT count(*) FROM pins", [], |r| r.get::<_, i64>(0))?,
         0,

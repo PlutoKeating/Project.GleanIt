@@ -21,13 +21,15 @@ test.describe("真实 gleanitd 同源托管", () => {
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("style-src 'self'");
     expect(csp).toContain("frame-ancestors 'none'");
-    expect(await shell.text()).toContain('class="gleanit-optical-horizon gleanit-dusk"');
+    expect(await shell.text()).toContain('class="gleanit-grain"');
+    expect(await shell.text()).not.toContain("gleanit-optical-horizon");
 
     for (const asset of [
       "/assets/app.js",
       "/assets/styles.css",
       "/assets/optics.js",
       "/assets/theme.js",
+      "/assets/favicon.svg",
       "/assets/fonts/sora-latin-500-normal.woff2",
     ]) {
       const response = await page.request.get(`${baseUrl}${asset}`);

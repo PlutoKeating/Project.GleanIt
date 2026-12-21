@@ -30,19 +30,12 @@ pub(super) struct Network {
 }
 impl Network {
     pub async fn bind(actor: &Actor, registry: Option<&Arc<RegistryWitness>>) -> Result<Self> {
-        let profile = actor
-            .session
-            .as_ref()
-            .ok_or_else(|| error("auth_required"))?
-            .profile();
+        // 没有登录会话就不绑定直连节点。
+        if actor.session.is_none() {
+            return Err(error("auth_required"));
+        }
         let core = actor.core.upgrade().ok_or_else(|| error("stopped"))?;
-        let direct = crate::fabric::RegistryDirect::bind(
-            &core,
-            registry,
-            &profile.config,
-            profile.custom_ca_der.as_deref(),
-        )
-        .await?;
+        let direct = crate::fabric::RegistryDirect::bind(&core, registry).await?;
         core.set_account_direct(direct.clone());
         if let Some(session) = &actor.session {
             let access = session

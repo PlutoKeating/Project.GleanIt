@@ -1,5 +1,5 @@
 // 信号的词汇表（docs/GOVERNANCE_SURFACE.md 2.4）：冰蓝 = 已生效、已验证、通；琥珀 = 需要你、是你说的、不通。
-// 颜色从不单独承担含义：每一个信号都带着文字。
+// 颜色从不单独承担含义：每一个信号都是文字，不用状态圆点。
 import { h } from "./dom.js";
 
 export type Tone = "ice" | "amber" | "neutral";
@@ -9,21 +9,9 @@ function toneClass(tone: Tone): string {
   return tone === "neutral" ? " is-quiet" : ` is-${tone}`;
 }
 
-/** 状态词：一个圆点加一句话。 */
+/** 状态词：一句等宽的话，语气由文字颜色承担（中性用次要色）。 */
 export function stateWord(tone: Tone, text: string): HTMLElement {
-  return h(
-    "span",
-    { class: `gleanit-state${toneClass(tone)}`, "data-tone": tone },
-    h("i", { "aria-hidden": "true" }),
-    text,
-  );
-}
-
-/** 6px 圆点；`neutral` 是空心环（没有发生、没有选中）。 */
-export function dot(tone: Tone): HTMLElement {
-  return tone === "neutral"
-    ? h("span", { class: "gleanit-ring", "aria-hidden": "true" })
-    : h("span", { class: `gleanit-dot is-${tone}`, "aria-hidden": "true" });
+  return h("span", { class: `gleanit-state${toneClass(tone)}`, "data-tone": tone }, text);
 }
 
 /** 「你说的」：这一条由本人亲手写过或改过。 */

@@ -36,6 +36,12 @@ test('footer destinations and highlights exist in the static output in both lang
   }
 });
 
+test('Pages serves the standalone release-kit chooser stylesheet', () => {
+  const { stylesheet } = JSON.parse(readFileSync(new URL('../../release-kit.json', import.meta.url), 'utf8'));
+  assert.equal(stylesheet, '/release.css');
+  assert.match(read('release.css'), /\.release-page\s*\{/);
+});
+
 test('website scripts do not publish directly to Pages or Workers', () => {
   const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   for (const command of Object.values(scripts)) assert.doesNotMatch(command, /\bwrangler\s+(?:pages\s+)?deploy\b/);
@@ -77,7 +83,8 @@ test('every inline script is covered by its page CSP', () => {
 test('every page follows the design-system shell and names', () => {
   for (const name of pages.filter(n => !n.includes('__spa-fallback'))) {
     const html = read(name);
-    assert.match(html, /<body[^>]*><div class="gleanit-optical-horizon(?: is-reading)? gleanit-dusk" aria-hidden="true"><\/div><div class="gleanit-grain" aria-hidden="true"><\/div><div class="gleanit-page/, name);
+    assert.match(html, /<body[^>]*><div class="gleanit-grain" aria-hidden="true"><\/div><div class="gleanit-page/, name);
+    assert.doesNotMatch(html, /gleanit-optical-horizon|gleanit-dusk/, name);
     assert.ok((html.match(/class="gleanit-btn-white/g) ?? []).length <= 1, `${name} has more than one white primary button`);
     assert.match(html, /<script src="\/assets\/optics-[\w-]+\.js" defer=""><\/script>/, name);
     assert.doesNotMatch(html, /glit chat/, name);
@@ -98,4 +105,8 @@ test('optics script, fonts and favicon are the design system\'s own copies', () 
   }
   const favicon = read('favicon.svg');
   assert.ok(favicon.includes('aria-label="GleanIt"') && !favicon.includes('Quetzalcoatl'));
+  assert.ok(bytes(new URL('favicon.svg', output)).equals(bytes(new URL('../../design/brand/gleanit-rounded.svg', system))));
+  const manifest = JSON.parse(read('manifest.webmanifest'));
+  for (const icon of manifest.icons) assert.ok(bytes(new URL(icon.src.slice(1), output)).length > 0, icon.src);
+  for (const name of ['favicon.ico', 'apple-touch-icon.png']) assert.ok(bytes(new URL(name, output)).length > 0, name);
 });

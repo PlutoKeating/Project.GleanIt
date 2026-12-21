@@ -6,6 +6,7 @@ use gleanit_fabric::{
         GROUP_ALPN, GroupPeerContext, GroupPeerError, GroupPeerHandler, GroupPeerPart,
         GroupPeerReply, GroupPeerRequest, GroupPeerResult, GroupPeerScope,
     },
+    net,
 };
 use gleanit_types::{AgentId, DeviceId};
 use std::{
@@ -153,7 +154,6 @@ async fn node(
             bind_ipv4: Some(([127, 0, 0, 1], 0).into()),
             enable_mdns: false,
             discover_overlay_interfaces: false,
-            relay: None,
             local_capabilities: None,
         },
         None,
@@ -308,27 +308,33 @@ async fn unauthorized_scope_and_revoked_handler_fail_closed() -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn group_alpn_is_not_reachable_on_bootstrap() -> TestResult {
+async fn group_alpn_refuses_an_unlisted_device_key() -> TestResult {
     let f = Fixture::new().await?;
-    let raw = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-        .secret_key(iroh::SecretKey::from_bytes(
-            DeviceIdentity::generate(DeviceId::new_v4())?.ed25519_seed(),
-        ))
-        .alpns(vec![GROUP_ALPN.to_vec()])
-        .relay_mode(iroh::RelayMode::Disabled)
-        .bind()
-        .await?;
-    match raw.connect(f.na.endpoint_addr()?, GROUP_ALPN).await {
-        Err(_) => {}
-        Ok(conn) => {
-            // A registered ALPN completes the QUIC handshake before the server's
-            // after-handshake authorization fails; the connection must close
-            // without serving any frame.
-            tokio::time::timeout(Duration::from_secs(2), conn.closed())
-                .await
-                .map_err(|_| "unlisted device key stayed open")?;
-        }
+    let stranger = DeviceIdentity::generate(DeviceId::new_v4())?;
+    let raw = net::Endpoint::bind_local(stranger.ed25519_seed(), &[GROUP_ALPN]).await?;
+    // Authorization is checked per dial: an unlisted key normally gets no answer.
+    // If a session is ever handed out, a well-formed request must stay unserved.
+    let dialed = tokio::time::timeout(
+        Duration::from_secs(5),
+        raw.connect(f.na.endpoint_addr()?, GROUP_ALPN),
+    )
+    .await;
+    if let Ok(Ok(conn)) = dialed {
+        let request = serde_json::to_vec(&f.request(GroupPeerPart::KeyPackage {
+            operation_id: "22222222-2222-4222-8222-222222222222".into(),
+        }))?;
+        let (mut send, mut recv) = conn.open_bi().await?;
+        send.write_all(&(request.len() as u32).to_be_bytes())
+            .await?;
+        send.write_all(&request).await?;
+        send.finish()?;
+        let served = tokio::time::timeout(Duration::from_secs(2), recv.read_to_end(65536)).await;
+        assert!(
+            !matches!(served, Ok(Ok(bytes)) if !bytes.is_empty()),
+            "unlisted device key was served"
+        );
     }
+    assert_eq!(f.handler.calls.load(Ordering::SeqCst), 0);
     raw.close().await;
     f.close().await;
     Ok(())

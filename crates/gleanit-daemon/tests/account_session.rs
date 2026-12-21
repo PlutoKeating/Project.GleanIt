@@ -35,7 +35,7 @@ impl Home {
         Ok(Self(path))
     }
     fn db(&self) -> TestResult<Connection> {
-        Ok(Connection::open(self.0.join("fabric/account.sqlite"))?)
+        Ok(Connection::open(self.0.join("fabric/account-v2.sqlite"))?)
     }
     fn assert_secrets_sealed(&self) -> TestResult {
         for entry in fs::read_dir(self.0.join("fabric"))? {
@@ -104,7 +104,7 @@ impl Issuer {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
         let base = format!("https://{}/", listener.local_addr()?);
-        let config = ControlPlaneConfig::custom(&base, &base, "account-test-client", &base, 7842)?;
+        let config = ControlPlaneConfig::custom(&base, &base, "account-test-client", &[])?;
         let state = Arc::new(Mutex::new(IssuerState {
             expires: 3600,
             ..Default::default()
@@ -290,6 +290,39 @@ fn device() -> TestResult<DeviceIdentity> {
 }
 
 #[tokio::test]
+async fn legacy_qad_account_requires_new_login_and_remains_untouched() -> TestResult {
+    let (home, server, device, agent) =
+        (Home::new()?, Issuer::new()?, device()?, AgentId::new_v4());
+    fs::create_dir(home.0.join("fabric"))?;
+    let legacy = home.0.join("fabric/account.sqlite");
+    let db = Connection::open(&legacy)?;
+    db.execute_batch(
+        "CREATE TABLE config (id INTEGER PRIMARY KEY, profile TEXT, seal_agent_id TEXT, device TEXT, sealed_profile TEXT)",
+    )?;
+    let profile = json!({
+        "version": 1, "authority": vec![0u8; 32], "revision": 1,
+        "origin": "https://legacy.invalid", "issuer": "https://issuer.invalid/",
+        "client": "account-test-client", "bootstrap": "https://bootstrap.invalid",
+        "qad_url": "https://qad.invalid", "qad_port": 7842, "custom_ca_der": null,
+    });
+    db.execute(
+        "INSERT INTO config VALUES (1, ?1, ?2, 'legacy-device', 'legacy-seal')",
+        [profile.to_string(), agent.to_string()],
+    )?;
+    drop(db);
+    let before = fs::read(&legacy)?;
+    assert!(AccountSession::reopen(&home.0, agent, device.clone())?.is_none());
+    let session = server.open(&home, agent, &device)?;
+    assert_eq!(session.status()?.state, SessionState::AuthRequired);
+    login(&session).await?;
+    drop(session);
+    let reopened = AccountSession::reopen(&home.0, agent, device)?.ok_or("missing profile")?;
+    assert_eq!(reopened.access().await?.access_token(), ACCESS);
+    assert_eq!(fs::read(legacy)?, before);
+    Ok(())
+}
+
+#[tokio::test]
 async fn login_persists_only_sealed_secrets_and_survives_agent_change() -> TestResult {
     let (home, server, device, agent) =
         (Home::new()?, Issuer::new()?, device()?, AgentId::new_v4());
@@ -350,7 +383,7 @@ async fn login_persists_only_sealed_secrets_and_survives_agent_change() -> TestR
             0o700
         );
         assert_eq!(
-            fs::metadata(home.0.join("fabric/account.sqlite"))?
+            fs::metadata(home.0.join("fabric/account-v2.sqlite"))?
                 .permissions()
                 .mode()
                 & 0o777,
@@ -480,10 +513,12 @@ async fn owner_authority_and_full_profile_revision_cannot_be_relabelled() -> Tes
     for (config, revision) in [
         (server.config.clone(), 2),
         (
-            server
-                .config
-                .clone()
-                .with_qad_url("https://other-qad.invalid")?,
+            ControlPlaneConfig::custom(
+                server.config.control_origin(),
+                server.config.issuer(),
+                server.config.client_id(),
+                &[String::from("other-stun.invalid:3478")],
+            )?,
             1,
         ),
         (
@@ -491,8 +526,7 @@ async fn owner_authority_and_full_profile_revision_cannot_be_relabelled() -> Tes
                 "https://other-control.invalid",
                 server.config.issuer(),
                 server.config.client_id(),
-                server.config.bootstrap_url(),
-                7842,
+                &[],
             )?,
             1,
         ),
@@ -665,8 +699,7 @@ async fn sealed_profile_and_owner_reject_sql_relabelling_and_foreign_stamps() ->
     let agent = AgentId::new_v4();
     for field in [
         "revision",
-        "bootstrap",
-        "qad_url",
+        "stun_servers",
         "owner",
         "generation",
         "operation",
@@ -680,7 +713,7 @@ async fn sealed_profile_and_owner_reject_sql_relabelling_and_foreign_stamps() ->
         let mut config = server.config.clone();
         let mut revision = 1;
         match field {
-            "revision" | "bootstrap" | "qad_url" => {
+            "revision" | "stun_servers" => {
                 let text: String = db.query_row("SELECT profile FROM config", [], |r| r.get(0))?;
                 let mut p: serde_json::Value = serde_json::from_str(&text)?;
                 match field {
@@ -688,20 +721,14 @@ async fn sealed_profile_and_owner_reject_sql_relabelling_and_foreign_stamps() ->
                         revision = 2;
                         p["revision"] = json!(2);
                     }
-                    "bootstrap" => {
-                        p["bootstrap"] = json!("https://other-bootstrap.invalid");
+                    _ => {
+                        p["stun_servers"] = json!(["other-stun.invalid:3478"]);
                         config = ControlPlaneConfig::custom(
                             config.control_origin(),
                             config.issuer(),
                             config.client_id(),
-                            "https://other-bootstrap.invalid",
-                            config.qad_port(),
-                        )?
-                        .with_qad_url(server.config.qad_url())?;
-                    }
-                    _ => {
-                        p["qad_url"] = json!("https://other-qad.invalid");
-                        config = config.with_qad_url("https://other-qad.invalid")?;
+                            &[String::from("other-stun.invalid:3478")],
+                        )?;
                     }
                 }
                 db.execute("UPDATE config SET profile=?1", [p.to_string()])?;
@@ -789,8 +816,7 @@ async fn copying_pin_ciphertext_between_authorities_or_owners_fails() -> TestRes
         "https://other-authority.invalid",
         server.config.issuer(),
         server.config.client_id(),
-        server.config.bootstrap_url(),
-        7842,
+        &[],
     )?;
     let other = AccountSession::open(
         &other_home.0,
@@ -944,16 +970,14 @@ async fn reopen_recovers_self_hosted_profile_revision_ca_and_pending_without_arg
     let (home, server, device, agent) =
         (Home::new()?, Issuer::new()?, device()?, AgentId::new_v4());
     assert!(AccountSession::reopen(&home.0, agent, device.clone())?.is_none());
-    assert!(!home.0.join("fabric/account.sqlite").exists());
+    assert!(!home.0.join("fabric/account-v2.sqlite").exists());
     {
         let config = ControlPlaneConfig::custom(
             server.config.control_origin(),
             server.config.issuer(),
             "persisted-custom-client",
-            "https://bootstrap-synthetic.invalid/relay",
-            9911,
-        )?
-        .with_qad_url("https://qad-synthetic.invalid")?;
+            &[String::from("stun-synthetic.invalid:9911")],
+        )?;
         let configured = AccountSession::open(
             &home.0,
             agent,
@@ -968,11 +992,9 @@ async fn reopen_recovers_self_hosted_profile_revision_ca_and_pending_without_arg
         .ok_or("missing profile")?;
     let profile = reopened.profile();
     assert_eq!(
-        profile.config.bootstrap_url(),
-        "https://bootstrap-synthetic.invalid/relay"
+        profile.config.stun_servers(),
+        ["stun-synthetic.invalid:9911"]
     );
-    assert_eq!(profile.config.qad_url(), "https://qad-synthetic.invalid");
-    assert_eq!(profile.config.qad_port(), 9911);
     assert_eq!(profile.config.client_id(), "persisted-custom-client");
     assert_eq!(profile.revision, 37);
     assert_eq!(profile.custom_ca_der.as_deref(), Some(server.ca.as_slice()));
@@ -1020,8 +1042,7 @@ fn reopen_authenticates_configuration_before_any_login_and_refuses_explicit_chan
         ("authority", json!(vec![9; 32])),
         ("revision", json!(2)),
         ("version", json!(99)),
-        ("bootstrap", json!("https://changed-bootstrap.invalid")),
-        ("qad_url", json!("https://changed-qad.invalid")),
+        ("stun_servers", json!(["changed-stun.invalid:3478"])),
         ("custom_ca_der", json!(null)),
     ] {
         let mut changed: serde_json::Value = serde_json::from_str(&original)?;

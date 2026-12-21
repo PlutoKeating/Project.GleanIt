@@ -12,7 +12,6 @@ GleanIt 的静态官网。Pages 提供官网和安装脚本；发行接口由 re
   - `routes/`：每页一个目录，`route.tsx` 是版面，`i18n.ts` 是文案（`zh` / `en`，结构必须一致）。
   - `components/`：页面骨架（`SiteShell`）、文档三栏（`DocShell`）、内容块（`Blocks`）。
   - `diagrams/`：全部 SVG 图。每张图有宽、窄两版，按容器宽度切换。
-  - `i18n/hub.ts`：全站唯一一处提到官方 Hub 的句子。
   - `site.css`：版面胶水（见下面「视觉语言」）。
 - `scripts/postbuild.mjs`：404、`/install` 静态兜底、`_headers`、`_redirects`、逐页 CSP、canonical、sitemap，
   以及对每个产物页面的骨架断言。
@@ -20,18 +19,20 @@ GleanIt 的静态官网。Pages 提供官网和安装脚本；发行接口由 re
 
 ## 视觉语言
 
-唯一的视觉语言是 `../packages/design-system`（「五彩斑斓的黑」）。官网不另存副本：
+唯一的视觉语言是 `../packages/design-system`，配色、字体与字标按 eWave 产品家族定稿：深色底 `#161827`、文字 `#E9E7F2`、身份色 `#9097F5`；晨光底 `#F6F5F1`、墨 `#1B1A17`、身份色 `#4950C2`；Sora 加 Noto Sans SC。官网不另存副本：
 
-所有页面共用页首的亮点、下载、语言直链和日/月按钮。官网默认深色，按钮原地切换 `dark | morning`；中英文页面共享 `gleanit.website.theme` 下的选择，与回环治理面和 GTK 配置互不影响，系统外观不覆盖显式选择。`vite.config.ts` 仅取共享晨光样式的调色变量，保留深色版式及光效结构，不影响其他应用。页脚的 About Us、Terms & Conditions、Privacy Policy 分别指向本语言的 `/about`、`/terms`、`/privacy` 页面。
+所有页面共用页首的亮点、下载、语言直链和日/月按钮。官网默认深色，按钮原地切换 `dark | morning`；中英文页面共享 `gleanit.website.theme` 下的选择，与回环治理面和 GTK 配置互不影响，系统外观不覆盖显式选择。`vite.config.ts` 仅取共享晨光样式的调色变量，保留深色版式，不影响其他应用。页脚的 About Us、Terms & Conditions、Privacy Policy 分别指向本语言的 `/about`、`/terms`、`/privacy` 页面。
 
 - 样式：`app/root.tsx` 直接引入设计系统的 `styles.css`（tokens 与全部 `.gleanit-*` 组件）。
 - 字体与光学脚本：构建时由 Vite 从设计系统目录取进产物，`postbuild` 逐字节比对。
 - `app/site.css` 只放设计系统尚未提供的「怎么摆」：只用 `--gleanit-*` token、只定义 `.site-*` 类、
   不出现颜色字面量、不改写任何 `.gleanit-*` 组件。
+- 标志：页头是「标志＋字标」——`app/components/BrandMark.tsx` 经 `@brand` 别名内联 `../design/brand/gleanit-rounded.svg`（与 `public/favicon.svg` 同一份；颜色由产品家族标志定稿，在两种主题下不变，favicon 是全站唯一允许的颜色字面量），字标「Glean」身份色、「It」文字色。
+- 图标：`public/` 里的 `favicon.svg`（圆角版）、`favicon.ico`、`apple-touch-icon.png`、`icon-192.png`、`icon-512.png`、`icon-maskable-512.png` 与 `manifest.webmanifest` 都由 `../design/brand/` 生成，替换方法见那里的 README。
 - 图里的颜色一律引用 token；`diagrams.md` 规定而尚无 token 的两个值集中在 `app/diagrams/kit.tsx`。
 
-页面骨架：`.gleanit-optical-horizon` 与 `.gleanit-grain` 是 `<body>` 最前面的两个子元素，内容包在 `.gleanit-page` 里；
-文档页是阅读模式（地平线加 `is-reading`，三栏：`.gleanit-sidenav` / `.gleanit-prose` / `.gleanit-toc`）。光效消费 `data-gleanit-*` 与 `window.GleanItOptics`，源码仍来自共享设计系统。
+页面骨架：`.gleanit-grain` 是 `<body>` 的第一个子元素，内容包在 `.gleanit-page` 里；背景不放光学地平线与光效，层次只靠分隔线与留白。
+文档页是阅读模式（`.gleanit-page` 加 `site-reading`，三栏：`.gleanit-sidenav` / `.gleanit-prose` / `.gleanit-toc`）。高光线消费 `data-gleanit-*` 与 `window.GleanItOptics`，源码仍来自共享设计系统。
 
 ### 缺口（应回写进设计系统的东西）
 
@@ -42,7 +43,6 @@ GleanIt 的静态官网。Pages 提供官网和安装脚本；发行接口由 re
 - 图的宽窄两版切换，以及图与栅格连成一体时的无留白变体。
 - 长文之外的行内代码样式（现在行内代码只在 `.gleanit-prose` 里有样式）。
 - 图的两个颜色 token：画布边界线 `rgba(255,255,255,0.08)` 与偏离路径 `#737373`。
-- GleanIt 自己的产品标记（现在的 favicon 是一个临时的字母形）。
 
 ## 本地
 
@@ -68,7 +68,7 @@ npm run build:pages
 npm run test:pages
 ```
 
-从干净 checkout 的 `website/` 执行，再运行 `npm run test:pages`（本地 `npm run check` 已包含）。构建只检查输出目录的文件类型与路径：发现 `_worker.js`、`.env` 或 `.map` 等非站点文件会报错。产物测试不在 Pages 构建里跑，它读取安装脚本、响应头、跳转规则、中英文下载页、每页 CSP 覆盖、设计系统骨架，以及光学脚本、字体与 favicon 是否与设计系统同源；缺少产物就失败。构建不申请绑定、不上传，也不改变 `npm run build` 的 `build/client/`。
+从干净 checkout 的 `website/` 执行，再运行 `npm run test:pages`（本地 `npm run check` 已包含）。构建只检查输出目录的文件类型与路径：发现 `_worker.js`、`.env` 或 `.map` 等非站点文件会报错。产物测试不在 Pages 构建里跑，它读取安装脚本、响应头、跳转规则、中英文下载页、每页 CSP 覆盖、设计系统骨架，检查光学脚本和字体是否来自设计系统、favicon 是否与品牌原图一致、网页清单内的图标和发行页样式是否齐全；缺少产物就失败。构建不申请绑定、不上传，也不改变`npm run build` 的 `build/client/`。
 
 本地检查 Pages 响应头与跨域下载时，从仓库外的空目录运行 `npx wrangler@4.170.0 pages dev /绝对路径/website/pages-build/client`。
 

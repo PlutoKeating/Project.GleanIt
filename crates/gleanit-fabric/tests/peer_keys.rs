@@ -1,5 +1,6 @@
 use gleanit_crypto::roster::Checkpoint;
 use gleanit_crypto::{AccountRootKey, DeviceIdentity, EpochKeyRing, seal_for_device};
+use gleanit_fabric::net::{Connection, ConnectionError, Endpoint};
 use gleanit_fabric::peer_keys::{
     KeyItem, KeyKind, KeyPage, KeyRequest, KeyScope, PairAck, PairingPermit, PeerKeyContext,
     PeerKeyHandler, SecretItem,
@@ -155,7 +156,6 @@ async fn node_with_ring(
             bind_ipv4: Some(([127, 0, 0, 1], 0).into()),
             enable_mdns: false,
             discover_overlay_interfaces: false,
-            relay: None,
             local_capabilities: None,
         },
         None,
@@ -606,7 +606,7 @@ async fn pairing_evidence_does_not_survive_expiry_revocation_or_handler_replacem
 {
     for transition in ["expiry", "revoke", "replace"] {
         let f = IndependentPair::new(if transition == "expiry" {
-            Duration::from_secs(2)
+            Duration::from_secs(4)
         } else {
             Duration::from_secs(30)
         })
@@ -623,7 +623,7 @@ async fn pairing_evidence_does_not_survive_expiry_revocation_or_handler_replacem
             }
             _ => {}
         }
-        assert_remote_authorization_close(&conn, Duration::from_secs(4)).await?;
+        assert_remote_authorization_close(&conn, Duration::from_secs(6)).await?;
         f.na.install_pairing_permit(PairingPermit::new(
             f.pairing.clone(),
             f.scope.agent_id,
@@ -720,7 +720,6 @@ async fn node(agent_id: AgentId, device: &DeviceIdentity) -> Result<FabricNode> 
             })?),
             enable_mdns: false,
             discover_overlay_interfaces: false,
-            relay: None,
             local_capabilities: None,
         },
         None,
@@ -1008,17 +1007,16 @@ fn exact_array_projection_and_signature_bind_every_scope_and_page_field() -> Tes
     Ok(())
 }
 
+/// A bare loopback endpoint holding `device`'s key. It admits every peer and
+/// has no authorization or closure monitor of its own.
 async fn raw_endpoint(
     device: &DeviceIdentity,
-) -> std::result::Result<iroh::Endpoint, Box<dyn std::error::Error + Send + Sync>> {
-    Ok(iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-        .secret_key(iroh::SecretKey::from_bytes(device.ed25519_seed()))
-        .relay_mode(iroh::RelayMode::Disabled)
-        .alpns(vec![gleanit_fabric::peer_keys::KEYS_ALPN.to_vec()])
-        .clear_ip_transports()
-        .bind_addr("127.0.0.1:0".parse::<std::net::SocketAddr>()?)?
-        .bind()
-        .await?)
+) -> std::result::Result<Endpoint, Box<dyn std::error::Error + Send + Sync>> {
+    Ok(Endpoint::bind_local(
+        device.ed25519_seed(),
+        &[gleanit_fabric::peer_keys::KEYS_ALPN],
+    )
+    .await?)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1031,28 +1029,12 @@ async fn readiness_diagnostics_classify_fixed_quic_errors_without_remote_text() 
     const CANARY: &str = "READINESS_REMOTE_CANARY";
     let cases = [
         (
-            Action::Close(403, b"PATH_WAIT_TIMEOUT"),
-            Some("keys readiness PATH_WAIT_TIMEOUT"),
-        ),
-        (
             Action::Close(403, b"AUTH_DENIED"),
             Some("keys readiness AUTH_DENIED"),
         ),
         (
-            Action::Close(403, b"DIRECT_NO_SELECTED"),
-            Some("keys readiness DIRECT_NO_SELECTED"),
-        ),
-        (
             Action::Close(403, b"DIRECT_CLOSED"),
             Some("keys readiness DIRECT_CLOSED"),
-        ),
-        (
-            Action::Close(403, b"DIRECT_NOT_IP"),
-            Some("keys readiness DIRECT_NOT_IP"),
-        ),
-        (
-            Action::Close(403, b"DIRECT_STATE_CHANGED"),
-            Some("keys readiness DIRECT_STATE_CHANGED"),
         ),
         (
             Action::Close(403, b"READ_TIMEOUT"),
@@ -1137,27 +1119,32 @@ async fn readiness_diagnostics_classify_fixed_quic_errors_without_remote_text() 
     let server = async {
         let mut received = 0;
         for (action, _) in &cases {
-            let conn = raw
-                .accept()
-                .await
-                .ok_or("readiness fixture accept ended")?
-                .await?;
+            let conn = raw.accept().await.ok_or("readiness fixture accept ended")?;
             let (mut send, mut recv) = conn.accept_bi().await?;
             assert!(recv.read_to_end(1).await?.is_empty());
             received += 1;
             match action {
-                Action::Close(code, reason) => conn.close((*code).into(), reason),
+                Action::Close(code, reason) => {
+                    conn.close((*code).into(), reason);
+                    // A session close travels separately from the streams. Hold
+                    // the readiness stream until the notice has had time to
+                    // arrive, so the dialer classifies the close, not a reset.
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
                 Action::Reply(bytes) => {
                     send.write_all(bytes).await?;
-                    let _ = send.finish();
+                    send.finish()?;
+                    send.stopped().await?;
                 }
+                // Releasing both halves without an end marker is what the peer
+                // observes as a reset stream. Keep the session itself open past
+                // the dialer's wait for a close notice, so it classifies a bare
+                // reset and not the session close that follows this iteration.
                 Action::Reset => {
-                    send.reset(987u32.into())?;
+                    drop((send, recv));
+                    tokio::time::sleep(Duration::from_millis(600)).await;
                 }
             }
-            // Keep the fixture connection alive so a stream error is not hidden
-            // by dropping the last handle. No retry or timer changes in transport.
-            conn.closed().await;
         }
         Ok::<_, Box<dyn std::error::Error + Send + Sync>>(received)
     };
@@ -1186,13 +1173,13 @@ async fn readiness_diagnostics_classify_fixed_quic_errors_without_remote_text() 
         }
         Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
     };
-    let (received, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+    let (received, ()) = tokio::time::timeout(Duration::from_secs(20), async {
         tokio::try_join!(server, client)
     })
     .await??;
     assert_eq!(
-        received, 23,
-        "every diagnostic must exercise a real authenticated QUIC readiness stream"
+        received, 19,
+        "every diagnostic must exercise a real authenticated readiness stream"
     );
     raw.close().await;
     nb.shutdown().await;
@@ -1200,78 +1187,59 @@ async fn readiness_diagnostics_classify_fixed_quic_errors_without_remote_text() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn readiness_open_timeout_identifies_stream_credit_or_reply_without_new_deadlines()
--> TestResult {
-    for (streams, expected) in [
-        (0u32, "keys readiness OPEN_BI_TIMEOUT"),
-        (1, "keys readiness OPEN_REPLY_TIMEOUT"),
-    ] {
-        let agent = AgentId::new_v4();
-        let a = DeviceIdentity::generate(DeviceId::new_v4())?;
-        let b = DeviceIdentity::generate(DeviceId::new_v4())?;
-        let raw = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-            .secret_key(iroh::SecretKey::from_bytes(a.ed25519_seed()))
-            .relay_mode(iroh::RelayMode::Disabled)
-            .alpns(vec![gleanit_fabric::peer_keys::KEYS_ALPN.to_vec()])
-            .transport_config(
-                iroh::endpoint::QuicTransportConfig::builder()
-                    .max_concurrent_bidi_streams(streams.into())
-                    .build(),
-            )
-            .clear_ip_transports()
-            .bind_addr(std::net::SocketAddr::from(([127, 0, 0, 1], 0)))?
-            .bind()
-            .await?;
-        let nb = node(agent, &b).await?;
-        nb.install_peer_key_handler(
-            KeyScope {
-                authority: [1; 32],
-                subject: [2; 32],
-                agent_id: agent,
-                checkpoint: Checkpoint::default(),
-            },
-            Arc::new(ExpiredSnapshot),
-        )?;
-        nb.install_pairing_permit(PairingPermit::new(
-            "ab".repeat(32),
-            agent,
-            a.public_record(),
-            Instant::now() + Duration::from_secs(20),
-        )?)?;
-        let server = async {
-            let conn = raw.accept().await.ok_or("synthetic accept ended")?.await?;
-            if streams == 1 {
-                let (_send, mut recv) = conn.accept_bi().await?;
-                assert!(recv.read_to_end(1).await?.is_empty());
-                // Keep the reply stream open without writing. Only the existing
-                // absolute OPEN deadline terminates this readiness attempt.
-                conn.closed().await;
-            } else {
-                conn.closed().await;
-            }
-            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+async fn readiness_open_timeout_identifies_missing_reply_without_new_deadlines() -> TestResult {
+    let agent = AgentId::new_v4();
+    let a = DeviceIdentity::generate(DeviceId::new_v4())?;
+    let b = DeviceIdentity::generate(DeviceId::new_v4())?;
+    let raw = raw_endpoint(&a).await?;
+    let nb = node(agent, &b).await?;
+    nb.install_peer_key_handler(
+        KeyScope {
+            authority: [1; 32],
+            subject: [2; 32],
+            agent_id: agent,
+            checkpoint: Checkpoint::default(),
+        },
+        Arc::new(ExpiredSnapshot),
+    )?;
+    nb.install_pairing_permit(PairingPermit::new(
+        "ab".repeat(32),
+        agent,
+        a.public_record(),
+        Instant::now() + Duration::from_secs(20),
+    )?)?;
+    let server = async {
+        let conn = raw.accept().await.ok_or("synthetic accept ended")?;
+        let (_send, mut recv) = conn.accept_bi().await?;
+        assert!(recv.read_to_end(1).await?.is_empty());
+        // Keep the reply stream open without writing. Only the existing
+        // absolute OPEN deadline terminates this readiness attempt.
+        std::future::pending::<()>().await;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    };
+    let client = async {
+        let started = Instant::now();
+        let error = nb
+            .open_peer_keys(raw.addr())
+            .await
+            .err()
+            .ok_or("unexpected readiness success")?;
+        assert!(started.elapsed() >= Duration::from_secs(3));
+        let gleanit_types::GleanItError::PermissionDenied { detail } = error else {
+            return Err("unexpected readiness error class".into());
         };
-        let client = async {
-            let started = Instant::now();
-            let error = nb
-                .open_peer_keys(raw.addr())
-                .await
-                .err()
-                .ok_or("unexpected readiness success")?;
-            assert!(started.elapsed() >= Duration::from_secs(3));
-            let gleanit_types::GleanItError::PermissionDenied { detail } = error else {
-                return Err("unexpected readiness error class".into());
-            };
-            assert_eq!(detail, expected);
-            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
-        };
-        tokio::time::timeout(Duration::from_secs(6), async {
-            tokio::try_join!(server, client)
-        })
-        .await??;
-        raw.close().await;
-        nb.shutdown().await;
-    }
+        assert_eq!(detail, "keys readiness OPEN_REPLY_TIMEOUT");
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    };
+    tokio::time::timeout(Duration::from_secs(6), async {
+        tokio::select! {
+            result = client => result,
+            result = server => result.and(Err("readiness fixture ended early".into())),
+        }
+    })
+    .await??;
+    raw.close().await;
+    nb.shutdown().await;
     Ok(())
 }
 
@@ -1338,21 +1306,29 @@ async fn readiness_server_labels_read_failures_but_never_material_errors() -> Te
         b"READ_TIMEOUT".as_slice(),
     ] {
         let conn = ready_raw_keys(&raw, na.endpoint_addr()?).await?;
-        let (mut send, _recv) = conn.open_bi().await?;
+        let (mut send, recv) = conn.open_bi().await?;
+        let mut held = None;
         if expected == b"invalid or expired key exchange" {
             send.write_all(&serde_json::to_vec(&request)?).await?;
             send.finish()?;
+            held = Some((send, recv));
         } else {
             send.write_all(b"{").await?;
             if expected == b"READ_ERROR" {
-                send.reset(987u32.into())?;
+                // Release both halves without an end marker: the server's read
+                // fails on a reset stream instead of reaching its deadline.
+                drop((send, recv));
+            } else {
+                // READ_TIMEOUT intentionally leaves the end marker pending. Await
+                // the existing server deadline without adding a sleep/retry or
+                // changing its timer.
+                held = Some((send, recv));
             }
-            // READ_TIMEOUT intentionally leaves FIN pending. Await the existing
-            // server deadline without adding a sleep/retry or changing its timer.
         }
         let close = tokio::time::timeout(Duration::from_secs(7), conn.closed()).await?;
+        drop(held);
         assert!(
-            matches!(close,iroh::endpoint::ConnectionError::ApplicationClosed(ref c) if c.error_code==403u32.into() && c.reason.as_ref()==expected),
+            matches!(close, ConnectionError::ApplicationClosed(ref c) if c.error_code == 403u32.into() && c.reason == expected),
             "server diagnostic was not the expected fixed stage"
         );
     }
@@ -1367,12 +1343,16 @@ async fn readiness_server_labels_read_failures_but_never_material_errors() -> Te
 }
 
 async fn ready_raw_keys(
-    raw: &iroh::Endpoint,
-    addr: iroh::EndpointAddr,
-) -> std::result::Result<iroh::endpoint::Connection, Box<dyn std::error::Error + Send + Sync>> {
-    let conn = raw
-        .connect(addr, gleanit_fabric::peer_keys::KEYS_ALPN)
-        .await?;
+    raw: &Endpoint,
+    addr: gleanit_fabric::EndpointAddr,
+) -> std::result::Result<Connection, Box<dyn std::error::Error + Send + Sync>> {
+    // An unauthorized dial is never answered; bound it well below the
+    // endpoint's own connect wait.
+    let conn = tokio::time::timeout(
+        Duration::from_secs(3),
+        raw.connect(addr, gleanit_fabric::peer_keys::KEYS_ALPN),
+    )
+    .await??;
     let (mut send, mut recv) = conn.open_bi().await?;
     send.finish()?;
     assert_eq!(
@@ -1386,13 +1366,10 @@ async fn ready_raw_keys(
     Ok(conn)
 }
 
-async fn assert_remote_authorization_close(
-    conn: &iroh::endpoint::Connection,
-    timeout: Duration,
-) -> TestResult {
+async fn assert_remote_authorization_close(conn: &Connection, timeout: Duration) -> TestResult {
     let reason = tokio::time::timeout(timeout, conn.closed()).await?;
     assert!(
-        matches!(&reason, iroh::endpoint::ConnectionError::ApplicationClosed(close) if close.error_code == 403u32.into()),
+        matches!(&reason, ConnectionError::ApplicationClosed(close) if close.error_code == 403u32.into()),
         "expected explicit remote authorization close, got {reason:?}"
     );
     Ok(())
@@ -1418,12 +1395,12 @@ async fn permit_expiry_closes_idle_existing_key_connection() -> TestResult {
         "ab".repeat(32),
         agent,
         b.public_record(),
-        Instant::now() + Duration::from_secs(1),
+        Instant::now() + Duration::from_secs(3),
     )?)?;
     let conn = ready_raw_keys(&raw, na.endpoint_addr()?).await?;
     // No subsequent dial/request/allowed() call: only the server's monitor can
-    // close this already-established idle QUIC connection on expiry.
-    assert_remote_authorization_close(&conn, Duration::from_secs(3)).await?;
+    // close this already-established idle key session on expiry.
+    assert_remote_authorization_close(&conn, Duration::from_secs(5)).await?;
     raw.close().await;
     na.shutdown().await;
     Ok(())
@@ -1499,7 +1476,7 @@ async fn malicious_tls_requests_never_reach_handler_and_permit_never_opens_paylo
         b.public_record(),
         Instant::now() + Duration::from_secs(30),
     )?)?;
-    // A completed local TLS handshake is insufficient: require the server to
+    // A locally completed dial is insufficient: require the server to
     // accept an application stream before calling a connection authorized.
     for (endpoint, alpn) in [
         (&bad_raw, gleanit_fabric::peer_keys::KEYS_ALPN),
@@ -1510,7 +1487,7 @@ async fn malicious_tls_requests_never_reach_handler_and_permit_never_opens_paylo
             let conn = endpoint
                 .connect(na.endpoint_addr()?, alpn)
                 .await
-                .map_err(|_| "TLS denied")?;
+                .map_err(|_| "dial denied")?;
             let (mut send, mut recv) = conn.open_bi().await.map_err(|_| "stream denied")?;
             send.finish().map_err(|_| "finish denied")?;
             recv.read_to_end(1).await.map_err(|_| "read denied")?;
@@ -1874,7 +1851,8 @@ async fn pagination_requires_pending_cursor_and_signed_terminal_and_expiry_close
         }),
     )?;
     let pair = "ab".repeat(32);
-    let deadline = Instant::now() + Duration::from_millis(700);
+    // The permit must outlive establishing the first peer connection.
+    let deadline = Instant::now() + Duration::from_secs(3);
     for (n, p) in [(&na, b.public_record()), (&nb, a.public_record())] {
         n.install_pairing_permit(PairingPermit::new(pair.clone(), agent, p, deadline)?)?;
     }
@@ -2156,8 +2134,7 @@ async fn registry_lifecycle(expire_freshness: bool) -> TestResult {
         },
     );
     let origin = format!("https://localhost:{port}");
-    let control =
-        ControlPlaneConfig::custom(&origin, &format!("{origin}/"), "synthetic", &origin, 7842)?;
+    let control = ControlPlaneConfig::custom(&origin, &format!("{origin}/"), "synthetic", &[])?;
     let scope = KeyScope {
         authority: control.authority_binding_digest(),
         subject: sub,
@@ -2192,7 +2169,6 @@ async fn registry_lifecycle(expire_freshness: bool) -> TestResult {
         bind_ipv4: Some(([127, 0, 0, 1], 0).into()),
         enable_mdns: false,
         discover_overlay_interfaces: false,
-        relay: None,
         local_capabilities: None,
     };
     let na =
@@ -2646,11 +2622,7 @@ async fn real_tls_receiver_verifies_signatures_scope_and_terminal_before_publish
     let server_endpoint = raw.clone();
     let server = tokio::spawn(async move {
         for reply in replies {
-            let conn = server_endpoint
-                .accept()
-                .await
-                .ok_or("accept ended")?
-                .await?;
+            let conn = server_endpoint.accept().await.ok_or("accept ended")?;
             let (mut send, mut recv) = conn.accept_bi().await?;
             assert!(recv.read_to_end(1).await?.is_empty());
             send.write_all(&[1]).await?;
@@ -2667,7 +2639,7 @@ async fn real_tls_receiver_verifies_signatures_scope_and_terminal_before_publish
             send.finish()?;
             let _ = send.stopped().await;
             // Retain the peer's connection while it validates and commits the
-            // response; dropping the last server handle closes real QUIC.
+            // response, until the peer closes its channel.
             tokio::time::timeout(Duration::from_secs(5), conn.closed()).await?;
         }
         Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())

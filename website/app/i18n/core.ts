@@ -61,7 +61,7 @@ const zh: Chrome = {
   nav: { label: "主导航", docs: "文档", download: "下载", language: "语言" },
   langName: { zh: "中文", en: "English" },
   langShort: "中文",
-  footer: { license: "Apache-2.0 · Hub 为 AGPL-3.0-only", label: "页脚", source: "GitHub" },
+  footer: { license: "MITNC-1.0", label: "页脚", source: "GitHub" },
   copy: { idle: "复制", done: "已复制" },
   docs: {
     sections: { start: "开始", guide: "使用", advanced: "进阶", reference: "参考" },
@@ -87,7 +87,7 @@ const en: Chrome = {
   nav: { label: "Main navigation", docs: "Docs", download: "Download", language: "Language" },
   langName: { zh: "中文", en: "English" },
   langShort: "EN",
-  footer: { license: "Apache-2.0 · the Hub is AGPL-3.0-only", label: "Footer", source: "GitHub" },
+  footer: { license: "MITNC-1.0", label: "Footer", source: "GitHub" },
   copy: { idle: "Copy", done: "Copied" },
   docs: {
     sections: { start: "Start", guide: "Use", advanced: "Advanced", reference: "Reference" },

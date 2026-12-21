@@ -21,16 +21,13 @@ pub mod host_sessions;
 pub mod ingress_runtime;
 pub mod jellit_behavior;
 pub mod local_ipc;
-pub mod platform_crypto;
-pub mod product_connections;
-pub mod product_tokens;
-/// 官方 Hub 的地址：`glit login` 不给 `--hub` 时用它。
-pub const OFFICIAL_HUB_URL: &str = "https://gleanit-hub.plutokeating.beer";
-
 pub mod network_account;
 pub mod notes_import;
 pub mod pair_adopt;
 pub mod peer_key_material;
+pub mod platform_crypto;
+pub mod product_connections;
+pub mod product_tokens;
 pub mod reflection;
 pub mod registry_lease;
 pub mod sayit_pull;

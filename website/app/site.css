@@ -55,7 +55,7 @@ html {
   min-height: 79px;
 }
 .site-header-links { gap: clamp(8px, 2vw, 28px); }
-.site-header-row .site-brand-icon { width: 24px; height: 24px; }
+.site-header-row .site-brand-icon { width: 34px; height: 34px; }
 .site-theme {
   color: inherit;
   font: inherit;
@@ -240,4 +240,68 @@ html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3
   .site-docs-main {
     padding: var(--gleanit-space-7) var(--gleanit-gutter-compact) var(--gleanit-space-9);
   }
+}
+
+/* 关于、隐私和使用条款 */
+.site-info {
+  width: min(912px, 100% - 48px);
+  margin: 10px auto 64px;
+}
+.site-info-head { position: relative; padding-inline: 36px; }
+.site-info-head a {
+  position: absolute;
+  inset-inline-start: -10px;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+}
+.site-info-head h1 {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 0;
+  font: inherit;
+  font-size: 24px;
+  line-height: 36px;
+  text-align: center;
+}
+.site-info-head h1::before, .site-info-head h1::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--gleanit-border-strong);
+}
+.site-info-crumbs {
+  display: flex;
+  gap: 4px;
+  margin: 34px 0 28px;
+  font-size: 14px;
+  line-height: 21px;
+  color: var(--gleanit-ice);
+}
+.site-info-body {
+  padding: 16px;
+  border: 1px solid var(--gleanit-line-frame);
+  background: var(--gleanit-surface);
+  color: var(--gleanit-ink-soft);
+  font-size: 16px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.site-info-body h2 {
+  margin: 24px 0 12px;
+  padding-inline-start: 12px;
+  border-inline-start: 4px solid var(--gleanit-ice);
+  color: var(--gleanit-ink);
+  font: inherit;
+  font-size: 20px;
+  line-height: 32px;
+}
+.site-info-body p { margin: 0 0 12px; }
+.site-info-body p a { color: var(--gleanit-ice); }
+.site-info-body p a, .site-info-crumbs a:hover, .site-info-body h2 a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }

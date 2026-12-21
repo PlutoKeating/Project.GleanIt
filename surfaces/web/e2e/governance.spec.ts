@@ -46,7 +46,7 @@ async function hues(page: Page): Promise<string[]> {
       "textDecorationColor",
     ] as const;
     for (const element of document.querySelectorAll<HTMLElement>("#app *")) {
-      // 光谱字标是系统里唯一不是信号的颜色；它靠背景图上色，这里按类名排除。
+      // 字标的「Glean」用身份色但不是信号，这里按类名排除。
       if (element.closest(".gleanit-wordmark")) continue;
       const style = getComputedStyle(element);
       if (style.display === "none" || style.visibility === "hidden") continue;
@@ -82,7 +82,7 @@ test.describe("握手与骨架", () => {
     await expect(page.locator("#app")).toHaveAttribute("data-connection", "online");
   });
 
-  test("三栏：导航在左、正文居中、出处在右；两侧是不透明的纯黑", async ({ page }) => {
+  test("三栏：导航在左、正文居中、出处在右；两侧是不透明的底色", async ({ page }) => {
     await open(page, "self");
     const nav = await page.locator("header.gleanit-app-nav").boundingBox();
     const main = await page.locator("main").boundingBox();
@@ -101,16 +101,16 @@ test.describe("握手与骨架", () => {
       aside: getComputedStyle(document.querySelector('[data-role="provenance"]') as Element).backgroundColor,
       main: getComputedStyle(document.querySelector("main") as Element).backgroundColor,
     }));
-    expect(grounds.body).toBe("rgb(0, 0, 0)");
-    expect(grounds.nav).toBe("rgb(0, 0, 0)");
-    expect(grounds.aside).toBe("rgb(0, 0, 0)");
-    // 光只落在正文这一栏：它是透明的，底下是固定的光学地平线。
+    expect(grounds.body).toBe("rgb(22, 24, 39)");
+    expect(grounds.nav).toBe("rgb(22, 24, 39)");
+    expect(grounds.aside).toBe("rgb(22, 24, 39)");
+    // 正文这一栏透明，透出同一块底色；背景没有光效层。
     expect(grounds.main).toBe("rgba(0, 0, 0, 0)");
-    await expect(page.locator(".gleanit-optical-horizon")).toHaveCount(1);
+    await expect(page.locator(".gleanit-optical-horizon")).toHaveCount(0);
     await expect(page.locator(".gleanit-grain")).toHaveCount(1);
   });
 
-  test("当前页在导航里有一条 1.5px 的白线", async ({ page }) => {
+  test("当前页在导航里有一条 1.5px 的主墨色线", async ({ page }) => {
     await open(page, "hosts");
     const current = page.locator('nav a[aria-current="page"]');
     await expect(current).toHaveCount(1);
@@ -124,7 +124,7 @@ test.describe("握手与骨架", () => {
         declared: getComputedStyle(document.documentElement).getPropertyValue("--gleanit-stroke-accent").trim(),
       };
     });
-    expect(edge).toEqual({ color: "rgb(255, 255, 255)", drawn: true, declared: "1.5px" });
+    expect(edge).toEqual({ color: "rgb(233, 231, 242)", drawn: true, declared: "1.5px" });
     // 其余入口的那条线是透明的。
     const others = await page
       .locator('nav a:not([aria-current="page"])')
@@ -332,7 +332,7 @@ test.describe("九个视图的主路径", () => {
     await open(page, "baseline");
     const state = page.locator('[data-role="baseline-state"]');
     await expect(state).toHaveText(/^自 \d{4}-\d{2}-\d{2} 起生效$/u);
-    await expect(state).toHaveCSS("color", "rgb(186, 230, 253)");
+    await expect(state).toHaveCSS("color", "rgb(144, 151, 245)");
     await expect(page.locator('[data-role="directives"] .gleanit-clause')).toHaveCount(3);
     await expect(page.locator('[data-section="deployment"] .gleanit-cell')).toHaveCount(2);
     await expect(page.locator('[data-action="sign"]')).toBeDisabled();
@@ -352,7 +352,7 @@ test.describe("九个视图的主路径", () => {
     await page.locator('[data-role="sign-passphrase"]').fill(PASSPHRASE);
     await page.locator('[data-action="sign"]').click();
     await expect(state).toHaveText(/^自 \d{4}-\d{2}-\d{2} 起生效$/u);
-    await expect(state).toHaveCSS("color", "rgb(186, 230, 253)");
+    await expect(state).toHaveCSS("color", "rgb(144, 151, 245)");
     await expect(provenance(page).locator('[data-role="provenance-recent"]')).toHaveText("刚刚由你签署");
     const stored = await (await page.request.get("/__mock/state")).json();
     expect(stored.baseline.directives.map((item: { text: string }) => item.text)).toContain(
@@ -396,7 +396,7 @@ test.describe("九个视图的主路径", () => {
     await expect(failing).toContainText("glit connect");
     const passing = page.locator('[data-host="claude-code"] [data-check="core"]');
     await expect(passing.locator(".gleanit-state")).toHaveText("通");
-    await expect(passing.locator(".gleanit-state")).toHaveCSS("color", "rgb(186, 230, 253)");
+    await expect(passing.locator(".gleanit-state")).toHaveCSS("color", "rgb(144, 151, 245)");
 
     await failing.locator(".gleanit-pick").click();
     await expect(provenance(page).locator('[data-role="provenance-title"]')).toHaveText("Codex · 收信号");
@@ -481,7 +481,7 @@ test.describe("键盘", () => {
       const style = getComputedStyle(element);
       return { style: style.outlineStyle, width: style.outlineWidth, color: style.outlineColor };
     });
-    expect(ring).toEqual({ style: "solid", width: "1px", color: "rgb(186, 230, 253)" });
+    expect(ring).toEqual({ style: "solid", width: "1px", color: "rgb(144, 151, 245)" });
 
     for (let step = 0; step < 3; step += 1) await page.keyboard.press("Tab");
     await expect(page.locator('nav a[data-nav="memories"]')).toBeFocused();
@@ -529,7 +529,7 @@ test.describe("键盘", () => {
       const style = getComputedStyle(element, "::after");
       return { style: style.outlineStyle, color: style.outlineColor };
     });
-    expect(ring).toEqual({ style: "solid", color: "rgb(186, 230, 253)" });
+    expect(ring).toEqual({ style: "solid", color: "rgb(144, 151, 245)" });
   });
 
   test("对话框把焦点圈在里面；关掉以后焦点回到触发它的按钮", async ({ page }) => {
@@ -855,7 +855,7 @@ test.describe("产品不变量与设计系统的硬规则", () => {
     await expect(page.getByRole("dialog").locator("input")).toHaveAttribute("type", "password");
   });
 
-  test("除了光谱字标，页面上有色相的颜色只有冰蓝与琥珀", async ({ page }) => {
+  test("除了字标，页面上的颜色只来自产品家族配色：深靛中性色加身份色与琥珀两种信号", async ({ page }) => {
     await open(page);
     const seen = new Set<string>();
     for (const view of VIEWS) {
@@ -871,7 +871,14 @@ test.describe("产品不变量与设计系统的硬规则", () => {
     await page.locator('[data-action="revoke"]').first().click();
     for (const hue of await hues(page)) seen.add(hue);
 
-    expect([...seen].sort()).toEqual(["186,230,253", "229,160,61"]);
+    // 深靛中性色（底、凹槽、浮层、分隔、各级文字）带一点蓝紫色相，按 tokens/colors.css 逐个列出；
+    // 有意义的颜色仍只有身份色 144,151,245 与琥珀 229,160,61。
+    const neutrals = [
+      "14,15,28", "20,22,36", "22,24,39", "28,30,49", "34,36,56", "42,44,64",
+      "167,169,191", "201,200,216", "212,211,226", "233,231,242",
+    ];
+    const signals = ["144,151,245", "229,160,61"];
+    expect([...seen].filter((hue) => !neutrals.includes(hue)).sort()).toEqual(signals);
   });
 
   test("标题字重 500，没有加粗；除了浮层没有阴影；没有内联样式属性", async ({ page }) => {

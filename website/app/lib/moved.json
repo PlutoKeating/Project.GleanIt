@@ -13,7 +13,11 @@
   ],
   [
     "/docs/advanced/other-machines",
-    "/docs/advanced/self-host-hub"
+    "/docs/guide/devices"
+  ],
+  [
+    "/docs/advanced/self-host-hub",
+    "/docs/guide/devices"
   ],
   [
     "/docs/advanced/custom-adapter",

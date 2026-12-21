@@ -11,7 +11,7 @@ import {
   isDeleted,
   verifyAccessToken,
 } from "./causally";
-import { csv, DEFAULTS, type Env } from "./config";
+import { csv, DEFAULTS, stunServers, type Env } from "./config";
 import { accountMetadataRoute } from './account-metadata';
 import { parseConfig } from "@plutokeating/release-kit";
 import { createReleases } from "@plutokeating/release-kit/server";
@@ -120,6 +120,11 @@ export function makeApp(env: Env): Hono<AppEnv> {
 
   app.get("/health", (c) =>
     c.json({ status: "ok", name: "gleanit-api", version: c.env.APP_VERSION ?? DEFAULTS.APP_VERSION }),
+  );
+
+  // 公共 STUN 清单：只含服务器地址，不含任何账号或设备信息，所以不要求登录。
+  app.get("/api/stun", (c) =>
+    c.json({ servers: stunServers(c.env.STUN_SERVERS) }, 200, { "Cache-Control": "no-store" }),
   );
 
   // A release-only deployment does not register any account or device handlers.

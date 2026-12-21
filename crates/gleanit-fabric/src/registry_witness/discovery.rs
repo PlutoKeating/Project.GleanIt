@@ -1,4 +1,4 @@
-//! Device-signed rendezvous hints. This module cannot open a data stream or select a relay.
+//! 设备签名的会合提示。这个模块不能打开数据流，也没有任何中继可选。
 use super::{RegistryWitness, denied, now};
 use gleanit_crypto::{
     hex_decode_fixed, hex_encode, roster::VerifiedRosterPrefix, verify_ed25519_signature,
@@ -28,7 +28,8 @@ pub enum Nat {
 pub struct Network {
     pub candidates: Vec<SocketAddr>,
     pub nat: Nat,
-    pub relay_reachable: bool,
+    /// 对称型 NAT 上相邻映射的端口差；未知或不适用时为 `None`。
+    pub port_step: Option<i32>,
 }
 
 pub(crate) fn candidate(a: &SocketAddr) -> bool {
@@ -55,13 +56,13 @@ struct Presence {
     nonce: Uuid,
     candidates: Vec<String>,
     nat: Nat,
-    relay: bool,
+    port_step: Option<i32>,
     signature: String,
 }
 impl Presence {
     fn message(&self, r: &RegistryWitness) -> String {
         json!([
-            "gleanit/presence/v1",
+            "gleanit/presence/v2",
             hex_encode(&r.sub),
             r.agent,
             self.device_id,
@@ -70,7 +71,7 @@ impl Presence {
             self.nonce,
             self.candidates,
             self.nat,
-            self.relay
+            self.port_step
         ])
         .to_string()
     }
@@ -92,17 +93,17 @@ struct Round {
     members: [Presence; 2],
 }
 
-/// Only for the later iroh bootstrap / direct-path attempt. Not proof of connectivity.
+/// 只供随后的直连尝试使用，不是连通性的证明。
 pub struct PunchHint {
     pub peer_key: [u8; 32],
     pub candidates: Vec<SocketAddr>,
     pub nat: Nat,
-    pub relay_reachable: bool,
+    pub port_step: Option<i32>,
     pub handshake_nonce: Uuid,
     pub punch_at_ms: u64,
 }
 
-/// One per peer. The caller remains waiting on a failed bootstrap or unproven direct path.
+/// 每个对端一份。直连尝试失败后，调用方按它退避等待。
 #[derive(Default)]
 pub struct DirectWait {
     failures: u32,
@@ -176,7 +177,7 @@ impl<'a> DiscoveryClient<'a> {
             p.tip == roster.checkpoint.tip
                 && p.candidates == candidates
                 && p.nat == network.nat
-                && p.relay == network.relay_reachable
+                && p.port_step == network.port_step
                 && p.issued_at <= at + 2000
                 && at < p.issued_at + TTL / 2
         });
@@ -189,7 +190,7 @@ impl<'a> DiscoveryClient<'a> {
                 nonce: Uuid::new_v4(),
                 candidates,
                 nat: network.nat,
-                relay: network.relay_reachable,
+                port_step: network.port_step,
                 signature: String::new(),
             };
             p.signature = hex_encode(&r.device.sign_bytes(p.message(r).as_bytes())?);
@@ -284,6 +285,9 @@ impl<'a> DiscoveryClient<'a> {
             || other.issued_at > at + 2000
             || other.issued_at.saturating_add(TTL) <= punch
             || other.candidates.len() > 8
+            || other
+                .port_step
+                .is_some_and(|s| s == 0 || s.unsigned_abs() > 4096)
             || round.handshake_nonce.get_version_num() != 4
         {
             return Err(denied("stale or invalid rendezvous"));
@@ -308,7 +312,7 @@ impl<'a> DiscoveryClient<'a> {
             peer_key: pk,
             candidates,
             nat: other.nat,
-            relay_reachable: other.relay,
+            port_step: other.port_step,
             handshake_nonce: round.handshake_nonce,
             punch_at_ms: punch,
         })

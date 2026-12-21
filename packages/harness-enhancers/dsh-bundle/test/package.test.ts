@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const license = readFileSync(join(root, "../../../LICENSE"), "utf8");
 const patch = readFileSync(join(root, "cordis.patch.yml"), "utf8");
 const manifest: Record<string, unknown> = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 
@@ -41,7 +42,8 @@ test("补丁插入一个带注入的宿主插件", () => {
 test("包清单与 dsh bundle 声明", () => {
   assert.equal(manifest["name"], "gleanit-dsh-bundle");
   assert.equal(manifest["version"], JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
-  assert.equal(manifest["license"], "Apache-2.0");
+  assert.equal(manifest["license"], "SEE LICENSE IN LICENSE");
+  assert.equal(readFileSync(join(root, "LICENSE"), "utf8"), license);
   assert.equal(manifest["type"], "module");
   assert.equal(manifest["main"], "./lib/index.js");
   assert.deepEqual(manifest["files"], ["lib/", "cordis.patch.yml", "README.md", "LICENSE"]);
@@ -74,7 +76,8 @@ test("平台子包带 os/cpu 约束", () => {
     );
     assert.equal(child["name"], `gleanit-dsh-bundle-${dir}`);
     assert.equal(child["version"], JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
-    assert.equal(child["license"], "Apache-2.0");
+    assert.equal(child["license"], "SEE LICENSE IN LICENSE");
+    assert.equal(readFileSync(join(root, "platform", dir, "LICENSE"), "utf8"), license);
     assert.deepEqual(child["os"], constraint.os);
     assert.deepEqual(child["cpu"], constraint.cpu);
   }

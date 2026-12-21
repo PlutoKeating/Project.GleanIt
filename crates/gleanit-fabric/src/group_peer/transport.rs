@@ -1,9 +1,8 @@
 use super::*;
-use gleanit_types::DeviceId;
-use iroh::{
-    Endpoint, EndpointAddr,
-    endpoint::{Connection, RecvStream, SendStream, WeakConnectionHandle},
+use crate::net::{
+    Connection, Endpoint, EndpointAddr, RecvStream, SendStream, WeakConnectionHandle,
 };
+use gleanit_types::DeviceId;
 use std::{
     future::Future,
     sync::{Arc, RwLock},

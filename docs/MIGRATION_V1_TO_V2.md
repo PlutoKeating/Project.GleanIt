@@ -14,7 +14,7 @@ GleanIt V2 与 V1 不是同一个产品线：数据模型、运行时与安全�
 | V1 Gateway JSON-RPC（Flutter ↔ runtime 的私有 RPC） | **完全移除** | `gleanitd` 本地认证 IPC（UDS `0600` / `127.0.0.1` + 路径能力令牌） |
 | 单包内置 `HandsService` 无障碍服务 | **完全移除** | 2.0.0 不分发屏幕自动化能力；移动端不在 GA 范围 |
 | 明文 `quetzal.db` 作为唯一事实源 | **不再是事实源** | SQLite WAL 只是物化视图；事实源是签名事件链，可重放重建 |
-| V1 的"仅学习研究、不牟利"限制 | **移除** | `Apache-2.0`（核心/客户端）+ `AGPL-3.0-only`（`hub/`）双层许可 |
+| V1 的"仅学习研究、不牟利"限制 | **移除** | V2 按组件授权。自 3.0.0 起，项目自有内容采用 [MITNC-1.0](../LICENSE) |
 
 V1 的模型供应商适配、提示词模板与工具脚本**不会**自动迁移；它们需要按 V2 的
 `packages/harness-enhancers/`、通道包与领域包形态重写。未接入运行的旧能力包已从 GA 移除。
@@ -24,7 +24,7 @@ V1 的模型供应商适配、提示词模板与工具脚本**不会**自动迁�
 1. **只读备份**整个 V1 家目录（以你实际使用的路径为准）与所有 `quetzal.db` 库文件。
 2. 确认 V1 灵魂目录包含 `.soul-spec.json`；支持 `v1`–`v14`，更高版本会被拒绝。
 3. 准备一个**全新的** `GLEANIT_HOME`，不要指向 V1 目录。
-4. 确认 `glit` 与 `gleanitd` 版本一致（同一 release）；迁移可离线执行，不需要 Hub。
+4. 确认 `glit` 与 `gleanitd` 版本一致（同一 release）；迁移可离线执行，不需要联网。
 
 ```bash
 export GLEANIT_HOME="$HOME/.gleanit-v2"

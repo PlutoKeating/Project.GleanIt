@@ -61,9 +61,9 @@ async fn scope_source_ref_cursor_and_missing_fail_closed() -> TestResult {
             5 => req.checkpoint.seq += 1,
             _ => req.checkpoint.commitment = "ff".repeat(32),
         }
-        // Raw authorized TLS peer exercises SERVER scope checks, not client validation.
+        // Raw authorized peer exercises SERVER scope checks, not client validation.
         let raw = raw(&f.b).await?;
-        let conn = raw.connect(f.na.endpoint_addr()?, INGRESS_ALPN).await?;
+        let conn = dial(&raw, f.na.endpoint_addr()?).await?;
         let (mut send, mut recv) = conn.open_bi().await?;
         frame(&mut send, &serde_json::to_vec(&req)?).await?;
         let response =
@@ -203,17 +203,24 @@ impl gleanit_fabric::peer_keys::PeerKeyHandler for NoKeys {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn stranger_no_registry_and_relay_only_are_denied() -> TestResult {
+async fn stranger_no_registry_and_addressless_are_denied() -> TestResult {
     let f = Fixture::new().await?;
     let stranger = gleanit_crypto::DeviceIdentity::generate(gleanit_types::DeviceId::new_v4())?;
     let raw = raw(&stranger).await?;
-    if let Ok(conn) = raw.connect(f.na.endpoint_addr()?, INGRESS_ALPN).await {
-        assert!(
-            tokio::time::timeout(Duration::from_secs(2), conn.closed())
-                .await
-                .is_ok()
-        );
+    // Authorization is checked per dial: a stranger normally gets no answer. If a
+    // session is ever handed out, a well-formed request on it must stay unserved.
+    if let Ok(conn) = dial(&raw, f.na.endpoint_addr()?).await {
+        let (mut send, mut recv) = conn.open_bi().await?;
+        frame(
+            &mut send,
+            &serde_json::to_vec(&f.request(IngressPart::Manifest))?,
+        )
+        .await?;
+        let served =
+            tokio::time::timeout(Duration::from_secs(2), recv.read_to_end(MAX_REQUEST_BYTES)).await;
+        assert!(!matches!(served, Ok(Ok(bytes)) if !bytes.is_empty()));
     }
+    assert_eq!(f.handler.calls.load(Ordering::SeqCst), 0);
     let node = gleanit_fabric::FabricNode::bind(config(&f.b, &f.ring), None).await?;
     assert!(
         node.install_ingress_handler(f.scope.clone(), f.handler.clone())
@@ -235,9 +242,12 @@ async fn stranger_no_registry_and_relay_only_are_denied() -> TestResult {
         std::time::Instant::now() + Duration::from_secs(60),
     )?)?;
     assert!(node.open_ingress(f.na.endpoint_addr()?).await.is_err());
-    let relay = gleanit_fabric::EndpointAddr::new(f.na.endpoint_id()?)
-        .with_relay_url("https://localhost:1".parse()?);
-    assert!(f.nb.open_ingress(relay).await.is_err());
+    // An address that names the device but carries no direct address is refused.
+    let addressless = gleanit_fabric::EndpointAddr::new(f.na.endpoint_id()?);
+    assert!(matches!(
+        f.nb.open_ingress(addressless).await,
+        Err(IngressError::Unauthorized)
+    ));
     raw.close().await;
     node.shutdown().await;
     f.close().await
@@ -247,18 +257,19 @@ async fn stranger_no_registry_and_relay_only_are_denied() -> TestResult {
 async fn oversized_and_partial_requests_and_idle_connection_are_bounded() -> TestResult {
     let f = Fixture::new().await?;
     let raw = raw(&f.b).await?;
+    // The last entry is the idle case: the serving side only learns of a session
+    // from its first stream, so idle means a stream that never carries a byte.
     for prefix in [
         vec![255; 4],
         vec![0, 0],
         (MAX_REQUEST_BYTES as u32).to_be_bytes().to_vec(),
+        Vec::new(),
     ] {
-        let conn = raw.connect(f.na.endpoint_addr()?, INGRESS_ALPN).await?;
+        let conn = dial(&raw, f.na.endpoint_addr()?).await?;
         let (mut send, _recv) = conn.open_bi().await?;
         send.write_all(&prefix).await?;
         tokio::time::timeout(Duration::from_secs(7), conn.closed()).await?;
     }
-    let conn = raw.connect(f.na.endpoint_addr()?, INGRESS_ALPN).await?;
-    tokio::time::timeout(Duration::from_secs(7), conn.closed()).await?;
     assert_eq!(f.handler.calls.load(Ordering::SeqCst), 0);
     raw.close().await;
     f.close().await
@@ -308,8 +319,7 @@ async fn client_hung_peer_timeout_and_cancellation_close_even_retained_channel()
     let addr = raw.addr();
     for cancel in [true, false] {
         let accept = async {
-            let incoming = raw.accept().await.ok_or("incoming")?;
-            let conn = incoming.await?;
+            let conn = raw.accept().await.ok_or("incoming")?;
             let (_send, _recv) = conn.accept_bi().await?;
             tokio::time::timeout(Duration::from_secs(7), conn.closed()).await?;
             TestResult::Ok(())
@@ -347,14 +357,17 @@ async fn expired_registry_never_falls_back_to_installed_handler() -> TestResult 
     tokio::time::sleep(Duration::from_secs(21)).await;
     assert!(f.nb.open_ingress(f.na.endpoint_addr()?).await.is_err());
     f.wb.refresh_roster().await?;
-    let mut channel = f.nb.open_ingress(f.na.endpoint_addr()?).await?;
-    assert!(
-        channel
-            .request(f.request(IngressPart::Manifest))
-            .await
-            .is_err()
-    );
-    drop(channel);
+    // Only the dialer is fresh again. The serving node checks its own expired
+    // Registry on every dial, so it either never answers or never serves.
+    if let Ok(mut channel) = f.nb.open_ingress(f.na.endpoint_addr()?).await {
+        assert!(
+            channel
+                .request(f.request(IngressPart::Manifest))
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(f.handler.calls.load(Ordering::SeqCst), 0);
     f.close().await
 }
 
@@ -363,7 +376,7 @@ async fn raw_peer_cannot_skip_pages_or_rebind_a_cursor_to_another_ref() -> TestR
     let f = Fixture::new().await?;
     let raw = raw(&f.b).await?;
     for change_ref in [false, true] {
-        let conn = raw.connect(f.na.endpoint_addr()?, INGRESS_ALPN).await?;
+        let conn = dial(&raw, f.na.endpoint_addr()?).await?;
         let (mut send, mut recv) = conn.open_bi().await?;
         frame(
             &mut send,
@@ -400,7 +413,7 @@ async fn registry_revocation_during_backpressured_page_stops_payload() -> TestRe
     let mut f = Fixture::new().await?;
     f.handler.large.store(true, Ordering::SeqCst);
     let raw = raw(&f.b).await?;
-    let conn = raw.connect(f.na.endpoint_addr()?, INGRESS_ALPN).await?;
+    let conn = dial(&raw, f.na.endpoint_addr()?).await?;
     let (mut send, mut recv) = conn.open_bi().await?;
     frame(
         &mut send,
@@ -425,7 +438,7 @@ async fn registry_revocation_during_backpressured_page_stops_payload() -> TestRe
         }))?,
     )
     .await?;
-    // Do not consume the page; real QUIC flow control holds the writer in I/O.
+    // Do not consume the page; transport flow control holds the writer in I/O.
     tokio::time::timeout(Duration::from_secs(2), notification.notified()).await?;
     f.revoke_b().await?;
     tokio::time::timeout(Duration::from_secs(2), conn.closed()).await?;
@@ -443,7 +456,7 @@ async fn client_rejects_oversized_response_prefix_without_reading_a_body() -> Te
     let f = Fixture::new().await?;
     let raw = raw(&f.a).await?;
     let server = async {
-        let conn = raw.accept().await.ok_or("incoming")?.await?;
+        let conn = raw.accept().await.ok_or("incoming")?;
         let (mut send, mut recv) = conn.accept_bi().await?;
         recv.read_to_end(MAX_REQUEST_BYTES + 4).await?;
         let header = b"{\"missing\":false,\"last_key\":null,\"done\":true}";

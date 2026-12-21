@@ -36,7 +36,7 @@ export const messages: Messages = {
         { kind: "cmd", label: "启动本机后台服务：", head: "Terminal", text: "glit up" },
         {
           kind: "p",
-          text: "支持托盘的桌面环境中，可从 GleanIt 的琥珀圆形图标查看状态。没有托盘时，也可以运行 `glit open` 打开本机管理页面。",
+          text: "支持托盘的桌面环境中，可从 GleanIt 的浪图标查看状态。没有托盘时，也可以运行 `glit open` 打开本机管理页面。",
         },
         {
           kind: "table",
@@ -107,7 +107,7 @@ export const messages: Messages = {
         { kind: "cmd", label: "Start the local background service:", head: "Terminal", text: "glit up" },
         {
           kind: "p",
-          text: "On desktops with tray support, use GleanIt's amber circular icon to check status. Without a tray, run `glit open` to open the local management page.",
+          text: "On desktops with tray support, use the GleanIt wave icon to check status. Without a tray, run `glit open` to open the local management page.",
         },
         {
           kind: "table",

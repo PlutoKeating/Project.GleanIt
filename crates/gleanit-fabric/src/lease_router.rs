@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+use crate::net::EndpointAddr;
 use gleanit_crypto::{PackCompartment, SealedPackfile};
 use gleanit_kernel::{
     BlindKernel, CapabilityInvocation, CapabilitySet, ExternalWriteDisposition, LeasePosture,
@@ -18,13 +19,10 @@ use gleanit_kernel::{
 };
 use gleanit_spine::MaterializedStore;
 use gleanit_types::{AgentId, ArtifactId, DeviceId, Epoch, GleanItError, Result, RunId};
-use iroh::EndpointAddr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::endpoint::{
-    FabricNode, FabricRpcRequest, FabricRpcResponse, HubClient, LeaseWitnessRecord,
-};
+use crate::endpoint::{FabricNode, FabricRpcRequest, FabricRpcResponse, LeaseWitnessRecord};
 use crate::sync_actor::{SpineSyncActor, SpineSyncBackend};
 
 const FABRIC_DELIVERY_SCHEMA: &str = "quetzalcoatl/v2/fabric-external-delivery-v1";
@@ -138,43 +136,6 @@ pub trait LeaseWitnessBackend: Send + Sync {
         device_id: DeviceId,
         witness_epoch: u64,
     ) -> Pin<Box<dyn Future<Output = Result<LeaseWitnessRecord>> + Send + 'a>>;
-}
-
-impl LeaseWitnessBackend for HubClient {
-    fn acquire_lease<'a>(
-        &'a self,
-        agent_id: AgentId,
-        device_id: DeviceId,
-        expected_epoch: u64,
-        ttl_ms: u64,
-    ) -> Pin<Box<dyn Future<Output = Result<LeaseWitnessRecord>> + Send + 'a>> {
-        Box::pin(async move {
-            self.acquire_lease(agent_id, device_id, expected_epoch, ttl_ms)
-                .await
-        })
-    }
-
-    fn renew_lease<'a>(
-        &'a self,
-        agent_id: AgentId,
-        device_id: DeviceId,
-        witness_epoch: u64,
-        ttl_ms: u64,
-    ) -> Pin<Box<dyn Future<Output = Result<LeaseWitnessRecord>> + Send + 'a>> {
-        Box::pin(async move {
-            self.renew_lease(agent_id, device_id, witness_epoch, ttl_ms)
-                .await
-        })
-    }
-
-    fn release_lease<'a>(
-        &'a self,
-        agent_id: AgentId,
-        device_id: DeviceId,
-        witness_epoch: u64,
-    ) -> Pin<Box<dyn Future<Output = Result<LeaseWitnessRecord>> + Send + 'a>> {
-        Box::pin(async move { self.release_lease(agent_id, device_id, witness_epoch).await })
-    }
 }
 
 /// 围栏租约协调器参数配置。
@@ -991,7 +952,7 @@ impl<C: MonotonicClock> FencedLeaseCoordinator<C> {
         };
         kernel.set_lease_posture(LeasePosture::PartitionLocal);
 
-        // 3. 若指定了在线对等节点，通过已打通的 iroh 直连流直接推送最新检查点并触发 <100ms 接班！
+        // 3. 若指定了在线对等节点，通过已打通的直连流直接推送最新检查点并触发 <100ms 接班！
         if let Some((fabric, target_addr)) = fabric_and_target {
             let resp = fabric
                 .send_rpc(

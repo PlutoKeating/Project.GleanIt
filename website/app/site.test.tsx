@@ -7,11 +7,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { CommandBar } from "./components/CommandBar";
-import { OpticalLayers, SiteShell } from "./components/SiteShell";
+import { Grain, SiteShell } from "./components/SiteShell";
 import { INSTALL_COMMAND, LANGS, SITE_ORIGIN, type Lang, localized } from "./i18n/core";
-import { officialHubNote } from "./i18n/hub";
 import type { Block, Messages } from "./lib/content";
-import { DOC_NAV, MOVED, NOT_FOUND_PATHS, PAGE_PATHS, isReadingPath, prerenderPaths } from "./lib/pages";
+import { DOC_NAV, MOVED, NOT_FOUND_PATHS, PAGE_PATHS, prerenderPaths } from "./lib/pages";
 import Connect from "./routes/docs/connect/route";
 import { messages as connectMessages } from "./routes/docs/connect/i18n";
 import Devices from "./routes/docs/devices/route";
@@ -26,8 +25,6 @@ import DocsIndex, { meta as docsMeta } from "./routes/docs/index/route";
 import { messages as indexMessages } from "./routes/docs/index/i18n";
 import Install from "./routes/docs/install/route";
 import { messages as installMessages } from "./routes/docs/install/i18n";
-import SelfHostHub from "./routes/docs/self-host-hub/route";
-import { messages as hubMessages } from "./routes/docs/self-host-hub/i18n";
 import Trust from "./routes/docs/trust/route";
 import { messages as trustMessages } from "./routes/docs/trust/i18n";
 import Download, { AssetDownload, meta as downloadMeta, releaseRegionProps, releaseStatus } from "./routes/download/route";
@@ -45,7 +42,6 @@ const DOC_PAGES: Record<string, { Page: ComponentType; messages: Messages }> = {
   "/docs/guide/devices": { Page: Devices, messages: devicesMessages },
   "/docs/guide/export": { Page: Export, messages: exportMessages },
   "/docs/guide/trust": { Page: Trust, messages: trustMessages },
-  "/docs/advanced/self-host-hub": { Page: SelfHostHub, messages: hubMessages },
 };
 
 const TOP: Record<string, ComponentType> = { "/": Home, "/download": Download, "/about": Info, "/privacy": Info, "/terms": Info };
@@ -55,7 +51,7 @@ type Rendered = { path: string; bare: string; lang: Lang; html: string; text: st
 function render(path: string, Page: ComponentType): string {
   return renderToStaticMarkup(
     <MemoryRouter initialEntries={[path]}>
-      <OpticalLayers reading={isReadingPath(path)} />
+      <Grain />
       <SiteShell>
         <Page />
       </SiteShell>
@@ -134,7 +130,7 @@ describe("site map", () => {
       expect(live.has(from), from).toBe(false);
       expect(live.has(to), to).toBe(true);
     }
-    for (const gone of ["linux", "macos", "windows", "multi-body", "other-machines", "custom-adapter", "spine-backup"]) {
+    for (const gone of ["linux", "macos", "windows", "multi-body", "other-machines", "self-host-hub", "custom-adapter", "spine-backup"]) {
       expect(DOC_NAV.some((d) => d.path.endsWith(`/${gone}`)), gone).toBe(false);
     }
   });
@@ -174,10 +170,10 @@ describe("page shell", () => {
       ]);
     }
   });
-  it("puts the optical horizon and the grain first, and wraps the content in .gleanit-page", () => {
+  it("puts the grain first, draws no light layer, and wraps the content in .gleanit-page", () => {
     for (const page of pages) {
-      expect(page.html, page.path).toMatch(/^<div class="gleanit-optical-horizon[^"]*" aria-hidden="true"><\/div><div class="gleanit-grain" aria-hidden="true"><\/div><div class="gleanit-page/);
-      expect(count(page.html, 'class="gleanit-optical-horizon'), page.path).toBe(1);
+      expect(page.html, page.path).toMatch(/^<div class="gleanit-grain" aria-hidden="true"><\/div><div class="gleanit-page/);
+      expect(page.html, page.path).not.toMatch(/gleanit-optical-horizon|gleanit-dusk/);
       expect(page.html.endsWith("</footer></div>"), page.path).toBe(true);
     }
   });
@@ -194,9 +190,7 @@ describe("page shell", () => {
 
   it("uses reading mode on documentation pages and only there", () => {
     for (const page of pages) {
-      const reading = page.html.startsWith('<div class="gleanit-optical-horizon is-reading gleanit-dusk"');
-      expect(reading, page.path).toBe(page.kind === "doc");
-      expect(page.html.includes("site-reading"), page.path).toBe(page.kind === "doc");
+      expect(page.html.includes('class="gleanit-page site-reading"'), page.path).toBe(page.kind === "doc");
     }
   });
 
@@ -215,10 +209,10 @@ describe("page shell", () => {
     for (const page of pages) expect(count(page.html, "<h1"), page.path).toBe(1);
   });
 
-  it("marks the brand with the spectrum wordmark in the nav bar, at most twice per page", () => {
+  it("marks the brand with the app icon and the two-tone wordmark in the nav bar, at most twice per page", () => {
     for (const page of pages) {
-      expect(page.html, page.path).toMatch(/class="gleanit-brand"[^>]*><svg class="site-brand-icon"[^>]*width="24" height="24".*?<\/svg><span class="gleanit-wordmark">GleanIt<\/span>/);
-      expect(count(page.html, "gleanit-wordmark"), page.path).toBeLessThanOrEqual(2);
+      expect(page.html, page.path).toMatch(/class="gleanit-brand"[^>]*><svg class="site-brand-icon" viewBox="0 0 1024 1024"[^>]*>.*?<\/svg><span class="gleanit-wordmark"><span class="gleanit-wordmark-accent">Glean<\/span>It<\/span>/);
+      expect(count(page.html, "class=\"gleanit-wordmark\""), page.path).toBeLessThanOrEqual(2);
     }
   });
 
@@ -311,8 +305,23 @@ describe("design system hard rules", () => {
     expect(new Set(noteYs).size).toBe(2);
   });
 
-  it("shows a figure or a hairline rail on every page instead of stacking text", () => {
-    for (const page of pages.filter((p) => p.kind !== "missing")) {
+  it("gives each information page a local home link, breadcrumb and one reading column", () => {
+    for (const page of pages.filter((p) => p.kind === "info")) {
+      const home = localized(page.lang, "/");
+      expect(page.html, page.path).toMatch(new RegExp(`<div class="site-info-head"><a [^>]*href="${home}"`));
+      expect(page.html, page.path).toMatch(/<nav class="site-info-crumbs"[^>]*>.*?aria-current="page"/);
+      expect(count(page.html, '<article class="site-info-body">'), page.path).toBe(1);
+      expect(page.html, page.path).toContain("<section><h2>");
+      expect(page.text, page.path).toContain("PlutoKeating");
+      if (page.bare === "/terms") {
+        expect(page.text).toContain("MITNC-1.0");
+        expect(page.html).toContain("https://github.com/PlutoKeating/Project.GleanIt/blob/main/LICENSE");
+      }
+    }
+  });
+
+  it("shows a figure, table or hairline rail on landing and documentation pages", () => {
+    for (const page of pages.filter((p) => p.kind === "landing" || p.kind === "doc")) {
       const structure = count(page.html, 'class="gleanit-diagram"') + count(page.html, /class="gleanit-rail[ "]/g) + count(page.html, "<table");
       expect(structure, page.path).toBeGreaterThanOrEqual(1);
     }
@@ -456,14 +465,11 @@ describe("copy matches the product", () => {
     }
   });
 
-  it("says the official Hub sentence in one place in the source, shown on the two Hub pages only", () => {
-    for (const lang of LANGS) {
-      for (const page of pages.filter((p) => p.lang === lang && p.kind !== "missing")) {
-        const expected = page.bare === "/docs/guide/devices" || page.bare === "/docs/advanced/self-host-hub" ? 1 : 0;
-        expect(count(page.text, officialHubNote[lang]), page.path).toBe(expected);
-        if (expected === 0) expect(page.text, page.path).not.toMatch(/官方 Hub|official Hub/i);
-      }
+  it("never describes a relay, bootstrap node or self-hosted hub: devices connect directly", () => {
+    for (const page of pages.filter((p) => p.kind !== "missing")) {
+      expect(page.text, page.path).not.toMatch(/\bHub\b|bootstrap|引导服务|QAD|iroh|AGPL/i);
     }
+    expect(MOVED).toContainEqual(["/docs/advanced/self-host-hub", "/docs/guide/devices"]);
   });
 
 });

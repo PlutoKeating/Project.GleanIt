@@ -114,14 +114,14 @@ export function GovernanceCompact({ lang }: { lang: Lang }) {
   );
 }
 
-/* ── 多设备：两台设备经 Hub 同步，Hub 只见密文 ─────────────────────── */
+/* ── 多设备：两台设备直连同步，中间没有中继，内容不经过云端 ─────────── */
 
 type TopologyLabels = {
   aria: string;
   a: string;
   aNote: string;
-  hub: string;
-  hubNote: string;
+  link: string;
+  linkNote: string;
   b: string;
   bNote: string;
   cipher: string;
@@ -130,26 +130,26 @@ type TopologyLabels = {
 
 const topology: Record<Lang, TopologyLabels> = {
   zh: {
-    aria: "拓扑图：已有的设备与新设备经 Hub 同步。两台设备上读得到内容；Hub 只转发密文，看不到内容。",
+    aria: "拓扑图：已有的设备与新设备直连同步，中间没有中继。两台设备上读得到内容；连接里只有密文，内容不经过云端。",
     a: "已有的设备",
     aNote: "内容在这里读得到",
-    hub: "Hub",
-    hubNote: "只转发密文",
+    link: "直连",
+    linkNote: "中间没有中继",
     b: "新设备",
     bNote: "配对后是同一个他",
     cipher: "密文",
-    blind: "看不到内容",
+    blind: "不经过云端",
   },
   en: {
-    aria: "Topology: the device you already have and a new device sync through a Hub. Content is readable on the two devices; the Hub only relays ciphertext and cannot see the content.",
+    aria: "Topology: the device you already have and a new device sync over a direct connection with no relay in between. Content is readable on the two devices; the connection carries only ciphertext, and content never goes through the cloud.",
     a: "Your current device",
     aNote: "content is readable here",
-    hub: "Hub",
-    hubNote: "relays ciphertext only",
+    link: "Direct connection",
+    linkNote: "no relay in between",
     b: "New device",
     bNote: "the same agent after pairing",
     cipher: "ciphertext",
-    blind: "cannot see the content",
+    blind: "never via the cloud",
   },
 };
 
@@ -165,8 +165,8 @@ export function TopologyWide({ lang }: { lang: Lang }) {
       <Box x={532} y={56} w={204} h={80} active />
       <T x={42} y={90} size={15} weight={500} fill={ink.white}>{t.a}</T>
       <T x={42} y={114} size={13}>{t.aNote}</T>
-      <T x={296} y={90} size={15} weight={500} fill={ink.white}>{t.hub}</T>
-      <T x={296} y={114} size={13}>{t.hubNote}</T>
+      <T x={296} y={90} size={15} weight={500} fill={ink.white}>{t.link}</T>
+      <T x={296} y={114} size={13}>{t.linkNote}</T>
       <T x={550} y={90} size={15} weight={500} fill={ink.white}>{t.b}</T>
       <T x={550} y={114} size={13}>{t.bNote}</T>
       <T x={253} y={170} size={12.5} anchor="middle" fill={ink.bright} mono>{t.cipher}</T>
@@ -190,8 +190,8 @@ export function TopologyCompact({ lang }: { lang: Lang }) {
       <Box x={24} y={280} w={312} h={76} active />
       <T x={42} y={60} size={15} weight={500} fill={ink.white}>{t.a}</T>
       <T x={42} y={84} size={13}>{t.aNote}</T>
-      <T x={42} y={184} size={15} weight={500} fill={ink.white}>{t.hub}</T>
-      <T x={42} y={208} size={13}>{t.hubNote}</T>
+      <T x={42} y={184} size={15} weight={500} fill={ink.white}>{t.link}</T>
+      <T x={42} y={208} size={13}>{t.linkNote}</T>
       <T x={318} y={208} size={12.5} anchor="end" fill={ink.subtle}>{t.blind}</T>
       <T x={42} y={312} size={15} weight={500} fill={ink.white}>{t.b}</T>
       <T x={42} y={336} size={13}>{t.bNote}</T>

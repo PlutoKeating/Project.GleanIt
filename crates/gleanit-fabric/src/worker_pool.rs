@@ -10,6 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
+use crate::net::{EndpointAddr, EndpointId};
 use gleanit_crypto::{
     DeviceIdentity, EpochKeyRing, SealedPackfile, hex_decode_fixed, hex_encode,
     verify_ed25519_signature,
@@ -21,7 +22,6 @@ use gleanit_kernel::{
 use gleanit_sandbox::{NetworkPolicy, SandboxCommand, SandboxMode, TicketRequest};
 use gleanit_spine::MaterializedStore;
 use gleanit_types::{AgentId, ArtifactId, DeviceId, Epoch, GleanItError, Result, RunId};
-use iroh::{EndpointAddr, EndpointId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

@@ -15,8 +15,7 @@ fn config() -> TestResult<ControlPlaneConfig> {
         "https://metadata.invalid",
         "https://issuer.invalid/",
         "synthetic-client",
-        "https://bootstrap.invalid",
-        7842,
+        &[],
     )?)
 }
 fn account(c: &ControlPlaneConfig) -> AccountMetadata {
@@ -213,8 +212,7 @@ impl Server {
             &origin,
             "https://synthetic-issuer.invalid/",
             "test-client",
-            "https://bootstrap.invalid",
-            7842,
+            &[],
         )?;
         let state = Arc::new(Mutex::new((
             Reply {

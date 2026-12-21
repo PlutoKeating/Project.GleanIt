@@ -6,7 +6,9 @@ GleanIt 唯一的自有界面在浏览器里的落地。它只做两件事：**�
 
 TypeScript（`strict`、`noUncheckedIndexedAccess`、无裸 `any`），原生 DOM，无框架，无远程依赖。页面由本机 `gleanitd` 同源托管，`glit open` 打开。
 
-导航旁的日月图标按钮在原页切换 `dark | morning`，默认深色；选择只保存在回环治理面的浏览器来源下，和官网互不影响。首屏脚本 `assets/theme.js` 在样式前恢复选择，并把旧命名空间里的 `light` 首次读取后迁移为 `morning`。晨光只替换调色变量，版式与控件几何保持不变；系统外观不会覆盖显式选择。字体、许可与光效随包离线提供。
+导航旁的日月图标按钮在原页切换 `dark | morning`，默认深色；选择只保存在回环治理面的浏览器来源下，和官网互不影响。首屏脚本 `assets/theme.js` 在样式前恢复选择，并把旧命名空间里的 `light` 首次读取后迁移为 `morning`。晨光只替换调色变量，版式与控件几何保持不变；系统外观不会覆盖显式选择。字体与许可随包离线提供；背景是纯底色，没有光效层。
+
+配色、字体与字标按 eWave 产品家族定稿（见设计系统 README 的「产品家族统一」）：深色底 `#161827`、身份色 `#9097F5`，晨光底 `#F6F5F1`、身份色 `#4950C2`；Sora 加 Noto Sans SC（中文用系统里的 Noto）。导航顶上的品牌是「标志＋字标」：标志来自仓库根的 `design/brand/`，字标「Glean」身份色、「It」文字色。
 
 ## 构建与测试
 
@@ -19,7 +21,7 @@ npm --prefix surfaces/web run build       # → dist/
 npm --prefix surfaces/web run preview     # 构建并起假守护进程：http://127.0.0.1:43117
 ```
 
-- `build`：esbuild 打出 `dist/assets/app.js`；设计系统的 `styles.css` 连同字体打成 `dist/assets/styles.css` 与 `dist/assets/fonts/*`，构建时从 `morning` token 提取晨光调色变量；内部 CSS 选择器保留 `light` 渲染别名，持久化合同仍只有 `dark | morning`。`scripts/optics.js` 原样复制为 `dist/assets/optics.js`。产物是纯静态文件，无内联脚本、无内联样式。
+- `build`：esbuild 打出 `dist/assets/app.js`；设计系统的 `styles.css` 连同字体打成 `dist/assets/styles.css` 与 `dist/assets/fonts/*`，构建时从 `morning` token 提取晨光调色变量；内部 CSS 选择器保留 `light` 渲染别名，持久化合同仍只有 `dark | morning`。`scripts/optics.js` 原样复制为 `dist/assets/optics.js`。`design/brand/gleanit-rounded.svg` 复制为 `dist/assets/favicon.svg`，页头标志与标签页图标共用。产物是纯静态文件，无内联脚本、无内联样式。
 - `test:e2e` 的 `e2e/global-setup.ts` 会构建 `dist`，并以临时 `GLEANIT_HOME` 启动**真实**的 `gleanitd`（`target/debug/gleanitd`，或 `GLEANIT_DAEMON_BIN` 指定的二进制；都没有时现场 `cargo build`）。启动不了时测试直接失败，不跳过。
 - `preview` 可加 `-- --scenario fresh` 看刚装好、什么都没有的样子。
 
@@ -29,8 +31,8 @@ npm --prefix surfaces/web run preview     # 构建并起假守护进程：http:/
 
 | 栏 | 内容 |
 | --- | --- |
-| 左：导航 | 品牌名（回到总览）与八页的入口；有事在等的那一页旁有一个琥珀色信号点。守护进程联系不上时，上方多一行状态词与下一步 |
-| 中：正文 | 当前页。光学地平线只落在这里 |
+| 左：导航 | 品牌名（回到总览）与八页的入口；有事在等的那一页旁有一个琥珀色信号词（「待签署」「未接上」「落后」或「N 处」），不用圆点。守护进程联系不上时，上方多一行状态词与下一步 |
+| 中：正文 | 当前页。透明，与两侧栏用 1px 分隔线分开 |
 | 右：出处 | 当前选中条目的来历；没有选中时是这一页的一句话说明，永不留空 |
 
 窄屏（≤ 900px）：导航收成顶部一行可横向滚动的入口；出处栏变成正文下方的一段，选中条目后跟到它正下方。
@@ -79,11 +81,11 @@ npm --prefix surfaces/web run preview     # 构建并起假守护进程：http:/
 ## 无障碍
 
 - 地标：`header`（品牌与导航）、`nav`、`main`、`aside`（出处）。每页恰好一个 `h1`；换页后焦点落到它上面。
-- 第一个 Tab 停靠点是「跳到正文」。所有控件都有 1px 冰蓝的可见焦点环。
+- 第一个 Tab 停靠点是「跳到正文」。所有控件都有 1px 身份色（`--gleanit-ice`）的可见焦点环。
 - 一组可选的条目只占一个 Tab 停靠点，组内用方向键、Home、End 移动；分段控件同理。
 - 重绘之后焦点回到原来的控件；写操作在途时用 `aria-disabled` 而不是 `disabled`，焦点不会掉出页面。
 - 抹除与吊销用原生 `<dialog>`：焦点圈在里面，Esc 取消，关闭后回到触发它的按钮。
-- 颜色从不是唯一信号：冰蓝（已生效、已验证、通）与琥珀（需要你、是你说的、不通）总带着文字。
+- 颜色从不是唯一信号：身份色（沿用名冰蓝，已生效、已验证、通）与琥珀（需要你、是你说的、不通）总带着文字。
 
 ## 假守护进程
 
@@ -103,7 +105,7 @@ npm --prefix surfaces/web run preview     # 构建并起假守护进程：http:/
 
 ```
 surfaces/web/
-├── index.html              # 骨架：光学地平线、胶片颗粒、.gleanit-page
+├── index.html              # 骨架：胶片颗粒、.gleanit-page
 ├── build.mjs
 ├── src/
 │   ├── main.ts

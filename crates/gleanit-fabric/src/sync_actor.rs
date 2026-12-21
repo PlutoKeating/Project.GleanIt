@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
-//! `SpineSyncActor` — 密文 `SealedPackfile` 的 `iroh` P2P 直连同步与 `gleanit-hub` 错峰异步同步器。
+//! `SpineSyncActor` — 密文 `SealedPackfile` 的设备间直连同步，以及经可插拔暂存后端的错峰同步。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -9,13 +9,13 @@ use std::pin::Pin;
 
 use std::str::FromStr;
 
+use crate::net::{EndpointAddr, EndpointId};
 use gleanit_crypto::SealedPackfile;
 use gleanit_kernel::BlindKernel;
 use gleanit_spine::MaterializedStore;
 use gleanit_types::{AgentId, ArtifactId, DeviceId, Epoch, GleanItError, Result};
-use iroh::{EndpointAddr, EndpointId, RelayUrl};
 
-use crate::endpoint::{FabricNode, FabricRpcRequest, FabricRpcResponse, HubClient, SyncDiagnostic};
+use crate::endpoint::{FabricNode, FabricRpcRequest, FabricRpcResponse, SyncDiagnostic};
 
 /// Packfile 同步统计报告。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -45,7 +45,7 @@ pub struct PeerSyncOutcome {
     pub pulled_packs: Vec<SealedPackfile>,
 }
 
-/// 异步 Packfile 远端暂存后端抽象（生产绑定 `HubClient`，混沌仿真可挂载带故障注入的零知识 Hub）。
+/// 异步 Packfile 远端暂存后端抽象。产品不提供云端暂存；这个抽象供混沌仿真挂载带故障注入的后端。
 pub trait SpineSyncBackend: Send + Sync {
     fn upload_pack<'a>(
         &'a self,
@@ -60,29 +60,6 @@ pub trait SpineSyncBackend: Send + Sync {
         device_id: DeviceId,
         after_seq: u64,
     ) -> PackfileBatchFuture<'a>;
-}
-
-impl SpineSyncBackend for HubClient {
-    fn upload_pack<'a>(
-        &'a self,
-        agent_id: AgentId,
-        _device_id: DeviceId,
-        pack: &'a SealedPackfile,
-    ) -> Pin<Box<dyn Future<Output = Result<u64>> + Send + 'a>> {
-        Box::pin(async move { self.upload_packfile(agent_id, pack).await })
-    }
-
-    fn fetch_packs_after<'a>(
-        &'a self,
-        agent_id: AgentId,
-        _device_id: DeviceId,
-        after_seq: u64,
-    ) -> Pin<Box<dyn Future<Output = Result<(u64, Vec<SealedPackfile>)>> + Send + 'a>> {
-        Box::pin(async move {
-            self.list_and_download_packfiles(agent_id, after_seq, 200)
-                .await
-        })
-    }
 }
 
 /// 状态脊柱双模同步器。
@@ -206,7 +183,7 @@ impl SpineSyncActor {
         })
     }
 
-    /// 只做 `iroh` 直连网络交换（零内核锁、零脊柱写入）：推送本地新包 + 拉取远端缺包。
+    /// 只做直连网络交换（零内核锁、零脊柱写入）：推送本地新包 + 拉取远端缺包。
     pub async fn exchange_with_peer(
         fabric: &FabricNode,
         peer_addr: EndpointAddr,
@@ -284,25 +261,21 @@ impl SpineSyncActor {
         result
     }
 
-    /// 按 Hub 发现的 `endpoint_id_hex` + Relay 基址主动拨号并完成一次直连 Packfile 交换。
+    /// 按设备公钥的十六进制与其直达地址主动拨号，完成一次直连 Packfile 交换。
     /// 网络本身不含明文/记忆内容，仅传输已签名加密的 `SealedPackfile`。
     pub async fn sync_with_peer_by_endpoint(
         fabric: &FabricNode,
         endpoint_id_hex: &str,
-        relay_url: Option<&str>,
+        addrs: &[std::net::SocketAddr],
         agent_id: AgentId,
         sender_device_id: DeviceId,
         plan: &PeerSyncPlan,
     ) -> Result<PeerSyncOutcome> {
         let id = EndpointId::from_str(endpoint_id_hex)
             .map_err(|e| GleanItError::invalid_id("EndpointId", e.to_string()))?;
-        let mut addr = EndpointAddr::new(id);
-        if let Some(raw) = relay_url.filter(|r| !r.trim().is_empty()) {
-            let relay = RelayUrl::from_str(raw).map_err(|e| GleanItError::SerializationError {
-                detail: format!("非法 Hub Relay URL ({raw}): {e}"),
-            })?;
-            addr = addr.with_relay_url(relay);
-        }
+        let addr = addrs
+            .iter()
+            .fold(EndpointAddr::new(id), |a, ip| a.with_ip_addr(*ip));
         fabric.register_peer_addr(addr.clone());
         Self::exchange_with_peer(fabric, addr, agent_id, sender_device_id, plan).await
     }
@@ -338,7 +311,7 @@ impl SpineSyncActor {
         Self::ingest_packfiles_and_rehydrate(kernel, &outcome.pulled_packs, local_trusted_wall_ms)
     }
 
-    /// 经由 `iroh` 直连流与在线对等节点双向同步 `SealedPackfile`（计划 → 网络 → 合入三阶段编排）。
+    /// 经由直连流与在线对等节点双向同步 `SealedPackfile`（计划 → 网络 → 合入三阶段编排）。
     pub async fn sync_with_peer<S: MaterializedStore>(
         &mut self,
         kernel: &mut BlindKernel<S>,

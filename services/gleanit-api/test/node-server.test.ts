@@ -31,6 +31,11 @@ it('requires explicit production identity and host configuration', () => {
   expect(() => nodeConfig({ GLEANIT_HOME: '/synthetic', ...env, APP_ENV: 'development', LISTEN_HOST: '0.0.0.0' })).toThrow(/loopback/);
 });
 
+it('passes the configured STUN list through to the application', () => {
+  expect(nodeConfig({ GLEANIT_HOME: '/synthetic', ...env }).env.STUN_SERVERS).toBeUndefined();
+  expect(nodeConfig({ GLEANIT_HOME: '/synthetic', ...env, STUN_SERVERS: 'stun.example.test:3478' }).env.STUN_SERVERS).toBe('stun.example.test:3478');
+});
+
 it('never forwards unknown non-API paths to Pages, itself or the official service', async () => {
   const service = await start();
   const response = await httpFetch(service.origin + '/unknown', { headers: { Host: 'metadata.example' } });

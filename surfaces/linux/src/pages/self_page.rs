@@ -271,7 +271,6 @@ impl SelfPage {
                 list.set_widget_name("evidence");
                 for evidence in &change.evidence {
                     let row = hbox(10);
-                    row.append(&crate::ui::dot(Tone::Quiet));
                     let label = text(
                         &format!("在 {} 里的一次相处", evidence.host),
                         &["gleanit-body"],
@@ -403,7 +402,6 @@ impl SelfPage {
             for item in &lately.read {
                 let selection = Selection::Read(item.id.clone());
                 let row = hbox(10);
-                row.append(&crate::ui::dot(Tone::Quiet));
                 row.append(&text(
                     &excerpt(&read_gist(&item.text), 48),
                     &["gleanit-body"],

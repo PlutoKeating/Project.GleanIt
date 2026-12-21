@@ -1,32 +1,56 @@
-//! Registry coordination has no pack, RPC handler, or upload API. The only
-//! operation a verified hint can start is a handshake on the data UDP socket.
+//! 经 `gleanit-api` 的会合：登记本端的候选地址与 NAT 判定，取得对端的同类信息与约定的打洞时刻，
+//! 按打洞计划在数据端口上建立直连。这里没有包、RPC 处理或上传接口；
+//! 一条经过验证的提示能触发的唯一操作是在数据 UDP 端口上发起握手。
 use super::*;
 use crate::registry_witness::{
     RegistryWitness, VerifiedPeers,
-    discovery::{DirectWait, DiscoveryClient, Nat, Network, PunchHint, candidate},
+    discovery::{DirectWait, DiscoveryClient, Network, PunchHint, candidate},
     now,
 };
+use crate::transport::{meet, punch};
 use tokio::task::JoinSet;
 
-fn network(addr: &EndpointAddr) -> Network {
-    let candidates = addr
-        .ip_addrs()
-        .copied()
-        .filter(candidate)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .take(8)
-        .collect();
-    // Do not claim to know NAT type, or substitute bootstrap/QAD mappings from
-    // a different socket. The registry runtime doesn't configure a relay.
-    Network {
-        candidates,
-        nat: Nat::Unknown,
-        relay_reachable: false,
+/// 两次 STUN 探测之间的间隔。映射在此期间靠心跳与连接流量保持。
+const PROBE_EVERY: Duration = Duration::from_secs(30);
+const PROBE_WAIT: Duration = Duration::from_secs(3);
+
+/// 把 `主机:端口` 解析成地址，每个名字取第一个 IPv4 结果。解析失败的条目跳过。
+async fn resolve(servers: &[String]) -> Vec<SocketAddr> {
+    let mut out = Vec::new();
+    for server in servers {
+        if let Ok(mut found) = tokio::net::lookup_host(server.as_str()).await
+            && let Some(addr) = found.find(SocketAddr::is_ipv4)
+            && !out.contains(&addr)
+        {
+            out.push(addr);
+        }
     }
+    out
 }
 
 impl FabricNode {
+    /// 本端当前可公布的网络状况：数据端口的候选地址，加上最近一次探测得到的 NAT 判定。
+    fn network(&self) -> Network {
+        let candidates = self
+            .endpoint
+            .addr()
+            .ip_addrs()
+            .copied()
+            .filter(candidate)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .take(8)
+            .collect();
+        let reflexive = self.reflexive();
+        Network {
+            candidates,
+            nat: reflexive
+                .as_ref()
+                .map_or(crate::registry_witness::discovery::Nat::Unknown, |r| r.nat),
+            port_step: reflexive.and_then(|r| r.port_step),
+        }
+    }
+
     async fn attempt_round(
         &self,
         peer: DeviceId,
@@ -43,7 +67,7 @@ impl FabricNode {
         let at = now()?;
         if at < hint.punch_at_ms
             || at - hint.punch_at_ms > 500
-            || network(&self.endpoint.addr()) != local
+            || self.network() != local
             || !roster.current().is_some_and(|r| r.checkpoint.tip == tip)
             || self
                 .peers
@@ -55,13 +79,42 @@ impl FabricNode {
             return Err(waiting_direct());
         }
         let id = EndpointId::from_bytes(&hint.peer_key).map_err(|_| waiting_direct())?;
-        let addr = hint
-            .candidates
-            .into_iter()
-            .fold(EndpointAddr::new(id), |addr, ip| addr.with_ip_addr(ip));
-        // Do not persist candidate hints in MemoryLookup: they expire with the
-        // round. Only a real TLS connection can enter the existing connection pool.
-        let conn = self.data_connection(addr).await?;
+        let meeting = meet::Meeting {
+            local_key: *self.endpoint.id().as_bytes(),
+            peer_key: hint.peer_key,
+            handshake_nonce: hint.handshake_nonce,
+            local: punch::Side {
+                nat: local.nat,
+                candidates: local.candidates,
+                port_step: local.port_step,
+            },
+            remote: punch::Side {
+                nat: hint.nat,
+                candidates: hint.candidates,
+                port_step: hint.port_step,
+            },
+        };
+        let conn = match meet::dial(&meeting).map_err(|_| waiting_direct())? {
+            meet::Dial::Ice(link) => {
+                // 候选提示随这一轮过期，不写进地址簿；只有真实建立的连接才进入连接池。
+                let addr = link
+                    .remote_candidates
+                    .into_iter()
+                    .fold(EndpointAddr::new(id), |addr, ip| addr.with_ip_addr(ip));
+                self.data_connection(addr).await?
+            }
+            meet::Dial::Birthday(plan) => {
+                let tag =
+                    meet::punch_tag(&hint.handshake_nonce, &meeting.local_key, &meeting.peer_key);
+                let addr = self
+                    .endpoint
+                    .birthday(id, &plan, tag)
+                    .await
+                    .map_err(|_| waiting_direct())?;
+                self.data_connection(EndpointAddr::new(id).with_ip_addr(addr))
+                    .await?
+            }
+        };
         require_direct(&conn)?;
         if self
             .peers
@@ -75,12 +128,14 @@ impl FabricNode {
         Ok(())
     }
 
+    /// 持续协调直连。公共 STUN 清单每次探测前向注册表客户端现取：
+    /// `gleanit-api` 下发的优先，登录配置里的兜底。
     pub async fn coordinate_direct(self, registry: Arc<RegistryWitness>) {
         let mut discovery = DiscoveryClient::new(&registry);
         let verified = registry.verified_peers();
-        let mut addresses = self.endpoint.watch_addr();
         let mut ticks = tokio::time::interval(Duration::from_secs(2));
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut probed: Option<Instant> = None;
         let mut previous = None;
         let mut waits = BTreeMap::<DeviceId, DirectWait>::new();
         let mut scheduled = BTreeSet::new();
@@ -90,7 +145,6 @@ impl FabricNode {
         loop {
             tokio::select! {
                 _ = ticks.tick()=>(),
-                change=addresses.updated()=>if change.is_err(){break},
                 result=jobs.join_next(), if !jobs.is_empty()=>{
                     if let Some(Ok((peer,success)))=result {
                         scheduled.remove(&peer);
@@ -99,7 +153,17 @@ impl FabricNode {
                     continue;
                 }
             }
-            let local = network(&addresses.get());
+            if self.endpoint.is_closed() {
+                break;
+            }
+            if probed.is_none_or(|at| at.elapsed() >= PROBE_EVERY) {
+                let servers = resolve(&registry.stun_servers().await).await;
+                if !servers.is_empty() {
+                    self.probe_reflexive(&servers, PROBE_WAIT).await;
+                }
+                probed = Some(Instant::now());
+            }
+            let local = self.network();
             let roster = verified.current();
             let generation = (local.clone(), roster.as_ref().map(|r| r.checkpoint.clone()));
             if previous.as_ref() != Some(&generation) {

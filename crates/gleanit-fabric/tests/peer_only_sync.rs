@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
-//! Fix Round 1 / Important #5（前半）：在**完全没有 Hub**（`relay: None`）的情况下，
-//! 启用 `direct-objects` 时，仅经 `iroh` 直连 QUIC 的 P2P 分阶段 Packfile 同步路径必须真实可用；
+//! Fix Round 1 / Important #5（前半）：在**完全没有 Hub** 的情况下，
+//! 启用 `direct-objects` 时，仅经设备间直连的 P2P 分阶段 Packfile 同步路径必须真实可用；
 //! 默认构建必须真实拒绝对象交换，且接收端不新增事件。
 //! `collect_peer_sync_plan` → `exchange_with_peer`（零内核锁网络）→ `apply_peer_sync`（短锁合入）。
 
@@ -16,7 +16,7 @@ use std::time::Duration;
 use gleanit_crypto::{AccountRootKey, DeviceIdentity, EpochKey, EpochKeyRing, PackCompartment};
 use gleanit_fabric::{
     FabricNode, FabricNodeConfig, FabricRpcHandler, FabricRpcRequest, FabricRpcResponse,
-    PeerSyncOutcome, SpineSyncActor,
+    PeerSyncOutcome, SpineSyncActor, net,
 };
 use gleanit_kernel::{BlindKernel, HeartScheduler, LeasePosture, SleepPhase};
 use gleanit_sandbox::{SandboxConfig, SandboxManager};
@@ -174,23 +174,19 @@ async fn catch_future<F: std::future::Future>(future: F) -> std::thread::Result<
 async fn assert_failure_cleanup(failure: Failure) -> TestResult {
     let mut observed = Vec::new();
     let observer = DeviceIdentity::generate(DeviceId::new_v4())?;
-    let probe = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-        .secret_key(iroh::SecretKey::from_bytes(observer.ed25519_seed()))
-        .relay_mode(iroh::RelayMode::Disabled)
-        .bind()
-        .await?;
+    let probe = net::Endpoint::bind_local(observer.ed25519_seed(), &[]).await?;
     let result = catch_future(run_peer_fixture(
         failure,
         &mut observed,
         Some((&observer, &probe)),
     ))
     .await;
-    // Keep the observer and cloned FabricNodes alive. Observe the real remote QUIC
-    // application close, not runtime Drop or UDP release (iroh retains sockets in clones).
+    // Keep the observer and cloned FabricNodes alive. Observe the close the remote node
+    // really sent (code 0), not runtime Drop or UDP release (clones keep the socket).
     let mut released = Vec::new();
     for (_, conn) in &observed {
         let closed = tokio::time::timeout(Duration::from_secs(1), conn.closed()).await;
-        released.push(matches!(closed, Ok(iroh::endpoint::ConnectionError::ApplicationClosed(ref close)) if close.error_code == 0u32.into()));
+        released.push(matches!(closed, Ok(net::ConnectionError::ApplicationClosed(ref close)) if close.error_code == 0u32.into()));
     }
     assert!(!probe.is_closed());
     // Keep the regression test itself clean even when the fixture cleanup regresses.
@@ -223,7 +219,7 @@ async fn assert_failure_cleanup(failure: Failure) -> TestResult {
     }
     assert!(
         released.iter().all(|released| *released),
-        "fixture did not close remote QUIC connections after {failure:?}: {released:?}"
+        "fixture did not close remote sessions after {failure:?}: {released:?}"
     );
     Ok(())
 }
@@ -248,10 +244,26 @@ async fn cleanup_after_assertion_panic() -> TestResult {
     assert_failure_cleanup(Failure::Panic).await
 }
 
+// The remote endpoint learns about a WebRTC session only on its first stream.
+// Inject the fixture failure after the remote FabricNode has accepted that session.
+async fn observe_session(
+    node: &FabricNode,
+    probe: &net::Endpoint,
+) -> Result<net::Connection, BoxError> {
+    let conn = probe
+        .connect(node.endpoint_addr()?, gleanit_fabric::FABRIC_ALPN)
+        .await?;
+    let _stream = conn.open_bi().await?;
+    node.wait_for_direct_path(probe.id(), Duration::from_secs(2))
+        .await?;
+    assert!(conn.close_reason().is_none());
+    Ok(conn)
+}
+
 async fn run_peer_fixture(
     failure: Failure,
-    observed: &mut Vec<(FabricNode, iroh::endpoint::Connection)>,
-    observer: Option<(&DeviceIdentity, &iroh::Endpoint)>,
+    observed: &mut Vec<(FabricNode, net::Connection)>,
+    observer: Option<(&DeviceIdentity, &net::Endpoint)>,
 ) -> TestResult {
     let tmp = TempDirGuard::new("glit_peer_only_sync")?;
     let home_a = tmp.path().join("node_a");
@@ -290,7 +302,6 @@ async fn run_peer_fixture(
                 ))),
                 enable_mdns: false,
                 discover_overlay_interfaces: false,
-                relay: None,
                 local_capabilities: None,
             },
             None,
@@ -299,10 +310,7 @@ async fn run_peer_fixture(
         .await?;
         nodes.push(node_a.clone());
         if let Some((_, probe)) = observer {
-            let conn = probe
-                .connect(node_a.endpoint_addr()?, gleanit_fabric::FABRIC_ALPN)
-                .await?;
-            assert!(conn.close_reason().is_none());
+            let conn = observe_session(&node_a, probe).await?;
             observed.push((node_a.clone(), conn));
         }
         let node_b = FabricNode::bind_with_direct_objects(
@@ -320,7 +328,6 @@ async fn run_peer_fixture(
                 ))),
                 enable_mdns: false,
                 discover_overlay_interfaces: false,
-                relay: None,
                 local_capabilities: None,
             },
             Some(Arc::new(IngestHandler {
@@ -331,10 +338,7 @@ async fn run_peer_fixture(
         .await?;
         nodes.push(node_b.clone());
         if let Some((_, probe)) = observer {
-            let conn = probe
-                .connect(node_b.endpoint_addr()?, gleanit_fabric::FABRIC_ALPN)
-                .await?;
-            assert!(conn.close_reason().is_none());
+            let conn = observe_session(&node_b, probe).await?;
             observed.push((node_b.clone(), conn));
         }
         if failure == Failure::ExchangeError {

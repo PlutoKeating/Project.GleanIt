@@ -1,6 +1,6 @@
 # 公网 Webhook 通道包
 
-公网 Webhook 入站由 gleanit-hub 内存验签后立即 HPKE 密封入队（零明文落盘）；出站为 HTTP POST。
+出站为 HTTP POST。公网 Webhook 推送入站没有接收它的服务端，不在联网入站范围。
 
 - 描述符事实源：`channel.json`（由 `gleanit-channels` 一致性测试强制校验）。
 - 驱动实现：`crates/gleanit-channels/src/drivers/webhook.rs`。

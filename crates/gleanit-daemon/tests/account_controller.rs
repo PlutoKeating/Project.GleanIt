@@ -210,6 +210,40 @@ fn public_pair_transfers_material_restarts_adopts_and_acknowledges_without_ident
 }
 
 #[test]
+fn upgrade_reopens_existing_home_and_signs_in_without_the_legacy_session() -> TestResult {
+    let fixture = Fixture::new()?;
+    let home = Home::new()?;
+    assert!(home.cli(&["up"])?.status.success());
+    assert_eq!(
+        successful(fixture.login(&home)?)?["state"],
+        "registry_active"
+    );
+    assert!(home.cli(&["down"])?.status.success());
+    let keys = fs::read(home.0.join("identity/keys.json"))?;
+    let legacy = home.0.join("fabric/account.sqlite");
+    fs::rename(home.0.join("fabric/account-v2.sqlite"), &legacy)?;
+    let db = rusqlite::Connection::open(&legacy)?;
+    db.execute(
+        "UPDATE config SET profile = json_set(json_remove(profile, '$.stun_servers'),
+        '$.version', 1, '$.bootstrap', 'https://bootstrap.invalid', '$.qad_url',
+        'https://qad.invalid', '$.qad_port', 7842)",
+        [],
+    )?;
+    drop(db);
+    let before = fs::read(&legacy)?;
+    assert!(home.cli(&["up"])?.status.success());
+    let status = successful(home.cli(&["login", "--status", "--json"])?)?;
+    assert_eq!(status["state"], "auth_required");
+    assert_eq!(
+        successful(fixture.login(&home)?)?["state"],
+        "registry_active"
+    );
+    assert_eq!(fs::read(home.0.join("identity/keys.json"))?, keys);
+    assert_eq!(fs::read(legacy)?, before);
+    Ok(())
+}
+
+#[test]
 fn cli_https_registration_restart_pairing_and_exact_retry() -> TestResult {
     let fixture = Fixture::new()?;
     let first = Home::new()?;
@@ -224,7 +258,7 @@ fn cli_https_registration_restart_pairing_and_exact_retry() -> TestResult {
     let opener = fs::read_to_string(fixture.home.0.join("opener.json"))?;
     assert!(opener.contains("/start"));
     assert!(!opener.contains('?'));
-    let db = rusqlite::Connection::open(first.0.join("fabric/account.sqlite"))?;
+    let db = rusqlite::Connection::open(first.0.join("fabric/account-v2.sqlite"))?;
     assert_eq!(
         db.query_row("SELECT count(*) FROM pins", [], |r| r.get::<_, i64>(0))?,
         1
@@ -275,7 +309,7 @@ fn cli_https_registration_restart_pairing_and_exact_retry() -> TestResult {
         before_status["spine_events_count"],
         after_status["spine_events_count"]
     );
-    let db = rusqlite::Connection::open(second.0.join("fabric/account.sqlite"))?;
+    let db = rusqlite::Connection::open(second.0.join("fabric/account-v2.sqlite"))?;
     assert_eq!(
         db.query_row("SELECT count(*) FROM pins", [], |r| r.get::<_, i64>(0))?,
         0
@@ -389,9 +423,7 @@ fn invalid_issuer_ca_callback_cancel_and_debug_never_enroll() -> TestResult {
         origin: fixture.origin.clone(),
         issuer: fixture.origin.clone(),
         client_id: "gleanit-runtime".into(),
-        bootstrap: fixture.origin.clone(),
-        qad: fixture.origin.clone(),
-        qad_port: 7842,
+        stun_servers: Vec::new(),
         ca_der: Some(fs::read(fixture.home.0.join("ca.der"))?),
     };
     let reply = login::call(
@@ -579,7 +611,7 @@ fn account_is_master_only_and_offline_host_memory_is_available() -> TestResult {
         !web_status.contains("auth_required"),
         "master-only account status must not leak via Web status"
     );
-    assert!(!home.0.join("fabric/account.sqlite").exists());
+    assert!(!home.0.join("fabric/account-v2.sqlite").exists());
     Ok(())
 }
 
@@ -1139,7 +1171,7 @@ fn empty_home_is_offline_unconfigured_and_login_has_no_legacy_secrets() -> TestR
     let value: serde_json::Value = serde_json::from_slice(&status.stdout)?;
     assert_eq!(value["state"], "auth_required");
     assert_eq!(value["configured"], false);
-    assert!(!home.0.join("fabric/account.sqlite").exists());
+    assert!(!home.0.join("fabric/account-v2.sqlite").exists());
     let rejected = home.cli(&["login", "--token", "CANARY-secret-token"])?;
     assert!(!rejected.status.success());
     assert!(!String::from_utf8_lossy(&rejected.stderr).contains("CANARY"));

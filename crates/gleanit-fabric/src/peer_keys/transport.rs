@@ -1,20 +1,14 @@
 use super::{KEYS_ALPN, MAX_PAGE_BYTES, denied, wire::*};
+use crate::net::{Connection, ConnectionError, Endpoint, EndpointAddr, WeakConnectionHandle};
 use crate::registry_witness::VerifiedPeers;
 use gleanit_crypto::roster::{Checkpoint, RosterEntry, VerifiedRosterPrefix, verify_prefix};
 use gleanit_crypto::{DeviceIdentity, DevicePublicRecord, hex_encode, open_for_device};
 use gleanit_types::{AgentId, DeviceId, Result};
-use iroh::{
-    Endpoint, EndpointAddr,
-    endpoint::{Connection, ConnectionError, ReadError, ReadToEndError, WeakConnectionHandle},
-};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{
-        Arc, Mutex, OnceLock, RwLock, Weak,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, RwLock},
     time::{Duration, Instant},
 };
 
@@ -23,11 +17,7 @@ use std::{
 #[derive(Clone, Copy)]
 enum ReadinessStage {
     AuthDenied,
-    DirectNoSelected,
     DirectClosed,
-    DirectNotIp,
-    DirectStateChanged,
-    PathWaitTimeout,
     ReadTimeout,
     ReadError,
     ReadyWriteError,
@@ -36,11 +26,7 @@ impl ReadinessStage {
     fn close_reason(self) -> &'static [u8] {
         match self {
             Self::AuthDenied => b"AUTH_DENIED",
-            Self::DirectNoSelected => b"DIRECT_NO_SELECTED",
             Self::DirectClosed => b"DIRECT_CLOSED",
-            Self::DirectNotIp => b"DIRECT_NOT_IP",
-            Self::DirectStateChanged => b"DIRECT_STATE_CHANGED",
-            Self::PathWaitTimeout => b"PATH_WAIT_TIMEOUT",
             Self::ReadTimeout => b"READ_TIMEOUT",
             Self::ReadError => b"READ_ERROR",
             Self::ReadyWriteError => b"READY_WRITE_ERROR",
@@ -49,11 +35,7 @@ impl ReadinessStage {
     fn detail(self) -> &'static str {
         match self {
             Self::AuthDenied => "keys readiness AUTH_DENIED",
-            Self::DirectNoSelected => "keys readiness DIRECT_NO_SELECTED",
             Self::DirectClosed => "keys readiness DIRECT_CLOSED",
-            Self::DirectNotIp => "keys readiness DIRECT_NOT_IP",
-            Self::DirectStateChanged => "keys readiness DIRECT_STATE_CHANGED",
-            Self::PathWaitTimeout => "keys readiness PATH_WAIT_TIMEOUT",
             Self::ReadTimeout => "keys readiness READ_TIMEOUT",
             Self::ReadError => "keys readiness READ_ERROR",
             Self::ReadyWriteError => "keys readiness READY_WRITE_ERROR",
@@ -61,280 +43,17 @@ impl ReadinessStage {
     }
 }
 
-#[derive(Clone, Copy)]
-enum ReadinessSite {
-    Open,
-    Serve,
-    Handshake,
-}
-impl ReadinessSite {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Open => "OPEN",
-            Self::Serve => "SERVE",
-            Self::Handshake => "HANDSHAKE",
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum TraceStage {
-    PathWaitBegin,
-    AuthDenied,
-    DirectClosed,
-    PathWaitTimeout,
-    PathReady,
-    PathReadyObservationChanged,
-    BiAccepted,
-    OpenBiTimeout,
-    OpenReplyTimeout,
-    OpenAfterReplyDeadline,
-}
-impl TraceStage {
-    fn label(self) -> &'static str {
-        match self {
-            Self::PathWaitBegin => "PATH_WAIT_BEGIN",
-            Self::AuthDenied => "AUTH_DENIED",
-            Self::DirectClosed => "DIRECT_CLOSED",
-            Self::PathWaitTimeout => "PATH_WAIT_TIMEOUT",
-            Self::PathReady => "PATH_READY",
-            Self::PathReadyObservationChanged => "PATH_READY_OBSERVATION_CHANGED",
-            Self::BiAccepted => "BI_ACCEPTED",
-            Self::OpenBiTimeout => "OPEN_BI_TIMEOUT",
-            Self::OpenReplyTimeout => "OPEN_REPLY_TIMEOUT",
-            Self::OpenAfterReplyDeadline => "OPEN_AFTER_REPLY_DEADLINE",
-        }
-    }
-}
-
-// Temporary, optional observations. A missing/poisoned diagnostic registry only
-// loses a log line: it never grants, denies, delays a deadline or retains a node.
-type WeakDirectory = Weak<Mutex<BTreeMap<iroh::EndpointId, Vec<WeakConnectionHandle>>>>;
-#[derive(Clone)]
-struct TraceContext {
-    seq: u64,
-    directory: Option<(WeakDirectory, &'static [u8])>,
-}
-struct TraceRecord {
-    context: TraceContext,
-    connection: WeakConnectionHandle,
-}
-fn trace_context(
-    conn: &Connection,
-    directory: Option<(WeakDirectory, &'static [u8])>,
-) -> Option<TraceContext> {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    static CONNECTIONS: OnceLock<Mutex<BTreeMap<usize, TraceRecord>>> = OnceLock::new();
-    let mut entries = CONNECTIONS
-        .get_or_init(|| Mutex::new(BTreeMap::new()))
-        .lock()
-        .ok()?;
-    entries.retain(|_, r| r.connection.upgrade().is_some());
-    // stable_id is an in-memory lookup key ONLY, never a logged identifier.
-    let entry = entries
-        .entry(conn.stable_id())
-        .or_insert_with(|| TraceRecord {
-            context: TraceContext {
-                seq: NEXT.fetch_add(1, Ordering::Relaxed),
-                directory: None,
-            },
-            connection: conn.weak_handle(),
-        });
-    if directory.is_some() {
-        entry.context.directory = directory;
-    }
-    Some(entry.context.clone())
-}
-
-// No Debug/Serialize: the tuple data is for in-memory equality only.
-struct PathSnapshot {
-    side: &'static str,
-    path_count: usize,
-    ip_count: usize,
-    selected_count: usize,
-    selected_ip_count: usize,
-    tuples: Vec<(Option<std::net::IpAddr>, std::net::SocketAddr)>,
-}
-fn reported_ip_tuple(
-    path: &iroh::endpoint::Path<'_>,
-) -> Option<(Option<std::net::IpAddr>, std::net::SocketAddr)> {
-    match (path.local_addr(), path.remote_addr()) {
-        (iroh::endpoint::LocalTransportAddr::Ip(local), iroh::TransportAddr::Ip(remote)) => {
-            Some((*local, *remote))
-        }
-        _ => None,
-    }
-}
-impl PathSnapshot {
-    fn capture(conn: &Connection) -> Self {
-        let paths = conn.paths();
-        Self {
-            side: match conn.side() {
-                iroh::endpoint::Side::Client => "CLIENT",
-                iroh::endpoint::Side::Server => "SERVER",
-            },
-            path_count: paths.len(),
-            ip_count: paths.iter().filter(|p| p.is_ip()).count(),
-            selected_count: paths.iter().filter(|p| p.is_selected()).count(),
-            selected_ip_count: paths
-                .iter()
-                .filter(|p| p.is_selected() && p.is_ip())
-                .count(),
-            tuples: paths.iter().filter_map(|p| reported_ip_tuple(&p)).collect(),
-        }
-    }
-    fn readiness_line(
-        &self,
-        seq: u64,
-        site: ReadinessSite,
-        stage: TraceStage,
-        remaining_ms: u128,
-    ) -> String {
-        let stage = stage.label();
-        format!(
-            "gleanit_keys_readiness conn_seq={seq} side={} site={} stage={stage} path_count={} ip_count={} selected_count={} remaining_ms={remaining_ms}",
-            self.side,
-            site.label(),
-            self.path_count,
-            self.ip_count,
-            self.selected_count
-        )
-    }
-}
-#[derive(Default)]
-struct PathComparison {
-    other_selected_count: usize,
-    other_selected_tuple_present: bool,
-}
-fn compare_paths(
-    conn: &Connection,
-    own: &PathSnapshot,
-    others: &[WeakConnectionHandle],
-    excluded_alpn: &[u8],
-) -> PathComparison {
-    let mut comparison = PathComparison::default();
-    let mut seen = BTreeSet::new();
-    for other in others.iter().filter_map(WeakConnectionHandle::upgrade) {
-        if other.stable_id() == conn.stable_id()
-            || !seen.insert(other.stable_id())
-            || other.close_reason().is_some()
-            || other.remote_id() != conn.remote_id()
-            || other.alpn() == excluded_alpn
-        {
-            continue;
-        }
-        // Same Fabric data endpoint, excluding its separate bootstrap endpoint.
-        // The local UDP port is shared within each IP family. iroh exposes local
-        // IP + remote socket, which therefore identifies the four-tuple here.
-        // Keep the SDK's optional local-IP value exactly (None is not resolved
-        // or guessed). Other connections are sampled separately; this is NOT an
-        // atomic cross-connection snapshot or a claim about physical routing.
-        let paths = other.paths();
-        for path in paths.iter().filter(|p| p.is_selected()) {
-            comparison.other_selected_count += 1;
-            if reported_ip_tuple(&path).is_some_and(|tuple| own.tuples.contains(&tuple)) {
-                comparison.other_selected_tuple_present = true;
-            }
-        }
-    }
-    comparison
-}
-fn comparison_line(
-    seq: u64,
-    site: ReadinessSite,
-    own: &PathSnapshot,
-    other: &PathComparison,
-) -> String {
-    let stage = match site {
-        ReadinessSite::Handshake => "HANDSHAKE_SNAPSHOT",
-        _ => "READINESS_SNAPSHOT",
-    };
-    format!(
-        "gleanit_keys_path_compare conn_seq={seq} side={} site={} stage={stage} path_count={} ip_count={} selected_count={} other_selected_count={} other_selected_tuple_present={}",
-        own.side,
-        site.label(),
-        own.path_count,
-        own.ip_count,
-        own.selected_count,
-        other.other_selected_count,
-        other.other_selected_tuple_present
-    )
-}
-fn trace_readiness_snapshot(
-    conn: &Connection,
-    site: ReadinessSite,
-    stage: TraceStage,
-    deadline: tokio::time::Instant,
-    own: PathSnapshot,
-) {
-    let Some(context) = trace_context(conn, None) else {
-        return;
-    };
-    let remaining = deadline
-        .saturating_duration_since(tokio::time::Instant::now())
-        .as_millis();
-    eprintln!(
-        "{}",
-        own.readiness_line(context.seq, site, stage, remaining)
-    );
-    // Release the diagnostic lock before looking at the existing weak directory.
-    // The handshake observer already holds that directory while registering.
-    if let Some((directory, excluded)) = context.directory
-        && let Some(directory) = directory.upgrade()
-    {
-        let others = directory
-            .lock()
-            .ok()
-            .and_then(|d| d.get(&conn.remote_id()).cloned());
-        if let Some(others) = others {
-            eprintln!(
-                "{}",
-                comparison_line(
-                    context.seq,
-                    site,
-                    &own,
-                    &compare_paths(conn, &own, &others, excluded)
-                )
-            );
-        }
-    }
-}
-fn trace_readiness_path(
-    conn: &Connection,
-    site: ReadinessSite,
-    stage: TraceStage,
-    deadline: tokio::time::Instant,
-) {
-    trace_readiness_snapshot(conn, site, stage, deadline, PathSnapshot::capture(conn));
-}
-
-// Observe only after the unchanged require_direct check has rejected. A later
-// snapshot can already differ; do not mislabel an open selected-IP observation
-// as NOT_IP. None of these observations select a path or change the rejection.
-fn rejected_direct_stage(conn: &Connection) -> ReadinessStage {
-    if conn.close_reason().is_some() {
-        return ReadinessStage::DirectClosed;
-    }
-    let paths = conn.paths();
-    match paths.iter().find(|path| path.is_selected()) {
-        None => ReadinessStage::DirectNoSelected,
-        Some(path) if matches!(path.remote_addr(), iroh::TransportAddr::Ip(_)) => {
-            ReadinessStage::DirectStateChanged
-        }
-        Some(_) => ReadinessStage::DirectNotIp,
-    }
+/// 会话检查未通过时对端看到的阶段。这里没有可选路径：要么会话已关闭，要么授权已变化。
+fn rejected_direct_stage(_conn: &Connection) -> ReadinessStage {
+    ReadinessStage::DirectClosed
 }
 
 fn readiness_close_detail(error: &ConnectionError) -> &'static str {
     match error {
         ConnectionError::ApplicationClosed(close) if close.error_code == 403u32.into() => {
-            match close.reason.as_ref() {
+            match close.reason.as_slice() {
                 b"AUTH_DENIED" => ReadinessStage::AuthDenied.detail(),
-                b"DIRECT_NO_SELECTED" => ReadinessStage::DirectNoSelected.detail(),
                 b"DIRECT_CLOSED" => ReadinessStage::DirectClosed.detail(),
-                b"DIRECT_NOT_IP" => ReadinessStage::DirectNotIp.detail(),
-                b"DIRECT_STATE_CHANGED" => ReadinessStage::DirectStateChanged.detail(),
-                b"PATH_WAIT_TIMEOUT" => ReadinessStage::PathWaitTimeout.detail(),
                 b"READ_TIMEOUT" => ReadinessStage::ReadTimeout.detail(),
                 b"READ_ERROR" => ReadinessStage::ReadError.detail(),
                 b"READY_WRITE_ERROR" => ReadinessStage::ReadyWriteError.detail(),
@@ -360,14 +79,9 @@ fn readiness_failure(conn: &Connection, fallback: &'static str) -> gleanit_types
 
 fn readiness_read_failure(
     conn: &Connection,
-    error: &ReadToEndError,
+    _error: &std::io::Error,
 ) -> gleanit_types::GleanItError {
-    match error {
-        ReadToEndError::Read(ReadError::ConnectionLost(close)) => {
-            denied(readiness_close_detail(close))
-        }
-        _ => readiness_failure(conn, "keys readiness stream unavailable"),
-    }
+    readiness_failure(conn, "keys readiness stream unavailable")
 }
 
 /// A local approval capability, not evidence obtained from discovery or login.
@@ -508,27 +222,6 @@ pub(crate) struct KeyService {
     registry: Option<VerifiedPeers>,
 }
 impl KeyService {
-    pub(crate) fn observe_handshake(
-        &self,
-        conn: &Connection,
-        others: &[WeakConnectionHandle],
-        directory: WeakDirectory,
-        excluded_alpn: &'static [u8],
-    ) {
-        let own = PathSnapshot::capture(conn);
-        let Some(context) = trace_context(conn, Some((directory, excluded_alpn))) else {
-            return;
-        };
-        eprintln!(
-            "{}",
-            comparison_line(
-                context.seq,
-                ReadinessSite::Handshake,
-                &own,
-                &compare_paths(conn, &own, others, excluded_alpn)
-            )
-        );
-    }
     pub(crate) fn new(
         agent: AgentId,
         identity: DeviceIdentity,
@@ -1014,76 +707,17 @@ impl KeyService {
         crate::endpoint::require_direct(conn).map_err(|_| rejected_direct_stage(conn))
     }
 
+    /// 会话可用性检查，受同一个绝对期限约束。对等连接在会话建立时已直连并确认身份，
+    /// 这里只需确认授权仍在、会话未关闭、期限未过。
     async fn wait_readiness_path(
         &self,
         conn: &Connection,
         deadline: tokio::time::Instant,
-        site: ReadinessSite,
     ) -> std::result::Result<(), ReadinessStage> {
-        // The only production source of readiness remains the real SDK watcher.
-        self.coordinate_readiness_path(conn, deadline, site, async {
-            let mut paths = conn.paths_stream();
-            paths
-                .wait_any(|p| p.is_selected() && p.is_ip())
-                .await
-                .is_some()
-        })
-        .await
-    }
-
-    // Private coordination seam: tests can keep the path future Pending without
-    // fabricating SDK path state. Authorization, closure, the absolute deadline
-    // and the final require_direct check still use the actual connection.
-    async fn coordinate_readiness_path(
-        &self,
-        conn: &Connection,
-        deadline: tokio::time::Instant,
-        site: ReadinessSite,
-        path_ready: impl std::future::Future<Output = bool>,
-    ) -> std::result::Result<(), ReadinessStage> {
-        if !self.allowed(conn.remote_id().as_bytes()) {
-            return Err(ReadinessStage::AuthDenied);
+        if tokio::time::Instant::now() >= deadline {
+            return Err(ReadinessStage::ReadTimeout);
         }
-        if conn.close_reason().is_some() {
-            return Err(ReadinessStage::DirectClosed);
-        }
-        let observation = PathSnapshot::capture(conn);
-        if observation.selected_ip_count == 0 {
-            trace_readiness_snapshot(conn, site, TraceStage::PathWaitBegin, deadline, observation);
-        }
-        // One absolute deadline, never restarted. The SDK watcher already ends
-        // on close; select closure explicitly so any pending coordination source
-        // is cancelled by real peer close or the existing authority tracker.
-        let found = tokio::time::timeout_at(deadline, async {
-            tokio::select! {
-                ready = path_ready => ready,
-                _ = conn.closed() => false,
-            }
-        })
-        .await;
-        if !self.allowed(conn.remote_id().as_bytes()) {
-            trace_readiness_path(conn, site, TraceStage::AuthDenied, deadline);
-            return Err(ReadinessStage::AuthDenied);
-        }
-        if conn.close_reason().is_some() || matches!(found, Ok(false)) {
-            trace_readiness_path(conn, site, TraceStage::DirectClosed, deadline);
-            return Err(ReadinessStage::DirectClosed);
-        }
-        if found.is_err() || tokio::time::Instant::now() >= deadline {
-            trace_readiness_path(conn, site, TraceStage::PathWaitTimeout, deadline);
-            return Err(ReadinessStage::PathWaitTimeout);
-        }
-        let result = self.check_readiness_direct(conn);
-        if result.is_ok() {
-            let observation = PathSnapshot::capture(conn);
-            let stage = if observation.selected_ip_count > 0 {
-                TraceStage::PathReady
-            } else {
-                TraceStage::PathReadyObservationChanged
-            };
-            trace_readiness_snapshot(conn, site, stage, deadline, observation);
-        }
-        result
+        self.check_readiness_direct(conn)
     }
 
     pub(crate) async fn open(
@@ -1104,7 +738,7 @@ impl KeyService {
                 .map_err(|_| denied("keys dial timeout"))?
                 .map_err(|_| denied("keys dial rejected"))?;
         let readiness_deadline = tokio::time::Instant::now() + Duration::from_secs(4);
-        self.wait_readiness_path(&conn, readiness_deadline, ReadinessSite::Open)
+        self.wait_readiness_path(&conn, readiness_deadline)
             .await
             .map_err(|stage| {
                 // Keep require_direct's original StorageError category. Diagnostics
@@ -1122,40 +756,18 @@ impl KeyService {
         // after-handshake authorization. Application readiness is an empty stream.
         let (mut send, mut recv) = tokio::time::timeout_at(readiness_deadline, conn.open_bi())
             .await
-            .map_err(|_| {
-                trace_readiness_path(
-                    &conn,
-                    ReadinessSite::Open,
-                    TraceStage::OpenBiTimeout,
-                    readiness_deadline,
-                );
-                denied("keys readiness OPEN_BI_TIMEOUT")
-            })?
+            .map_err(|_| denied("keys readiness OPEN_BI_TIMEOUT"))?
             .map_err(|error| denied(readiness_close_detail(&error)))?;
         send.finish()
             .map_err(|_| readiness_failure(&conn, "keys readiness stream unavailable"))?;
         let bytes = tokio::time::timeout_at(readiness_deadline, recv.read_to_end(1))
             .await
-            .map_err(|_| {
-                trace_readiness_path(
-                    &conn,
-                    ReadinessSite::Open,
-                    TraceStage::OpenReplyTimeout,
-                    readiness_deadline,
-                );
-                denied("keys readiness OPEN_REPLY_TIMEOUT")
-            })?
+            .map_err(|_| denied("keys readiness OPEN_REPLY_TIMEOUT"))?
             .map_err(|error| readiness_read_failure(&conn, &error))?;
         if bytes != [1] {
             return Err(denied("keys readiness rejected"));
         }
         if tokio::time::Instant::now() >= readiness_deadline {
-            trace_readiness_path(
-                &conn,
-                ReadinessSite::Open,
-                TraceStage::OpenAfterReplyDeadline,
-                readiness_deadline,
-            );
             return Err(denied("keys readiness OPEN_AFTER_REPLY_DEADLINE"));
         }
         self.check_readiness_direct(&conn)
@@ -1172,21 +784,13 @@ impl KeyService {
         while let Ok((mut send, mut recv)) = conn.accept_bi().await {
             let mut failure_stage = None;
             let readiness_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-            if !readiness_checked {
-                trace_readiness_path(
-                    &conn,
-                    ReadinessSite::Serve,
-                    TraceStage::BiAccepted,
-                    readiness_deadline,
-                );
-            }
             let result = async {
                 if !self.allowed(conn.remote_id().as_bytes()) {
                     failure_stage = Some(ReadinessStage::AuthDenied);
                     return Err(denied("key authorization expired"));
                 }
                 let read_deadline = if !readiness_checked {
-                    self.wait_readiness_path(&conn, readiness_deadline, ReadinessSite::Serve)
+                    self.wait_readiness_path(&conn, readiness_deadline)
                         .await
                         .map_err(|stage| {
                             failure_stage = Some(stage);
@@ -1481,7 +1085,7 @@ enum KeyFailureCode {
     #[serde(rename = "snapshot_expired")]
     SnapshotExpired,
 }
-async fn write<T: Serialize>(stream: &mut iroh::endpoint::SendStream, value: &T) -> Result<()> {
+async fn write<T: Serialize>(stream: &mut crate::net::SendStream, value: &T) -> Result<()> {
     let bytes = serde_json::to_vec(value).map_err(|_| denied("keys encoding"))?;
     if bytes.len() > MAX_PAGE_BYTES {
         return Err(denied("key frame too large"));
@@ -1490,382 +1094,4 @@ async fn write<T: Serialize>(stream: &mut iroh::endpoint::SendStream, value: &T)
         .write_all(&bytes)
         .await
         .map_err(|_| denied("keys write"))
-}
-
-#[cfg(test)]
-mod selected_path_wait_tests {
-    use super::*;
-    use std::future::Future;
-
-    // The SDK regression uses actual selected IP paths and the production
-    // watcher adapter. The three coordinator tests deliberately keep a private
-    // path-ready future Pending on a real, already-selected connection; they do
-    // not claim the patched SDK naturally produced an unselected path.
-
-    struct NoMaterial;
-    impl PeerKeyHandler for NoMaterial {
-        fn page(&self, _: &PeerKeyContext, _: &KeyRequest) -> Result<KeyPage> {
-            Err(super::super::snapshot_expired())
-        }
-        fn revalidate_cached_page(
-            &self,
-            _: &PeerKeyContext,
-            _: &KeyRequest,
-            _: &KeyPage,
-        ) -> Result<()> {
-            Err(super::super::snapshot_expired())
-        }
-        fn pair_ack(&self, _: &PeerKeyContext, _: &PairAck) -> Result<()> {
-            Err(denied("synthetic fixture has no root"))
-        }
-    }
-
-    struct Fixture {
-        endpoint: Endpoint,
-        first_peer: Endpoint,
-        second_peer: Endpoint,
-        _first_client: Connection,
-        selected: Connection,
-        second_client: Connection,
-        second: Connection,
-        service: KeyService,
-    }
-    impl Fixture {
-        async fn bind(device: &DeviceIdentity) -> Result<Endpoint> {
-            Endpoint::builder(iroh::endpoint::presets::Minimal)
-                .secret_key(iroh::SecretKey::from_bytes(device.ed25519_seed()))
-                .alpns(vec![KEYS_ALPN.to_vec()])
-                .relay_mode(iroh::RelayMode::Disabled)
-                .net_report_config(iroh::NetReportConfig::minimal())
-                .clear_ip_transports()
-                .bind_addr(std::net::SocketAddr::from(([127, 0, 0, 1], 0)))
-                .map_err(|_| denied("synthetic bind failed"))?
-                .bind()
-                .await
-                .map_err(|_| denied("synthetic endpoint failed"))
-        }
-        async fn connect(server: &Endpoint, client: &Endpoint) -> Result<(Connection, Connection)> {
-            tokio::try_join!(
-                async {
-                    client
-                        .connect(server.addr(), KEYS_ALPN)
-                        .await
-                        .map_err(|_| denied("synthetic connect failed"))
-                },
-                async {
-                    server
-                        .accept()
-                        .await
-                        .ok_or_else(|| denied("synthetic accept ended"))?
-                        .await
-                        .map_err(|_| denied("synthetic handshake failed"))
-                }
-            )
-        }
-        async fn new(lifetime: Duration) -> Result<Self> {
-            let a = DeviceIdentity::generate(DeviceId::new_v4())?;
-            let b = DeviceIdentity::generate(DeviceId::new_v4())?;
-            let endpoint = Self::bind(&a).await?;
-            let first_peer = Self::bind(&b).await?;
-            let second_peer = Self::bind(&b).await?;
-            let (first_client, selected) = Self::connect(&endpoint, &first_peer).await?;
-            assert!(
-                selected
-                    .paths()
-                    .iter()
-                    .any(|p| p.is_selected() && p.is_ip()),
-                "initial actual connection must hold the selected IP path"
-            );
-            // Same authenticated synthetic device, different UDP socket. The
-            // patched SDK must select each connection's real established IP path.
-            let (second_client, second) = Self::connect(&endpoint, &second_peer).await?;
-            assert!(
-                second.paths().iter().any(|p| p.is_ip()),
-                "fixture must have a real IP path"
-            );
-            assert!(
-                second.paths().iter().any(|p| p.is_selected() && p.is_ip()),
-                "patched SDK must select the second connection's own IP path"
-            );
-            let agent = AgentId::new_v4();
-            let service = KeyService::new(agent, a, None);
-            service.install(
-                KeyScope {
-                    authority: [1; 32],
-                    subject: [2; 32],
-                    agent_id: agent,
-                    checkpoint: Checkpoint::default(),
-                },
-                Arc::new(NoMaterial),
-            )?;
-            service.permit(PairingPermit::new(
-                "ab".repeat(32),
-                agent,
-                b.public_record(),
-                Instant::now() + lifetime,
-            )?)?;
-            service.track(&selected)?;
-            service.track(&second)?;
-            Ok(Self {
-                endpoint,
-                first_peer,
-                second_peer,
-                _first_client: first_client,
-                selected,
-                second_client,
-                second,
-                service,
-            })
-        }
-        async fn close(&self) {
-            tokio::join!(
-                self.endpoint.close(),
-                self.first_peer.close(),
-                self.second_peer.close()
-            );
-        }
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn actual_dual_socket_connections_select_ip_and_pass_readiness() -> Result<()> {
-        let f = Fixture::new(Duration::from_secs(10)).await?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
-        for conn in [&f.selected, &f.second] {
-            assert!(conn.paths().iter().any(|p| p.is_selected() && p.is_ip()));
-            assert!(
-                f.service
-                    .wait_readiness_path(conn, deadline, ReadinessSite::Serve)
-                    .await
-                    .is_ok()
-            );
-            assert!(conn.close_reason().is_none());
-            crate::endpoint::require_direct(conn)?;
-        }
-        f.close().await;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn coordinator_pending_path_source_uses_the_absolute_deadline() -> Result<()> {
-        let f = Fixture::new(Duration::from_secs(10)).await?;
-        let start = tokio::time::Instant::now();
-        let deadline = start + Duration::from_millis(150);
-        assert!(
-            f.service
-                .wait_readiness_path(&f.selected, deadline, ReadinessSite::Serve)
-                .await
-                .is_ok()
-        );
-        let wait = f.service.coordinate_readiness_path(
-            &f.second,
-            deadline,
-            ReadinessSite::Serve,
-            std::future::pending::<bool>(),
-        );
-        tokio::pin!(wait);
-        std::future::poll_fn(|cx| {
-            assert!(
-                wait.as_mut().poll(cx).is_pending(),
-                "the coordination source must first be Pending"
-            );
-            std::task::Poll::Ready(())
-        })
-        .await;
-        let outcome = tokio::time::timeout(Duration::from_secs(1), wait)
-            .await
-            .map_err(|_| denied("absolute path deadline did not complete"))?;
-        assert!(matches!(outcome, Err(ReadinessStage::PathWaitTimeout)));
-        assert!(tokio::time::Instant::now() >= deadline);
-        // Even an already-selected real SDK path cannot restart an expired budget.
-        assert!(matches!(
-            f.service
-                .wait_readiness_path(&f.second, deadline, ReadinessSite::Serve)
-                .await,
-            Err(ReadinessStage::PathWaitTimeout)
-        ));
-        f.close().await;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn observations_correlate_snapshots_and_compare_only_live_same_endpoint_tuples()
-    -> Result<()> {
-        let f = Fixture::new(Duration::from_secs(10)).await?;
-        let others = vec![
-            f.selected.weak_handle(),
-            f.selected.weak_handle(),
-            f.second.weak_handle(),
-        ];
-        let directory = Arc::new(Mutex::new(BTreeMap::from([(
-            f.second.remote_id(),
-            others.clone(),
-        )])));
-        f.service.observe_handshake(
-            &f.second,
-            &others,
-            Arc::downgrade(&directory),
-            b"excluded-bootstrap",
-        );
-        let context = trace_context(&f.second, None)
-            .ok_or_else(|| denied("diagnostic registration failed"))?;
-        assert_eq!(
-            trace_context(&f.second, None).map(|c| c.seq),
-            Some(context.seq)
-        );
-        let snapshot = PathSnapshot::capture(&f.second);
-        let comparison = compare_paths(&f.second, &snapshot, &others, b"excluded-bootstrap");
-        assert_eq!(snapshot.path_count, 1);
-        assert_eq!(snapshot.ip_count, 1);
-        assert_eq!(snapshot.selected_count, 1);
-        assert_eq!(
-            comparison.other_selected_count, 1,
-            "duplicate weak handles are not separate connections"
-        );
-        assert!(!comparison.other_selected_tuple_present);
-        let (_client, matching) = Fixture::connect(&f.endpoint, &f.first_peer).await?;
-        f.service.observe_handshake(
-            &matching,
-            &others,
-            Arc::downgrade(&directory),
-            b"excluded-bootstrap",
-        );
-        let next = trace_context(&matching, None)
-            .ok_or_else(|| denied("diagnostic registration failed"))?;
-        assert!(
-            next.seq > context.seq,
-            "connection numbers are process-monotonic, not stable_id addresses"
-        );
-        let matched_snapshot = PathSnapshot::capture(&matching);
-        let matched = compare_paths(&matching, &matched_snapshot, &others, b"excluded-bootstrap");
-        assert_eq!(
-            matched.other_selected_count, 2,
-            "both other live connections now have their own selected path"
-        );
-        assert!(matched.other_selected_tuple_present);
-        assert_eq!(
-            compare_paths(&matching, &matched_snapshot, &others, KEYS_ALPN).other_selected_count,
-            0,
-            "excluded endpoint ALPN cannot supply another data tuple"
-        );
-        let lines = [
-            snapshot.readiness_line(
-                context.seq,
-                ReadinessSite::Serve,
-                TraceStage::PathReady,
-                123,
-            ),
-            comparison_line(
-                context.seq,
-                ReadinessSite::Handshake,
-                &snapshot,
-                &comparison,
-            ),
-            comparison_line(context.seq, ReadinessSite::Serve, &snapshot, &comparison),
-            matched_snapshot.readiness_line(
-                next.seq,
-                ReadinessSite::Open,
-                TraceStage::OpenAfterReplyDeadline,
-                0,
-            ),
-        ];
-        let allowed = [
-            "conn_seq",
-            "side",
-            "site",
-            "stage",
-            "path_count",
-            "ip_count",
-            "selected_count",
-            "other_selected_count",
-            "other_selected_tuple_present",
-            "remaining_ms",
-        ];
-        for line in lines {
-            assert!(
-                !line.contains(&f.second.remote_id().to_string()),
-                "identity leaked in diagnostic"
-            );
-            assert!(
-                !line.contains(&f.second.stable_id().to_string()),
-                "stable_id leaked in diagnostic"
-            );
-            assert!(!line.contains("127.0.0.1"), "address leaked in diagnostic");
-            for field in line.split_ascii_whitespace().skip(1) {
-                let (name, value) = field
-                    .split_once('=')
-                    .ok_or_else(|| denied("invalid diagnostic field"))?;
-                assert!(allowed.contains(&name), "unexpected diagnostic field");
-                if ["side", "site", "stage"].contains(&name) {
-                    assert!(value.bytes().all(|c| c.is_ascii_uppercase() || c == b'_'));
-                } else if name == "other_selected_tuple_present" {
-                    assert!(["true", "false"].contains(&value));
-                } else {
-                    assert!(value.bytes().all(|c| c.is_ascii_digit()));
-                }
-            }
-        }
-        f.selected.close(499u32.into(), b"OBSERVER_REMOTE_CANARY");
-        let after = compare_paths(&f.second, &snapshot, &others, b"excluded-bootstrap");
-        assert_eq!(
-            after.other_selected_count, 0,
-            "closed connections are excluded"
-        );
-        assert!(
-            !comparison_line(context.seq, ReadinessSite::Serve, &snapshot, &after)
-                .contains("OBSERVER_REMOTE_CANARY")
-        );
-        f.close().await;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn coordinator_pending_path_source_ends_on_real_peer_close_without_reason_echo()
-    -> Result<()> {
-        let f = Fixture::new(Duration::from_secs(10)).await?;
-        let wait = f.service.coordinate_readiness_path(
-            &f.second,
-            tokio::time::Instant::now() + Duration::from_secs(3),
-            ReadinessSite::Serve,
-            std::future::pending::<bool>(),
-        );
-        tokio::pin!(wait);
-        std::future::poll_fn(|cx| {
-            assert!(wait.as_mut().poll(cx).is_pending());
-            std::task::Poll::Ready(())
-        })
-        .await;
-        f.second_client
-            .close(499u32.into(), b"PATH_WAIT_REMOTE_CANARY");
-        let outcome = tokio::time::timeout(Duration::from_secs(1), wait)
-            .await
-            .map_err(|_| denied("path wait ignored connection close"))?;
-        assert!(matches!(outcome, Err(ReadinessStage::DirectClosed)));
-        f.close().await;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn coordinator_pending_path_source_is_cancelled_by_real_expiring_authority_tracker()
-    -> Result<()> {
-        let f = Fixture::new(Duration::from_millis(150)).await?;
-        let wait = f.service.coordinate_readiness_path(
-            &f.second,
-            tokio::time::Instant::now() + Duration::from_secs(3),
-            ReadinessSite::Serve,
-            std::future::pending::<bool>(),
-        );
-        tokio::pin!(wait);
-        std::future::poll_fn(|cx| {
-            assert!(wait.as_mut().poll(cx).is_pending());
-            std::task::Poll::Ready(())
-        })
-        .await;
-        let outcome = tokio::time::timeout(Duration::from_secs(1), wait)
-            .await
-            .map_err(|_| denied("path wait ignored expiring authority tracker"))?;
-        assert!(matches!(outcome, Err(ReadinessStage::AuthDenied)));
-        assert!(f.second.close_reason().is_some());
-        f.close().await;
-        Ok(())
-    }
 }

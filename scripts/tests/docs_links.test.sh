@@ -5,7 +5,7 @@
 # 就会失败。本脚本只依赖 bash + coreutils/grep/sed，不联网、不写仓库。
 #
 # 检查项：
-#   1. 行内代码里以仓库根为基准的路径（crates/ docs/ scripts/ packages/ surfaces/ hub/ spec/
+#   1. 行内代码里以仓库根为基准的路径（crates/ docs/ scripts/ packages/ surfaces/ spec/
 #      website/ .opencode/）必须存在；
 #   2. Markdown 相对链接目标必须存在；
 #   3. `cargo ... -p <name>` / `--package <name>` 必须是 workspace 内真实包名；
@@ -67,7 +67,7 @@ while IFS=$'\t' read -r doc raw; do
     "/*"|"~"*|"@"*|"#"*) continue ;;
   esac
   case "$tok" in
-    crates/*|docs/*|scripts/*|packages/*|surfaces/*|hub/*|spec/*|website/*|.opencode/*) : ;;
+    crates/*|docs/*|scripts/*|packages/*|surfaces/*|spec/*|website/*|.opencode/*) : ;;
     *) continue ;;
   esac
   printf '%s\n' "$tok" >>"$WORK/checked_paths"

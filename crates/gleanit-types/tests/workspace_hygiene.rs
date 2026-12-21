@@ -121,7 +121,7 @@ fn workspace_enforces_forbid_unsafe_and_naming_conventions() -> TestResult {
     );
     assert_eq!(
         ws_pkg.get("license").and_then(toml::Value::as_str),
-        Some("Apache-2.0")
+        Some("LicenseRef-MITNC-1.0")
     );
 
     let lints = root_cargo
@@ -184,8 +184,8 @@ fn workspace_enforces_forbid_unsafe_and_naming_conventions() -> TestResult {
 
     assert!(root.join("docs/V2_GOAL.html").is_file());
     assert!(root.join("AGENTS.md").is_file());
-    assert!(root.join("LICENSE-APACHE").is_file());
-    assert!(root.join("LICENSE-AGPL").is_file());
+    let license = fs::read_to_string(root.join("LICENSE"))?;
+    assert!(license.contains("SPDX-License-Identifier: LicenseRef-MITNC-1.0"));
     Ok(())
 }
 

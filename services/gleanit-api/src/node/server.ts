@@ -50,6 +50,7 @@ export function nodeConfig(values: Record<string, string | undefined>): NodeConf
     CONTROL_ORIGIN: origin,
     CAUSALLY_ISSUER: issuer, CAUSALLY_CLIENT_IDS: clientIds, ALLOWED_HOSTS: hosts, CORS_ORIGINS: origins,
     CAUSALLY_JWKS_URL: optionalJwks('CAUSALLY_JWKS_URL'), CAUSALLY_EVENT_JWKS_URL: optionalJwks('CAUSALLY_EVENT_JWKS_URL'),
+    STUN_SERVERS: values.STUN_SERVERS,
   } };
 }
 

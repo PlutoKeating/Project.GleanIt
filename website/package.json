@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "license": "Apache-2.0",
+  "license": "LicenseRef-MITNC-1.0",
   "description": "GleanIt product site: React Router (prerendered static pages) on Cloudflare Pages",
   "engines": {
     "node": ">=22.13.0"

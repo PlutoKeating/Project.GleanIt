@@ -323,9 +323,6 @@ impl From<gleanit_fabric::PeerStatusSnapshot> for FabricPeerRow {
             PeerPathKind::DirectIp { addr, rtt_ms } => {
                 (String::from("direct"), format!("{addr} rtt={rtt_ms}ms"))
             }
-            PeerPathKind::Relay { relay_url, rtt_ms } => {
-                (String::from("relay"), format!("{relay_url} rtt={rtt_ms}ms"))
-            }
             PeerPathKind::Disconnected => (String::from("disconnected"), String::new()),
         };
         let cap = peer.capabilities.as_ref();
@@ -593,8 +590,6 @@ impl RegistryDirect {
     pub(crate) async fn bind(
         core: &Arc<SharedDaemonCore>,
         registry: Option<&Arc<gleanit_fabric::registry_witness::RegistryWitness>>,
-        deployment: &gleanit_fabric::ControlPlaneConfig,
-        ca: Option<&[u8]>,
     ) -> Result<Arc<Self>> {
         let config = {
             let state = lock_or_storage(&core.state)?;
@@ -606,12 +601,6 @@ impl RegistryDirect {
                 bind_ipv4: None,
                 enable_mdns: true,
                 discover_overlay_interfaces: true,
-                relay: Some(gleanit_fabric::FabricRelaySettings {
-                    relay_url: deployment.bootstrap_url().into(),
-                    qad_port: deployment.qad_port(),
-                    auth_token: None,
-                    custom_ca_certs_der: ca.map(|bytes| vec![bytes.to_vec()]).unwrap_or_default(),
-                }),
                 local_capabilities: None,
             }
         };
@@ -634,8 +623,6 @@ impl RegistryDirect {
         .map_err(|_| GleanItError::StorageError {
             detail: "direct endpoint bind timeout".into(),
         })??;
-        node.configure_data_qad(deployment.qad_url(), deployment.qad_port())
-            .await?;
         let direct = Arc::new(Self {
             node,
             expected_peers: AtomicUsize::new(expected_peers),

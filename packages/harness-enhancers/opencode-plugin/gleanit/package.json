@@ -2,6 +2,7 @@
   "name": "gleanit-opencode",
   "version": "{{GLIT_VERSION}}",
   "private": true,
+  "license": "LicenseRef-MITNC-1.0",
   "type": "module",
   "exports": {
     ".": "./index.ts"

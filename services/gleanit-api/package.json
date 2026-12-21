@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "license": "Apache-2.0",
+  "license": "LicenseRef-MITNC-1.0",
   "description": "GleanIt 元数据 Worker：CausallyID 账号删除、账号派生 ID、设备登记与发布代理",
   "engines": {
     "node": ">=22.13.0"

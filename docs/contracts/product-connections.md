@@ -154,7 +154,7 @@ daemon 集成测试使用真实 IPC/reqwest/SQLite、PTY 隐藏输入及浏览�
 同 key 重启恢复、事务中断、精确撤销及 canary 扫描。浏览器/issuer/Product 均为隔离合成 fixture；
 没有连接生产服务，没有实际用户账号授权或真实桌面浏览器验收。
 
-完整 workspace 验证使用隔离 HOME/XDG、离线依赖与无默认路由的网络命名空间；QAD 需要
+完整 workspace 验证使用隔离 HOME/XDG、离线依赖与无默认路由的网络命名空间；设备间直连测试需要
 UP 的非 loopback veth。按 `-j 1` 串行构建并监控空间。默认构建和非默认测试 feature 分开验证，
 局部测试不能代替完整 workspace gate。
 

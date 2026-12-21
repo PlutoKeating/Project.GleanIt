@@ -7,8 +7,7 @@ async fn registry_constructor_uses_the_selected_deployment() -> Result<()> {
         "https://registry.example.test:8443",
         "https://identity.example.test/tenant",
         "synthetic-runtime",
-        "https://bootstrap.example.test",
-        7842,
+        &[],
     )?;
     let agent = AgentId::new_v4();
     let root = [42; 32];

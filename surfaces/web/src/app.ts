@@ -60,27 +60,27 @@ function themeIcon(morning: boolean): SVGSVGElement {
 }
 
 interface NavSignal {
-  /** 入口旁显示的数字；没有数字时只有一个点。 */
-  count: number | null;
+  /** 入口旁显示的短词（琥珀色等宽字）；读屏不读它，读 `text`。 */
+  word: string;
   /** 读屏读到的那句话。 */
   text: string;
 }
 
-/** 导航上的信号点：只表示「这一页有事在等你」，所以只有琥珀色。 */
+/** 导航上的信号词：只表示「这一页有事在等你」，所以只有琥珀色；不用圆点。 */
 export function navSignals(overview: SeaOverview | null): Partial<Record<ViewKey, NavSignal>> {
   if (!overview) return {};
   const signals: Partial<Record<ViewKey, NavSignal>> = {};
   if (overview.pending.disclosures > 0) {
     signals.self = {
-      count: overview.pending.disclosures,
+      word: `${overview.pending.disclosures} 处`,
       text: `${overview.pending.disclosures} 处变化等你看`,
     };
   }
-  if (!overview.baseline.signed) signals.baseline = { count: null, text: "待签署" };
+  if (!overview.baseline.signed) signals.baseline = { word: "待签署", text: "待签署" };
   if (!overview.hosts.some((host) => host.connected)) {
-    signals.hosts = { count: null, text: "没有接上任何宿主" };
+    signals.hosts = { word: "未接上", text: "没有接上任何宿主" };
   }
-  if (overview.sync.state === "behind") signals.devices = { count: null, text: "同步落后" };
+  if (overview.sync.state === "behind") signals.devices = { word: "落后", text: "同步落后" };
   return signals;
 }
 
@@ -129,7 +129,8 @@ export class GovernanceApp {
     this.#brand = h(
       "a",
       { class: "gleanit-brand", href: hrefFor("overview"), "data-nav": "overview" },
-      h("span", { class: "gleanit-wordmark" }, TITLE),
+      h("img", { src: "/assets/favicon.svg", alt: "" }),
+      h("span", { class: "gleanit-wordmark" }, h("span", { class: "gleanit-wordmark-accent" }, "Glean"), "It"),
       h("span", { class: "gleanit-sr-only" }, "总览"),
     );
     this.#navList = h("ul", { class: "gleanit-app-nav-list" });
@@ -381,8 +382,7 @@ export class GovernanceApp {
             h(
               "span",
               { class: "gleanit-nav-signal", "data-role": "nav-signal" },
-              h("span", { class: "gleanit-dot is-amber", "aria-hidden": "true" }),
-              signal.count === null ? null : h("span", { "aria-hidden": "true" }, String(signal.count)),
+              h("span", { "aria-hidden": "true" }, signal.word),
               h("span", { class: "gleanit-sr-only" }, signal.text),
             ),
           );

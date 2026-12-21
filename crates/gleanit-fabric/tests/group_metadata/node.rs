@@ -59,13 +59,7 @@ impl Node {
         let mut origin = String::new();
         BufReader::new(child.stdout.take().ok_or("stdout")?).read_line(&mut origin)?;
         let origin = origin.trim();
-        let config = ControlPlaneConfig::custom(
-            origin,
-            origin,
-            "gleanit-runtime",
-            "https://bootstrap.invalid",
-            7842,
-        )?;
+        let config = ControlPlaneConfig::custom(origin, origin, "gleanit-runtime", &[])?;
         Ok(Self {
             home,
             child,

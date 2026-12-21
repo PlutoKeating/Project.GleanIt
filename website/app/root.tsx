@@ -6,14 +6,17 @@ import sora500 from "@design/fonts/sora-latin-500-normal.woff2?url";
 import opticsSrc from "@design/scripts/optics.js?url&no-inline";
 import themeSrc from "./theme.js?url&no-inline";
 import systemHref from "@design/styles.css?url";
-import { OpticalLayers, SiteShell } from "./components/SiteShell";
+import { Grain, SiteShell } from "./components/SiteShell";
 import { HTML_LANG, SITE_ORIGIN, alternatePath, chrome, langFromPath, localized } from "./i18n/core";
-import { isKnownPath, isReadingPath } from "./lib/pages";
+import { isKnownPath } from "./lib/pages";
 import siteHref from "./site.css?url";
 
 export function links() {
   return [
+    { rel: "icon", href: "/favicon.ico", sizes: "48x48" },
     { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
+    { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+    { rel: "manifest", href: "/manifest.webmanifest" },
     { rel: "preload", href: sora500, as: "font", type: "font/woff2", crossOrigin: "anonymous" as const },
     { rel: "preload", href: sora400, as: "font", type: "font/woff2", crossOrigin: "anonymous" as const },
     { rel: "stylesheet", href: systemHref },
@@ -62,7 +65,7 @@ export function Layout({ children }: { children: ReactNode }) {
         <Links />
       </head>
       <body>
-        <OpticalLayers reading={isReadingPath(pathname)} />
+        <Grain />
         {/* 骨架放在 Layout 里而不是路由里：404.html 会在任意地址上水合，此时路由还没匹配上，
             如果 .gleanit-page 由路由渲染，React 会把预渲染的那一份当成外来节点留下，页面就成了两份。 */}
         <SiteShell>{children}</SiteShell>

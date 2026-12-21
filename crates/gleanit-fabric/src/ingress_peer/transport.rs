@@ -1,10 +1,9 @@
 use super::*;
+use crate::net::{
+    Connection, Endpoint, EndpointAddr, RecvStream, SendStream, WeakConnectionHandle,
+};
 use crate::registry_witness::VerifiedPeers;
 use gleanit_crypto::DeviceIdentity;
-use iroh::{
-    Endpoint, EndpointAddr,
-    endpoint::{Connection, RecvStream, SendStream, WeakConnectionHandle},
-};
 use std::{
     collections::BTreeSet,
     future::Future,

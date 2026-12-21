@@ -19,7 +19,7 @@
 #   --channel stable|preview                         default: stable (the server substitutes preview
 #                                                    when stable has no package for this platform)
 #   --prefix DIR           GLEANIT_PREFIX       install prefix (default: ~/.local); binaries go to DIR/bin
-#   --no-desktop           GLEANIT_NO_DESKTOP=1 do not write the desktop entry
+#   --no-desktop           GLEANIT_NO_DESKTOP=1 do not write the desktop entry or the app icon
 #   --cn | --no-cn | --mirror                        legacy flags; always the official origin
 #   --uninstall [--purge]  remove the service, the binaries and the state dir;
 #                          --purge also removes GLEANIT_HOME (spine, memory, settings)
@@ -122,7 +122,7 @@ Usage: bash install.sh [options]
   --version [v]X.Y.Z     exact pin; permits an explicit downgrade
   --channel CHANNEL      stable (default) or preview; never substitutes for a pin
   --prefix DIR           install prefix, binaries land in DIR/bin (default: ~/.local)
-  --no-desktop           do not write a desktop entry
+  --no-desktop           do not write a desktop entry or the app icon
   --cn | --no-cn | --mirror   compatibility flags; same official source
   --uninstall [--purge]  remove service and binaries; --purge also removes GLEANIT_HOME
   --print-platform       print "<os> <arch>" and exit
@@ -188,7 +188,8 @@ resolve_paths() {
   if [ -z "$GLIT_HOME" ]; then
     GLIT_HOME=${GLEANIT_HOME:-$HOME/.gleanit}
   fi
-  STATE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/gleanit"
+  DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
+  STATE_DIR="$DATA_DIR/gleanit"
   CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 }
 
@@ -671,15 +672,38 @@ write_service_linux() {
   fi
 }
 
+# freedesktop hicolor icon theme: the app icon as scalable SVG plus fixed-size PNGs.
+ICON_NAME=org.gleanit.Desktop
+ICON_SIZES="16 32 48 64 128 256 512"
+
+icon_files() { # prints the icon paths relative to an icons/hicolor directory
+  local size
+  printf 'scalable/apps/%s.svg\n' "$ICON_NAME"
+  for size in $ICON_SIZES; do printf '%sx%s/apps/%s.png\n' "$size" "$size" "$ICON_NAME"; done
+}
+
+install_icons() {
+  local src="$1/share/icons/hicolor" dest="$DATA_DIR/icons/hicolor" rel
+  [ -d "$src" ] || return 0
+  while IFS= read -r rel; do
+    [ -f "$src/$rel" ] || continue
+    mkdir -p "$(dirname "$dest/$rel")" || return 1
+    cp "$src/$rel" "$dest/$rel" || return 1
+  done < <(icon_files)
+  say "  app icon: $dest"
+}
+
 write_desktop_entry() {
   [ "$NO_DESKTOP" = 1 ] && { note "--no-desktop: no desktop entry"; return 0; }
+  install_icons "$TMP/stage" || return 1
   [ -x "$PREFIX/bin/gleanit-desktop" ] || return 0
-  local app="$HOME/.local/share/applications/gleanit.desktop"
+  local app="$DATA_DIR/applications/gleanit.desktop"
   mkdir -p "$(dirname "$app")" || return 1
   {
     printf '[Desktop Entry]\nType=Application\nName=GleanIt\n'
     printf 'Comment=A sovereign, spine-backed agent body\n'
     printf 'Exec=%s/bin/gleanit-desktop\n' "$PREFIX"
+    printf 'Icon=%s\nStartupWMClass=%s\n' "$ICON_NAME" "$ICON_NAME"
     printf 'Terminal=false\nCategories=Utility;\n'
   } >"$app" || return 1
   say "  desktop entry: $app"
@@ -759,6 +783,13 @@ do_install() {
     die "GleanIt $VERSION failed its health check (glit --version); the files this run wrote were removed"
   fi
 
+  # Older signed archives did not include a license file.
+  if [ -f "$TMP/stage/LICENSE" ]; then
+    mkdir -p "$PREFIX/share/licenses/gleanit" || die "could not create the license directory"
+    cp "$TMP/stage/LICENSE" "$PREFIX/share/licenses/gleanit/LICENSE" || die "could not install LICENSE"
+  else
+    rm -f "$PREFIX/share/licenses/gleanit/LICENSE" || die "could not remove stale LICENSE"
+  fi
   mkdir -p "$STATE_DIR" || die "could not create $STATE_DIR"
   mkdir -p "$GLIT_HOME" 2>/dev/null && chmod 700 "$GLIT_HOME" 2>/dev/null || true
   printf '%s\n' "$VERSION" >"$STATE_DIR/installed-version" || die 'could not record installed version'
@@ -830,8 +861,12 @@ do_uninstall() {
   if [ "${GLIT_SKIP_CONNECT:-0}" != 1 ] && [ -x "$PREFIX/bin/glit" ]; then
     GLEANIT_HOME="$GLIT_HOME" "$PREFIX/bin/glit" connect --undo >>"${LOG:-/dev/null}" 2>&1 || true
   fi
-  rm -f "$unit" "$CONFIG_DIR/systemd/user/gleanit-tray.service" "$HOME/.local/share/applications/gleanit.desktop"
+  rm -f "$unit" "$CONFIG_DIR/systemd/user/gleanit-tray.service" "$DATA_DIR/applications/gleanit.desktop"
+  local rel
+  while IFS= read -r rel; do rm -f "$DATA_DIR/icons/hicolor/$rel"; done < <(icon_files)
   rm -f "$PREFIX/bin/glit" "$PREFIX/bin/gleanitd" "$PREFIX/bin/gleanit-sandbox-exec" "$PREFIX/bin/gleanit-desktop" "$PREFIX/bin/gleanit-tray"
+  rm -f "$PREFIX/share/licenses/gleanit/LICENSE"
+  rmdir "$PREFIX/share/licenses/gleanit" 2>/dev/null || true
   rm -rf "$PREFIX/bin/web"
   rm -rf "$STATE_DIR"
   say "  service, binaries and state removed"

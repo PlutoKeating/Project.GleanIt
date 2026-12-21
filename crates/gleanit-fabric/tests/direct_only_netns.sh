@@ -4,25 +4,22 @@ set -euo pipefail
 if [[ ${1:-} != --inside ]]; then
     cd "$(dirname "$0")/../../.."
     script=$PWD/crates/gleanit-fabric/tests/direct_only_netns.sh
-    for cmd in ip nft conntrack sysctl unshare mount python3 cargo go timeout; do command -v "$cmd" >/dev/null; done
+    for cmd in ip nft conntrack sysctl unshare mount python3 cargo timeout; do command -v "$cmd" >/dev/null; done
     work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
     cargo test --locked --no-run --message-format=json -p gleanit-fabric --features direct-objects \
-        --test direct_only_punch --test real_iroh_go_hub_interop >"$work/artifacts"
+        --test direct_only_punch >"$work/artifacts"
     binary() { python3 -c 'import json,sys; (exe,)=[v["executable"] for line in open(sys.argv[1]) if (v:=json.loads(line)).get("executable") and v["target"]["name"]==sys.argv[2]];print(exe)' "$work/artifacts" "$1"; }
     export GLEANIT_DIRECT_OBJECTS=local-acceptance
     unshare --user --map-root-user --net --mount --pid --fork --mount-proc --kill-child \
-        bash "$script" --inside "$work" "$(binary direct_only_punch)" "$(binary real_iroh_go_hub_interop)"
+        bash "$script" --inside "$work" "$(binary direct_only_punch)"
     exit
 fi
 # Only operate in the fresh namespaces created above (never on the caller's network).
 [[ $$ == 1 && $(id -u) == 0 && $(ip -o link show | wc -l) == 1 ]] || { echo 'isolated namespaces required' >&2; exit 1; }
-work=$2; probe=$3; relay=$4
+work=$2; probe=$3
 mount --make-rprivate /
 mount -t tmpfs tmpfs /run; mkdir -p /run/netns
 ip link set lo up
-# A real, local bootstrap relay is separately exercised with no direct route.
-GOPROXY=off "$relay" --exact available_bootstrap_relay_cannot_carry_data_rpc --nocapture | tee "$work/relay.log"
-grep -q '1 passed; 0 failed' "$work/relay.log"
 ns() { ip netns exec "$@"; }
 for pair in 'a 1' 'b 2'; do
     read -r side i <<<"$pair"

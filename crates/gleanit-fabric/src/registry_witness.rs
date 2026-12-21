@@ -342,6 +342,33 @@ impl RegistryWitness {
         result
     }
 
+    /// 公共 STUN 服务器清单：优先用 `gleanit-api` 下发的，取不到或下发的清单无效时用本次登录配置里的。
+    /// 这个请求失败不影响注册表授权状态。
+    pub async fn stun_servers(&self) -> Vec<String> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct List {
+            servers: Vec<String>,
+        }
+        let config = &self.config;
+        let url = format!("{}/api/stun", config.control_origin());
+        let issued = metadata::<List>(self.http.get(url), 1024)
+            .await
+            .ok()
+            .filter(|list| !list.servers.is_empty())
+            .and_then(|list| {
+                // 复用登录配置的校验：格式、去重与数量上限。
+                ControlPlaneConfig::custom(
+                    config.control_origin(),
+                    config.issuer(),
+                    config.client_id(),
+                    &list.servers,
+                )
+                .ok()
+            });
+        issued.as_ref().unwrap_or(config).stun_servers().to_vec()
+    }
+
     /// Refresh independently of any lease. Retain the verified floor even when
     /// this device was removed, but publish ordinary peer authority only if active.
     pub async fn refresh_roster(&self) -> Result<RegistrySnapshot> {

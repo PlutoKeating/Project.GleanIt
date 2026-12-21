@@ -24,7 +24,7 @@
 
 - 本机其他非特权进程、恶意脚本、被投毒的仓库与工具输出；
 - 被邀请进群房间的恶意成员（含伪造 `@admin`、注入自复制指令）；
-- 能篡改网络流量的运营商/代理，以及被攻破的 Hub 存储；
+- 能篡改网络流量的运营商/代理、被攻破的云端元数据存储，以及不可信的公共 STUN 服务器；
 - 通过提示注入诱导 Agent 改写核心身份或外发私密记忆的攻击者；
 - 供应链上游依赖投毒与发布资产替换。
 
@@ -49,20 +49,22 @@ flowchart LR
   end
   subgraph Cloud["云端（元数据不可信存储）"]
     Meta["签名账号/名册/群元数据"]
-    Relay["bootstrap relay / QAD"]
+    Stun["公共 STUN 服务器"]
   end
+  Peer["你的另一台设备"]
 
   Worker -->|只读工作区 + 出站代理| Daemon
   Daemon --> Cred
   Daemon --> Stub
   Daemon -.->|签名元数据| Meta
-  Daemon -->|直连数据| Relay
+  Daemon -.->|出口地址探测| Stun
+  Daemon <-->|直连数据（WebRTC 数据通道）| Peer
 ```
 
 关键规则：
 
 1. 沙箱内任何进程都不得直接打开 `spine.sqlite`、钥匙串或真实令牌文件。
-2. 云端与 bootstrap 永远不解密记忆正文，也不持有任何根密钥；群正文、Welcome 与密钥材料不经云端。
+2. 云端永远不解密记忆正文，也不持有任何根密钥；群正文、Welcome 与密钥材料不经云端。
 3. 客户端进程不得绕过 `gleanitd` 直接写脊柱。
 
 ## 4. 沙箱边界
@@ -82,20 +84,21 @@ flowchart LR
 
 ## 5. 云端边界
 
-云端分成无状态的 bootstrap 与签名元数据面，二者都不持有记忆正文：
+云端只有签名元数据面 `gleanit-api` 与官网 `gleanit-site`，都不持有记忆正文；GleanIt 不依赖任何自管主机，
+没有中继、TURN 或引导节点：
 
-- **bootstrap**（`gleanit-hub`）：只提供 `/healthz`、`/ping`、`/generate_204`、`/relay` 与
-  UDP `7842` QAD。没有数据库、账户、Packfile、租约、群或 Webhook 队列；旧 `/v1/*` 业务
-  返回 `404`。relay 只转发密文帧，QAD 只回报公网地址。QAD 保留 RFC 9000 的 3× 反放大限制，
-  地址验证前不超发；预算不足时保留 CRYPTO、验证后续发并按 ACK/PTO 重传，避免大证书链被
-  静默截断（2026-12-08 修复，`hub/internal/relay/qad_udp.go`）。
+- **公共 STUN 服务器**：设备从数据端口向它探测公网出口地址。请求里没有账号、设备标识或用户数据；
+  服务器能看到的只有设备的出口 IP 与端口。清单内置，`gleanit-api` 的 `GET /api/stun` 下发的清单优先。
+  STUN 应答只用来得到候选地址，伪造的应答最多让打洞失败，不能冒充设备：对端身份由连接内互签确认（见 §8）。
+- **会合**：`gleanit-api` 保存设备签名的短期在线声明（候选地址、NAT 判定、端口步长，有效期 60 秒）并为
+  一对设备约定打洞时隙；它不转发任何用户数据。
 - **账号与名册**：`services/gleanit-api` 用 CausallyID OAuth 会话与设备签名鉴权，保存账号、
   设备登记、名册与删除规则。身份与 `agent_id` / `device_id` 必须一致。
 - **群**：只保存签名授权、候选顺序、head 与摘要、短期签名地址 presence；正文、原件、
   Welcome 与密钥材料不上云，由授权成员经 DirectIp 交换；云端不仲裁 MLS epoch。
 - **入站**：只保存签名的 ingress checkpoint 与 lease 元数据，不保存消息正文。
 - **可用性**：云端被完全攻破时，最坏后果是拒绝服务与签名元数据泄露，不是明文记忆泄露；
-  设备间数据可继续经 DirectIp 直连。
+  已知地址的设备（局域网、虚拟网或仍有效的候选）可继续经 DirectIp 直连。
 
 ## 6. 凭据代理（零凭据沙箱）
 
@@ -134,14 +137,22 @@ flowchart LR
 ## 8. 网络面
 
 - 本地 IPC 仅绑 `127.0.0.1`/UDS，`0600`，严格 `Host`，256-bit 路径能力令牌常量时间比较。
-- bootstrap 生产必须启用可信 TLS，且不生成自签名证书；默认配置只绑回环，避免误暴露。
-- `iroh` 节点身份与 Registry 见证的租约绑定；旧纪元 Router 在任何网络包发出前先自检租约过期。
+- 设备间连接是 WebRTC 数据通道（`str0m`），UDP 套接字由 GleanIt 持有；数据端口在本机每个 IPv4 地址上各绑
+  一个同端口的套接字。
+- 身份确认：握手后双方在连接内各用设备 Ed25519 密钥对“双方设备公钥 + 握手两端实际的证书指纹”签名并互验，
+  通过前不交付任何其他流。中间人分别与两端握手时，两端看到的指纹对不一致，签名无法通过。
+- 被动接入与每个协议会话的授权都按名册现查；吊销的设备会话结束且无法重拨。
+- 用户数据只走设备间直连：从不构造中继候选，没有 TURN；直连建立不了时同步暂停并说明原因。
+- 打洞计划只产生目标地址与端口数，单轮目标数有上限，不构成对第三方地址的放大。
+- 局域网发现（mDNS，`_gleanit._udp.local.`）公布的只有设备公钥与数据端口；发现到的地址只是拨号线索，
+  只记被认可设备的地址。
+- 设备身份与 Registry 见证的租约绑定；旧纪元 Router 在任何网络包发出前先自检租约过期。
 - 未来时钟事件隔离拒收，防止 HLC 投毒推高本机时钟。
 
 ## 9. 供应链
 
 - `deny.toml`：许可证白名单、`wildcards = "deny"`、源白名单；`GPL-2.0*`/`GPL-3.0*`/`AGPL-3.0*`
-  无法进入 `Apache-2.0` 工作区。
+  无法进入 `MITNC-1.0` 工作区。
 - Linux 桌面动态链接 `libadwaita-1` 属 `LGPL-2.1`，通过 ELF 动态链接合规单测约束，不做静态链接。
 - 发布：release-kit 封存批次时生成 `SHA256SUMS` 与 Ed25519 `SHA256SUMS.sig`（[发版手册](RELEASE.md)）；`scripts/install.sh`
   在落盘前验签、验哈希，失败即中止并回滚。Windows 沙箱优先使用随包的 mxc-sdk ProcessContainer 辅助进程。安装器未启用 Authenticode，校验信任根仍是 Ed25519 清单签名；macOS 当前不提供安装包。
@@ -153,8 +164,8 @@ flowchart LR
 
 依据维护者2026-12-06的明确决定及 eWave ADR-022，依赖告警全部豁免，不再阻断发布；
 等待官方版本，不为告警引入未发布源码补丁或托盘迁移。此前15项传递告警与chrono记录仍有效，豁免不表示已修复。
-本仓不再直接依赖或调用 chrono；锁中 `chrono 0.4.45` 的必需传递父节点为
-`iroh-blobs 0.105.0`，以及 Windows 路径的 `netwatch 0.20.2`、`wmi 0.18.4`、`mxc-sdk 1.1.0`。
+本仓不再直接依赖或调用 chrono；锁中 `chrono 0.4.45` 的传递父节点为
+`oauth2 5.0.0` 与 Windows 路径的 `mxc-sdk 1.1.0`。
 CI与发布入口执行 `cargo deny check licenses bans sources`；可选advisory扫描仅作记录，退出码不作为发布条件。
 `deny.toml` 关闭维护状态/unsound类别检查并允许yanked，保留许可证、来源、锁定版本、签名及完整性约束。
 

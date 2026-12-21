@@ -24,14 +24,14 @@ describe("总览：他在 · 他在哪些宿主里 · 有没有事在等我", ()
     expect(ui.all('[data-role="overview-rail"] h2').map(text)).toEqual(["宿主", "等你的事", "同步"]);
   });
 
-  it("宿主格：通的冰蓝、不通的琥珀，都带文字", async () => {
+  it("宿主格：通与不通都写成文字，不通的用琥珀字，没有圆点", async () => {
     const ui = await mount();
     const hosts = ui.all('[data-cell="hosts"] .gleanit-signal');
     expect(hosts).toHaveLength(2);
-    expect(hosts[0]?.querySelector(".gleanit-dot.is-ice")).not.toBeNull();
-    expect(text(hosts[0] ?? null)).toContain("通");
-    expect(hosts[1]?.querySelector(".gleanit-dot.is-amber")).not.toBeNull();
-    expect(text(hosts[1] ?? null)).toContain("未接上");
+    expect(text(hosts[0]?.querySelector(".gleanit-meta") ?? null)).toBe("通");
+    expect(hosts[0]?.querySelector(".gleanit-meta.is-amber")).toBeNull();
+    expect(text(hosts[1]?.querySelector(".gleanit-meta.is-amber") ?? null)).toContain("未接上");
+    expect(ui.all(".gleanit-dot, .gleanit-ring, .gleanit-state i")).toHaveLength(0);
     expect(text(ui.q('[data-cell="hosts"] .gleanit-state'))).toBe("1 个通着");
   });
 

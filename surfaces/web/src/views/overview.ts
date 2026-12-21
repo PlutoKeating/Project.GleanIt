@@ -3,7 +3,7 @@ import type { OverviewHost, SeaOverview } from "../api/types.js";
 import { hrefFor, OVERVIEW } from "../shell/routes.js";
 import { arrowIcon, h, type Child } from "../ui/dom.js";
 import { daysTogether, formatAgo, formatDate } from "../ui/format.js";
-import { command, dot, stateWord } from "../ui/marks.js";
+import { command, stateWord } from "../ui/marks.js";
 import { BaseView, type ViewContext } from "./base.js";
 
 /** 有几件事在等：他的变化、要拍板的事，以及还没签的底线。 */
@@ -125,11 +125,10 @@ export class OverviewView extends BaseView<SeaOverview> {
           h(
             "li",
             { class: "gleanit-signal", "data-host": host.host },
-            dot(host.connected ? "ice" : "amber"),
             h("span", null, host.name),
             h(
               "span",
-              { class: "gleanit-meta" },
+              { class: host.connected ? "gleanit-meta" : "gleanit-meta is-amber" },
               host.connected
                 ? "通"
                 : host.last_seen_ms === null
@@ -160,7 +159,6 @@ export class OverviewView extends BaseView<SeaOverview> {
         h(
           "li",
           { class: "gleanit-signal" },
-          dot("amber"),
           h("a", { href: hrefFor("self") }, `${overview.pending.disclosures} 处变化等你看`),
         ),
       );
@@ -170,7 +168,6 @@ export class OverviewView extends BaseView<SeaOverview> {
         h(
           "li",
           { class: "gleanit-signal" },
-          dot("amber"),
           h("a", { href: hrefFor("baseline") }, "底线待签署"),
         ),
       );
@@ -180,7 +177,6 @@ export class OverviewView extends BaseView<SeaOverview> {
         h(
           "li",
           { class: "gleanit-signal" },
-          dot("amber"),
           h("span", null, `${overview.pending.approvals} 件事等你拍板`),
           h("span", { class: "gleanit-meta" }, "glit approve"),
         ),

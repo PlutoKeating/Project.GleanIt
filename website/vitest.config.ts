@@ -9,6 +9,7 @@ export default defineConfig({
       "~": fileURLToPath(new URL("./app", import.meta.url)),
       "@shared": fileURLToPath(new URL("./shared", import.meta.url)),
       "@design": fileURLToPath(new URL("../packages/design-system", import.meta.url)),
+      "@brand": fileURLToPath(new URL("../design/brand", import.meta.url)),
     },
   },
   test: {

@@ -21,7 +21,8 @@ const rel = (path: string): string => relative(site, path);
 
 /** 官网自己写的源码：页面、组件、图、版面胶水、静态资源与构建脚本（不含测试与生成物）。 */
 const sources = [...walk(join(site, "app")), ...walk(join(site, "public")), ...walk(join(site, "scripts"))].filter(
-  (path) => !/\.test\.tsx?$/.test(path),
+  // release-kit 的独立下载页不加载官网的设计系统。
+  (path) => !/\.test\.tsx?$/.test(path) && rel(path) !== "public/release.css",
 );
 const authored = sources.filter((path) => /\.(tsx?|css|svg|mjs)$/.test(path));
 
@@ -72,14 +73,15 @@ describe("the site uses the design system and nothing else", () => {
 
   it("uses no colour literal outside the design system's own vocabulary", () => {
     const vocabulary = new Set((systemAll.match(COLOR) ?? []).map(normalize));
-    for (const path of authored) {
+    // favicon 是 design/brand 的应用图标原样复制，颜色由产品家族标志定稿。
+    for (const path of authored.filter((p) => rel(p) !== "public/favicon.svg")) {
       for (const color of read(path).match(COLOR) ?? []) {
         expect(vocabulary.has(normalize(color)), `${rel(path)}: ${color}`).toBe(true);
       }
     }
   });
 
-  it("keeps colour literals to the favicon, which cannot read tokens", () => {
+  it("keeps colour literals to the favicon, whose colours are fixed in every theme", () => {
     const withLiterals = authored.filter((path) => (read(path).match(COLOR) ?? []).length > 0).map(rel);
     expect(withLiterals.sort()).toEqual(["public/favicon.svg"]);
   });

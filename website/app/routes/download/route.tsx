@@ -184,7 +184,7 @@ export default function Download() {
           <h1 className="gleanit-display">
             {m.title.before}
             <span className="gleanit-wordmark" dir="ltr">
-              GleanIt
+              <span className="gleanit-wordmark-accent">Glean</span>It
             </span>
             {m.title.after}
           </h1>

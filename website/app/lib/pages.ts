@@ -73,16 +73,9 @@ export const DOC_NAV: DocEntry[] = [
     label: { zh: "安全与信任", en: "Security and trust" },
     summary: { zh: "签名的发布物，端到端加密，抹除是真删。", en: "Signed releases, end-to-end encryption, real erasure." },
   },
-  {
-    path: "/docs/advanced/self-host-hub",
-    dir: "self-host-hub",
-    section: "advanced",
-    label: { zh: "自建 Bootstrap", en: "Self-host Bootstrap" },
-    summary: { zh: "在你自己的机器上提供中继与地址发现。", en: "Run relay and address discovery on a machine you own." },
-  },
 ];
 
-export const SECTION_ORDER: DocSection[] = ["start", "guide", "advanced"];
+export const SECTION_ORDER: DocSection[] = ["start", "guide"];
 
 /** 已删除页面的去向：旧地址 → 新地址（postbuild 读同一份 moved.json 写进 _redirects，两种语言各一条）。 */
 export const MOVED: [string, string][] = moved.map(([from = "", to = ""]): [string, string] => [from, to]);

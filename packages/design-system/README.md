@@ -1,10 +1,10 @@
 # GleanIt design system
 
-> 五彩斑斓的黑。
+> 海不被一朵浪改变。
 
 正式产品入口是 Linux 上的 `glit`、`gleanitd` 与 Coding Agent 宿主接入；官网、回环 Web 与 Linux GTK 只提供安装说明和低频治理，不承担对话、模型调用或远程明文数据访问。
 
-官网与本机治理面共享 `styles.css`、本地字体、光效和 `scripts/theme.js`。外观选择只有 `dark | morning`，默认 `dark`；用户显式选择后，系统外观不会覆盖。旧版本存下的 `light` 只在首次读取时作为 `morning` 的别名并立即改写。官网、回环治理 Web 的浏览器来源及 Linux GTK 的桌面配置互不共享偏好。下文的纯黑规范描述默认主题。
+官网与本机治理面共享 `styles.css`、本地字体、光效和 `scripts/theme.js`。外观选择只有 `dark | morning`，默认 `dark`；用户显式选择后，系统外观不会覆盖。旧版本存下的 `light` 只在首次读取时作为 `morning` 的别名并立即改写。官网、回环治理 Web 的浏览器来源及 Linux GTK 的桌面配置互不共享偏好。下文描述默认的深色主题；2026-12-12 起配色、字体与字标统一到 eWave 产品家族定稿（见下文「产品家族统一」）。
 
 来源锁定 `profile-readme@bee7e7bd17dbdf5f2da674034c3d5265c735d0a2`，目录 `Quetzalcoatl design system/` 的 Git tree 摘要 `e08476f2e00d3a63790d2c29d8abe52e56b11964`。产品组件、复制控件、主题偏好与原生映射随 GleanIt 提交版本锁定；回退基线 `15a0a82a`。见[逐面验收用例](THEME-QA.md)。
 
@@ -14,7 +14,7 @@
 
 ## 发布来源清单
 
-Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964` 是 Git 对象 ID，不是 SHA-256。2026-11-28 的历史导入提交是 `52c6cd5b3e49cf34481a4f807ae0a9dfe65a484b`；发布来源仍是完整的 `bee7e7bd17dbdf5f2da674034c3d5265c735d0a2`。当前 GleanIt 制品明确包含产品例外：`components/components.css`、`styles.css`、`tokens/base.css`、`tokens/colors.css`、`tokens/optics.css` 是治理面扩展，`scripts/theme.js` 与 `tokens/product.css` 是新增产品文件。其余列出的上游文件保持获批字节。下面的 `fileSetSha256` 锁定含这些已记录例外的本地发布制品，按排序后的 `path\0sha256\n` 行计算。
+Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964` 是 Git 对象 ID，不是 SHA-256。2026-11-28 的历史导入提交是 `52c6cd5b3e49cf34481a4f807ae0a9dfe65a484b`；发布来源仍是完整的 `bee7e7bd17dbdf5f2da674034c3d5265c735d0a2`。当前 GleanIt 制品明确包含产品例外：`components/components.css`、`styles.css`、`tokens/base.css`、`tokens/colors.css`、`tokens/optics.css` 是治理面扩展，`scripts/theme.js` 与 `tokens/product.css` 是新增产品文件。其余列出的上游文件保持获批字节。2026-12-12 按 eWave 产品家族定稿统一配色、字体与字标，`components/components.css`、`tokens/colors.css`、`tokens/morning.css`、`tokens/optics.css`、`tokens/product.css`、`tokens/typography.css` 随之改动，`fileSetSha256` 与 `SHA256SUMS` 已重算；上游 `tokens/morning.css` 与 `tokens/typography.css` 因此也成为产品例外。下面的 `fileSetSha256` 锁定含这些已记录例外的本地发布制品，按排序后的 `path\0sha256\n` 行计算。
 
 <!-- design-source-v1 -->
 ```json
@@ -24,12 +24,12 @@ Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964` 是 Git 对象 ID�
   "directory": "Quetzalcoatl design system",
   "commit": "bee7e7bd17dbdf5f2da674034c3d5265c735d0a2",
   "gitTree": "e08476f2e00d3a63790d2c29d8abe52e56b11964",
-  "fileSetSha256": "b18bdf64d39942594c390be8098a7a9cf3d4552a48eabc9034e44306ca68cd5b",
+  "fileSetSha256": "71be96c40ce96d3b226b1d36a38d803cf1d3ac0c3e1be13e5d56894ee69f5b79",
   "files": [
     {
       "path": "components/components.css",
-      "bytes": 77050,
-      "sha256": "5ec8f0c3c79bec475f6d9c8c98f5ab43fb81bb0fabdddf7a36e03193239f1155"
+      "bytes": 74777,
+      "sha256": "1cb61a67838f640732e6769d3a50c68d61e8719dab5f9361478eb00038a2593b"
     },
     {
       "path": "fonts/LICENSE-jetbrains-mono.txt",
@@ -78,8 +78,8 @@ Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964` 是 Git 对象 ID�
     },
     {
       "path": "styles.css",
-      "bytes": 374,
-      "sha256": "d4f5e28acfba3dba3a1909716c26ae3c6ade728f8bed78b3dccd7b6fb9e7e8fa"
+      "bytes": 345,
+      "sha256": "08dd521be6e3d393fc646cec6858a213656f1ed5c59b09ff3c2b41dec55715ea"
     },
     {
       "path": "tokens/base.css",
@@ -88,13 +88,8 @@ Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964` 是 Git 对象 ID�
     },
     {
       "path": "tokens/colors.css",
-      "bytes": 5839,
-      "sha256": "1c597ecb83ad2df435bc8c515f3b142e7a04fe0dccf11e852cae3b54ef07819b"
-    },
-    {
-      "path": "tokens/dusk.css",
-      "bytes": 859,
-      "sha256": "30f9fd80c9817e6b17ffb78d172cd84f5f017be9b4c462bee60062652f8c997a"
+      "bytes": 5208,
+      "sha256": "1063174bcf4534c98a6f15893ea825ff943a8b8f0b2bf03ff3996cd385c8bedc"
     },
     {
       "path": "tokens/fonts.css",
@@ -103,18 +98,18 @@ Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964` 是 Git 对象 ID�
     },
     {
       "path": "tokens/morning.css",
-      "bytes": 3038,
-      "sha256": "7c26b9613e5c9071f9315a6f009d0b1701385ebe9a574b2b23200050b689ffae"
+      "bytes": 2097,
+      "sha256": "bc72e2cd8e4a47918495b95a9273ebfbd3692e5fcc2c57ed24af62ebfe88eb1f"
     },
     {
       "path": "tokens/optics.css",
-      "bytes": 5009,
-      "sha256": "8bea8037f31c620530049882d5d420f2d5933fad2ef855e304230e7abb5395ec"
+      "bytes": 5015,
+      "sha256": "f4e4bdf6ad4e575b79e1811d95f184fa610d7804e2842591e9f50b7a06f0fa1c"
     },
     {
       "path": "tokens/product.css",
       "bytes": 857,
-      "sha256": "ba4dbe1ad337264d90cb6ba57ba9325ed58f333d1e3f7a2e7725e38c1aa10a99"
+      "sha256": "4f78ddb2e317b4505eeb464058d703449b18dfc7894961f005ef58818ba2c2a8"
     },
     {
       "path": "tokens/scale.css",
@@ -123,8 +118,8 @@ Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964` 是 Git 对象 ID�
     },
     {
       "path": "tokens/typography.css",
-      "bytes": 2837,
-      "sha256": "b51f52e004d6daaf5a9789124e424e743a8545cb94beb5deb9ed6c6d65a1863b"
+      "bytes": 2966,
+      "sha256": "c2fd45bc50c3f010f095a2fed14a08fea1fef574d94d5fba8595181d84394f8a"
     }
   ]
 }
@@ -132,9 +127,23 @@ Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964` 是 Git 对象 ID�
 
 > **本目录是 GleanIt 产品仓库里设计系统的唯一副本。** 界面改动先改这里，再由官网与各端引用；不在产品代码里重述数值。
 
-GleanIt 是我们的企业品牌设计系统。它的全部视觉语言来自一句话：**在纯黑的背景上，存在一层不扎眼的光——像自然阳光照在一块 OLED 屏幕上衍射出来的光晕。**
+GleanIt 是我们的企业品牌设计系统。版式、光学与组件来自下文所述的来源；配色、字体与字标按 eWave 产品家族定稿统一。
 
-页面本身是绝对的黑，没有灰色卡片，没有彩色色块。光只以两种方式出现：一片固定在视口里、几乎察觉不到的冰蓝与钨丝琥珀色光晕；以及物体边缘接住这片光时出现的 1px 高光线。内容在光上滑过，光自己不动。
+## 产品家族统一（2026-12-12）
+
+GleanIt 是家族里的深色产品。定稿只规定下面几项，其余版式与光学保持原值：
+
+- **深色：** 底 `#161827`，文字 `#E9E7F2`，次要文字 `#A7A9BF`，分隔 `#2A2C40`，身份色 `#9097F5`（实心按钮底用 `#7C83F2`）。
+- **浅色（`morning`）：** 底 `#F6F5F1`，墨 `#1B1A17`，次要 `#5E5A52`，分隔 `#ECEAE4`，身份色 `#4950C2`。
+- **字体：** 拉丁与数字 Sora 400/500，中文 Noto Sans SC，多语言回退 Noto Sans / Noto Sans Arabic，全程无衬线；代码保留 JetBrains Mono。随包只带 Sora 与 JetBrains Mono 的 Latin 子集，中文与其他文字走系统里的 Noto（Linux 上通常名为 Noto Sans CJK SC，栈里两种名字都写了）。
+- **字标：** 「Glean」用身份色、「It」用文字色，Sora 500，字距 -0.02em。
+- **标志：** 卷起的浪在蓝紫色日食前（产品家族复古未来标志），源文件与位图见仓库根的 `design/brand/`。
+- **状态：** 不用状态圆点。状态词是等宽文字，中性用次要色，需要人的用琥珀；导航旁的信号是琥珀短词。
+- **背景：** 产品页面（官网、各端治理面）是纯底色，不放光学地平线，也不放橙、紫锥形光与暖色光带（原 `tokens/dusk.css` 已删）；层次只靠分隔线与留白。`.gleanit-optical-horizon` 只留给本目录 `Showcase.html` 演示原始光学。
+
+身份色沿用历史 token 名 `--gleanit-ice`（信号「已验证、激活、焦点」），字标另有别名 `--gleanit-identity`。琥珀 `#E5A03D` 仍是唯一的提醒色。
+
+页面底是深靛 `#161827`，没有灰色卡片，没有彩色色块。光只以两种方式出现：一片固定在视口里、几乎察觉不到的冰蓝与钨丝琥珀色光晕；以及物体边缘接住这片光时出现的 1px 高光线。内容在光上滑过，光自己不动。
 
 **来源：** 本系统从已上线的 UltraCode 官网（`https://ultracode.plutokeating.beer`，源码 `Project.UltraCode/website/`）逐条提取而来，所有数值都是线上实际生效的值，不是事后设想。UltraCode 中的 `--uc-*` 变量和 `.uc-*` 类在这里统一改名为 `--gleanit-*` 和 `.gleanit-*`，数值不变。
 
@@ -144,17 +153,17 @@ GleanIt 是我们的企业品牌设计系统。它的全部视觉语言来自一
 
 五个特征让这套系统一眼可认：
 
-1. **96 / 4。** 每一屏 96% 的面积严格零饱和度（S = 0%）：`#000000` 的底、白色的字、白色低透明度的线。剩下 4% 是光：冰蓝 `#BAE6FD` 和钨丝琥珀 `#E5A03D`，除此以外没有第三种颜色。
+1. **两种信号色。** 大面积是深靛底 `#161827`、淡紫白的字 `#E9E7F2` 与低透明度的线；信号只有身份色 `#9097F5` 和钨丝琥珀 `#E5A03D`，除此以外没有第三种颜色。
 2. **光有来处，而且不动。** 一片固定在视口的"光学地平线"是唯一光源。页面元素靠近它时变亮、边缘出现高光，远离时暗下去。没有悬浮发光，没有彩色阴影。
 3. **发丝线，不是盒子。** 分组靠 1px 白色低透明度的线、十字准星和留白完成。不存在灰色卡片、描边卡片、圆角容器堆叠。
 4. **字重 500 的大标题。** 标题从不加粗。尺寸感来自紧的负字距（-0.04em）和纯白，而不是笔画粗细。
-5. **唯一的实心是白色。** 主操作是一块纯白按钮，黑字。它是画面上最亮的东西，一屏只有一个。
+5. **唯一的实心是最亮的墨色。** 主操作是一块 `#E9E7F2` 实心按钮，深色字。它是画面上最亮的东西，一屏只有一个。
 
 ## 设计原则
 
-1. **黑就是黑。** 页面底色永远是 `#000000`，不抬成深灰，不加渐变底。层次只靠 `#070707`、`#0A0A0A`、`#0E0E0E` 这几级几乎不可见的抬升。
-2. **光是稀缺资源。** 光晕不透明度上限：冰蓝 0.14、琥珀 0.11。高光线永远 1px。只有 6px 的 LED 圆点可以自发光。想加更多光时，答案是不加。
-3. **颜色即语义。** 冰蓝表示"已验证、进行中、自动、成功"；琥珀表示"人在说话、需要人介入、偏离、手动"。没有绿色、红色、蓝色。颜色从不用来装饰。
+1. **底是一种颜色。** 页面底色永远是 `#161827`，不加渐变底。层次只靠凹槽 `#0E0F1C`、浮层 `#1C1E31`、抬升 `#202236` 这几级。
+2. **光是稀缺资源。** 光晕不透明度上限：冰蓝 0.14、琥珀 0.11。高光线永远 1px。不用发光装饰，也不用状态圆点。想加更多光时，答案是不加。
+3. **颜色即语义。** 身份色表示"已验证、进行中、自动、成功"；琥珀表示"人在说话、需要人介入、偏离、手动"。没有绿色、红色。除字标外颜色从不用来装饰。
 4. **一图胜千言。** 概念先用直接画在黑底上的 SVG 图解释，其次才是一句话的说明。
 5. **只有透明度在动。** 过渡只作用于颜色、边框和不透明度，120–180ms。没有位移、缩放、弹跳，没有入场动画。
 6. **安静的密度。** 段落行高 1.7–1.85，段间距 2rem，区块间距 7.5rem。宁可留白也不填满。
@@ -176,43 +185,26 @@ GleanIt 是我们的企业品牌设计系统。它的全部视觉语言来自一
 
 | 角色 | Token | 值 | 用途 |
 | --- | --- | --- | --- |
-| 虚空底 | `--gleanit-void` | `#000000` | 页面画布 |
-| 浮层面 | `--gleanit-surface` | `#070707` | 弹出菜单 |
-| 凹槽面 | `--gleanit-well` | `#0A0A0A` | 代码块、命令框、引用块、截图底 |
-| 抬升面 | `--gleanit-surface-elevated` | `#0E0E0E` | 中性抬升 |
-| 行内代码 | `--gleanit-inline-code` | `#141414` | 行内 code 底 |
-| 主墨色 | `--gleanit-ink` | `#FFFFFF` | 标题、激活文字、主按钮 |
-| 正文墨色 | `--gleanit-ink-soft` | `#D4D4D4` | 长文正文、代码文字 |
-| 辅助墨色 | `--gleanit-ink-support` | `#B5B5B5` | 单元格说明、图中文字 |
-| 说明墨色 | `--gleanit-ink-subtle` | `#A3A3A3` | 图注、图例 |
-| 次级墨色 | `--gleanit-ink-secondary` | `#8A8A8A` | 副标题、导航链接、元信息 |
-| 安静墨色 | `--gleanit-ink-quiet` | `#666666` | 分组标签、目录 |
-| 弱墨色 | `--gleanit-ink-muted` | `#525252` | 未激活刻度 |
+| 底 | `--gleanit-void` | `#161827` | 页面画布 |
+| 浮层面 | `--gleanit-surface` | `#1C1E31` | 弹出菜单 |
+| 凹槽面 | `--gleanit-well` | `#0E0F1C` | 代码块、命令框、引用块、截图底 |
+| 抬升面 | `--gleanit-surface-elevated` | `#202236` | 中性抬升 |
+| 行内代码 | `--gleanit-inline-code` | `#222438` | 行内 code 底 |
+| 主墨色 | `--gleanit-ink` | `#E9E7F2` | 标题、激活文字、主按钮 |
+| 正文墨色 | `--gleanit-ink-soft` | `#D4D3E2` | 长文正文、代码文字 |
+| 辅助墨色 | `--gleanit-ink-support` | `#C9C8D8` | 单元格说明、图中文字 |
+| 说明墨色 | `--gleanit-ink-subtle` | `#A7A9BF` | 图注、图例 |
+| 次级墨色 | `--gleanit-ink-secondary` | `#A7A9BF` | 副标题、导航链接、元信息 |
+| 安静墨色 | `--gleanit-ink-quiet` | `#8B8DA4` | 分组标签、目录 |
+| 弱墨色 | `--gleanit-ink-muted` | `#6F7189` | 未激活刻度 |
+| 分隔 | `--gleanit-border` | `#2A2C40` | 单元格分隔 |
 | 发丝线 | `--gleanit-hairline` | `rgba(255,255,255,0.075)` | 结构分隔 |
 | 控件边 | `--gleanit-line-control` | `rgba(255,255,255,0.14)` | 输入条、菜单、命令条 |
 | 强边 | `--gleanit-border-strong` | `rgba(255,255,255,0.18)` | 描边按钮 |
-| 光学冰蓝 | `--gleanit-ice` | `#BAE6FD` | 高光、已验证、激活、焦点 |
+| 身份色 | `--gleanit-ice` / `--gleanit-identity` | `#9097F5` | 字标「Glean」、高光、已验证、激活、焦点 |
 | 钨丝琥珀 | `--gleanit-amber` | `#E5A03D` | 提示符、偏离、手动 |
 
-**字标光谱（唯一的例外）。** 品牌名或所有者名的字标可以带六条横向色带，仅此一处，不承载任何含义，也不得用于其他文字、图形或状态。
-
-| 色带 | Token | 值 |
-| --- | --- | --- |
-| 绿 | `--gleanit-spectrum-1` | `#69DD4A` |
-| 黄 | `--gleanit-spectrum-2` | `#F9D343` |
-| 橙 | `--gleanit-spectrum-3` | `#FFAC61` |
-| 红 | `--gleanit-spectrum-4` | `#FF8D88` |
-| 紫 | `--gleanit-spectrum-5` | `#DE87FE` |
-| 蓝 | `--gleanit-spectrum-6` | `#2FC4FF` |
-
-六个值**故意不共用同一亮度和浓度**，而是按人眼的感知逐个校准：
-
-- 人眼灵敏度峰值在 555 nm 附近，绿和黄天然最亮，所以它们停在低于自身上限的亮度；红和紫处在灵敏度低的波段，被提亮。
-- 高饱和的蓝、紫、红看起来比实际亮度更亮（Helmholtz–Kohlrausch 效应），判断"是否等亮"时已计入这一点。六条色带校正后的感知亮度相差约 12 个点。
-- 每条色带都贴着它所在亮度的 sRGB 最大浓度。往色域内部收的颜色，在白色标题旁会显得发灰；黄色低于约 85 的亮度会变成芥末色。
-- 在广色域屏幕（`color-gamut: p3`）上，橙、红、紫、蓝在亮度不变的前提下获得更高浓度。
-
-调整其中一条时必须和另外五条一起重新比对，不要单独改。
+浅色主题的对应值在 `tokens/morning.css`：底 `#F6F5F1`、墨 `#1B1A17`、次要 `#5E5A52`、分隔 `#ECEAE4`、身份色 `#4950C2`。
 
 线条全部是白色的低透明度，按强度分九级（0.045 → 0.42），完整列表见 `tokens/colors.css`。交互填充同理是白色的 0.035–0.10。
 
@@ -221,18 +213,18 @@ GleanIt 是我们的企业品牌设计系统。它的全部视觉语言来自一
 全部定义在 `tokens/optics.css`，滚动响应在 `scripts/optics.js`。
 
 - **光学地平线。** 一个 `position: fixed; inset: 0` 的层，画两个极宽极扁的径向渐变：冰蓝在左（32%），琥珀在右（70%），都落在视口高度 58% 处，分别衰减到 72% / 74% 透明。沉浸式页面用 `48% 24%` 和 `42% 22%` 的椭圆、0.14 / 0.11 的不透明度；阅读页面用更高更柔的 `55% 38%` 和 `48% 34%`、0.13 / 0.10，位置上移到 48% / 46%。
-- **胶片颗粒。** 整页最上层（z-index 60）覆盖一层单色 `feTurbulence` 噪点，不透明度 0.024。它让纯黑不发死，不带任何色偏。
-- **高光线。** 永远 1px，水平渐变：透明 → 冰蓝 → 白 → 琥珀 → 透明。四个强度：区块顶边 `--gleanit-specular-seam`、舞台顶沿 `--gleanit-specular-rim`、标题与正文之间 `--gleanit-specular-quiet`、阅读页 h2 下划线 `--gleanit-specular-rule`。
+- **胶片颗粒。** 整页最上层（z-index 60）覆盖一层单色 `feTurbulence` 噪点，不透明度 0.024。它让大面积底色不发死，不带任何色偏。
+- **高光线。** 永远 1px，水平渐变：透明 → 身份色 → 白 → 琥珀 → 透明。四个强度：区块顶边 `--gleanit-specular-seam`、舞台顶沿 `--gleanit-specular-rim`、标题与正文之间 `--gleanit-specular-quiet`、阅读页 h2 下划线 `--gleanit-specular-rule`。
 - **滚动耦合。** 元素离地平线越近越亮：区块正文不透明度在 0.76–1.0 之间，区块顶边高光在 0–1 之间，舞台顶沿在 0.32–1.0 之间，阅读页 h2 下划线在 0–0.8 之间。只改不透明度，用 `requestAnimationFrame` 节流；`prefers-reduced-motion` 下完全停用，页面保持全亮静态。
-- **自发光。** 只有 6px 的冰蓝 LED 圆点和激活的 5px 方形刻度可以带 `0 0 8px rgba(186,230,253,0.8)` 的光。SVG 中只有"正确路径"那一条线可以垫一层 3.5px 高斯模糊的冰蓝。
-- **烟熏玻璃。** 展示舞台是 `rgba(12,12,12,0.86) → rgba(6,6,6,0.94) → 透明` 的纵向渐变加 20px 背景模糊，只有顶部两个 10px 圆角，底部用 `mask-image` 从 76% 处淡出，溶回黑色。
-- **不透明的侧栏。** 文档侧栏是不透明的纯黑，光照不到它；光只落在正文区域。
+- **自发光。** 只有激活的 5px 方形刻度可以带 `0 0 8px rgba(144,151,245,0.8)` 的光；没有发光圆点。SVG 中只有"正确路径"那一条线可以垫一层 3.5px 高斯模糊的冰蓝。
+- **烟熏玻璃。** 展示舞台是 `rgba(28,30,49,0.86) → rgba(20,22,36,0.94) → 透明` 的纵向渐变加 20px 背景模糊，只有顶部两个 10px 圆角，底部用 `mask-image` 从 76% 处淡出，溶回底色。
+- **不透明的侧栏。** 文档侧栏是不透明的底色，光照不到它；光只落在正文区域。
 
 ### 字体
 
-- **Sora**（显示 + 界面），字重 400 / 500 / 600。500 用于一切标题和按钮；600 只用于字标和编号圆点。**不使用 700 及以上。**
+- **Sora**（拉丁与数字、显示与界面），字重 400 / 500 / 600。500 用于一切标题、按钮与字标；600 只用于编号圆点。**不使用 700 及以上。**
 - **JetBrains Mono**（技术），字重 400 / 500。用于命令、代码、编号、状态词、元信息。
-- CJK 回落到 PingFang SC / Hiragino Sans GB / Noto Sans SC / Microsoft YaHei；阿拉伯语回落到 Geeza Pro / SF Arabic / Noto Sans Arabic。
+- 中文用 Noto Sans SC（Linux 上的 Noto Sans CJK SC 同族），其他文字用 Noto Sans / Noto Sans Arabic；系统没有 Noto 时再回落到 PingFang SC / Microsoft YaHei / Geeza Pro。全程无衬线，浅色主题也不换衬线体。
 - 根字号桌面 17.5px，≤720px 为 16px。全局 `tabular-nums` 与抗锯齿。
 
 | 层级 | 字号 | 字重 | 字距 | 行高 |
@@ -246,12 +238,12 @@ GleanIt 是我们的企业品牌设计系统。它的全部视觉语言来自一
 | UI / 控件 | 0.84–0.94rem | 400–500 | 0 | 1.5–1.65 |
 | Mono meta | 0.75–0.86rem | 400–500 | 0 | — |
 
-阅读（文档）另有一套刻度：h1 `clamp(2.4rem, 3.72vw, 3rem)` / 1.16 / -0.035em；h2 1.82rem / 1.24 / -0.025em；h3 1.456rem / 1.28 / -0.02em；正文 1.147rem / 1.7 / `#D4D4D4`；侧栏链接 0.936rem；分组标签 0.79rem、字距 +0.04em。
+阅读（文档）另有一套刻度：h1 `clamp(2.4rem, 3.72vw, 3rem)` / 1.16 / -0.035em；h2 1.82rem / 1.24 / -0.025em；h3 1.456rem / 1.28 / -0.02em；正文 1.147rem / 1.7 / `#D4D3E2`；侧栏链接 0.936rem；分组标签 0.79rem、字距 +0.04em。
 
 ### 间距与布局
 
 - 容器 1180px，导航内宽 1260px，左右留白 2.25rem（≤720px 为 1.25rem）。
-- 导航高 74px，sticky，`rgba(0,0,0,0.84)` + 16px 模糊 + 底部发丝线。
+- 导航高 74px，sticky，`rgba(22,24,39,0.84)` + 16px 模糊 + 底部发丝线。
 - 区块纵向内边距 7.5rem（移动端 4.5rem）；收尾区块 8.5rem / 7.5rem。区块标题组到内容 3.25rem，标题组最宽 72ch，hero 副标题最宽 66ch。
 - hero 最小高度 `100svh - 导航高`，内容居中；其余区块左对齐。
 - 发丝线栅格单元内边距 `1.5rem 1.25rem`。
@@ -270,16 +262,16 @@ GleanIt 是我们的企业品牌设计系统。它的全部视觉语言来自一
 - 120ms 线性：菜单项、区块顶边高光。
 - 140–150ms ease：颜色、边框、背景。
 - 180ms ease-out：区块亮度响应。
-- 复制成功：按钮变冰蓝并换成"已复制"文案，保持 1600–1800ms 后复原。
-- 悬停：文字变白，或描边从 0.18 提到 0.42 并加 0.05 白色填充。主按钮悬停降到 0.88 不透明度。
-- 焦点：沉浸式页面 1px 冰蓝描边、3px 偏移；阅读页面 1.5px 白色描边。
+- 复制成功：按钮变身份色并换成"已复制"文案，保持 1600–1800ms 后复原。
+- 悬停：文字变成主墨色，或描边从 0.18 提到 0.42 并加 0.05 白色填充。主按钮悬停降到 0.88 不透明度。
+- 焦点：沉浸式页面 1px 身份色描边、3px 偏移；阅读页面 1.5px 白色描边。
 
 ### 图标与品牌标记
 
 - 没有图标库。只使用少量内联 SVG 线形图标：1.3–1.4px 描边、圆头圆角、`currentColor`、11–16px（箭头、下拉 chevron、复制）。RTL 下方向箭头水平翻转。
-- 状态靠几何原语表达，不靠图标：6px 圆点、6px 空心环、5px 方刻度、`>` 提示符、`+` 十字准星。
-- **产品标记语法：** 4:5 的整像素栅格（`viewBox="0 0 240 300"`），由 `#EEEEEE` 的主体、`#4B4B4B` / `#2A2A2A` 两级中性内芯和**唯一一处** `#E5A03D` 琥珀缺口构成。UltraCode 的 Stepped Ultra Monolith 是这套语法的第一个实例。GleanIt 自身目前没有 logo，需要标记的位置用 Sora 600 的纯文字字标。
-- **光谱字标 `.gleanit-wordmark`：** 字标的字母内部切成六条横向色带，色序取自 Apple 1977 年的彩虹标（绿、黄、橙、红、紫、蓝）；在 Display 尺寸下色带之间再切出细缝，取自 IBM 的八条纹标。只用于导航栏的品牌名，以及每页至多一次的大标题中的名字。用法见 `guidelines/components.md`。
+- 状态靠文字与版式表达，不靠图标、也不靠状态圆点：状态词、5px 方刻度、`>` 提示符、`+` 十字准星；6px 空心环只用于选项列表里未选中的一项。
+- **标志：** 一道卷起的浪在蓝紫色日食前，深靛底 `#161827`，蓝紫光晕。页头、favicon、桌面与托盘图标都用圆角方块版，页头里与字标并排组成 `.gleanit-brand`。源文件与替换方法见仓库根的 `design/brand/README.md`。
+- **字标 `.gleanit-wordmark`：** `<span class="gleanit-wordmark"><span class="gleanit-wordmark-accent">Glean</span>It</span>`。「Glean」取 `--gleanit-identity`，「It」取主墨色；Sora 500、字距 -0.02em，在 Display / Monument 里继承标题字距。用法见 `guidelines/components.md`。
 
 ## 目录
 
@@ -300,7 +292,6 @@ GleanIt 是我们的企业品牌设计系统。它的全部视觉语言来自一
 ```html
 <link rel="stylesheet" href="styles.css" />
 <body>
-  <div class="gleanit-optical-horizon" aria-hidden="true"></div>
   <div class="gleanit-grain" aria-hidden="true"></div>
   <div class="gleanit-page">
     <!-- 内容 -->
@@ -309,7 +300,7 @@ GleanIt 是我们的企业品牌设计系统。它的全部视觉语言来自一
 </body>
 ```
 
-需要随滚动响应光的区块加 `data-gleanit-lit`，展示舞台的容器加 `data-gleanit-rim`。阅读页面给地平线层加 `is-reading`，正文容器用 `.gleanit-prose`。
+产品页面不放光学地平线（见「产品家族统一」）。需要随滚动响应高光线的区块加 `data-gleanit-lit`，展示舞台的容器加 `data-gleanit-rim`；阅读页面的正文容器用 `.gleanit-prose`。
 
 ## 已知限制
 

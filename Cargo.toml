@@ -1,6 +1,5 @@
 [workspace]
 resolver = "3"
-exclude = ["vendor/iroh"]
 members = [
     "crates/gleanit-types",
     "crates/gleanit-channels",
@@ -22,10 +21,10 @@ members = [
 ]
 
 [workspace.package]
-version = "2.3.4"
+version = "3.0.0"
 edition = "2024"
 rust-version = "1.99"
-license = "Apache-2.0"
+license = "LicenseRef-MITNC-1.0"
 repository = "https://github.com/PlutoKeating/Project.GleanIt"
 
 [workspace.lints.rust]
@@ -51,9 +50,12 @@ futures-util = { version = "=0.3.34", features = ["sink"] }
 prost = "=0.14.6"
 tokio-websockets = { version = "=0.13.3", features = ["client", "ring", "fastrand", "rustls-native-roots"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
-iroh = { version = "=1.5.0", features = ["unstable-net-report"] }
-iroh-mdns-address-lookup = "0.6.1"
-iroh-relay = { version = "1.5.0", default-features = false, features = ["tls-ring"] }
+# 局域网发现（ADR-029）：标准 mDNS / DNS-SD，替代原先随 iroh 引入的实现。
+mdns-sd = "=0.22.1"
+# 枚举本机网卡地址：数据端口在每个地址上各绑一个套接字。
+if-addrs = "0.15"
+# 设备间传输（ADR-029）：不做网络 I/O 的 WebRTC 实现，套接字由 gleanit-fabric 持有；纯 Rust 密码后端，不引入 C 构建。
+str0m = { version = "=0.26.0", default-features = false, features = ["rust-crypto"] }
 jiff = { version = "=1.1.0", default-features = false, features = ["tz-system", "tzdb-zoneinfo"] }
 ml-kem = { version = "0.2.3", features = ["deterministic", "zeroize"] }
 openmls = { version = "=0.10.0-rc.1", default-features = false }
@@ -61,20 +63,20 @@ openmls_memory_storage = { version = "=0.7.0-rc.1", default-features = false }
 openmls_rust_crypto = { version = "=0.7.0-rc.1", default-features = false }
 openmls_traits = { version = "=0.7.0-rc.1", default-features = false }
 oauth2 = { version = "=5.0.0", default-features = false, features = ["timing-resistant-secret-traits"] }
-gleanit-channels = { version = "2.0.0", path = "crates/gleanit-channels" }
-gleanit-crypto = { version = "2.0.0", path = "crates/gleanit-crypto" }
-gleanit-daemon = { version = "2.0.0", path = "crates/gleanit-daemon" }
-gleanit-domains = { version = "2.0.0", path = "crates/gleanit-domains" }
-gleanit-ewave = { version = "2.0.0", path = "crates/gleanit-ewave" }
-gleanit-fabric = { version = "2.0.0", path = "crates/gleanit-fabric" }
-gleanit-group = { version = "2.0.0", path = "crates/gleanit-group" }
-gleanit-harness = { version = "2.0.0", path = "crates/gleanit-harness" }
-gleanit-install = { version = "2.0.0", path = "crates/gleanit-install" }
-gleanit-kernel = { version = "2.0.0", path = "crates/gleanit-kernel" }
-gleanit-sandbox = { version = "2.0.0", path = "crates/gleanit-sandbox" }
-gleanit-spine = { version = "2.0.0", path = "crates/gleanit-spine" }
-gleanit-types = { version = "2.0.0", path = "crates/gleanit-types" }
-gleanit-semantic = { version = "2.0.0", path = "crates/gleanit-semantic" }
+gleanit-channels = { version = "3.0.0", path = "crates/gleanit-channels" }
+gleanit-crypto = { version = "3.0.0", path = "crates/gleanit-crypto" }
+gleanit-daemon = { version = "3.0.0", path = "crates/gleanit-daemon" }
+gleanit-domains = { version = "3.0.0", path = "crates/gleanit-domains" }
+gleanit-ewave = { version = "3.0.0", path = "crates/gleanit-ewave" }
+gleanit-fabric = { version = "3.0.0", path = "crates/gleanit-fabric" }
+gleanit-group = { version = "3.0.0", path = "crates/gleanit-group" }
+gleanit-harness = { version = "3.0.0", path = "crates/gleanit-harness" }
+gleanit-install = { version = "3.0.0", path = "crates/gleanit-install" }
+gleanit-kernel = { version = "3.0.0", path = "crates/gleanit-kernel" }
+gleanit-sandbox = { version = "3.0.0", path = "crates/gleanit-sandbox" }
+gleanit-spine = { version = "3.0.0", path = "crates/gleanit-spine" }
+gleanit-types = { version = "3.0.0", path = "crates/gleanit-types" }
+gleanit-semantic = { version = "3.0.0", path = "crates/gleanit-semantic" }
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 rcgen = "0.14.10"
 reqwest = { version = "0.13.2", default-features = false, features = ["rustls-no-provider", "json"] }
@@ -82,6 +84,7 @@ rpassword = "7.5.5"
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8.3"
+webpki-roots = "1"
 rustls-pki-types = { version = "1.15.1", features = ["std"] }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = { version = "1.0.142", features = ["raw_value"] }
@@ -96,6 +99,3 @@ x25519-dalek = { version = "=3.0.0", features = ["static_secrets"] }
 zeroize = { version = "1.9.2", features = ["derive"] }
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 zstd = "0.13.5"
-
-[patch.crates-io]
-iroh = { path = "vendor/iroh" }

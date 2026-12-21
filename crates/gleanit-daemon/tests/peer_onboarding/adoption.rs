@@ -274,7 +274,7 @@ fn disk_adoption_reopens_every_boundary_and_preserves_original_device_and_accoun
         None,
     )?;
     drop(account);
-    let account_bytes = fs::read(bh.0.join("fabric/account.sqlite"))?;
+    let account_bytes = fs::read(bh.0.join("fabric/account-v2.sqlite"))?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_millis() as u64;
@@ -329,7 +329,10 @@ fn disk_adoption_reopens_every_boundary_and_preserves_original_device_and_accoun
     }
     assert!(stages >= 5);
     assert_eq!(fs::read(backup.join("identity/keys.json"))?, original_keys);
-    assert_eq!(fs::read(home.join("fabric/account.sqlite"))?, account_bytes);
+    assert_eq!(
+        fs::read(home.join("fabric/account-v2.sqlite"))?,
+        account_bytes
+    );
     let installed: serde_json::Value = serde_json::from_slice(&fs::read(&keys_path)?)?;
     assert_eq!(installed["ed25519_seed_hex"], keys["ed25519_seed_hex"]);
     assert_eq!(installed["xwing_seed_hex"], keys["xwing_seed_hex"]);
@@ -448,7 +451,7 @@ fn quic_adoption_pin_failure_blocks_ack_and_lost_ack_commit_is_reentrant() -> Te
         drop(account);
         let account = AccountSession::reopen(&home, scope.agent_id, device.clone())?.ok_or("account")?;
         assert_eq!(account.status()?.seal_agent_id, agent);
-        let db = rusqlite::Connection::open(home.join("fabric/account.sqlite"))?;
+        let db = rusqlite::Connection::open(home.join("fabric/account-v2.sqlite"))?;
         db.execute_batch("CREATE TRIGGER fail_peer_pin BEFORE INSERT ON pins BEGIN SELECT RAISE(ABORT, 'synthetic pin failure'); END;")?;
         assert!(acknowledge_adoption(&home, &account, &mut retried.root_channel, &retried.materials.root).await.is_err());
         assert_eq!(resume_adoption(&home)?.ok_or("journal")?.phase, AdoptionPhase::AwaitingPin);
@@ -697,7 +700,7 @@ fn ack_extension_scenario(truncated_installation: bool) -> TestResult {
         let identity = fs::read(home.join("identity/sovereign_state.json"))?;
         let membership = fs::read(home.join("fabric/membership_state.json"))?;
         let account_rows = || -> Result<(String,String),Box<dyn Error>> {
-            let db = rusqlite::Connection::open_with_flags(home.join("fabric/account.sqlite"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let db = rusqlite::Connection::open_with_flags(home.join("fabric/account-v2.sqlite"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             Ok((db.query_row("SELECT json_array(profile,seal_agent_id,device,sealed_profile) FROM config",[],|r|r.get(0))?,
                 db.query_row("SELECT json_array(state,generation,hex(owner),current,pending,operation) FROM session",[],|r|r.get(0))?))
         };

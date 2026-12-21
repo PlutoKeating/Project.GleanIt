@@ -101,7 +101,7 @@ impl Shell {
         side_column.add_css_class("gleanit-app-nav");
         side_column.set_width_request(NAV_WIDTH);
         side_column.set_hexpand(false);
-        let brand = crate::ui::spectrum_wordmark("GleanIt", 18.0);
+        let brand = crate::ui::family_wordmark();
         brand.add_css_class("gleanit-app-brand");
         brand.set_widget_name("brand");
         side_column.append(&brand);
@@ -333,18 +333,18 @@ impl Shell {
         });
     }
 
-    /// 导航上的信号点：只表示「这一页有事在等你」，必须带文字。
+    /// 导航上的信号词：只表示「这一页有事在等你」，琥珀色短词，不用圆点。
     fn apply_signals(&self, overview: SeaOverview) {
         let waiting_self = overview.pending.disclosures;
         let unsigned = !overview.baseline.signed;
         for item in self.side_nav.iter().chain(self.top_nav.iter()) {
             let (count, word) = match item.key {
                 PageKey::SelfPage if waiting_self > 0 => (
-                    Some(format!("● {waiting_self}")),
+                    Some(format!("{waiting_self} 处")),
                     format!("{waiting_self} 处变化等你看"),
                 ),
                 PageKey::Baseline if unsigned => {
-                    (Some(String::from("● 待签")), String::from("待签署"))
+                    (Some(String::from("待签署")), String::from("待签署"))
                 }
                 _ => (None, String::new()),
             };

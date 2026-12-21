@@ -1,6 +1,6 @@
 # 飞书 通道包
 
-飞书事件订阅与卡片消息：长连接由单一 witness_epoch 持有；出站按卡片 30KB 字节上限分片。入站 JSON 事件仅在 Hub 内验签并 HPKE 密封。
+飞书事件订阅与卡片消息：长连接由单一 witness_epoch 持有；出站按卡片 30KB 字节上限分片。入站事件经企业自建应用的长连接由本机接收，不经云端。
 
 - 描述符事实源：`channel.json`（由 `gleanit-channels` 一致性测试强制校验）。
 - 驱动实现：`crates/gleanit-channels/src/drivers/feishu.rs`。

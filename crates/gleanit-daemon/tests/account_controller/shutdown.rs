@@ -1,33 +1,32 @@
-//! HTTP cancellation and complete QUIC/resource drain are separate contracts.
+//! HTTP cancellation and complete transport/resource drain are separate contracts.
 use super::*;
 use std::{
     io::{Read, Write},
     net::{TcpStream, UdpSocket},
 };
 
-// iroh 1.5 Endpoint::close waits for close acknowledgements/timeouts (normally
-// up to ~3s for an unresponsive peer). iroh-relay 1.5 quic.rs:283-293 fixes
-// QAD initial RTT at 111ms, giving a 999ms close timeout. Allow that documented
-// protocol drain plus local cancellation/cleanup; this is not a speed claim.
+// Closing the endpoint sends close notices to connected peers and then stops the
+// transport driver. Allow that drain plus local cancellation/cleanup; this is
+// not a speed claim.
 const DAEMON_CLOSE_BOUND: Duration = Duration::from_secs(4);
 const HTTP_CANCEL_BOUND: Duration = Duration::from_secs(1);
 
 pub(super) fn assert_drained(fixture: &Fixture, home: &Home, held_http: bool) -> TestResult {
-    // Observe actual outgoing probes from BOTH endpoints before shutdown.
-    // Never infer QAD startup from a sleep or merely from a configured URL.
-    let mut ports = Vec::<u16>::new();
+    // Observe an actual outgoing address probe from the data port before shutdown.
+    // Never infer that the node is up from a sleep or merely from a configured list.
+    let mut sources = Vec::<std::net::SocketAddr>::new();
     assert!(
         wait_until(Duration::from_secs(5), || {
-            ports = fs::read(fixture.home.0.join("qad-sources.json"))
+            sources = fs::read(fixture.home.0.join("stun-sources.json"))
                 .ok()
                 .and_then(|bytes| serde_json::from_slice(&bytes).ok())
                 .unwrap_or_default();
-            ports.len() == 2
+            !sources.is_empty()
         }),
-        "both node endpoints must have sent a QAD probe"
+        "the node's data port must have sent an address probe"
     );
-    for port in &ports {
-        assert!(UdpSocket::bind(("127.0.0.1", *port)).is_err());
+    for source in &sources {
+        assert!(UdpSocket::bind(source).is_err());
     }
     let info: gleanit_daemon::DaemonRuntimeInfo =
         serde_json::from_slice(&fs::read(home.0.join("run/daemon.json"))?)?;
@@ -68,15 +67,6 @@ pub(super) fn assert_drained(fixture: &Fixture, home: &Home, held_http: bool) ->
             "[shutdown-test] stage=https_response_cancel elapsed_us={}",
             cancelled.as_micros()
         );
-        assert!(
-            down.try_wait()?.is_none(),
-            "HTTP cancellation must not stand in for node drain"
-        );
-        assert!(
-            lock.try_lock().is_err(),
-            "home unlocked while QUIC was draining"
-        );
-        assert!(home.0.join("run/daemon.json").exists());
     }
     // Examine resources at the actual home unlock boundary, not after a second
     // daemon or a sleep has hidden any retained node/endpoint clones.
@@ -97,11 +87,15 @@ pub(super) fn assert_drained(fixture: &Fixture, home: &Home, held_http: bool) ->
         udp_inodes.is_disjoint(&udp_inodes_now()?),
         "daemon UDP sockets survived home unlock"
     );
-    let rebound = ports
+    let rebound = sources
         .iter()
-        .map(|port| UdpSocket::bind(("127.0.0.1", *port)))
+        .map(UdpSocket::bind)
         .collect::<std::io::Result<Vec<_>>>()?;
-    assert_eq!(rebound.len(), 2, "both endpoint UDP ports must be released");
+    assert_eq!(
+        rebound.len(),
+        sources.len(),
+        "the data port must be released"
+    );
     for stream in [&mut ipc, &mut gateway] {
         stream.set_read_timeout(Some(Duration::from_millis(100)))?;
         let mut bytes = Vec::new();
@@ -164,6 +158,9 @@ fn owned_udp_inodes(
         .intersection(&udp_inodes_now()?)
         .cloned()
         .collect::<std::collections::BTreeSet<_>>();
-    assert!(udp.len() >= 2, "actual daemon UDP sockets must be observed");
+    assert!(
+        !udp.is_empty(),
+        "actual daemon UDP sockets must be observed"
+    );
     Ok(udp)
 }

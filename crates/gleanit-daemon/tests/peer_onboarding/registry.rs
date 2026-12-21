@@ -80,8 +80,7 @@ impl Registry {
         let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
         let origin = format!("https://localhost:{}", listener.local_addr()?.port());
-        let config =
-            ControlPlaneConfig::custom(&origin, &format!("{origin}/"), "synthetic", &origin, 7842)?;
+        let config = ControlPlaneConfig::custom(&origin, &format!("{origin}/"), "synthetic", &[])?;
         let stop = Arc::new(AtomicBool::new(false));
         let body = Arc::new(Mutex::new(serde_json::json!({})));
         let default_agent = Arc::new(Mutex::new(None));

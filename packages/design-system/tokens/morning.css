@@ -1,56 +1,46 @@
-/* Explicit daylight theme. :where keeps component specificity unchanged. */
+/* Explicit daylight theme: product-family light neutrals (ground #f6f5f1,
+   ink #1b1a17, secondary #5e5a52, separator #eceae4) and identity #4950c2.
+   :where keeps component specificity unchanged. */
 html[data-theme="morning"] {
   color-scheme: light;
-  --gleanit-void: #fffcf7;
-  --gleanit-ink: #282039;
-  --gleanit-ink-bright: #382d32;
-  --gleanit-ink-soft: #463c40;
-  --gleanit-ink-support: #574951;
-  --gleanit-ink-subtle: #61545a;
-  --gleanit-ink-secondary: #615362;
-  --gleanit-ink-quiet: #685c60;
-  --gleanit-ink-muted: #6b6064;
-  --gleanit-ink-invert: #fff8ed;
-  --gleanit-glass-bar: #faf4eb;
-  --gleanit-fill-active: #d9ccc3;
-  --gleanit-line-hover: #72585d;
-  --gleanit-glass-nav: rgb(255 252 247 / 89%);
-  --gleanit-glass-control: #fff7ed;
-  --gleanit-glass: #f4ede1e8;
-  --gleanit-surface: #fbf5eb;
-  --gleanit-well: #e7ded4;
+  --gleanit-void: #f6f5f1;
+  --gleanit-ink: #1b1a17;
+  --gleanit-ink-bright: #2a2824;
+  --gleanit-ink-soft: #3a3731;
+  --gleanit-ink-support: #4b4740;
+  --gleanit-ink-subtle: #5e5a52;
+  --gleanit-ink-secondary: #5e5a52;
+  --gleanit-ink-quiet: #65615a;
+  --gleanit-ink-muted: #6b675f;
+  --gleanit-ink-invert: #f6f5f1;
+  --gleanit-glass-bar: #fbfaf7;
+  --gleanit-fill-active: #e3e0d8;
+  --gleanit-line-hover: #5e5a52;
+  --gleanit-glass-nav: rgb(246 245 241 / 89%);
+  --gleanit-glass-control: #fbfaf7;
+  --gleanit-glass: #fbfaf7e8;
+  --gleanit-surface: #fbfaf7;
+  --gleanit-well: #eceae4;
   --gleanit-stage-glass: #ffffffdd;
-  --gleanit-hairline: #55435025;
-  --gleanit-border: #55435033;
-  --gleanit-line-frame: #55435033;
-  --gleanit-line-rail: #4c394e48;
-  --gleanit-line-control: #61545a80;
-  --gleanit-line-mark: #705c6280;
-  --gleanit-fill-hover: #60404a0d;
-  --gleanit-ice: #226378;
+  --gleanit-hairline: #eceae4;
+  --gleanit-border: #eceae4;
+  --gleanit-line-frame: #dedbd3;
+  --gleanit-line-rail: #dedbd3;
+  --gleanit-line-control: #a9a59c;
+  --gleanit-line-mark: #b8b4ab;
+  --gleanit-fill-hover: #1b1a170a;
+  --gleanit-ice: #4950c2;
   --gleanit-amber: #97420c;
-  --gleanit-focus: #305362;
-  --gleanit-link-hover: #743f29;
+  --gleanit-focus: #4950c2;
+  --gleanit-link-hover: #4950c2;
 }
 
 :where(html[data-theme="morning"]) {
-  & .gleanit-dusk {background:linear-gradient(105deg,#ff9d70 1%,#ffc57c 11%,#ffe7ab 14%,transparent 14.15%),conic-gradient(from 250deg at 93% 18%,#aa94d7,transparent 39deg 350deg,#aa94d7) right top / 46% 85% no-repeat; mask-image:radial-gradient(ellipse 32% 45% at 8% 31%,black,transparent),radial-gradient(ellipse 34% 52% at 91% 20%,black,transparent)}
   & .gleanit-display, & .gleanit-monument, & .gleanit-title, & .gleanit-cell h3, & .gleanit-prompt-quote, & .gleanit-milestones li.is-active, & .gleanit-segment[aria-current], & .gleanit-segment.is-active, & .gleanit-segment:hover, & .gleanit-nav-links>a:hover, & .gleanit-link-arrow:hover, & .gleanit-footer-links a:hover, & .gleanit-input input {color:var(--gleanit-ink)}
   & .gleanit-choice p, & .gleanit-milestones li {color:var(--gleanit-ink-secondary)}
   & .gleanit-choices, & .gleanit-choice+.gleanit-choice {border-color:var(--gleanit-line-rail)}
   & .gleanit-stage-rim {background:var(--gleanit-line-rail)}
-  & .gleanit-hero .gleanit-display {font-family:Georgia,'Times New Roman',serif; letter-spacing:-.045em; line-height:1.04; font-size:clamp(3rem,6vw,6rem); text-wrap:balance}
-  & .gleanit-hero .gleanit-wordmark {font:inherit;letter-spacing:inherit}
-  & .gleanit-brand .gleanit-wordmark {
-    --gleanit-spectrum-1:#54b83e; --gleanit-spectrum-2:#f6c52a; --gleanit-spectrum-3:#ff882c;
-    --gleanit-spectrum-4:#ff3544; --gleanit-spectrum-5:#b342b5; --gleanit-spectrum-6:#266bff;
-    --gleanit-wm-top:.17em; --gleanit-wm-band:.113em;
-    filter:drop-shadow(.5px 1px 0 rgb(48 40 82 / 26%));
-  }
   & .gleanit-btn-white, & .gleanit-btn-white:hover {background:var(--gleanit-ink);color:var(--gleanit-ink-invert)}
   & .gleanit-stage {background:var(--gleanit-stage-glass)}
   & a:hover {color:var(--gleanit-link-hover)}
-  @media (max-width:600px) {
-    & .gleanit-hero .gleanit-display {font-size:clamp(2.65rem,10.5vw,3.65rem)}
-  }
 }

@@ -17,7 +17,7 @@
 | 设备 | 本机与其它设备、同步状态、吊销 |
 | 记录 | 按时间看每次写入 |
 
-页、动作与状态与 Web 治理面同构；视觉 token 来自 `packages/design-system`。
+页、动作与状态与 Web 治理面同构；视觉 token 来自 `packages/design-system`。左栏顶上的字标按产品家族规则：「Glean」身份色（深底 `#9097F5`、晨光 `#4950C2`）、「It」文字色，Sora 500，字距 -0.02em。
 
 标题栏的「晨光主题」改变本进程所有窗口（含 GTK 托盘菜单与对话框），选择以 `dark | morning` 保存在独立的桌面外观配置中，系统外观不会覆盖；旧 `light` 首次读取后改写为 `morning`。独立 StatusNotifier 项的菜单由系统面板绘制。
 
@@ -30,7 +30,7 @@
 
 ## 3. 安装、构建与运行
 
-官方 Linux 安装器（install）会把桌面端放到 `~/.local/bin`，并写入 `.desktop` 桌面入口。
+官方 Linux 安装器（install）会把桌面端放到 `~/.local/bin`，并写入 `.desktop` 桌面入口（`Icon=org.gleanit.Desktop`、`StartupWMClass=org.gleanit.Desktop`）；应用图标按 freedesktop hicolor 惯例装进 `${XDG_DATA_HOME:-~/.local/share}/icons/hicolor`：`scalable/apps/org.gleanit.Desktop.svg` 加 16/32/48/64/128/256/512 档 PNG（源在 `resources/icons/hicolor/`，由 `design/brand/build-icons.mjs` 生成并入库）。`--no-desktop` 两样都不写；`--uninstall` 一并删除。
 系统依赖：GTK 4.14+、动态链接 `libadwaita-1`（LGPL-2.1）。
 
 ```bash

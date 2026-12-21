@@ -43,7 +43,7 @@ async fn signed_heartbeat_moves_and_only_verified_peer_hints_leave_client() -> R
     );
     let message = |p: &Value| {
         json!([
-            "gleanit/presence/v1",
+            "gleanit/presence/v2",
             hex_encode(&sub),
             agent,
             p["device_id"],
@@ -52,7 +52,7 @@ async fn signed_heartbeat_moves_and_only_verified_peer_hints_leave_client() -> R
             p["nonce"],
             p["candidates"],
             p["nat"],
-            p["relay"]
+            p["port_step"]
         ])
         .to_string()
     };
@@ -105,7 +105,7 @@ async fn signed_heartbeat_moves_and_only_verified_peer_hints_leave_client() -> R
             other["nonce"] = json!(uuid::Uuid::new_v4());
             other["signature"] = json!(hex_encode(&peer.sign_bytes(message(&other).as_bytes())?));
             if tamper {
-                other["relay"] = json!(false);
+                other["port_step"] = json!(7);
             }
             send(socket,json!({"slot":q["slot"],"punch_at":(q["slot"].as_u64().ok_or_else(unavailable)?+1)*10000,
                 "handshake_nonce":uuid::Uuid::new_v4(),"members":[local,other]})).await?;
@@ -117,7 +117,7 @@ async fn signed_heartbeat_moves_and_only_verified_peer_hints_leave_client() -> R
         let mut n = Network {
             candidates: vec!["192.0.2.2:7842".parse().map_err(|_| unavailable())?],
             nat: Nat::Cone,
-            relay_reachable: true,
+            port_step: Some(2),
         };
         assert!(c.heartbeat(&roster, &n).await.is_err());
         c.heartbeat(&roster, &n).await?;

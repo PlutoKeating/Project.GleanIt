@@ -104,7 +104,7 @@ GleanIt 在产品系列里负责长期保存、治理与供给：SayIt 负责收
 | 21 | 我已有的笔记 | — | `glit bring` 把笔记、宿主的规则文件、对话导出、角色卡带进来，一批一个编号，`glit bring --undo` 整批撤回；`glit bring --watch <目录>` 让一个笔记目录一直流进来，改了接替、删了抹除 |
 | **F 把事做完** | | | |
 | 22 | 交办一件要做完的事 | 4 | 在 Claude Code 里用 `/gleanit:delegate` 交给后台，做完在洁净室验收，随时可查进展；验收通过的改动等你拍板才合进目录 |
-| 23 | 合上电脑，事情继续 | 2、10 | 设备间 DirectIp 直连与 bootstrap 引导已就绪；2.0.0 升级待发布后验证，两台物理机合盖迁移仍待完整验收 |
+| 23 | 合上电脑，事情继续 | 2、10 | 设备间 DirectIp 直连已改用 WebRTC 数据通道，公共 STUN 探测地址、`gleanit-api` 会合；只走直连，建立不了时同步暂停并说明原因。两台不同网络物理机的验收与合盖迁移仍待做 |
 | 24 | 要我拍板的那一下 | 1 | 验收通过的改动先停在自己的工作树里：Linux 桌面通知上「合进去 / 不要」，或终端里 `glit approve`；状态栏与总览显示几件事等你 |
 | 25 | 断网几小时 | 10 | 本机数据齐全；接不上宿主所以用不上 |
 | **G 掌控** | | | |
@@ -117,7 +117,7 @@ GleanIt 在产品系列里负责长期保存、治理与供给：SayIt 负责收
 | 31 | 群里：他代表我，但不泄露我 | 1、7 | 协议与门禁齐全；群在哪里显示没有答案 |
 | 32 | 团队共用的岗位 | 3 | 协议有；没有部署和托管流程 |
 | **I 运营** | | | |
-| 33 | bootstrap 的管理员 | — | bootstrap 部署包与健康端点已实现；旧 Prometheus 指标与最低版本/公告随旧业务下线；没有内容管理后台 |
+| 33 | 元数据面的管理员 | — | 没有自管主机要运维；自托管只需部署 `gleanit-api`，可用 `STUN_SERVERS` 指定 STUN 清单；没有内容管理后台 |
 | 34 | 升级 | — | 重跑安装脚本；客户端不知道有新版 |
 
 ## 5. 逐类分析
@@ -440,7 +440,7 @@ GleanIt 在产品系列里负责长期保存、治理与供给：SayIt 负责收
 
 | 步 | 此刻要的 | 手边该有的 | 现状 |
 |---|---|---|---|
-| 合盖 | 零动作 | 控制权自动移到还在线的那一台 | **零件**。DirectIp 直连与 bootstrap 已就绪，两台物理机完整验收仍待做 |
+| 合盖 | 零动作 | 控制权自动移到还在线的那一台 | **零件**。DirectIp 直连（WebRTC 数据通道）已实现，两台不同网络物理机的完整验收仍待做 |
 | 路上想知道 | 一眼 | 系：手机推送「在台式机上继续，完成 3/5」 | **没有** |
 | 回来 | 接上，不重做 | 状态都在脊柱里 | **零件** |
 
@@ -567,18 +567,18 @@ GleanIt 在产品系列里负责长期保存、治理与供给：SayIt 负责收
 
 ### I 运营
 
-#### 33 bootstrap 的管理员
+#### 33 元数据面的管理员
 
 **原始需求**：我看不到内容（这是设计），所以我只关心四件事：活着吗、满了吗、谁在滥用、怎么升级。
 
 | 步 | 此刻要的 | 手边该有的 | 现状 |
 |---|---|---|---|
-| 部署 | 一个包，一份填空的配置 | `hub/deploy/bootstrap`：编排文件、环境变量模板、反向代理示例 | **有** |
-| 看健康 | 一眼 | `/healthz`、`/ping`、`/generate_204`；没有内容指标 | **部分**。只有健康与连通端点 |
+| 部署 | 一个包，一份填空的配置 | `services/gleanit-api`：官方 Worker 配置与自托管入口，见其 README | **有**。没有中继、引导节点或其他自管主机 |
+| 看健康 | 一眼 | `gleanit-api` 的 `GET /health`；没有内容指标 | **部分**。只有存活端点 |
 | 改配置 | 知道会影响谁 | 一张「配置 → 影响面」表 | 见附录 B |
-| 让用户找到我 | 用户零配置 | 客户端内置官方元数据 origin 与 bootstrap 地址，可改 | **有**。默认 origin、issuer、bootstrap 与 QAD 均在 `ControlPlaneConfig` |
+| 让用户找到我 | 用户零配置 | 客户端内置官方元数据 origin 与公共 STUN 清单，可改 | **有**。默认 origin、issuer、client ID 与 STUN 清单均在 `ControlPlaneConfig`；`GET /api/stun` 下发的清单优先 |
 
-**设计**：bootstrap 的管理面只有健康端点，永远没有内容。
+**设计**：云端的管理面只有存活端点与签名元数据，永远没有内容；用户数据只走设备间直连。
 
 #### 34 升级
 
@@ -620,7 +620,7 @@ GleanIt 在产品系列里负责长期保存、治理与供给：SayIt 负责收
 2. **写回的回路**（12、13）。把仲裁器接上；一句话纠正要生效。
 3. **他是谁、我的底线**（16、01 的第三步）。换掉写死的种子。
 4. **治理面的最小集**（26、27、15）。拆掉输入框，留下看和签。
-5. **官方 bootstrap 与元数据面可用并内置默认地址**（04、23、28、33）。多设备从这里才成立。
+5. **官方元数据面可用并内置默认地址**（04、23、28、33）。多设备从这里才成立。
 6. **拍板到通知**（24）。
 7. **他自己的人生**（17、18）。
 8. **SayIt 自动合龙**（20）。
@@ -631,6 +631,8 @@ GleanIt 在产品系列里负责长期保存、治理与供给：SayIt 负责收
 贯穿始终的一条验收：**所有者自己的机器上先用起来。** 开发机已在 2026-11-30 清空到「从未安装」状态，等所有者亲自跑一次官方安装。
 
 ## 附录 A：2.0.0 发布后现状（2026-11-30）
+
+> 【撤销】本表里的 Hub、bootstrap、`/relay` 与 UDP `7842` QAD 是当时的记录；这些机制已随设备间传输替换移除，现状见附录 A.2。
 
 | 项 | 实况 |
 |---|---|
@@ -647,6 +649,8 @@ GleanIt 在产品系列里负责长期保存、治理与供给：SayIt 负责收
 
 ## 附录 A.1：2.2.0 当前状态（2026-12-08）
 
+> 【撤销】本表里的 UDP `7842` QAD 与旧 Hub 条目是当时的记录；这些机制已移除，现状见附录 A.2。
+
 | 项 | 实况 |
 |---|---|
 | 官方 OAuth | `gleanit-runtime` 已登记 RFC 8252 回环回调；Edge 真实 `glit login` 成功，首台 `registry_active`，同账号第二台 `pairing_required` |
@@ -657,16 +661,26 @@ GleanIt 在产品系列里负责长期保存、治理与供给：SayIt 负责收
 | 发行 | `v2.2.0` Linux x64/arm64 签名包；GitHub Release 与官方 R2 同一签名 bundle |
 | 未完成 | `identity-data` 双账号跨产品隔离、正式 APK 截图、正式域 release QA、R2/GitHub 双发布完整演练。2.2.0 面向全新安装，不提供 2.1.9 旧 Hub 迁移路径；旧 Hub 服务与入口已停用。 |
 
+## 附录 A.2：设备间传输替换后（2026-12-12）
+
+| 项 | 实况 |
+|---|---|
+| 传输 | 设备间连接用 WebRTC 数据通道（`str0m`），UDP 套接字由 GleanIt 持有；数据端口在本机每个 IPv4 地址上各绑一个同端口的套接字 |
+| 地址发现与会合 | 向公共 STUN 服务器探测公网出口地址；经 `gleanit-api` 的 `/api/agents/:agent/discovery` 与 `/rendezvous` 会合；局域网用 mDNS |
+| 数据路径 | 只走设备间直连；没有中继、TURN 或引导节点，直连建立不了时同步暂停并说明原因 |
+| 云端 | 只有 `gleanit-api` 与 `gleanit-site`；`hub/` 目录、`gleanit-hub.plutokeating.beer` 与 `gleanit-qad.plutokeating.beer` 两个域名不再使用 |
+| 兼容 | 新版与 2.3.x 不互通，不写迁移；已登录设备升级后重新登录、重新配对 |
+| 未完成 | 两台不同网络物理机的探测、会合、建连与传包验收（`.opencode/plans/2026-12-11-webrtc-transport.md` 片 15） |
+
 ## 附录 B：管理配置面
 
-没有集中式内容管理后台；bootstrap 只有健康端点，元数据面只保存签名元数据，都不能读取或修改用户内容。管理员能动的只有四处：
+没有集中式内容管理后台；元数据面只保存签名元数据，不能读取或修改用户内容。管理员能动的只有三处：
 
 | 在哪里配 | 能配什么 | 影响谁 |
 |---|---|---|
-| bootstrap 进程的环境变量（`GLEANIT_BOOTSTRAP_*`，入口 `hub/cmd/gleanit-bootstrap`） | 监听地址、TLS 证书对与主机名、UDP QAD 地址、连接上限、队列深度、认证超时 | 所有经这台 bootstrap 连接与发现地址的设备 |
-| 元数据面的环境变量（`services/gleanit-api`） | 控制面 origin、issuer、客户端 ID、设备名册存储、删除事件信任公钥 | 所有用到该 origin 的账号与设备 |
+| 元数据面的环境变量（`services/gleanit-api`） | 控制面 origin、issuer、客户端 ID、设备名册存储、删除事件信任公钥、下发的 STUN 清单（`STUN_SERVERS`） | 所有用到该 origin 的账号与设备 |
 | `gleanit-api` 的发行路由（release-kit）与 Pages 上的 `/install` | 域名、私有发行桶 `gleanit-releases` | 所有新安装和升级：安装脚本、安装包、签名清单与最新版本接口都从这里出 |
-| 每台设备自己 | 用哪个 origin/issuer/client/bootstrap/QAD（登录时给出或默认官方值）；用哪家模型（环境变量，否则沿用本机宿主的登录） | 只影响这一台 |
+| 每台设备自己 | 用哪个 origin/issuer/client 与 STUN 清单（登录时给出或默认官方值）；用哪家模型（环境变量，否则沿用本机宿主的登录） | 只影响这一台 |
 
 ## 附录 C：证据位置
 
@@ -681,4 +695,4 @@ GleanIt 在产品系列里负责长期保存、治理与供给：SayIt 负责收
 | 输入框已删除，界面只剩治理面（S1、S5） | `surfaces/web/src/views`、`docs/GOVERNANCE_SURFACE.md` |
 | macOS 与 Windows 只剩最小治理外壳 | `surfaces/macos/README.md`、`surfaces/windows/README.md` |
 | 导出带恢复包，`glit import` 恢复（S5） | `crates/gleanit-daemon/src/sea_archive.rs` |
-| bootstrap 部署包与健康端点、元数据面、客户端内置官方 origin/bootstrap（S6） | `hub/deploy/bootstrap/`、`services/gleanit-api/`、`crates/gleanit-fabric/src/control_plane.rs` |
+| 元数据面、客户端内置官方 origin 与 STUN 清单、设备间传输（S6） | `services/gleanit-api/`、`crates/gleanit-fabric/src/control_plane.rs`、`crates/gleanit-fabric/src/transport/` |

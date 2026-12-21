@@ -15,7 +15,7 @@ import {
   percent,
   spanDays,
 } from "../src/ui/format.js";
-import { dot, mutedMark, ownerMark, stateWord } from "../src/ui/marks.js";
+import { mutedMark, ownerMark, stateWord } from "../src/ui/marks.js";
 import { commandBlock, describeError, situation } from "../src/ui/situation.js";
 
 const at = (year: number, month: number, day: number, hour = 0, minute = 0): number =>
@@ -192,17 +192,16 @@ describe("信号：颜色从不单独承担含义", () => {
     const ice = stateWord("ice", "已同步");
     expect(ice.className).toBe("gleanit-state is-ice");
     expect(ice.textContent).toBe("已同步");
-    expect(ice.querySelector("i")?.getAttribute("aria-hidden")).toBe("true");
+    expect(ice.children).toHaveLength(0);
     expect(stateWord("amber", "待签署").className).toBe("gleanit-state is-amber");
     expect(stateWord("neutral", "仅本机").className).toBe("gleanit-state is-quiet");
   });
 
-  it("圆点只是装饰，含义在它旁边的文字里", () => {
-    expect(dot("ice").className).toBe("gleanit-dot is-ice");
-    expect(dot("amber").className).toBe("gleanit-dot is-amber");
-    expect(dot("neutral").className).toBe("gleanit-ring");
+  it("不用状态圆点：状态词里只有文字", () => {
     for (const tone of ["ice", "amber", "neutral"] as const) {
-      expect(dot(tone).getAttribute("aria-hidden")).toBe("true");
+      const word = stateWord(tone, "状态");
+      expect(word.childNodes).toHaveLength(1);
+      expect(word.firstChild?.nodeType).toBe(Node.TEXT_NODE);
     }
   });
 

@@ -20,7 +20,8 @@
     "paths": {
       "~/*": ["app/*"],
       "@shared/*": ["shared/*"],
-      "@design/*": ["../packages/design-system/*"]
+      "@design/*": ["../packages/design-system/*"],
+      "@brand/*": ["../design/brand/*"]
     }
   },
   "include": ["app", "shared", "*.ts", "*.mjs", "scripts/**/*.mjs"]

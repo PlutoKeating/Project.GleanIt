@@ -5,7 +5,7 @@ import type { CoreValue, SeaSelf, SelfChange, SelfLately, TemperamentItem } from
 import { hrefFor, viewInfo } from "../shell/routes.js";
 import { byData, cls, h, redraw, uniqueId, type Child } from "../ui/dom.js";
 import { excerpt, formatAgo, formatDate, formatDateTime, isoTime, ordinal, spanDays } from "../ui/format.js";
-import { dot, stateWord } from "../ui/marks.js";
+import { stateWord } from "../ui/marks.js";
 import { describeError, situation } from "../ui/situation.js";
 import { BaseView, type ViewContext } from "./base.js";
 
@@ -287,7 +287,6 @@ export class SelfView extends BaseView<SeaSelf> {
               h(
                 "li",
                 { class: "gleanit-signal" },
-                dot("neutral"),
                 h("span", null, `在 ${evidence.host} 里的一次相处`),
                 h("span", { class: "gleanit-meta" }, formatDateTime(evidence.at_ms)),
               ),
@@ -338,7 +337,6 @@ export class SelfView extends BaseView<SeaSelf> {
                 return h(
                   "li",
                   { class: cls("gleanit-signal", current && "is-current"), "data-entry": item.id },
-                  dot("neutral"),
                   h(
                     "button",
                     {

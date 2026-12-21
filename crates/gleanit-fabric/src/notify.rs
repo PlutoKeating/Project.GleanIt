@@ -1,9 +1,6 @@
-//! Signed notice contract used on a single authenticated DirectIp hop. No gossip
-//! actor: iroh-gossip 0.103 can forward Swarm messages before application validation.
+//! 变更通知的签名契约：只在一条已确认身份的直连上发一跳，不经任何转发网络。
 use gleanit_crypto::{DeviceIdentity, EpochKeyRing, verify_ed25519_signature};
 use gleanit_types::{DeviceId, GleanItError, Result};
-#[cfg(feature = "notice-contract")]
-use iroh_gossip::TopicId;
 
 fn rejected() -> GleanItError {
     GleanItError::PermissionDenied {
@@ -19,11 +16,6 @@ fn domain(ring: &EpochKeyRing) -> Result<[u8; 32]> {
     hash.update(ring.agent_id().as_bytes());
     hash.update(&ring.current_epoch().get().to_be_bytes());
     Ok(*hash.finalize().as_bytes())
-}
-
-#[cfg(feature = "notice-contract")]
-pub fn topic(ring: &EpochKeyRing) -> Result<TopicId> {
-    domain(ring).map(TopicId::from_bytes)
 }
 
 fn signed(topic: [u8; 32], device: DeviceId, head: u64) -> Vec<u8> {

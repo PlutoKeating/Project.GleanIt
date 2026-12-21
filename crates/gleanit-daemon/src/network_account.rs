@@ -25,9 +25,7 @@ pub struct Deployment {
     pub origin: String,
     pub issuer: String,
     pub client_id: String,
-    pub bootstrap: String,
-    pub qad: String,
-    pub qad_port: u16,
+    pub stun_servers: Vec<String>,
     pub ca_der: Option<Vec<u8>>,
 }
 impl Deployment {
@@ -37,9 +35,7 @@ impl Deployment {
             origin: config.control_origin().into(),
             issuer: config.issuer().into(),
             client_id: config.client_id().into(),
-            bootstrap: config.bootstrap_url().into(),
-            qad: config.qad_url().into(),
-            qad_port: config.qad_port(),
+            stun_servers: config.stun_servers().to_vec(),
             ca_der: profile.custom_ca_der.clone(),
         }
     }
@@ -48,10 +44,8 @@ impl Deployment {
             &self.origin,
             &self.issuer,
             &self.client_id,
-            &self.bootstrap,
-            self.qad_port,
-        )?
-        .with_qad_url(&self.qad)
+            &self.stun_servers,
+        )
     }
 }
 
