@@ -15,7 +15,7 @@ export interface Env {
   CAUSALLY_EVENT_JWKS_URL?: string;
   /** 在 CausallyID 登记了 GleanIt 的客户端 ID，逗号分隔。 */
   CAUSALLY_CLIENT_IDS?: string;
-  /** 逗号分隔的 Host 白名单；过渡期同时接受 gleanit 与 quetzal。 */
+  /** 逗号分隔的 Host 白名单。 */
   ALLOWED_HOSTS?: string;
   /** 浏览器可读取响应的 Origin。 */
   CORS_ORIGINS?: string;
