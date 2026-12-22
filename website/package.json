@@ -15,8 +15,7 @@
     "test:pages": "node --test scripts/pages-build.test.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run test && npm run build && npm run build:pages && npm run test:pages",
-    "deploy": "npm run build:pages && wrangler pages deploy pages-build/client --project-name gleanit-site --branch main"
+    "check": "npm run typecheck && npm run test && npm run build && npm run build:pages && npm run test:pages"
   },
   "dependencies": {
     "react": "19.3.1",
@@ -30,7 +29,6 @@
     "@types/react-dom": "19.3.0",
     "typescript": "5.9.3",
     "vite": "8.3.8",
-    "vitest": "5.1.1",
-    "wrangler": "4.168.0"
+    "vitest": "5.1.1"
   }
 }

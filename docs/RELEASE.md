@@ -1,6 +1,6 @@
 # 发版手册（Release）
 
-GleanIt 的安装包用共用发行工具 `@plutokeating/release-kit`（规范 v3，见该包的发行规范 SPEC.md）发行，和 eWave 的其他产品走同一条流程：发版 → 验收 → 晋升 → 清理。安装包只从私有 R2 桶 `gleanit-releases` 经 `gleanit-api` 分发，公开存档在 `PlutoKeating/GleanIt-releases`。发版、官网与 `/install`（`website` 的 `npm run deploy`）、`gleanit-api`（`services/gleanit-api` 的 `npm run deploy`）都由人在开发机上执行；仓库没有 GitHub Actions，推送不触发任何构建或部署。
+GleanIt 的安装包用共用发行工具 `@plutokeating/release-kit`（规范 v3，见该包的发行规范 SPEC.md）发行，和 eWave 的其他产品走同一条流程：发版 → 验收 → 晋升 → 清理。安装包只从私有 R2 桶 `gleanit-releases` 经 `gleanit-api` 分发，公开存档在 `PlutoKeating/GleanIt-releases`。安装包的发版（本文）在开发机上执行；线上部署由 Cloudflare 连 Git 自动完成：官网与 `/install` 由 Pages 跟随 `main` 构建，`gleanit-api` 由 Workers Builds 跟随 `main` 部署（设置见 `services/gleanit-api/README.md`）。仓库不放 GitHub Actions。
 
 各版本说明见 [CHANGELOG.md](../CHANGELOG.md)。
 

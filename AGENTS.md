@@ -52,7 +52,7 @@ GleanIt（CLI `glit`）：把 Agent 的人格、价值、关系与记忆存成�
 
 ## 谁能授权
 
-- 生产发布：维护者本人授权。授权后按 `docs/RELEASE.md` 用 release-kit 发行（标签 `gleanit-X.Y.Z`，发版、验收、晋升、清理与 eWave 其他产品相同）；GleanIt 是个人维护的项目：发版、`gleanit-api` 与官网的部署都由人在开发机上执行（`services/gleanit-api` 的 `npm run deploy`、`website` 的 `npm run deploy`），仓库不放 GitHub Actions，推送不触发任何构建或部署。
+- 生产发布：维护者本人授权。授权后按 `docs/RELEASE.md` 用 release-kit 发行（标签 `gleanit-X.Y.Z`，发版、验收、晋升、清理与 eWave 其他产品相同）；安装包的发版在开发机上执行。线上部署交给 Cloudflare 连 Git 自动完成：官网与 `/install` 由 Pages 项目 `gleanit-site` 跟随 `main` 构建（见 `website/README.md`），`gleanit-api` 由 Workers Builds 跟随 `main` 部署（见 `services/gleanit-api/README.md`「Workers Builds 与发布镜像验收」）。仓库不放 GitHub Actions。
 - 改仓库可见性：待补。
 
 ## 分支与评审
