@@ -259,6 +259,7 @@ npm run dev:devices
 |---|---|
 | Root directory | `services/gleanit-api` |
 | Node | 构建变量 `NODE_VERSION=24`（含 `node:sqlite`） |
+| 共用包 | 构建变量 `NODE_AUTH_TOKEN`（密文）：只有 `read:packages` 的 GitHub 经典令牌，`.npmrc` 用它从 GitHub Packages 装 `@plutokeating/*` |
 | Build command | `npm ci`（只使用本目录 `package-lock.json`；Wrangler 在部署步骤打包。类型检查与测试在本地跑：`npm run build:worker`） |
 | Deploy command | `npm run deploy -- --keep-vars`（展开为 `wrangler deploy -c wrangler.production.jsonc --keep-vars`，保留现网 vars；既有 Secret 不写入仓库） |
 
