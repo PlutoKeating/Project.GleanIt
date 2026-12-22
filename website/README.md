@@ -58,9 +58,17 @@ npm run check      # typecheck + test + build + build:pages + test:pages
 
 ## 部署
 
-### Git Pages 官网 `gleanit-site`
+### 官网 `gleanit-site`
 
-`gleanit.plutokeating.beer` 由 `gleanit-site` 提供静态页面。Cloudflare Pages 连接 GitHub `PlutoKeating/Project.GleanIt` 的 `main` 分支；根目录 `website`，构建命令 `npm run build:pages`，输出目录 `pages-build/client`（相对于根目录）。推送其生产分支会触发发布；本地验收只运行：
+`gleanit.plutokeating.beer` 由 Cloudflare Pages 项目 `gleanit-site` 提供静态页面。推送不触发任何构建，官网由人在开发机上部署：
+
+```bash
+npm ci
+npm run check
+npm run deploy     # 构建 pages-build/client 并用 wrangler pages deploy 发到 gleanit-site 的 main
+```
+
+部署前登录个人 Cloudflare 账号（`npx wrangler login`），或在环境变量 `CLOUDFLARE_API_TOKEN`（Pages 可编辑）与 `CLOUDFLARE_ACCOUNT_ID` 里给出凭据。只做本地验收时运行：
 
 ```bash
 npm ci

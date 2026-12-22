@@ -1,6 +1,6 @@
 # services/gleanit-api
 
-GleanIt 的云端元数据与发行 Worker。静态官网、文档与 `/install` 属于 Git Pages `gleanit-site`。本发布分支从 `7633aaa1` 构建；正式配置为 `wrangler.production.jsonc`，`npm run deploy` 和构建 dry-run 均显式使用该文件。仅 HTTPS 正式域的 `/health`、`/api/*`、`/dl/*` 接入同一 Worker；绑定私有桶 `gleanit-releases`、D1 `gleanit` 和 SQLite `DeviceRegistry`。没有发行索引或凭据时不提供相应读写能力。下述阶段模板用于本地演练。
+GleanIt 的云端元数据与发行 Worker。静态官网、文档与 `/install` 属于 Pages 项目 `gleanit-site`。本发布分支从 `7633aaa1` 构建；正式配置为 `wrangler.production.jsonc`，`npm run deploy` 和构建 dry-run 均显式使用该文件。仅 HTTPS 正式域的 `/health`、`/api/*`、`/dl/*` 接入同一 Worker；绑定私有桶 `gleanit-releases`、D1 `gleanit` 和 SQLite `DeviceRegistry`。没有发行索引或凭据时不提供相应读写能力。下述阶段模板用于本地演练。
 
 发行读写路由由共用包 `@plutokeating/release-kit` 提供（`src/app.ts` 挂载，配置为仓库根的 `release-kit.json`），协议见该包发行规范 SPEC.md 的 §4–§5，发版流程见 [发版手册](../../docs/RELEASE.md)。
 
@@ -251,23 +251,19 @@ npm run dev:devices
   另一账号同钥不动），以及批次失败时两个账号的指纹都保留、重试只清目标账号的指纹与设备。
 - `test/release-delegation.test.ts` 从 API 入口验证发布列表、摘要不符时拒绝下载、Host allowlist 与缓存行为。
 
-## Workers Builds 与发布镜像验收
+## 部署与发布镜像验收
 
-2026-12-06 已在 Cloudflare **Workers Builds** 为正式 Worker `gleanit-api` 连接 GitHub `PlutoKeating/Project.GleanIt` 的 `main`。推送到该分支触发服务构建；预览构建关闭。Pages 的 Git 设置独立管理。
+`gleanit-api` 由人在开发机上部署，推送不触发任何构建或部署。在本目录：
 
-| 构建设置 | 值 |
-|---|---|
-| Root directory | `services/gleanit-api` |
-| Node | 构建变量 `NODE_VERSION=24`（含 `node:sqlite`） |
-| 共用包 | 构建变量 `NODE_AUTH_TOKEN`（密文）：只有 `read:packages` 的 GitHub 经典令牌，`.npmrc` 用它从 GitHub Packages 装 `@plutokeating/*` |
-| Build command | `npm ci`（只使用本目录 `package-lock.json`；Wrangler 在部署步骤打包。类型检查与测试在本地跑：`npm run build:worker`） |
-| Deploy command | `npm run deploy -- --keep-vars`（展开为 `wrangler deploy -c wrangler.production.jsonc --keep-vars`，保留现网 vars；既有 Secret 不写入仓库） |
+```bash
+NODE_AUTH_TOKEN=$(gh auth token) npm ci     # 共用包 @plutokeating/* 在 GitHub Packages
+npm run build:worker                        # 测试、类型检查与打包演练
+npm run deploy                              # wrangler deploy -c wrangler.production.jsonc
+```
 
-部署凭据引用 Cloudflare 已有 Workers Builds token，不创建新令牌、不复制令牌值。构建不运行 Rust、官网或原生发行流程，不执行 D1 迁移。首次连接只保存配置，首个成功构建仍需核对构建日志的 Git SHA 与实际 Worker version；不能以连接成功代替部署验收。
+部署前登录个人 Cloudflare 账号（`npx wrangler login`），或在环境变量 `CLOUDFLARE_API_TOKEN`（Workers 脚本可编辑）与 `CLOUDFLARE_ACCOUNT_ID` 里给出凭据。变量全部写在 `wrangler.production.jsonc`，Secret 留在线上、不写入仓库；部署不执行 D1 迁移，迁移另用 `wrangler d1 migrations apply`。部署后核对 `https://gleanit.plutokeating.beer/health` 与 `/api/version`。
 
-启用精确 issuer 校验前，维护者须核对部署变量为 `CAUSALLY_ISSUER=https://id.causally.xyz/`；`--keep-vars` 可能保留旧的不带斜杠值，不能仅凭配置文件已更新判定线上生效。本地测试与 dry-run 不修改线上变量。
-
-保留整个仓库 checkout：测试默认读取本次集成的 `scripts/install.sh`。`npm test` / `npm run build:worker` 保留完整测试，其中 `pages-worker-contract.test.ts` 会构建官网，运行前还须准备 `website/` 的依赖；这组联合验收不作为只安装服务依赖的 Workers Builds 命令。[发行联合验收](../../docs/RELEASE.md#发行联合验收)将 `GLEANIT_INSTALLER` 指向同一提交的 Pages 产物，从实际分发文件进入测试。
+保留整个仓库 checkout：测试默认读取本次集成的 `scripts/install.sh`。`npm test` / `npm run build:worker` 保留完整测试，其中 `pages-worker-contract.test.ts` 会构建官网，运行前还须准备 `website/` 的依赖；[发行联合验收](../../docs/RELEASE.md#发行联合验收)将 `GLEANIT_INSTALLER` 指向同一提交的 Pages 产物，从实际分发文件进入测试。
 
 正式发布使用上文的联合配置，仅正式域可访问。独立的发行与设备阶段示例不能替代生产配置。
 

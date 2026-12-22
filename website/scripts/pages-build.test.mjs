@@ -42,12 +42,15 @@ test('Pages serves the standalone release-kit chooser stylesheet', () => {
   assert.match(read('release.css'), /\.release-page\s*\{/);
 });
 
-test('website scripts do not publish directly to Pages or Workers', () => {
+test('only the deploy script publishes, and it publishes the Pages build to gleanit-site', () => {
   const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  for (const command of Object.values(scripts)) assert.doesNotMatch(command, /\bwrangler\s+(?:pages\s+)?deploy\b/);
+  for (const [name, command] of Object.entries(scripts)) {
+    if (name !== 'deploy') assert.doesNotMatch(command, /\bwrangler\s+(?:pages\s+)?deploy\b/);
+  }
+  assert.equal(scripts.deploy, 'npm run build:pages && wrangler pages deploy pages-build/client --project-name gleanit-site --branch main');
 });
 
-test('Git Pages serves the tracked installer with plaintext headers and permanent redirects', () => {
+test('Pages serves the tracked installer with plaintext headers and permanent redirects', () => {
   assert.equal(read('install'), readFileSync(new URL('../../scripts/install.sh', import.meta.url), 'utf8'));
   assert.match(read('_headers'), /^\/install\n  Content-Type: text\/plain; charset=utf-8$/m);
   assert.match(read('_redirects'), /^\/docs\/advanced\/linux \/docs\/start\/install 301$/m);
