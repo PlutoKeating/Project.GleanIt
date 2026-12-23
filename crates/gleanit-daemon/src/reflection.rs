@@ -1093,19 +1093,16 @@ mod tests {
             }
             return Ok(());
         };
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .build()?;
-        // Both actual worker threads meet here, then one remains blocked/alive throughout
+        // Both threads meet here, then one remains blocked/alive throughout
         // every query on the other. The first timezone lookup happens on that worker.
         let ready = Arc::new(Barrier::new(2));
         let (release, held) = std::sync::mpsc::channel::<()>();
         let other = Arc::clone(&ready);
-        let blocker = rt.spawn(async move {
+        let blocker = std::thread::spawn(move || {
             other.wait();
             let _ = held.recv();
         });
-        let query = rt.spawn(async move {
+        let query = std::thread::spawn(move || {
             ready.wait();
             let result =
                 (|| -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -1162,10 +1159,12 @@ mod tests {
                 })();
             result.map_err(|err| err.to_string())
         });
-        let result = rt.block_on(query);
+        let result = query.join();
         release.send(())?;
-        rt.block_on(blocker)?;
-        result?.map_err(Into::into)
+        blocker.join().map_err(|_| "blocker thread panicked")?;
+        result
+            .map_err(|_| "query thread panicked")?
+            .map_err(Into::into)
     }
 
     #[test]

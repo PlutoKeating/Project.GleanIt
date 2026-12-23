@@ -155,7 +155,7 @@ pub(crate) struct NewMemory {
     pub source: String,
 }
 
-fn new_memory_id() -> String {
+pub(crate) fn new_memory_id() -> String {
     format!("mem-{}", Uuid::new_v4().simple())
 }
 
@@ -378,22 +378,39 @@ impl DaemonMutableState {
         written_by: &str,
         now_ms: u64,
     ) -> Result<()> {
-        let mut items = items.into_iter().peekable();
-        while items.peek().is_some() {
-            let before = self.conscience.clone();
-            let mut bytes = 0usize;
-            while bytes < MAX_BATCH_BYTES
-                && let Some(item) = items.next()
-            {
-                bytes += item.text.len();
-                self.conscience.memories.push(new_entry(
+        let entries = items
+            .into_iter()
+            .map(|item| {
+                new_entry(
                     item.text,
                     about_user,
                     Some(&item.topic),
                     &item.source,
                     written_by,
                     now_ms,
-                ));
+                )
+            })
+            .collect();
+        self.add_memories(glit_home, entries, written_by, now_ms)
+    }
+
+    /// 成批并入写好的条目，按大小分几次落盘。
+    pub(crate) fn add_memories(
+        &mut self,
+        glit_home: &Path,
+        entries: Vec<MemoryEntry>,
+        written_by: &str,
+        now_ms: u64,
+    ) -> Result<()> {
+        let mut entries = entries.into_iter().peekable();
+        while entries.peek().is_some() {
+            let before = self.conscience.clone();
+            let mut bytes = 0usize;
+            while bytes < MAX_BATCH_BYTES
+                && let Some(entry) = entries.next()
+            {
+                bytes += entry.content.len();
+                self.conscience.memories.push(entry);
             }
             self.finish_sea_write(glit_home, before, written_by, "带进来一批", now_ms)?;
         }

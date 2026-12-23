@@ -635,17 +635,7 @@ fn load_or_init_sovereign_bundle(
             detail: "cannot inspect sovereign identity".into(),
         })?;
     let mut persisted = if state_exists {
-        let state: SovereignStateFile = read_json_file(&state_path, "主权身份文件")?;
-        let keys: SovereignKeysFile = read_json_file(&keys_path, "密钥文件")?;
-        PersistedSovereignState {
-            agent_id: state.agent_id,
-            device_id: state.device_id,
-            root: root_at_rest(&keys)?,
-            ed25519_seed_hex: keys.ed25519_seed_hex,
-            xwing_seed_hex: keys.xwing_seed_hex,
-            epoch1_key_hex: keys.epoch1_key_hex,
-            graph_json_v2: state.graph_json_v2,
-        }
+        read_persisted_state(glit_home)?
     } else {
         // A partial existing home is not first initialization. In particular,
         // never overwrite the real root/device/epoch1 keys after losing identity
@@ -732,6 +722,28 @@ fn load_or_init_sovereign_bundle(
     }
 
     Ok((spine, conscience, graph, persisted))
+}
+
+fn read_persisted_state(home: &Path) -> Result<PersistedSovereignState> {
+    let state: SovereignStateFile =
+        read_json_file(&home.join(SOVEREIGN_STATE_FILE), "主权身份文件")?;
+    let keys: SovereignKeysFile = read_json_file(&home.join(SOVEREIGN_KEYS_FILE), "密钥文件")?;
+    Ok(PersistedSovereignState {
+        agent_id: state.agent_id,
+        device_id: state.device_id,
+        root: root_at_rest(&keys)?,
+        ed25519_seed_hex: keys.ed25519_seed_hex,
+        xwing_seed_hex: keys.xwing_seed_hex,
+        epoch1_key_hex: keys.epoch1_key_hex,
+        graph_json_v2: state.graph_json_v2,
+    })
+}
+
+/// 配对时放到一边的那片海，按它原来的身份读出来。
+pub(crate) fn read_set_aside_sea(aside: &Path) -> Result<Option<Conscience>> {
+    let persisted = read_persisted_state(aside)?;
+    let (spine, _) = open_sovereign_spine(aside, &persisted, now_unix_ms(), false)?;
+    journal::replay(&spine)
 }
 
 /// 按身份与密钥打开本机的脊柱（含组网成员表的重放）。不碰良知。
@@ -2055,6 +2067,10 @@ impl SharedDaemonCore {
                     Err(err) => ipc_error_response(err),
                 }
             }
+            IpcRequest::ImportBeforePairing => match self.import_before_pairing() {
+                Ok(report) => (IpcResponse::ImportNotes(report), false),
+                Err(err) => ipc_error_response(err),
+            },
             IpcRequest::ImportWatch { path, stop } => {
                 match self.watch_notes(path.as_deref(), stop) {
                     Ok(report) => (IpcResponse::ImportWatch(report), false),

@@ -129,6 +129,8 @@ pub enum IpcRequest {
         #[serde(default)]
         about_me: bool,
     },
+    /// 把这台机器配对之前自己记下的带进来（一批，可整批撤回）。
+    ImportBeforePairing,
     /// 撤回一批导入：逐条抹除。
     ImportUndo {
         batch_id: String,

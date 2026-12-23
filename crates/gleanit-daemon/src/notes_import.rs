@@ -39,6 +39,14 @@ pub struct UndoReport {
     pub erased: usize,
 }
 
+fn new_batch_id() -> String {
+    format!(
+        "b{}{:02}",
+        now_unix_ms(),
+        BATCH_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 100
+    )
+}
+
 /// 一段要带进来的内容：话题（文件名或对话标题）与正文。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Chunk {
@@ -320,6 +328,26 @@ pub(crate) fn read_chunks(paths: &[PathBuf]) -> (Vec<Chunk>, usize, Vec<String>)
     (chunks, read, skipped)
 }
 
+/// 配对时放到一边的海所在的目录。
+#[must_use]
+pub fn set_aside_seas(home: &Path) -> Vec<PathBuf> {
+    let mut seas: Vec<PathBuf> = fs::read_dir(home)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("before-pairing-")
+        })
+        .map(|entry| entry.path())
+        .filter(|path| path.join("spine/spine.sqlite").is_file())
+        .collect();
+    seas.sort();
+    seas
+}
+
 fn source_tag(batch_id: &str) -> String {
     format!("import:{batch_id}")
 }
@@ -336,11 +364,7 @@ impl SharedDaemonCore {
                 ),
             });
         }
-        let batch_id = format!(
-            "b{}{:02}",
-            now_unix_ms(),
-            BATCH_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 100
-        );
+        let batch_id = new_batch_id();
         let home = self.config.gleanit_home.clone();
         let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
             detail: String::from("守护进程状态锁中毒"),
@@ -362,6 +386,47 @@ impl SharedDaemonCore {
             added,
             skipped_files,
         })
+    }
+
+    /// 这台机器配对之前自己记下的往事，带进现在这片海。已经有的（同样的正文）不重复带。
+    pub(crate) fn import_before_pairing(&self) -> Result<ImportReport> {
+        let home = self.config.gleanit_home.clone();
+        let batch_id = new_batch_id();
+        let tag = source_tag(&batch_id);
+        let mut report = ImportReport {
+            batch_id,
+            ..ImportReport::default()
+        };
+        let mut found = Vec::new();
+        for aside in set_aside_seas(&home) {
+            let origin = aside.file_name().unwrap_or_default().to_string_lossy();
+            if let Some(sea) = crate::daemon::read_set_aside_sea(&aside)? {
+                report.files += 1;
+                found.extend(sea.memories.into_iter().map(|mut entry| {
+                    entry.provenance.source_event_ids =
+                        vec![format!("{tag}:{origin}/{}", entry.id)];
+                    entry
+                }));
+            }
+        }
+        let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
+            detail: String::from("守护进程状态锁中毒"),
+        })?;
+        let mut known: BTreeSet<String> = guard
+            .conscience
+            .memories
+            .iter()
+            .map(|entry| entry.content.clone())
+            .collect();
+        found.retain(|entry| entry.invalid_at_ms.is_none() && known.insert(entry.content.clone()));
+        for entry in &mut found {
+            entry.id = crate::sea_ops::new_memory_id();
+            entry.provenance.supersedes = None;
+            entry.provenance.dependencies.clear();
+        }
+        report.added = found.len();
+        guard.add_memories(&home, found, WRITTEN_BY, now_unix_ms())?;
+        Ok(report)
     }
 
     /// 撤回一批：这一批带进来的每一条都抹除（真删）。
@@ -501,15 +566,24 @@ struct WatchedSource {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct SourcesLedger {
+    /// 这本账记的是带进谁的海。配对换了海之后，看过的目录要对新的海重新带一遍。
+    #[serde(default)]
+    agent: Option<gleanit_types::AgentId>,
     #[serde(default)]
     sources: std::collections::BTreeMap<String, WatchedSource>,
 }
 
-fn load_sources(glit_home: &Path) -> SourcesLedger {
-    fs::read(glit_home.join(SOURCES_FILE))
+fn load_sources(glit_home: &Path, agent: gleanit_types::AgentId) -> SourcesLedger {
+    let mut ledger: SourcesLedger = fs::read(glit_home.join(SOURCES_FILE))
         .ok()
         .and_then(|raw| serde_json::from_slice(&raw).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if ledger.agent.replace(agent).is_some_and(|old| old != agent) {
+        for source in ledger.sources.values_mut() {
+            source.files.clear();
+        }
+    }
+    ledger
 }
 
 fn save_sources(glit_home: &Path, ledger: &SourcesLedger) -> Result<()> {
@@ -541,7 +615,7 @@ impl SharedDaemonCore {
         let home = self.config.gleanit_home.clone();
         if let Some(path) = path {
             let key = path.to_string_lossy().into_owned();
-            let mut ledger = load_sources(&home);
+            let mut ledger = load_sources(&home, self.runtime_info.agent_id);
             if stop {
                 ledger.sources.remove(&key);
             } else {
@@ -560,7 +634,7 @@ impl SharedDaemonCore {
     /// 重读每个登记的目录：新文件带进来，改了的由新内容接替，连续两轮都不在的抹除。
     pub(crate) fn sync_watched_notes(&self) -> Result<WatchReport> {
         let home = self.config.gleanit_home.clone();
-        let mut ledger = load_sources(&home);
+        let mut ledger = load_sources(&home, self.runtime_info.agent_id);
         let mut report = WatchReport {
             sources: ledger.sources.keys().cloned().collect(),
             ..WatchReport::default()

@@ -52,6 +52,7 @@ Commands:
   bring       Bring in notes, host rule files, chat exports and character cards as memories;
               --about-me files them under what he knows about you;
               --undo <batch> takes a batch back out; --watch <dir> keeps a notes folder flowing in
+              --before-pairing brings in what this machine remembered before it was paired
   reflect     Have him look back on recent sessions now (normally runs by itself while you are away);
               --quiet stops him from bringing things up first, --speak-first turns it back on;
               --explore sends him out to read about something he got curious about (read-only);
@@ -823,6 +824,13 @@ fn run_peer_pair(args: &[String]) -> Result<()> {
         println!("{}", status.state);
         if let Some(fingerprint) = &status.fingerprint {
             println!("fingerprint: {fingerprint}");
+        }
+        if status.state == "paired"
+            && !gleanit_daemon::notes_import::set_aside_seas(&home).is_empty()
+        {
+            println!(
+                "这台机器配对之前自己记下的都还留着。要一起带进来：glit bring --before-pairing"
+            );
         }
         if args[0] == "start"
             && let Some(invitation) = &status.invitation
@@ -2104,12 +2112,14 @@ fn run_bring(args: &[String]) -> Result<()> {
     let mut undo: Option<String> = None;
     let mut watch: Option<(PathBuf, bool)> = None;
     let mut about_me = false;
+    let mut before_pairing = false;
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
             "--home" => home = Some(PathBuf::from(parse_flag_value(args, &mut i, "--home")?)),
             "--about-me" => about_me = true,
+            "--before-pairing" => before_pairing = true,
             "--undo" => undo = Some(parse_flag_value(args, &mut i, "--undo")?.clone()),
             "--watch" => {
                 watch = Some((
@@ -2176,10 +2186,10 @@ fn run_bring(args: &[String]) -> Result<()> {
             }),
         };
     }
-    if paths.is_empty() {
+    if paths.is_empty() && !before_pairing {
         return Err(GleanItError::StorageError {
             detail: String::from(
-                "用法: glit bring <文件或目录>...（Markdown、纯文本、对话导出的 conversations.json、角色卡 JSON 或 PNG）；--about-me 把这些记进「关于我」；glit bring --undo <批次>；glit bring --watch <目录> 一直看着一个笔记目录（--unwatch 取消）",
+                "用法: glit bring <文件或目录>...（Markdown、纯文本、对话导出的 conversations.json、角色卡 JSON 或 PNG）；--about-me 把这些记进「关于我」；glit bring --undo <批次>；glit bring --before-pairing 带进这台机器配对之前自己记下的；glit bring --watch <目录> 一直看着一个笔记目录（--unwatch 取消）",
             ),
         });
     }
@@ -2187,10 +2197,15 @@ fn run_bring(args: &[String]) -> Result<()> {
         .into_iter()
         .map(|p| fs::canonicalize(&p).unwrap_or(p))
         .collect();
-    match client.call(&IpcRequest::ImportNotes { paths, about_me })? {
+    let request = if before_pairing {
+        IpcRequest::ImportBeforePairing
+    } else {
+        IpcRequest::ImportNotes { paths, about_me }
+    };
+    match client.call(&request)? {
         IpcResponse::ImportNotes(report) => {
             println!(
-                "带进来 {} 条（来自 {} 个文件），批次 {}。不想要了：glit bring --undo {}",
+                "带进来 {} 条（来自 {} 处），批次 {}。不想要了：glit bring --undo {}",
                 report.added, report.files, report.batch_id, report.batch_id
             );
             if !report.skipped_files.is_empty() {

@@ -741,12 +741,36 @@ fn the_rest_keep_syncing_after_one_is_revoked_and_while_the_cloud_is_unreachable
     for index in 0..3 {
         homes.push(Home::new()?);
         assert!(homes[index].cli(&["up"])?.status.success());
+        if index == 1 {
+            // 这台在配对之前已经自己过了一段日子。
+            let note = homes[1].0.join("before.md");
+            fs::write(&note, "配对之前它自己记下的一句")?;
+            let brought = homes[1].command(&["bring"]).arg(note).output()?;
+            assert!(brought.status.success());
+        }
         successful(fixture.login(&homes[index])?)?;
         if index > 0 {
             pair(&homes[0], &homes[index])?;
         }
     }
     mesh(homes)?;
+    eprintln!("[peer-cli] stage=bring_before_pairing");
+    let before = "配对之前它自己记下的一句";
+    assert!(!texts(&homes[1])?.iter().any(|t| t.contains(before)));
+    for _ in 0..2 {
+        assert!(
+            homes[1]
+                .cli(&["bring", "--before-pairing"])?
+                .status
+                .success()
+        );
+    }
+    everywhere(&[&homes[0], &homes[1], &homes[2]], before)?;
+    let copies = texts(&homes[1])?
+        .iter()
+        .filter(|t| t.contains(before))
+        .count();
+    assert_eq!(copies, 1, "带两次也只有一份");
     let gone = successful(homes[2].cli(&["status", "--json"])?)?["device_id"].clone();
     eprintln!("[peer-cli] stage=revoke_third");
     assert_eq!(
