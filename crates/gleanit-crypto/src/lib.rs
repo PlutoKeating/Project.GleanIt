@@ -4,7 +4,7 @@
 //! `gleanit-crypto` — GleanIt V2 密码学核心。
 //!
 //! 提供：
-//! 1. `AccountRootKey`（Ed25519 主权根密钥、成员设备增删签名授权，以及 5 槽位根密钥封装原语，含 RFC 9807 `OPAQUE-Ristretto255-SHA512` + Argon2id Slot 4）；
+//! 1. `AccountRootKey`（Ed25519 主权根密钥与成员设备增删签名授权；静态封存见 `passphrase`）；
 //! 2. `DeviceIdentity`（Ed25519 单写者签名对 + `MLKEM768X25519` X-Wing `0x647a` RFC 9180 HPKE 密钥对）；
 //! 3. `EpochKeyRing`（基于 X-Wing HPKE 的激活设备纪元密钥包裹与踢人前向轮换 `EpochKey[e+1]`）；
 //! 4. `seal_packfile` / `open_packfile`（`zstd windowLog<=20` 1MiB 解压上限护栏 + 2 的幂次分桶填充防 CRIME + 随机 `PerPackDEK` `XChaCha20-Poly1305` + 规范化结构 `AAD`）。
@@ -20,16 +20,10 @@ pub use device_seal::{DeviceSealedSecret, open_for_device, seal_for_device};
 pub use entry_seal::{EntryKey, SealedEntry, open_entry, seal_entry};
 pub use keys::{
     AccountRootKey, DeviceIdentity, DevicePublicRecord, EPOCH_KEY_WRAP_INFO, EpochKey,
-    EpochKeyRing, HpkeBaseSchedule, HpkeSealedBox, MemberOperation, OpaqueAkeTranscript,
-    OpaqueEnvelopeBundle, OpaqueMhfParams, PAIRING_WRAP_INFO, RootWrapSlot, ShamirShare,
-    SignedMembershipChange, Slot4WrappedRootKey, WEBHOOK_INGRESS_INFO, WrappedEpochKeyEntry,
-    WrappedRootKeySlot, XWING_COMBINER_LABEL, XWING_ENC_LEN, XWING_PK_LEN, XWingEncapDebug,
+    EpochKeyRing, HpkeBaseSchedule, HpkeSealedBox, MemberOperation, SignedMembershipChange,
+    WrappedEpochKeyEntry, XWING_COMBINER_LABEL, XWING_ENC_LEN, XWING_PK_LEN, XWingEncapDebug,
     XWingKeyPair, hpke_key_schedule_base, hpke_xwing_open, hpke_xwing_seal,
-    hpke_xwing_seal_deterministic, hpke_xwing_seal_with_context, opaque_3dh_derive,
-    opaque_build_envelope_deterministic, opaque_client_build_registration,
-    opaque_client_finish_3dh, opaque_evaluate_oprf, opaque_finalize_oprf,
-    opaque_harden_randomized_pwd, opaque_open_envelope, opaque_oprf_blind_deterministic,
-    opaque_random_scalar_and_point, verify_ed25519_signature,
+    hpke_xwing_seal_deterministic, hpke_xwing_seal_with_context, verify_ed25519_signature,
 };
 pub use pack::{
     MIN_BUCKET_BYTES, PackAad, PackCompartment, SPINE_EVENT_HASH_CONTEXT, SealedManifestEnvelope,

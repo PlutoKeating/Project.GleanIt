@@ -194,24 +194,7 @@ fn frozen_spec_vectors_and_v1_fixtures_are_complete_and_valid() -> TestResult {
     let root = repo_root()?;
     let vectors_dir = root.join("spec/vectors");
 
-    // 1. opaque_rfc9807.json
-    let opaque: serde_json::Value = serde_json::from_str(&fs::read_to_string(
-        vectors_dir.join("opaque_rfc9807.json"),
-    )?)?;
-    assert_eq!(opaque["schema_version"], 1);
-    assert_eq!(opaque["suite"], "OPAQUE-Ristretto255-SHA512");
-    assert_eq!(
-        opaque["oprf_and_envelope"]["envelope_auth_tag_hex"]
-            .as_str()
-            .map(str::len),
-        Some(128)
-    );
-    assert_eq!(
-        opaque["ake_3dh"]["session_key_hex"].as_str().map(str::len),
-        Some(128)
-    );
-
-    // 2. hpke_xwing.json
+    // 1. hpke_xwing.json
     let xwing: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(vectors_dir.join("hpke_xwing.json"))?)?;
     assert_eq!(xwing["schema_version"], 1);
@@ -226,7 +209,7 @@ fn frozen_spec_vectors_and_v1_fixtures_are_complete_and_valid() -> TestResult {
     );
     assert_eq!(xwing["seal_cases"].as_array().map(Vec::len), Some(2));
 
-    // 3. spine_pack_aad.json
+    // 2. spine_pack_aad.json
     let spine: serde_json::Value = serde_json::from_str(&fs::read_to_string(
         vectors_dir.join("spine_pack_aad.json"),
     )?)?;
@@ -238,7 +221,7 @@ fn frozen_spec_vectors_and_v1_fixtures_are_complete_and_valid() -> TestResult {
         .ok_or("缺少 padded_bucket_len")?;
     assert!(bucket_len >= 256 && bucket_len.is_power_of_two());
 
-    // 4. V1 synthetic fixtures
+    // 3. V1 synthetic fixtures
     let fixtures_dir = root.join("crates/gleanit-spine/tests/fixtures");
     let soul_spec: serde_json::Value = serde_json::from_str(&fs::read_to_string(
         fixtures_dir.join("v1_soul_v14/.soul-spec.json"),
