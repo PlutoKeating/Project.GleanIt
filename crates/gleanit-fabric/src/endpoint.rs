@@ -337,10 +337,12 @@ struct AuthorizedPeerDirectory {
 }
 
 impl AuthorizedPeerDirectory {
+    /// 本机的设备环与名册都认可才算数。两边的纪元可以暂时不同：名册先走一步时，
+    /// 其余设备要靠彼此连得上，才能取到新纪元的钥匙。
     fn authorized(&self, pk: &[u8; 32]) -> Option<DeviceId> {
         let dev = *self.pubkey_to_device.get(pk)?;
         if let Some(registry) = &self.registry
-            && !registry.permits(self.epoch, dev, pk, self.xwing_hashes.get(&dev)?)
+            && !registry.permits(dev, pk, self.xwing_hashes.get(&dev)?)
         {
             return None;
         }

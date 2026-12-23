@@ -1978,15 +1978,6 @@ impl PeerKeyHandler for RosterHandler {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fresh_registry_allows_epoch_catchup_but_revocation_overrides_pair_permit() -> TestResult {
-    registry_lifecycle(false).await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn registry_freshness_expiry_closes_idle_existing_key_connection() -> TestResult {
-    registry_lifecycle(true).await
-}
-
-async fn registry_lifecycle(expire_freshness: bool) -> TestResult {
     use gleanit_crypto::roster::{RosterEntry, verify_prefix};
     use gleanit_fabric::ControlPlaneConfig;
     use gleanit_fabric::registry_witness::RegistryWitness;
@@ -2005,11 +1996,7 @@ async fn registry_lifecycle(expire_freshness: bool) -> TestResult {
         let output = std::process::Command::new(std::env::current_exe()?)
             .args([
                 "--exact",
-                if expire_freshness {
-                    "registry_freshness_expiry_closes_idle_existing_key_connection"
-                } else {
-                    "fresh_registry_allows_epoch_catchup_but_revocation_overrides_pair_permit"
-                },
+                "fresh_registry_allows_epoch_catchup_but_revocation_overrides_pair_permit",
                 "--nocapture",
             ])
             .env(CHILD, &dir)
@@ -2186,7 +2173,8 @@ async fn registry_lifecycle(expire_freshness: bool) -> TestResult {
             calls: AtomicUsize::new(0),
         }),
     )?;
-    assert!(nb.connect_peer(na.endpoint_addr()?).await.is_err());
+    // 名册先走一步时两边仍连得上：新纪元的钥匙要靠这条连接取。
+    nb.connect_peer(na.endpoint_addr()?).await?;
     let mut channel = nb.open_peer_keys(na.endpoint_addr()?).await?;
     let mut req = KeyRequest {
         kind: KeyKind::Members,
@@ -2207,7 +2195,6 @@ async fn registry_lifecycle(expire_freshness: bool) -> TestResult {
     let page = channel.request(req.clone()).await?;
     assert_eq!(page.items.len(), 1);
     assert_eq!(ha.calls.load(Ordering::SeqCst), 2);
-    // Only after the caller verifies/installs the authorized epoch can RPC work.
     nb.sync_membership(&ring)?;
     assert!(matches!(
         nb.send_rpc(
@@ -2224,74 +2211,33 @@ async fn registry_lifecycle(expire_freshness: bool) -> TestResult {
     // through a raw peer without its own authorization/closure monitor.
     drop(channel);
     nb.shutdown().await;
-    if expire_freshness {
-        let pairing = "cd".repeat(32);
-        na.install_pairing_permit(PairingPermit::new(
-            pairing.clone(),
-            agent,
-            b.public_record(),
-            Instant::now() + Duration::from_secs(30),
-        )?)?;
-        na.install_pairing_checkpoint(
-            &pairing,
-            root.verifying_key_bytes()?,
-            &Checkpoint::default(),
-            &entries,
-        )?;
-    }
     let raw = raw_endpoint(&b).await?;
     let idle_conn = ready_raw_keys(&raw, na.endpoint_addr()?).await?;
-    if expire_freshness {
-        // Real RegistryWitness freshness is 20 seconds. The raw peer has no
-        // local auth hook, so a remote 403 proves server-side expiration closure.
-        assert_remote_authorization_close(&idle_conn, Duration::from_secs(23)).await?;
-        assert!(
-            na.install_peer_key_handler(
-                KeyScope {
-                    agent_id: AgentId::new_v4(),
-                    ..scope.clone()
-                },
-                ha.clone()
-            )
-            .is_err(),
-            "expired Registry remains Some, never unregistered"
-        );
-        assert!(
-            ready_raw_keys(&raw, na.endpoint_addr()?).await.is_err(),
-            "live pairing permit and evidence cannot bypass expired Registry"
-        );
-        assert_eq!(
-            served.load(Ordering::SeqCst),
-            2,
-            "no refresh or request may cause the close"
-        );
-    } else {
-        let pair = "ab".repeat(32);
-        na.install_pairing_permit(PairingPermit::new(
-            pair,
-            agent,
-            b.public_record(),
-            Instant::now() + Duration::from_secs(30),
-        )?)?;
-        ring.revoke_device(&root, b.device_id())?;
-        entries.push(RosterEntry::sign(
-            &root,
-            &a,
-            ring.current_epoch_key().ok_or("key")?,
-            &sub,
-            &cp,
-            ring.membership_log().last().ok_or("change")?.clone(),
-        )?);
-        cp = verify_prefix(&sub, agent, &root.verifying_key_bytes()?, &cp, &entries)?.checkpoint;
-        *body.lock().map_err(|_| "body lock")? = serde_json::json!({"height":cp.height,"tip":cp.tip,"entries":entries,"freshness":"global_latest_unknown"});
-        wa.refresh_roster().await?;
-        // Observe closure before attempting any new connection or key request.
-        assert_remote_authorization_close(&idle_conn, Duration::from_secs(2)).await?;
-        assert!(
-            ready_raw_keys(&raw, na.endpoint_addr()?).await.is_err(),
-            "revoked registry member must not regain keys through old permit"
-        );
-    }
+    let pair = "ab".repeat(32);
+    na.install_pairing_permit(PairingPermit::new(
+        pair,
+        agent,
+        b.public_record(),
+        Instant::now() + Duration::from_secs(30),
+    )?)?;
+    ring.revoke_device(&root, b.device_id())?;
+    entries.push(RosterEntry::sign(
+        &root,
+        &a,
+        ring.current_epoch_key().ok_or("key")?,
+        &sub,
+        &cp,
+        ring.membership_log().last().ok_or("change")?.clone(),
+    )?);
+    cp = verify_prefix(&sub, agent, &root.verifying_key_bytes()?, &cp, &entries)?.checkpoint;
+    *body.lock().map_err(|_| "body lock")? = serde_json::json!({"height":cp.height,"tip":cp.tip,"entries":entries,"freshness":"global_latest_unknown"});
+    wa.refresh_roster().await?;
+    // Observe closure before attempting any new connection or key request.
+    assert_remote_authorization_close(&idle_conn, Duration::from_secs(2)).await?;
+    assert!(
+        ready_raw_keys(&raw, na.endpoint_addr()?).await.is_err(),
+        "revoked registry member must not regain keys through old permit"
+    );
     assert_eq!(ha.calls.load(Ordering::SeqCst), 2);
     raw.close().await;
     na.shutdown().await;

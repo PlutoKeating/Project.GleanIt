@@ -515,6 +515,12 @@ impl RegistryDirect {
         Ok(direct)
     }
 
+    /// 上一次与全部设备都同步完的时间；这次启动以来还没有过时为 `None`。
+    pub(crate) fn last_ok_ms(&self) -> Option<u64> {
+        let last = self.last_ok.load(Ordering::SeqCst);
+        (last != 0).then_some(last)
+    }
+
     pub(crate) fn record_sync(&self, expected: usize, complete: bool) {
         self.expected_peers.store(expected, Ordering::SeqCst);
         self.complete.store(complete, Ordering::SeqCst);
@@ -548,8 +554,7 @@ impl RegistryDirect {
             .endpoint_id()
             .ok()
             .map(|id| hex_encode(id.as_bytes()));
-        let last = self.last_ok.load(Ordering::SeqCst);
-        status.last_direct_sync_ms = (last != 0).then_some(last);
+        status.last_direct_sync_ms = self.last_ok_ms();
         if self.complete.load(Ordering::SeqCst)
             && !peers.is_empty()
             && peers.len() == self.expected_peers.load(Ordering::SeqCst)

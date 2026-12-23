@@ -1537,7 +1537,7 @@ impl SharedDaemonCore {
     pub(crate) fn account_sync_health(&self) -> Option<(Option<u64>, bool)> {
         let network = self.account.get()?.status().ok()?.network?;
         Some((
-            (network.state == "synced").then(now_unix_ms),
+            self.direct.get().and_then(|direct| direct.last_ok_ms()),
             network.state == "integrity_failed",
         ))
     }

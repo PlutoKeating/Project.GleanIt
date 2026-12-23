@@ -48,8 +48,6 @@ pub trait RegistryPinStore: Send + Sync {
     ) -> Result<()>;
 }
 
-type ExpiringRoster = (Instant, Arc<VerifiedRosterPrefix>);
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalMembership {
     Active,
@@ -65,31 +63,26 @@ pub struct RegistrySnapshot {
     pub membership: LocalMembership,
 }
 
-/// A short-lived read-only view of a pinned, replayed roster.
+/// 当前认可的设备名册。
+///
+/// 名册是根签名的只增链，注册表只负责送达。只有验证过的更新链能改变它：注册表连不上、
+/// 拒绝请求或返回坏数据，都不影响已经验证过的名册，同一网段里的设备照常彼此认得。
 #[derive(Clone, Default)]
-pub struct VerifiedPeers(Arc<RwLock<Option<ExpiringRoster>>>);
+pub struct VerifiedPeers(Arc<RwLock<Option<Arc<VerifiedRosterPrefix>>>>);
 
 impl VerifiedPeers {
     pub(crate) fn current(&self) -> Option<Arc<VerifiedRosterPrefix>> {
-        let guard = self.0.read().ok()?;
-        let (until, roster) = guard.as_ref()?;
-        (Instant::now() < *until).then(|| Arc::clone(roster))
+        self.0.read().ok()?.clone()
     }
     pub(crate) fn permits(
         &self,
-        epoch: u64,
         device: DeviceId,
         signing: &[u8; 32],
         xwing_hash: &[u8; 32],
     ) -> bool {
-        self.0.read().ok().is_some_and(|guard| {
-            guard.as_ref().is_some_and(|(until, roster)| {
-                Instant::now() < *until
-                    && roster.epoch.get() == epoch
-                    && roster.active.get(&device).is_some_and(|keys| {
-                        &keys.ed25519_pubkey == signing
-                            && keys.xwing_pubkey_blake3.as_bytes() == xwing_hash
-                    })
+        self.current().is_some_and(|roster| {
+            roster.active.get(&device).is_some_and(|keys| {
+                &keys.ed25519_pubkey == signing && keys.xwing_pubkey_blake3.as_bytes() == xwing_hash
             })
         })
     }
@@ -97,6 +90,7 @@ impl VerifiedPeers {
 
 pub struct RegistryWitness {
     peers: VerifiedPeers,
+    /// 最近一次从注册表读到的完整链；追加成员变更前要求它足够新。
     snapshot: RwLock<Option<(Instant, RegistrySnapshot)>>,
     refresh_lock: tokio::sync::Mutex<()>,
     http: reqwest::Client,
@@ -111,7 +105,7 @@ pub struct RegistryWitness {
     pins: Arc<dyn RegistryPinStore>,
 }
 struct AccessToken {
-    value: zeroize::Zeroizing<String>,
+    value: Option<zeroize::Zeroizing<String>>,
     expires_at: Option<SystemTime>,
 }
 #[derive(Deserialize)]
@@ -177,7 +171,7 @@ impl RegistryWitness {
             device,
             local_root,
             local_epoch,
-            token,
+            Some(token),
             pins,
             None,
         )
@@ -185,6 +179,7 @@ impl RegistryWitness {
 
     /// Same Registry client with explicitly supplied DER trust anchors. Certificate
     /// identity verification remains enabled; no HTTP or invalid-certificate mode.
+    /// Without a token only `restore_roster` works until `update_access` supplies one.
     #[expect(
         clippy::too_many_arguments,
         reason = "preserve existing explicit trust inputs"
@@ -196,12 +191,13 @@ impl RegistryWitness {
         device: DeviceIdentity,
         local_root: [u8; 32],
         local_epoch: u64,
-        token: String,
+        token: Option<String>,
         pins: Arc<dyn RegistryPinStore>,
         custom_ca_der: Option<&[u8]>,
     ) -> Result<Self> {
-        if token.is_empty()
-            || !token.bytes().all(|b| b.is_ascii_graphic())
+        if token
+            .as_ref()
+            .is_some_and(|t| t.is_empty() || !t.bytes().all(|b| b.is_ascii_graphic()))
             || pins.load(&sub, agent)?.0 != local_root
         {
             return Err(denied("confirmed registry root or access token missing"));
@@ -239,7 +235,7 @@ impl RegistryWitness {
             base: config.registry_agent_url(agent),
             config: config.clone(),
             token: RwLock::new(AccessToken {
-                value: zeroize::Zeroizing::new(token),
+                value: token.map(zeroize::Zeroizing::new),
                 expires_at: None,
             }),
             sub,
@@ -254,14 +250,6 @@ impl RegistryWitness {
     /// Metadata must come from the authenticated account session, not JWT claims.
     /// Rotation cannot change this client's authority or owner. No IO or refresh.
     pub fn update_access(&self, metadata: &AccountMetadata, token: &str) -> Result<()> {
-        let result = self.update_access_inner(metadata, token);
-        if result.is_err() {
-            self.withdraw()?;
-        }
-        result
-    }
-
-    fn update_access_inner(&self, metadata: &AccountMetadata, token: &str) -> Result<()> {
         if metadata.authority != self.config.authority_binding_digest()
             || metadata.issuer != self.config.issuer()
             || metadata.client_id != self.config.client_id()
@@ -286,7 +274,7 @@ impl RegistryWitness {
             });
         }
         *self.token.write().map_err(|_| unavailable())? = AccessToken {
-            value: zeroize::Zeroizing::new(token.into()),
+            value: Some(zeroize::Zeroizing::new(token.into())),
             expires_at: metadata.expires_at,
         };
         Ok(())
@@ -298,33 +286,16 @@ impl RegistryWitness {
             .expires_at
             .is_some_and(|expiry| expiry <= SystemTime::now())
         {
-            self.withdraw()?;
             return Err(GleanItError::CredentialRejected {
                 detail: "registry access expired".into(),
             });
         }
-        Ok(token.value.clone())
-    }
-
-    fn withdraw(&self) -> Result<()> {
-        *self.peers.0.write().map_err(|_| unavailable())? = None;
-        // Keep the bounded public proof for exact retries after unknown outcomes.
-        // It cannot republish peer authority; only refresh_roster can do that.
-        Ok(())
-    }
-
-    async fn request<T: DeserializeOwned>(
-        &self,
-        request: reqwest::RequestBuilder,
-        limit: usize,
-    ) -> Result<T> {
-        let result = metadata(request, limit).await;
-        if let Err(ref error) = result
-            && !matches!(error, GleanItError::PermissionDenied { detail } if detail == "registry conflict")
-        {
-            self.withdraw()?;
-        }
-        result
+        token
+            .value
+            .clone()
+            .ok_or_else(|| GleanItError::CredentialRejected {
+                detail: "registry access missing".into(),
+            })
     }
 
     /// 公共 STUN 服务器清单：优先用 `gleanit-api` 下发的，取不到或下发的清单无效时用本次登录配置里的。
@@ -354,45 +325,43 @@ impl RegistryWitness {
         issued.as_ref().unwrap_or(config).stun_servers().to_vec()
     }
 
-    /// Refresh the pinned roster. Retain the verified floor even when
-    /// this device was removed, but publish ordinary peer authority only if active.
+    /// 从注册表读完整名册并公布。读取失败时，已公布的名册保持不变。
     pub async fn refresh_roster(&self) -> Result<RegistrySnapshot> {
         let _guard = self.refresh_lock.lock().await;
-        let start = Instant::now();
-        let result = self.read_members().await;
-        let snapshot = match result {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                self.withdraw()?;
-                return Err(error);
-            }
-        };
-        let until = start + Duration::from_secs(20);
-        *self.peers.0.write().map_err(|_| unavailable())? = (snapshot.membership
-            == LocalMembership::Active)
-            .then(|| (until, Arc::clone(&snapshot.verified)));
+        let until = Instant::now() + Duration::from_secs(20);
+        let snapshot = self.read_members().await?;
+        self.publish(&snapshot)?;
         *self.snapshot.write().map_err(|_| unavailable())? = Some((until, snapshot.clone()));
         Ok(snapshot)
     }
 
+    /// 公布本机存下的名册，不经过注册表。它要通过与在线读取相同的校验，且不能短于本机锚点。
+    pub fn restore_roster(&self, entries: Vec<RosterEntry>) -> Result<RegistrySnapshot> {
+        let snapshot = self.verify(entries)?;
+        self.publish(&snapshot)?;
+        Ok(snapshot)
+    }
+
+    /// 本机仍在名册里才认可其他设备。
+    fn publish(&self, snapshot: &RegistrySnapshot) -> Result<()> {
+        *self.peers.0.write().map_err(|_| unavailable())? = (snapshot.membership
+            == LocalMembership::Active)
+            .then(|| Arc::clone(&snapshot.verified));
+        Ok(())
+    }
+
     async fn read_members(&self) -> Result<RegistrySnapshot> {
-        let agent = self.agent;
-        let device = self.device.device_id();
-        let (root, old) = self.pins.load(&self.sub, agent)?;
-        if root != self.local_root {
-            return Err(denied("local root mismatch"));
-        }
+        let old = self.pins.load(&self.sub, self.agent)?.1;
         let mut log = Vec::new();
         let mut target = None;
         let checkpoint = loop {
-            let page: Page = self
-                .request(
-                    self.http
-                        .get(format!("{}/roster?after={}", self.base, log.len()))
-                        .bearer_auth(self.access()?.as_str()),
-                    256 * 1024,
-                )
-                .await?;
+            let page: Page = metadata(
+                self.http
+                    .get(format!("{}/roster?after={}", self.base, log.len()))
+                    .bearer_auth(self.access()?.as_str()),
+                256 * 1024,
+            )
+            .await?;
             let head = Checkpoint {
                 height: page.height,
                 tip: page.tip,
@@ -421,15 +390,28 @@ impl RegistryWitness {
             }
             target = Some(head);
         };
+        let snapshot = self.verify(log)?;
+        if snapshot.verified.checkpoint != checkpoint {
+            return Err(denied("registry head does not match verified history"));
+        }
+        Ok(snapshot)
+    }
+
+    /// 从创世起重放整条链，核对根、本机锚点与本机的设备钥匙，并把锚点推进到链头。
+    fn verify(&self, log: Vec<RosterEntry>) -> Result<RegistrySnapshot> {
+        let agent = self.agent;
+        let device = self.device.device_id();
+        let (root, old) = self.pins.load(&self.sub, agent)?;
+        if root != self.local_root {
+            return Err(denied("local root mismatch"));
+        }
         let verified = verify_prefix(&self.sub, agent, &root, &old, &log)?;
-        if verified.checkpoint != checkpoint || verified.epoch.get() < self.local_epoch {
-            return Err(denied(
-                "registry head or epoch does not match verified history",
-            ));
+        if verified.epoch.get() < self.local_epoch {
+            return Err(denied("registry epoch is behind this device"));
         }
         // Retain even a verified revocation of THIS device before denying its access.
         self.pins
-            .advance(&self.sub, agent, &root, &old, &checkpoint)?;
+            .advance(&self.sub, agent, &root, &old, &verified.checkpoint)?;
         let membership = if let Some(mine) = verified.active.get(&device) {
             if &mine.ed25519_pubkey != self.device.ed25519_public_key()
                 || mine.xwing_pubkey_blake3.as_bytes()

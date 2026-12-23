@@ -16,7 +16,8 @@ use gleanit_crypto::{
 };
 use gleanit_fabric::{
     metadata::{AccountAccess, DefaultAgent, EnrollmentRequest, MetadataClient, MetadataError},
-    registry_witness::{LocalMembership, RegistryPinStore, RegistryWitness},
+    peer_keys::KeyScope,
+    registry_witness::{LocalMembership, RegistryPinStore, RegistrySnapshot, RegistryWitness},
 };
 use rand_core::{OsRng, RngCore};
 use std::{
@@ -25,6 +26,17 @@ use std::{
     sync::Weak,
     time::{Duration, Instant},
 };
+
+/// 本机留下的已验证名册。
+const SAVED_ROSTER: &str = "fabric/roster.json";
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedRoster {
+    authority: [u8; 32],
+    subject: [u8; 32],
+    agent: AgentId,
+    entries: Vec<gleanit_crypto::roster::RosterEntry>,
+}
 
 const OP_TTL: Duration = Duration::from_secs(300);
 struct Attempt {
@@ -434,6 +446,91 @@ impl Actor {
         self.reply()
     }
 
+    fn scope(
+        &self,
+        authority: [u8; 32],
+        subject: [u8; 32],
+        snapshot: &RegistrySnapshot,
+    ) -> KeyScope {
+        KeyScope {
+            authority,
+            subject,
+            agent_id: self.agent,
+            checkpoint: snapshot.verified.checkpoint.clone(),
+        }
+    }
+
+    /// 把验证过的名册留在本机。它是公开的签名链，不含任何钥匙。
+    fn save_roster(
+        &self,
+        authority: [u8; 32],
+        subject: [u8; 32],
+        snapshot: &RegistrySnapshot,
+    ) -> Result<()> {
+        let path = self.home.join(SAVED_ROSTER);
+        let bytes = serde_json::to_vec(&SavedRoster {
+            authority,
+            subject,
+            agent: self.agent,
+            entries: snapshot.entries.to_vec(),
+        })
+        .map_err(|_| error("roster encoding"))?;
+        if fs::read(&path).is_ok_and(|saved| saved == bytes) {
+            return Ok(());
+        }
+        crate::daemon::write_private_file_atomic(&path, &bytes)
+    }
+
+    /// 启动后先凭本机留下的名册连上其他设备，再去问注册表：注册表连不上时，
+    /// 同一网段里的设备照样同步。没有留下名册、或它不属于现在的账号与 Agent 时什么都不做。
+    async fn connect_from_saved_roster(&mut self) -> Result<()> {
+        let Some(session) = self.session.clone().filter(|_| self.network.is_none()) else {
+            return Ok(());
+        };
+        let Ok(bytes) = fs::read(self.home.join(SAVED_ROSTER)) else {
+            return Ok(());
+        };
+        let saved: SavedRoster =
+            serde_json::from_slice(&bytes).map_err(|_| error("saved roster integrity"))?;
+        let profile = session.profile();
+        if !crate::pair_adopt::adoption_gate(&self.home)?.permits_normal_network()
+            || saved.agent != self.agent
+            || saved.authority != profile.config.authority_binding_digest()
+        {
+            return Ok(());
+        }
+        let Ok(pins) = session.pin_store() else {
+            return Ok(());
+        };
+        // 本机名册只是捷径：没有锚点可对就不用它，由云端那一路重新取、重新验。
+        if pins.load(&saved.subject, self.agent).is_err() {
+            return Ok(());
+        }
+        let registry = Arc::new(RegistryWitness::with_ca(
+            &profile.config,
+            saved.subject,
+            self.agent,
+            self.device.clone(),
+            self.root,
+            self.epoch,
+            None,
+            Arc::new(pins),
+            profile.custom_ca_der.as_deref(),
+        )?);
+        let Ok(snapshot) = registry.restore_roster(saved.entries) else {
+            return Ok(());
+        };
+        if snapshot.membership != LocalMembership::Active {
+            return Ok(());
+        }
+        self.registry = Some(registry.clone());
+        let mut network = node::Network::bind(self, Some(&registry)).await?;
+        let scope = self.scope(saved.authority, saved.subject, &snapshot);
+        let refreshed = network.refresh(self, scope, registry, &snapshot);
+        self.network = Some(network);
+        refreshed
+    }
+
     async fn reconcile(&mut self, passphrase: Option<&str>, mutation: bool) -> Result<()> {
         // Durable local cleanup/replay is not contingent on any account request,
         // remote page or lease. The reviewed engine repeats it between peer turns.
@@ -441,6 +538,7 @@ impl Actor {
             .upgrade()
             .ok_or_else(|| error("stopped"))?
             .resync_sea_from_spine()?;
+        self.connect_from_saved_roster().await?;
         let session = self
             .session
             .as_ref()
@@ -601,7 +699,7 @@ impl Actor {
                 self.device.clone(),
                 self.root,
                 self.epoch,
-                access.access_token().into(),
+                Some(access.access_token().into()),
                 pins,
                 profile.custom_ca_der.as_deref(),
             )?));
@@ -632,13 +730,15 @@ impl Actor {
             s.roster_height = Some(snapshot.verified.checkpoint.height);
             s.membership = Some(state.into());
         }
+        self.save_roster(access.authority(), access.subject_hash(), &snapshot)?;
         if snapshot.membership == LocalMembership::Active {
             let registry = registry.clone();
             let mut network = match self.network.take() {
                 Some(network) => network,
                 None => node::Network::bind(self, Some(&registry)).await?,
             };
-            let refreshed = network.refresh(self, &access, registry.clone(), &snapshot);
+            let scope = self.scope(access.authority(), access.subject_hash(), &snapshot);
+            let refreshed = network.refresh(self, scope, registry.clone(), &snapshot);
             self.network = Some(network);
             refreshed?;
             self.restore_offer(&snapshot).await?;

@@ -95,7 +95,7 @@ async fn explicit_leaf_anchor_never_bypasses_san_or_reaches_mutation() -> TestRe
             f.client.device,
             f.client.local_root,
             1,
-            "synthetic-token".into(),
+            Some("synthetic-token".into()),
             f.client.pins,
             Some(&ca),
         )?;
@@ -120,10 +120,12 @@ async fn explicit_leaf_anchor_never_bypasses_san_or_reaches_mutation() -> TestRe
                     membership: LocalMembership::Active,
                 },
             ));
-            *client.peers.0.write().map_err(|_| "poisoned")? =
-                Some((Instant::now() + Duration::from_secs(20), verified));
+            *client.peers.0.write().map_err(|_| "poisoned")? = Some(verified);
             assert!(client.append_exact(&bytes).await.is_err());
-            assert!(client.verified_peers().current().is_none());
+            assert!(
+                client.verified_peers().current().is_some(),
+                "连不上注册表不影响已验证的名册"
+            );
         }
         assert_eq!(
             worker.join().map_err(|_| "TLS server panicked")?,

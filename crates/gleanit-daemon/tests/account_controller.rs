@@ -210,7 +210,7 @@ fn public_pair_transfers_material_restarts_adopts_and_acknowledges_without_ident
 }
 
 #[test]
-fn upgrade_reopens_existing_home_and_signs_in_without_the_legacy_session() -> TestResult {
+fn losing_the_account_store_only_asks_for_a_new_login() -> TestResult {
     let fixture = Fixture::new()?;
     let home = Home::new()?;
     assert!(home.cli(&["up"])?.status.success());
@@ -220,17 +220,7 @@ fn upgrade_reopens_existing_home_and_signs_in_without_the_legacy_session() -> Te
     );
     assert!(home.cli(&["down"])?.status.success());
     let keys = fs::read(home.0.join("identity/keys.json"))?;
-    let legacy = home.0.join("fabric/account.sqlite");
-    fs::rename(home.0.join("fabric/account-v2.sqlite"), &legacy)?;
-    let db = rusqlite::Connection::open(&legacy)?;
-    db.execute(
-        "UPDATE config SET profile = json_set(json_remove(profile, '$.stun_servers'),
-        '$.version', 1, '$.bootstrap', 'https://bootstrap.invalid', '$.qad_url',
-        'https://qad.invalid', '$.qad_port', 7842)",
-        [],
-    )?;
-    drop(db);
-    let before = fs::read(&legacy)?;
+    fs::remove_file(home.0.join("fabric/account-v2.sqlite"))?;
     assert!(home.cli(&["up"])?.status.success());
     let status = successful(home.cli(&["login", "--status", "--json"])?)?;
     assert_eq!(status["state"], "auth_required");
@@ -239,7 +229,6 @@ fn upgrade_reopens_existing_home_and_signs_in_without_the_legacy_session() -> Te
         "registry_active"
     );
     assert_eq!(fs::read(home.0.join("identity/keys.json"))?, keys);
-    assert_eq!(fs::read(legacy)?, before);
     Ok(())
 }
 

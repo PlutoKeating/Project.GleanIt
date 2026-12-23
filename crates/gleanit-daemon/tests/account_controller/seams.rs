@@ -443,7 +443,7 @@ fn durable_adoption_commit_gates_existing_pin_on_real_daemon_restart_and_explici
             sender,
             root_public,
             1,
-            access.access_token().into(),
+            Some(access.access_token().into()),
             Arc::new(account.pin_store()?),
             profile.custom_ca_der.as_deref(),
         )?;

@@ -55,6 +55,8 @@ const server = https.createServer({ key: readFileSync(home + '/key.pem'), cert: 
     return json(res, { sub });
   }
   if (!upstream) return json(res, {}, 503);
+  // 云端失联：连接直接断开，什么都不回。
+  if (config.offline) { res.destroy(); return; }
   if (config.rejectFirstToken && req.headers.authorization?.startsWith('Bearer ') && JSON.parse(Buffer.from(req.headers.authorization.split('.')[1], 'base64url')).serial === 1) return json(res, {}, 401);
   if (config.forbidden) return json(res, {}, 403);
   // 每次名册读取都先扣住，由测试进程核对真实状态后按序号放行。

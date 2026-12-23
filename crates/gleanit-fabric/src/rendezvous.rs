@@ -138,6 +138,9 @@ impl FabricNode {
         let mut probed: Option<Instant> = None;
         let mut previous = None;
         let mut waits = BTreeMap::<DeviceId, DirectWait>::new();
+        let mut lan_waits = BTreeMap::<DeviceId, DirectWait>::new();
+        let mut lan_jobs = JoinSet::<(DeviceId, bool)>::new();
+        let mut dialing = BTreeSet::new();
         let mut scheduled = BTreeSet::new();
         let mut rounds = BTreeMap::new();
         let mut jobs = JoinSet::<(DeviceId, bool)>::new();
@@ -152,9 +155,36 @@ impl FabricNode {
                     }
                     continue;
                 }
+                result=lan_jobs.join_next(), if !lan_jobs.is_empty()=>{
+                    if let Some(Ok((peer,success)))=result {
+                        dialing.remove(&peer);
+                        if success {lan_waits.remove(&peer);} else {lan_waits.entry(peer).or_default().failed(Instant::now());}
+                    }
+                    continue;
+                }
             }
             if self.endpoint.is_closed() {
                 break;
+            }
+            // 地址簿里已有地址的设备（同一网段里发现的）直接拨，不需要任何会合服务。
+            for peer in self.peer_statuses() {
+                let Ok(id) = peer.endpoint_id_hex.parse::<EndpointId>() else {
+                    continue;
+                };
+                if matches!(peer.path, PeerPathKind::DirectIp { .. })
+                    || self.endpoint.known_addrs(&id).is_empty()
+                    || lan_waits
+                        .get(&peer.device_id)
+                        .is_some_and(|w| !w.ready(Instant::now()))
+                    || !dialing.insert(peer.device_id)
+                {
+                    continue;
+                }
+                let node = self.clone();
+                lan_jobs.spawn(async move {
+                    let connected = node.connect_peer(EndpointAddr::new(id)).await.is_ok();
+                    (peer.device_id, connected)
+                });
             }
             if probed.is_none_or(|at| at.elapsed() >= PROBE_EVERY) {
                 let servers = resolve(&registry.stun_servers().await).await;
@@ -174,13 +204,6 @@ impl FabricNode {
                 previous = Some(generation);
             }
             let Some(roster) = roster else { continue };
-            if !self
-                .peers
-                .read()
-                .is_ok_and(|dir| dir.epoch == roster.epoch.get())
-            {
-                continue;
-            }
             if discovery.heartbeat(&roster, &local).await.is_err() || local.candidates.is_empty() {
                 continue;
             }

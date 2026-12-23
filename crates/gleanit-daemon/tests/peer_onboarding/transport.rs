@@ -379,16 +379,16 @@ async fn large_key_collection_resumes_real_channel_cursor_across_small_work_budg
 {
     registry_sync_scenario(true).await
 }
+/// 一轮的预算用完会先返回 `Syncing` 并保留进度；一直推进到有结论为止。
 async fn finish_key_round(
     engine: &PeerEngine,
     node: &FabricNode,
     peer: gleanit_fabric::EndpointAddr,
     remote: DeviceId,
-    bounded: bool,
 ) -> GResult<gleanit_daemon::fabric::peer_engine::PeerSyncState> {
     for _ in 0..128 {
         let state = engine.sync_peer(node, peer.clone(), remote, 300).await?;
-        if !bounded || state != gleanit_daemon::fabric::peer_engine::PeerSyncState::Syncing {
+        if state != gleanit_daemon::fabric::peer_engine::PeerSyncState::Syncing {
             return Ok(state);
         }
     }
@@ -522,7 +522,7 @@ async fn registry_sync_scenario(bounded: bool) -> TestResult {
         b"reject candidate persistence",
     )?;
     assert!(
-        finish_key_round(&eb, &bn, an.endpoint_addr()?, ad.device_id(), bounded)
+        finish_key_round(&eb, &bn, an.endpoint_addr()?, ad.device_id())
             .await
             .is_err()
     );
@@ -534,7 +534,7 @@ async fn registry_sync_scenario(bounded: bool) -> TestResult {
             .is_none(),
         "failed candidate must not publish keys"
     );
-    let state = finish_key_round(&eb, &bn, an.endpoint_addr()?, ad.device_id(), bounded).await?;
+    let state = finish_key_round(&eb, &bn, an.endpoint_addr()?, ad.device_id()).await?;
     assert!(
         hb.0.lock()
             .map_err(|_| "b")?
@@ -573,7 +573,7 @@ async fn registry_sync_scenario(bounded: bool) -> TestResult {
         .store_mut()
         .put_private_blob("sea.entry-key/memory/late", &late)?;
     assert_eq!(
-        finish_key_round(&eb, &bn, an.endpoint_addr()?, ad.device_id(), bounded).await?,
+        finish_key_round(&eb, &bn, an.endpoint_addr()?, ad.device_id()).await?,
         PeerSyncState::Synced
     );
     assert_eq!(

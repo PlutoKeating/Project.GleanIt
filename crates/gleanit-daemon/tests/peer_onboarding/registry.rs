@@ -212,7 +212,7 @@ impl Registry {
             device.clone(),
             root,
             1,
-            "synthetic".into(),
+            Some("synthetic".into()),
             Arc::new(Pins {
                 root,
                 checkpoint: Mutex::new(Checkpoint::default()),

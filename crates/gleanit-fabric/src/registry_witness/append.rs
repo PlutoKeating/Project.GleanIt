@@ -91,13 +91,7 @@ impl RegistryWitness {
     /// winner. A transport error has unknown outcome; the caller owns exact retry.
     pub async fn append_exact(&self, original_bytes: &[u8]) -> Result<AppendReceipt> {
         let _guard = self.refresh_lock.lock().await;
-        let result = self.append_inner(original_bytes).await;
-        if let Err(ref error) = result
-            && !matches!(error, gleanit_types::GleanItError::PermissionDenied { detail } if detail == "registry conflict")
-        {
-            self.withdraw()?;
-        }
-        result
+        self.append_inner(original_bytes).await
     }
 
     async fn append_inner(&self, bytes: &[u8]) -> Result<AppendReceipt> {

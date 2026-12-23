@@ -65,7 +65,7 @@ async fn reject_signed_array(change_only: bool) -> Result<()> {
     let (requests, result) = tokio::join!(server, f.client.append_exact(&bytes));
     assert_eq!(requests?, 0, "array-shaped signed intent reached HTTP");
     assert!(result.is_err());
-    assert!(f.client.verified_peers().current().is_none());
+    assert!(f.client.verified_peers().current().is_some());
     Ok(())
 }
 
@@ -90,7 +90,7 @@ async fn positional_page_and_nested_roster_objects_are_rejected() -> Result<()> 
         let (sent, result) = tokio::join!(server, f.client.refresh_roster());
         sent?;
         assert!(result.is_err(), "array-shaped roster response was accepted");
-        assert!(f.client.verified_peers().current().is_none());
+        assert!(f.client.verified_peers().current().is_some());
     }
     Ok(())
 }
@@ -111,6 +111,6 @@ async fn positional_append_receipt_is_rejected() -> Result<()> {
     let (sent, result) = tokio::join!(server, f.client.append_exact(&bytes));
     sent?;
     assert!(result.is_err(), "array-shaped append receipt was accepted");
-    assert!(f.client.verified_peers().current().is_none());
+    assert!(f.client.verified_peers().current().is_some());
     Ok(())
 }

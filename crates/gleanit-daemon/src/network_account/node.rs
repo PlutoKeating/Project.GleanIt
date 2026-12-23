@@ -59,16 +59,10 @@ impl Network {
     pub fn refresh(
         &mut self,
         actor: &Actor,
-        access: &crate::account_session::AccountAccess,
+        scope: KeyScope,
         registry: Arc<RegistryWitness>,
         snapshot: &RegistrySnapshot,
     ) -> Result<()> {
-        let scope = KeyScope {
-            authority: access.authority(),
-            subject: access.subject_hash(),
-            agent_id: actor.agent,
-            checkpoint: snapshot.verified.checkpoint.clone(),
-        };
         let changed = self.checkpoint.as_ref() != Some(&scope.checkpoint);
         if !changed {
             return Ok(());
@@ -77,11 +71,10 @@ impl Network {
         match &self.engine {
             Some(engine) => engine.refresh(scope.clone(), snapshot.entries.to_vec())?,
             None => {
-                self.engine = Some(Arc::new(PeerEngine::for_account(
+                self.engine = Some(Arc::new(PeerEngine::new(
                     actor.home.clone(),
                     core.clone(),
-                    access,
-                    scope.checkpoint.clone(),
+                    scope.clone(),
                     snapshot.entries.to_vec(),
                 )?))
             }

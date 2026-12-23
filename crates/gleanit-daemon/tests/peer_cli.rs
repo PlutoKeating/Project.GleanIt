@@ -720,3 +720,75 @@ fn four_default_cli_peers_pair_in_either_direction_and_converge_actual_edges_and
     failure_logs.complete = true;
     Ok(())
 }
+
+/// 等这段话出现在每一台设备上。
+fn everywhere(homes: &[&Home], text: &str) -> TestResult {
+    until(Duration::from_secs(40), || {
+        for home in homes {
+            if !texts(home)?.iter().any(|t| t.contains(text)) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    })
+}
+
+#[test]
+fn the_rest_keep_syncing_after_one_is_revoked_and_while_the_cloud_is_unreachable() -> TestResult {
+    let fixture = Fixture::new()?;
+    let mut failure_logs = FailureLogs::default();
+    let homes = &mut failure_logs.homes;
+    for index in 0..3 {
+        homes.push(Home::new()?);
+        assert!(homes[index].cli(&["up"])?.status.success());
+        successful(fixture.login(&homes[index])?)?;
+        if index > 0 {
+            pair(&homes[0], &homes[index])?;
+        }
+    }
+    mesh(homes)?;
+    let gone = successful(homes[2].cli(&["status", "--json"])?)?["device_id"].clone();
+    eprintln!("[peer-cli] stage=revoke_third");
+    assert_eq!(
+        successful(homes[0].cli(&[
+            "pair",
+            "revoke",
+            "--device",
+            gone.as_str().ok_or("device")?,
+            "--json"
+        ])?)?["state"],
+        "revoked"
+    );
+    // 留下的两台要自己换到新纪元，不需要任何人插手。
+    eprintln!("[peer-cli] stage=remaining_converge");
+    let rest = [&homes[0], &homes[1]];
+    for (author, text) in rest
+        .iter()
+        .zip(["撤销之后甲写的一句", "撤销之后乙写的一句"])
+    {
+        watch(author, text)?;
+        everywhere(&rest, text)?;
+    }
+    assert!(!texts(&homes[2])?.iter().any(|t| t.contains("撤销之后")));
+
+    // 云端整个失联，两台都重启：凭本机留下的名册，在同一网段里照样同步。
+    eprintln!("[peer-cli] stage=cloud_offline_restart");
+    fixture.settings(serde_json::json!({"offline": true}))?;
+    for home in rest {
+        assert!(home.cli(&["down"])?.status.success());
+    }
+    for home in rest {
+        assert!(home.cli(&["up"])?.status.success());
+    }
+    eprintln!("[peer-cli] stage=cloud_offline_converge");
+    for (author, text) in rest
+        .iter()
+        .zip(["断云之后甲写的一句", "断云之后乙写的一句"])
+    {
+        watch(author, text)?;
+        everywhere(&rest, text)?;
+    }
+    assert!(!texts(&homes[2])?.iter().any(|t| t.contains("断云之后")));
+    failure_logs.complete = true;
+    Ok(())
+}

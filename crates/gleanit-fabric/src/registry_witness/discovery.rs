@@ -1,5 +1,5 @@
 //! 设备签名的会合提示。这个模块不能打开数据流，也没有任何中继可选。
-use super::{RegistryWitness, denied, now};
+use super::{RegistryWitness, denied, metadata, now};
 use gleanit_crypto::{
     hex_decode_fixed, hex_encode, roster::VerifiedRosterPrefix, verify_ed25519_signature,
 };
@@ -202,15 +202,14 @@ impl<'a> DiscoveryClient<'a> {
                 .local
                 .as_ref()
                 .ok_or_else(|| denied("no local presence"))?;
-            let ack: Ack = r
-                .request(
-                    r.http
-                        .post(format!("{}/discovery", r.base))
-                        .bearer_auth(r.access()?.as_str())
-                        .json(p),
-                    1024,
-                )
-                .await?;
+            let ack: Ack = metadata(
+                r.http
+                    .post(format!("{}/discovery", r.base))
+                    .bearer_auth(r.access()?.as_str())
+                    .json(p),
+                1024,
+            )
+            .await?;
             if ack.nonce != p.nonce
                 || ack.expires_at != p.issued_at + TTL
                 || now()? >= ack.expires_at
@@ -259,15 +258,14 @@ impl<'a> DiscoveryClient<'a> {
         .to_string();
         let proof = json!({"device_id":device,"peer":peer,"tip":mine.tip,"slot":slot,"nonce":mine.nonce,
             "signature":hex_encode(&r.device.sign_bytes(msg.as_bytes())?)});
-        let round: Round = r
-            .request(
-                r.http
-                    .post(format!("{}/rendezvous", r.base))
-                    .bearer_auth(r.access()?.as_str())
-                    .json(&proof),
-                4096,
-            )
-            .await?;
+        let round: Round = metadata(
+            r.http
+                .post(format!("{}/rendezvous", r.base))
+                .bearer_auth(r.access()?.as_str())
+                .json(&proof),
+            4096,
+        )
+        .await?;
         let [first, second] = &round.members;
         let other = if first == mine {
             second

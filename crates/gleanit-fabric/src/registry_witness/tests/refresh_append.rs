@@ -124,7 +124,6 @@ async fn refresh_and_joiner_read_then_revocation_and_rollback() -> Result<()> {
     assert_eq!(&*snapshot.entries, f.entries);
     assert!(f.client.verified_peers().current().is_some());
     assert!(f.client.verified_peers().permits(
-        1,
         f.client.device.device_id(),
         f.client.device.ed25519_public_key(),
         blake3::hash(f.client.device.xwing_public_key()).as_bytes()
@@ -222,26 +221,20 @@ async fn token_rotation_changes_real_headers_and_rejects_binding_changes_without
 }
 
 #[tokio::test]
-async fn expiry_fork_and_key_mismatch_never_publish() -> Result<()> {
+async fn a_fork_or_another_device_key_never_replaces_the_verified_roster() -> Result<()> {
     let mut f = Fixture::new().await?;
     f.refresh(&f.entries).await?;
-    if let Some((until, _)) = f
+    let trusted = f
         .client
-        .peers
-        .0
-        .write()
-        .map_err(|_| unavailable())?
-        .as_mut()
-    {
-        *until = Instant::now();
-    }
-    assert!(f.client.verified_peers().current().is_none());
-    assert!(!f.client.verified_peers().permits(
-        1,
-        f.client.device.device_id(),
-        f.client.device.ed25519_public_key(),
-        blake3::hash(f.client.device.xwing_public_key()).as_bytes()
-    ));
+        .verified_peers()
+        .current()
+        .ok_or_else(unavailable)?;
+    let unchanged = |client: &RegistryWitness| {
+        client
+            .verified_peers()
+            .current()
+            .is_some_and(|now| Arc::ptr_eq(&now, &trusted))
+    };
     let mut fork = f.entries.clone();
     fork[0] = RosterEntry::sign(
         &f.root,
@@ -252,10 +245,10 @@ async fn expiry_fork_and_key_mismatch_never_publish() -> Result<()> {
         fork[0].change.clone(),
     )?;
     assert!(f.refresh(&fork).await.is_err());
-    assert!(f.client.verified_peers().current().is_none());
+    assert!(unchanged(&f.client));
     f.client.device = DeviceIdentity::generate(f.client.device.device_id())?;
     assert!(f.refresh(&f.entries).await.is_err());
-    assert!(f.client.verified_peers().current().is_none());
+    assert!(unchanged(&f.client));
     Ok(())
 }
 
@@ -330,7 +323,7 @@ async fn invalid_appends_are_rejected_before_post() -> Result<()> {
     for bytes in cases {
         f.refresh(&f.entries).await?;
         assert!(f.client.append_exact(&bytes).await.is_err());
-        assert!(f.client.verified_peers().current().is_none());
+        assert!(f.client.verified_peers().current().is_some());
         assert!(
             tokio::time::timeout(Duration::from_millis(20), f.net.accept())
                 .await
@@ -372,7 +365,7 @@ async fn append_receipts_status_and_unknown_outcome_never_retry() -> Result<()> 
                 status == 401
             );
             assert!(!error.to_string().contains("upstream-secret"));
-            assert_eq!(f.client.verified_peers().current().is_some(), status == 409);
+            assert!(f.client.verified_peers().current().is_some());
             Ok::<_, GleanItError>(())
         };
         tokio::try_join!(server, client)?;
@@ -408,10 +401,10 @@ async fn caller_can_retry_identical_append_after_unknown_outcome() -> Result<()>
     };
     let client = async {
         assert!(f.client.append_exact(&bytes).await.is_err());
-        assert!(f.client.verified_peers().current().is_none());
+        assert!(f.client.verified_peers().current().is_some());
         assert_eq!(f.client.append_exact(&bytes).await?.height, cp.height);
-        // A receipt cannot resurrect peer authority withdrawn on a transport error.
-        assert!(f.client.verified_peers().current().is_none());
+        // 回执不改变名册：要重新读到完整链才算数。
+        assert!(f.client.verified_peers().current().is_some());
         Ok::<_, GleanItError>(())
     };
     tokio::try_join!(server, client)?;
@@ -419,7 +412,7 @@ async fn caller_can_retry_identical_append_after_unknown_outcome() -> Result<()>
 }
 
 #[tokio::test]
-async fn roster_errors_withdraw_the_active_view() -> Result<()> {
+async fn registry_errors_leave_the_verified_roster_in_place() -> Result<()> {
     let f = Fixture::new().await?;
     for status in [401, 403, 500] {
         f.refresh(&f.entries).await?;
@@ -447,7 +440,7 @@ async fn roster_errors_withdraw_the_active_view() -> Result<()> {
                 matches!(error, GleanItError::CredentialRejected { .. }),
                 status == 401
             );
-            assert!(f.client.verified_peers().current().is_none());
+            assert!(f.client.verified_peers().current().is_some());
             Ok::<_, GleanItError>(())
         };
         tokio::try_join!(server, client)?;
@@ -483,7 +476,7 @@ async fn complete_pagination_and_stream_limits_fail_closed() -> Result<()> {
     };
     let client = async {
         assert!(f.client.refresh_roster().await.is_err());
-        assert!(f.client.verified_peers().current().is_none());
+        assert!(f.client.verified_peers().current().is_some());
         Ok::<_, GleanItError>(())
     };
     tokio::try_join!(server, client)?;
@@ -495,7 +488,7 @@ async fn complete_pagination_and_stream_limits_fail_closed() -> Result<()> {
 }
 
 #[tokio::test]
-async fn expired_rotated_access_fails_before_network_and_withdraws_view() -> Result<()> {
+async fn expired_access_fails_before_network_and_leaves_the_roster_in_place() -> Result<()> {
     let f = Fixture::new().await?;
     f.client.update_access(&f.metadata(), "fresh-token")?;
     f.refresh(&f.entries).await?;
@@ -508,11 +501,45 @@ async fn expired_rotated_access_fails_before_network_and_withdraws_view() -> Res
         f.client.refresh_roster().await,
         Err(GleanItError::CredentialRejected { .. })
     ));
-    assert!(f.client.verified_peers().current().is_none());
+    assert!(f.client.verified_peers().current().is_some());
     assert!(
         tokio::time::timeout(Duration::from_millis(50), f.net.accept())
             .await
             .is_err()
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_saved_roster_is_trusted_without_the_registry_but_never_below_the_anchor() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    let genesis = f.entries.clone();
+    f.entries.push(f.addition()?);
+    f.refresh(&f.entries).await?;
+    let offline = RegistryWitness::with_ca(
+        &f.client.config,
+        f.client.sub,
+        f.client.agent,
+        f.client.device.clone(),
+        f.client.local_root,
+        1,
+        None,
+        f.client.pins.clone(),
+        None,
+    )?;
+    assert!(
+        offline.restore_roster(genesis).is_err(),
+        "比本机锚点短的名册是旧的，不能用"
+    );
+    assert!(offline.verified_peers().current().is_none());
+    let restored = offline.restore_roster(f.entries.clone())?;
+    assert_eq!(restored.membership, LocalMembership::Active);
+    assert_eq!(restored.verified.active.len(), 2);
+    assert!(offline.verified_peers().current().is_some());
+    assert!(matches!(
+        offline.refresh_roster().await,
+        Err(GleanItError::CredentialRejected { .. })
+    ));
+    assert!(offline.verified_peers().current().is_some());
     Ok(())
 }

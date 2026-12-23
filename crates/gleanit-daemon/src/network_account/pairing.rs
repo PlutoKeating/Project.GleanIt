@@ -847,7 +847,8 @@ impl Actor {
         intent.state = "add_confirmed".into();
         self.save_intent(&intent)?;
         let mut network = self.network.take().ok_or_else(|| error("waiting_direct"))?;
-        let refreshed = network.refresh(self, &access, registry, &snapshot);
+        let scope = self.scope(access.authority(), access.subject_hash(), &snapshot);
+        let refreshed = network.refresh(self, scope, registry, &snapshot);
         self.network = Some(network);
         refreshed?;
         let network = self
@@ -1112,7 +1113,7 @@ impl Actor {
             self.device.clone(),
             root,
             1,
-            access.access_token().into(),
+            Some(access.access_token().into()),
             Arc::new(PairPins {
                 subject: access.subject_hash(),
                 agent: intent.invitation.scope.agent_id,
