@@ -189,13 +189,6 @@ pub enum IpcRequest {
         speak_first: bool,
         quiet_hours: Option<(u8, u8)>,
     },
-    /// 本人给他起名字、写自述。没给的那一项不动。
-    SeaIdentitySet {
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        about: Option<String>,
-    },
     SeaDeviceRevoke {
         device_id: String,
         passphrase: String,
@@ -266,7 +259,6 @@ pub enum IpcResponse {
     SeaBaselineSign(crate::sea_governance::BaselineSigned),
     SeaFocusSet(crate::sea_governance::SeaUs),
     SeaRhythmSet(crate::sea_governance::SeaSelf),
-    SeaIdentitySet(crate::sea_governance::SeaSelf),
     SeaDeviceRevoke(crate::sea_governance::DevicesView),
     /// 回合结束的回执：这一回合留下了几处改动。
     HostTurnSummary {

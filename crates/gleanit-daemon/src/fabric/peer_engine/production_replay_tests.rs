@@ -38,6 +38,7 @@ fn actual_core_retries_memory_and_fts_erasure_after_key_was_already_deleted()
             .put_private_blob(&name, &EntryKey::generate().to_hex())?;
         let now = crate::daemon::now_unix_ms();
         let event = SeaChangeEvent {
+            core_from: None,
             kind: journal::SEA_CHANGE_KIND.into(),
             schema_version: "ewave-conscience/v1".into(),
             actor: "system".into(),
@@ -301,6 +302,7 @@ fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
         now,
     )?;
     let removal = SeaChangeEvent {
+        core_from: None,
         kind: journal::SEA_CHANGE_KIND.into(),
         schema_version: "ewave-conscience/v1".into(),
         actor: "system".into(),

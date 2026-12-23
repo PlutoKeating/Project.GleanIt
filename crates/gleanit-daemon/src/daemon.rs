@@ -617,14 +617,16 @@ fn default_seed_conscience(root_key: &AccountRootKey, now_ms: u64) -> Result<Con
     })
 }
 
-fn load_or_init_sovereign_bundle(
-    glit_home: &Path,
-) -> Result<(
+/// 从家目录读出来的一整片海；最后一项是别的设备上写成另一个样子的他。
+type LoadedSea = (
     SpineEngine<RusqliteWalStore>,
     Conscience,
     SerpentineGraph,
     PersistedSovereignState,
-)> {
+    Vec<journal::OtherCore>,
+);
+
+fn load_or_init_sovereign_bundle(glit_home: &Path) -> Result<LoadedSea> {
     let state_path = glit_home.join(SOVEREIGN_STATE_FILE);
     let keys_path = glit_home.join(SOVEREIGN_KEYS_FILE);
     let now_ms = now_unix_ms();
@@ -691,7 +693,8 @@ fn load_or_init_sovereign_bundle(
 
     // 良知以脊柱里的变更事件为准。全新安装还没有任何变更事件，先写下出厂良知作基线，从此只追加。
     let adopting = glit_home.join(crate::pair_adopt::ADOPTING_MARKER).exists();
-    let conscience = match crate::sea_sync::replay_and_forget(&mut spine)? {
+    let replayed = crate::sea_sync::replay_and_forget(&mut spine)?;
+    let conscience = match replayed.conscience {
         Some(replayed) => {
             if adopting {
                 let _ = fs::remove_file(glit_home.join(crate::pair_adopt::ADOPTING_MARKER));
@@ -721,7 +724,7 @@ fn load_or_init_sovereign_bundle(
         save_graph_snapshot(glit_home, &mut persisted, &graph)?;
     }
 
-    Ok((spine, conscience, graph, persisted))
+    Ok((spine, conscience, graph, persisted, replayed.elsewhere))
 }
 
 fn read_persisted_state(home: &Path) -> Result<PersistedSovereignState> {
@@ -1284,6 +1287,8 @@ pub(crate) struct DaemonMutableState {
     pub(crate) persisted: PersistedSovereignState,
     /// 内存里的良知与脊柱对齐时，库的改动计数。
     pub(crate) aligned_at: Option<u64>,
+    /// 别的设备上的他把自己改成了另一个样子，还等他自己定。
+    pub(crate) elsewhere: Vec<journal::OtherCore>,
 }
 
 impl DaemonMutableState {
@@ -2197,10 +2202,6 @@ impl SharedDaemonCore {
                 speak_first,
                 quiet_hours,
             } => (self.sea_rhythm_set(speak_first, quiet_hours), false),
-            IpcRequest::SeaIdentitySet { name, about } => (
-                self.sea_identity_set(name.as_deref(), about.as_deref()),
-                false,
-            ),
             IpcRequest::SeaDeviceRevoke {
                 device_id,
                 passphrase,
@@ -2569,7 +2570,7 @@ impl GleanItDaemon {
             });
         }
         // 2. 加载或初始化主权身份、RusqliteWalStore、Conscience 与 SerpentineGraph
-        let (spine, conscience, graph, persisted) =
+        let (spine, conscience, graph, persisted, elsewhere) =
             load_or_init_sovereign_bundle(&config.gleanit_home)?;
         let agent_id = spine.agent_id();
         let device_id = spine.local_device().device_id();
@@ -2697,6 +2698,7 @@ impl GleanItDaemon {
                 arbiter,
                 persisted,
                 aligned_at: None,
+                elsewhere,
             }),
             host_sessions: crate::host_sessions::HostSessionRegistry::default(),
             approvals: crate::approvals::ApprovalQueue::default(),
@@ -2806,7 +2808,7 @@ pub fn export_offline_or_via_ipc(
 
     let _lock = HomeLock::acquire(glit_home)?;
     crate::pair_adopt::resume_adoption(glit_home)?;
-    let (spine, conscience, graph, persisted) = load_or_init_sovereign_bundle(glit_home)?;
+    let (spine, conscience, graph, persisted, _) = load_or_init_sovereign_bundle(glit_home)?;
     let recoverable = export_sea(
         glit_home,
         zip_path,

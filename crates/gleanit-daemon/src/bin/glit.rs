@@ -48,7 +48,7 @@ Commands:
   export      Export readable Markdown + Spine ZIP; with a passphrase it also carries a recovery bundle
   import      Restore an export into an empty home (asks for the export passphrase)
   approve     List what waits for your decision; approve <id> applies it, --deny drops it
-  identity    Say who he is: --name <name>, --about <file>; without flags, show it
+  identity    Show his name and how he describes himself; he writes both
   bring       Bring in notes, host rule files, chat exports and character cards as memories;
               --about-me files them under what he knows about you;
               --undo <batch> takes a batch back out; --watch <dir> keeps a notes folder flowing in
@@ -2305,47 +2305,25 @@ fn run_reflect(args: &[String]) -> Result<()> {
     }
 }
 
-/// `glit identity`：给他起名字、写自述；不带参数就看现在的样子。
+/// `glit identity`：看他现在叫什么、怎么说自己。名字和自述由他自己改，这里只看。
 fn run_identity(args: &[String]) -> Result<()> {
-    let mut home: Option<PathBuf> = None;
-    let mut name: Option<String> = None;
-    let mut about: Option<String> = None;
-    let mut i = 0usize;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--home" => home = Some(PathBuf::from(parse_flag_value(args, &mut i, "--home")?)),
-            "--name" => name = Some(parse_flag_value(args, &mut i, "--name")?.clone()),
-            "--about" => {
-                let path = parse_flag_value(args, &mut i, "--about")?;
-                about = Some(
-                    fs::read_to_string(path).map_err(|e| GleanItError::StorageError {
-                        detail: format!("读不了自述文件 {path}: {e}"),
-                    })?,
-                );
-            }
-            other => {
-                return Err(GleanItError::StorageError {
-                    detail: format!(
-                        "用法: glit identity [--name 名字] [--about 文件]（不认识 {other}）"
-                    ),
-                });
-            }
-        }
-        i += 1;
-    }
-    let client = require_daemon(&resolve_gleanit_home(home))?;
-    let request = if name.is_none() && about.is_none() {
-        IpcRequest::SeaSelf
-    } else {
-        IpcRequest::SeaIdentitySet { name, about }
-    };
-    match client.call(&request)? {
-        IpcResponse::SeaSelf(view) | IpcResponse::SeaIdentitySet(view) => {
+    let client = require_daemon(&resolve_gleanit_home(parse_optional_home(args)?))?;
+    match client.call(&IpcRequest::SeaSelf)? {
+        IpcResponse::SeaSelf(view) => {
             if view.identity.is_empty() {
-                println!("他还没有名字。用 glit identity --name <名字> 给他起一个。");
+                println!("他还没给自己起名字。有想法可以在聊天时跟他说，用不用由他定。");
             }
             for block in &view.identity {
                 println!("{}：{}", block.label, block.text);
+            }
+            for other in &view.elsewhere {
+                println!(
+                    "\n另一台设备（{}）上的他是这样写的，等他自己定以哪一版为准：",
+                    other.device_id
+                );
+                for block in &other.identity {
+                    println!("{}：{}", block.label, block.text);
+                }
             }
             Ok(())
         }

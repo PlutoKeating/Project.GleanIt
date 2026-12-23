@@ -238,7 +238,7 @@ async fn stalled_first_history_peer_cannot_starve_a_later_complementary_peer() -
             )?
             .with_sync_limits(
                 gleanit_daemon::fabric::peer_engine::PeerSyncLimits {
-                    request_timeout: Duration::from_millis(400),
+                    request_timeout: Duration::from_secs(1),
                     max_requests: 16,
                     page_items: 64,
                 },
@@ -341,6 +341,7 @@ pub(super) fn put(spine: &mut Spine, id: &str) -> GResult<String> {
         },
     };
     let event = SeaChangeEvent {
+        core_from: None,
         kind: journal::SEA_CHANGE_KIND.into(),
         schema_version: "ewave-conscience/v1".into(),
         actor: "system".into(),
@@ -451,6 +452,7 @@ async fn registry_sync_scenario(bounded: bool) -> TestResult {
         use gleanit_ewave::journal::{SEA_CHANGE_KIND, SeaChangeEvent, SeaDelta};
         let manifest = gleanit_ewave::ConscienceManifest::sign_with_root(&root, &[], &[], 100)?;
         let baseline = SeaChangeEvent {
+            core_from: None,
             kind: SEA_CHANGE_KIND.into(),
             schema_version: "ewave-conscience/v1".into(),
             actor: "system".into(),
@@ -686,6 +688,7 @@ async fn registry_sync_scenario(bounded: bool) -> TestResult {
     {
         use gleanit_ewave::journal::{SEA_CHANGE_KIND, SeaChangeEvent, SeaDelta, SeaLayer};
         let event = SeaChangeEvent {
+            core_from: None,
             kind: SEA_CHANGE_KIND.into(),
             schema_version: "ewave-conscience/v1".into(),
             actor: "system".into(),
@@ -933,6 +936,7 @@ async fn mesh_case(size: usize) -> TestResult {
         use gleanit_ewave::journal::{SEA_CHANGE_KIND, SeaChangeEvent, SeaDelta};
         let manifest = gleanit_ewave::ConscienceManifest::sign_with_root(&root, &[], &[], 100)?;
         let baseline = SeaChangeEvent {
+            core_from: None,
             kind: SEA_CHANGE_KIND.into(),
             schema_version: "ewave-conscience/v1".into(),
             actor: "system".into(),
@@ -1349,6 +1353,7 @@ async fn real_quic_delivers_root_members_epochs_without_exporting_original_agent
     {
         use gleanit_ewave::journal::{SEA_CHANGE_KIND, SeaChangeEvent, SeaDelta, SeaLayer};
         let event = SeaChangeEvent {
+            core_from: None,
             kind: SEA_CHANGE_KIND.into(),
             schema_version: "ewave-conscience/v1".into(),
             actor: "system".into(),

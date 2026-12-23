@@ -427,3 +427,93 @@ fn the_recall_index_follows_the_conscience_and_keeps_no_text_of_what_is_gone() -
     assert!(!graph.align_with_conscience(&conscience, BASE_MS + 4)?);
     Ok(())
 }
+
+/// 两台设备各自给他改了名字：没定之前各用各的，往事照常合；定下之后两边一致。
+#[test]
+fn a_name_changed_on_two_devices_waits_for_the_owner() -> TestResult {
+    let (mut a, guard) = test_spine("fork")?;
+    let root_key = AccountRootKey::from_bytes([0x42u8; 32]);
+    let other = DeviceIdentity::generate(DeviceId::new_v4())?;
+    a.epoch_ring_mut()
+        .add_device(&root_key, other.public_record())?;
+    let mut b = SpineEngine::new(
+        a.agent_id(),
+        other.clone(),
+        a.epoch_ring().clone(),
+        HlcTimestamp::from_parts(BASE_MS, 0, 2),
+        RusqliteWalStore::open(&guard.0.join("other.sqlite"))?,
+    )?;
+    let first = a.local_device().clone();
+    let pour = |from: &SpineEngine<RusqliteWalStore>,
+                into: &mut SpineEngine<RusqliteWalStore>,
+                author: &DeviceIdentity|
+     -> TestResult {
+        for (event, compartment) in from.store().list_all_events()? {
+            if event.header.device_id == author.device_id() {
+                into.ingest_remote_event(event, compartment, author.ed25519_public_key(), BASE_MS)?;
+            }
+        }
+        Ok(())
+    };
+    let base = sample()?;
+    journal::commit(&mut a, None, &base, "system", "建立基线", BASE_MS)?;
+    pour(&a, &mut b, &first)?;
+    for (layer, id) in journal::entry_key_references(&a)? {
+        let name = entry_key_blob_name(layer, &id);
+        let key = a.store().get_private_blob(&name)?.ok_or("key")?;
+        b.store_mut().put_private_blob(&name, &key)?;
+    }
+
+    let mut here = base.clone();
+    here.identity[0].value = String::from("甲起的名字");
+    journal::commit(&mut a, Some(&base), &here, "owner", "改名", BASE_MS + 10)?;
+    let mut there = base.clone();
+    there.identity[0].value = String::from("乙起的名字");
+    journal::commit(&mut b, Some(&base), &there, "owner", "改名", BASE_MS + 20)?;
+    let mut remembered = there.clone();
+    remembered.memories[0].muted = true;
+    journal::commit(
+        &mut b,
+        Some(&there),
+        &remembered,
+        "owner",
+        "别再提",
+        BASE_MS + 30,
+    )?;
+    pour(&a, &mut b, &first)?;
+    pour(&b, &mut a, &other)?;
+
+    let on_a = journal::replay_all(&a)?;
+    let on_b = journal::replay_all(&b)?;
+    let sea_a = on_a.conscience.ok_or("a")?;
+    let sea_b = on_b.conscience.ok_or("b")?;
+    assert_eq!(sea_a.identity[0].value, "甲起的名字");
+    assert_eq!(sea_b.identity[0].value, "乙起的名字");
+    assert_eq!(sea_a.memories, sea_b.memories, "往事不受影响");
+    assert!(sea_a.memories[0].muted);
+    assert_eq!(on_a.elsewhere.len(), 1);
+    assert_eq!(on_a.elsewhere[0].identity[0].value, "乙起的名字");
+    assert_eq!(on_a.elsewhere[0].device, other.device_id());
+
+    journal::settle_core(&mut a, on_a.elsewhere[0].version, "owner", BASE_MS + 40)?;
+    pour(&a, &mut b, &first)?;
+    for spine in [&a, &b] {
+        let settled = journal::replay_all(spine)?;
+        assert!(settled.elsewhere.is_empty());
+        assert_eq!(
+            settled.conscience.ok_or("settled")?.identity[0].value,
+            "乙起的名字"
+        );
+    }
+
+    // 看过对方的改动之后再改，是接着改，不算分开。
+    let seen = journal::replay(&a)?.ok_or("seen")?;
+    let mut again = seen.clone();
+    again.identity[0].value = String::from("商量好的名字");
+    journal::commit(&mut a, Some(&seen), &again, "owner", "改名", BASE_MS + 50)?;
+    pour(&a, &mut b, &first)?;
+    let last = journal::replay_all(&b)?;
+    assert!(last.elsewhere.is_empty());
+    assert_eq!(last.conscience, Some(again));
+    Ok(())
+}

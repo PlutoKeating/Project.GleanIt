@@ -405,10 +405,12 @@ echo 'GLIT_VERIFIER_REPORT: {"executed_tests": 4, "passed_tests": 4, "failed_tes
         "glit agents 必须在 <10ms 内返回"
     );
 
-    // 3. 守护进程在线时给他起名字
+    // 3. 他给自己起了名字，命令行里看得到；人这边没有改名的入口
+    let named = IpcClient::connect_from_home(&glit_home)?.ok_or("应连接到在线 gleanitd")?;
+    common::write_myself(&named, serde_json::json!({"name": "青羽", "why": "喜欢"}))?;
     let identity_out = Command::new(&glit_bin)
         .env("GLEANIT_HOME", &glit_home)
-        .args(["identity", "--name", "青羽"])
+        .args(["identity"])
         .output()?;
     assert!(
         identity_out.status.success(),

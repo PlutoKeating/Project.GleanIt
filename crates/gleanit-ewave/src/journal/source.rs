@@ -633,9 +633,16 @@ pub fn replay_sources<S: MaterializedStore>(spine: &SpineEngine<S>) -> Result<So
 }
 
 /// 读一遍整条日志：来源状态，以及按全序排好的变更。
+/// 日志里的一条变更，连同它的编号和写下它的设备。
+pub(super) struct JournalEntry {
+    pub hash: ArtifactId,
+    pub device: DeviceId,
+    pub change: SeaChangeEvent,
+}
+
 pub(super) fn read_journal<S: MaterializedStore>(
     spine: &SpineEngine<S>,
-) -> Result<(SourceState, Vec<(ArtifactId, SeaChangeEvent)>)> {
+) -> Result<(SourceState, Vec<JournalEntry>)> {
     let mut state = SourceState::default();
     let mut changes = Vec::new();
     for (event, _) in spine.store().list_all_events()? {
@@ -684,7 +691,11 @@ pub(super) fn read_journal<S: MaterializedStore>(
                 _ => {}
             }
         }
-        changes.push((event.event_blake3, change));
+        changes.push(JournalEntry {
+            hash: event.event_blake3,
+            device: event.header.device_id,
+            change,
+        });
     }
     state.extend_tombstones();
     Ok((state, changes))

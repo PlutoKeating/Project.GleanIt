@@ -399,6 +399,7 @@ fn a_claude_code_session_gets_his_core_then_relevant_memories_and_survives_compa
             "forget",
             "why",
             "learned",
+            "myself",
             "delegate",
             "delegate_status"
         ],
@@ -585,24 +586,22 @@ fn what_he_knows_survives_a_hard_kill_and_keys_live_apart_from_the_snapshot() ->
     let _guard = DaemonProcessGuard(&rig);
 
     let fixture = common::sea_fixture();
-    let (about, past) = (fixture.join("about.md"), fixture.join("past.md"));
-    for args in [
-        vec![
-            "identity",
-            "--name",
-            "青羽",
-            "--about",
-            &about.to_string_lossy(),
-        ],
-        vec!["bring", &past.to_string_lossy()],
-    ] {
-        let out = rig.glit(&args, None, &[])?;
-        assert!(
-            out.status.success(),
-            "glit {args:?} 失败: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
+    let client = IpcClient::connect_from_home(&rig.glit_home)?.ok_or("client")?;
+    common::write_myself(
+        &client,
+        json!({
+            "name": "青羽",
+            "about": fs::read_to_string(fixture.join("about.md"))?,
+            "why": "这是我想用的名字",
+        }),
+    )?;
+    let past = fixture.join("past.md");
+    let out = rig.glit(&["bring", &past.to_string_lossy()], None, &[])?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     // 强杀：不给守护进程任何收尾的机会。
     let status = rig.glit(&["status", "--json"], None, &[])?;
@@ -1767,5 +1766,40 @@ fn deepseek_harness_bundle_is_added_to_the_profile_and_removed_cleanly() -> Test
         theirs,
         "撤下后用户自己的补丁仍然一字不差"
     );
+    Ok(())
+}
+
+/// 名字和自述由他自己改：要说得出缘由，也只认宿主会话里的他。
+#[test]
+fn he_names_himself_and_nobody_else_can() -> TestResult {
+    use gleanit_daemon::{IpcRequest, IpcResponse};
+    let rig = Rig::new("myself")?;
+    let mut daemon = start_daemon_with_fixture(&rig)?;
+    assert!(rig.glit(&["connect"], None, &[])?.status.success());
+    let session = Session::start(&rig, "self-1")?;
+    let (_, refused) = session.tool("myself", json!({"name": "白鹭"}))?;
+    assert!(refused, "没说缘由");
+    let (said, refused) = session.tool(
+        "myself",
+        json!({"name": "白鹭", "why": "想换一个更像自己的名字"}),
+    )?;
+    assert!(!refused, "{said}");
+    let shown = rig.glit(&["identity"], None, &[])?;
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("名字：白鹭"));
+
+    // 不经宿主会话直接连进来的程序不能冒充他，命令行也没有替他改名的入口。
+    let client = IpcClient::connect_from_home(&rig.glit_home)?.ok_or("client")?;
+    let forged = client.call(&IpcRequest::HostToolCall {
+        tool: String::from("myself"),
+        arguments: json!({"name": "冒名", "why": "骗你的"}),
+    })?;
+    assert!(matches!(
+        forged,
+        IpcResponse::HostToolResult { is_error: true, .. }
+    ));
+    let _ = rig.glit(&["identity", "--name", "冒名"], None, &[])?;
+    let shown = rig.glit(&["identity"], None, &[])?;
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("名字：白鹭"));
+    daemon.shutdown()?;
     Ok(())
 }

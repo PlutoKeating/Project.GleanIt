@@ -2211,10 +2211,21 @@ fn seeded_daemon(tag: &str) -> (TempDir, gleanit_daemon::DaemonHandle, IpcClient
     let daemon = start_real_daemon(&home.path().join("h"));
     let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
     let fixture = manifest_dir().join("../../crates/gleanit-daemon/tests/fixtures/sea");
+    let myself = serde_json::json!({
+        "name": "青羽",
+        "about": fs::read_to_string(fixture.join("about.md")).expect("读自述夹具"),
+        "why": "这是我想用的名字",
+    });
     for request in [
-        IpcRequest::SeaIdentitySet {
-            name: Some(String::from("青羽")),
-            about: Some(fs::read_to_string(fixture.join("about.md")).expect("读自述夹具")),
+        IpcRequest::HostToolTicket {
+            host: String::from("claude-code"),
+            session_id: String::from("seed"),
+            tool: String::from("myself"),
+            arguments: myself.clone(),
+        },
+        IpcRequest::HostToolCall {
+            tool: String::from("myself"),
+            arguments: myself.clone(),
         },
         IpcRequest::ImportNotes {
             paths: vec![fixture.join("past.md")],

@@ -22,6 +22,8 @@ use uuid::Uuid;
 use crate::daemon::{DaemonMutableState, SEA_ACTOR_SYSTEM, save_graph_snapshot};
 use crate::host_sessions::AGENT_NAME_IDENTITY_ID;
 
+/// 变更事件里的执行者标记：他自己。
+pub(crate) const SEA_ACTOR_SELF: &str = "self";
 /// 变更事件里的执行者标记：本人亲手。
 pub(crate) const SEA_ACTOR_OWNER: &str = "owner";
 /// 变更事件里的执行者标记：本人原话提供了逐字证据，Agent 据此自动改动。
@@ -240,14 +242,16 @@ impl DaemonMutableState {
         self.finish_sea_write(glit_home, before, SEA_ACTOR_OWNER, summary, now_ms)
     }
 
-    /// 本人给他起名字、写自述。没给的那一项不动；空着交上来算没写清楚，不当作清空。
-    pub(crate) fn owner_set_identity(
+    /// 他给自己定名字、写自述。没给的那一项不动；空着交上来算没写清楚，不当作清空。
+    pub(crate) fn write_myself(
         &mut self,
         glit_home: &Path,
         name: Option<&str>,
         about: Option<&str>,
+        why: &str,
+        source: &str,
         now_ms: u64,
-    ) -> Result<Option<u64>> {
+    ) -> Result<()> {
         let mut blocks = Vec::new();
         for (id, label, limit, text) in [
             (AGENT_NAME_IDENTITY_ID, "名字", MAX_NAME_CHARS, name),
@@ -263,16 +267,16 @@ impl DaemonMutableState {
             blocks.push(IdentityBlock {
                 id: String::from(id),
                 label: String::from(label),
-                description: format!("本人写下的{label}"),
+                description: String::from(why),
                 value: String::from(text),
                 char_limit: limit,
                 authority: Authority::SelfSoft,
                 mutability: Mutability::self_soft_default(),
                 pinned: true,
                 provenance: ProvenanceRecord {
-                    written_by: String::from(SEA_ACTOR_OWNER),
+                    written_by: String::from(SEA_ACTOR_SELF),
                     at_ms: now_ms,
-                    source_event_ids: Vec::new(),
+                    source_event_ids: vec![String::from(source)],
                     model: None,
                     supersedes: None,
                     dependencies: Vec::new(),
@@ -294,7 +298,25 @@ impl DaemonMutableState {
                 None => self.conscience.identity.push(block),
             }
         }
-        self.finish_owner_write(glit_home, before, "写下他是谁", now_ms)
+        self.finish_sea_write(
+            glit_home,
+            before,
+            SEA_ACTOR_SELF,
+            "他改了自己的名字或自述",
+            now_ms,
+        )
+        .map(|_| ())
+    }
+
+    /// 几台设备上的他不一样时，他定下以哪一版为准。
+    pub(crate) fn settle_myself(&mut self, version: &str, now_ms: u64) -> Result<()> {
+        let keep = self
+            .elsewhere
+            .iter()
+            .find(|other| other.version.to_string() == version)
+            .map(|other| other.version)
+            .ok_or_else(|| invalid("没有这一版。"))?;
+        gleanit_ewave::journal::settle_core(self.kernel.spine_mut(), keep, SEA_ACTOR_SELF, now_ms)
     }
 
     /// 本人让他记下一件事。`about_user` 为真时落在「关于我」这一层。

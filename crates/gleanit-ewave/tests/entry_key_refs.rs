@@ -48,6 +48,7 @@ fn put(layer: SeaLayer, id: &str) -> Result<SeaDelta, Box<dyn Error>> {
 
 fn append(spine: &mut SpineEngine<RusqliteWalStore>, deltas: Vec<SeaDelta>) -> TestResult {
     let change = SeaChangeEvent {
+        core_from: None,
         kind: SEA_CHANGE_KIND.into(),
         schema_version: "ewave-conscience/v1".into(),
         actor: "system".into(),

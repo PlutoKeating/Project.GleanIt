@@ -16,17 +16,41 @@ pub fn sea_fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sea")
 }
 
-/// 按本人会用的入口播种一片海：起名字、写自述、带进笔记。
+/// 让他在一个会话里改自己的名字或自述，走的是宿主里真正会走的那条路。
+pub fn write_myself(
+    client: &gleanit_daemon::IpcClient,
+    arguments: serde_json::Value,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use gleanit_daemon::{IpcRequest, IpcResponse};
+    client.call(&IpcRequest::HostToolTicket {
+        host: String::from("claude-code"),
+        session_id: String::from("seed"),
+        tool: String::from("myself"),
+        arguments: arguments.clone(),
+    })?;
+    match client.call(&IpcRequest::HostToolCall {
+        tool: String::from("myself"),
+        arguments,
+    })? {
+        IpcResponse::HostToolResult {
+            is_error: false, ..
+        } => Ok(()),
+        other => Err(format!("他没改成自己的名字或自述: {other:?}").into()),
+    }
+}
+
+/// 播种一片海：他给自己起名字、写自述，再带进笔记。
 pub fn seed_sea(client: &gleanit_daemon::IpcClient) -> Result<(), Box<dyn std::error::Error>> {
     use gleanit_daemon::{IpcRequest, IpcResponse};
     let fixture = sea_fixture();
-    let named = client.call(&IpcRequest::SeaIdentitySet {
-        name: Some(String::from("青羽")),
-        about: Some(std::fs::read_to_string(fixture.join("about.md"))?),
-    })?;
-    if !matches!(named, IpcResponse::SeaIdentitySet(_)) {
-        return Err(format!("写不进名字与自述: {named:?}").into());
-    }
+    write_myself(
+        client,
+        serde_json::json!({
+            "name": "青羽",
+            "about": std::fs::read_to_string(fixture.join("about.md"))?,
+            "why": "这是我想用的名字",
+        }),
+    )?;
     for (file, about_me, expected) in [("past.md", false, 3), ("you.md", true, 2)] {
         match client.call(&IpcRequest::ImportNotes {
             paths: vec![fixture.join(file)],

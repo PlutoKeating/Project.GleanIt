@@ -876,6 +876,7 @@ fn roster_keys_bootstrap_empty_history_then_sealed_pack_unlocks_entry_keys() -> 
 }
 fn append(spine: &mut Spine, deltas: Vec<SeaDelta>) -> TestResult {
     let event = SeaChangeEvent {
+        core_from: None,
         kind: SEA_CHANGE_KIND.into(),
         schema_version: "ewave-conscience/v1".into(),
         actor: "system".into(),

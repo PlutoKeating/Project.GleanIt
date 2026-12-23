@@ -721,6 +721,45 @@ fn four_default_cli_peers_pair_in_either_direction_and_converge_actual_edges_and
     Ok(())
 }
 
+fn client_of(home: &Home) -> TestResult<IpcClient> {
+    Ok(IpcClient::connect_from_home(&home.0)?.ok_or("client")?)
+}
+
+fn myself(client: &IpcClient) -> TestResult<gleanit_daemon::sea_governance::SeaSelf> {
+    match client.call(&IpcRequest::SeaSelf)? {
+        IpcResponse::SeaSelf(view) => Ok(view),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
+/// 宿主替他登记这次调用，接着他自己来改。
+fn ticket(client: &IpcClient, arguments: &serde_json::Value) -> TestResult {
+    client.call(&IpcRequest::HostToolTicket {
+        host: String::from("claude-code"),
+        session_id: String::from("self"),
+        tool: String::from("myself"),
+        arguments: arguments.clone(),
+    })?;
+    Ok(())
+}
+
+fn redeem(client: &IpcClient, arguments: serde_json::Value) -> TestResult {
+    match client.call(&IpcRequest::HostToolCall {
+        tool: String::from("myself"),
+        arguments,
+    })? {
+        IpcResponse::HostToolResult {
+            is_error: false, ..
+        } => Ok(()),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
+fn write_myself(client: &IpcClient, arguments: serde_json::Value) -> TestResult {
+    ticket(client, &arguments)?;
+    redeem(client, arguments)
+}
+
 /// 等这段话出现在每一台设备上。
 fn everywhere(homes: &[&Home], text: &str) -> TestResult {
     until(Duration::from_secs(40), || {
@@ -772,6 +811,37 @@ fn the_rest_keep_syncing_after_one_is_revoked_and_while_the_cloud_is_unreachable
         .count();
     assert_eq!(copies, 1, "带两次也只有一份");
     let gone = successful(homes[2].cli(&["status", "--json"])?)?["device_id"].clone();
+    // 两台设备上的他各自改了名字：先各用各的，等他自己定；定了就一致。
+    eprintln!("[peer-cli] stage=two_names");
+    let (first, second) = (client_of(&homes[0])?, client_of(&homes[1])?);
+    let names = [
+        (&first, serde_json::json!({"name": "青羽", "why": "喜欢"})),
+        (&second, serde_json::json!({"name": "白鹭", "why": "喜欢"})),
+    ];
+    for (client, name) in &names {
+        ticket(client, name)?;
+    }
+    for (client, name) in names {
+        redeem(client, name)?;
+    }
+    until(Duration::from_secs(40), || {
+        Ok(myself(&first)?.elsewhere.len() == 1 && myself(&second)?.elsewhere.len() == 1)
+    })?;
+    let mine = myself(&first)?;
+    assert_eq!(mine.identity[0].text, "青羽");
+    assert_eq!(mine.elsewhere[0].identity[0].text, "白鹭");
+    assert_eq!(myself(&second)?.identity[0].text, "白鹭");
+    write_myself(
+        &first,
+        serde_json::json!({"keep": mine.elsewhere[0].version, "why": "还是那个名字更像我"}),
+    )?;
+    until(Duration::from_secs(40), || {
+        let (one, two) = (myself(&first)?, myself(&second)?);
+        Ok(one.elsewhere.is_empty()
+            && two.elsewhere.is_empty()
+            && one.identity[0].text == "白鹭"
+            && two.identity[0].text == "白鹭")
+    })?;
     eprintln!("[peer-cli] stage=revoke_third");
     assert_eq!(
         successful(homes[0].cli(&[

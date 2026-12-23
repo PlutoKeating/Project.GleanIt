@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use gleanit_crypto::{EntryKey, PackCompartment, SealedEntry, open_entry, seal_entry};
 use gleanit_spine::{MaterializedStore, SpineEngine};
-use gleanit_types::{GleanItError, Result};
+use gleanit_types::{ArtifactId, DeviceId, GleanItError, Result};
 use serde::{Deserialize, Serialize};
 
 pub mod source;
@@ -20,7 +20,8 @@ use source::{EntryRef, integrity, parse_change};
 pub use source::{SourceBatch, SourceState, replay_sources};
 
 use crate::conscience::{
-    Conscience, ConscienceManifest, DisclosureNotice, FocusConfig, PersonaGrant, ProtectedDirective,
+    Conscience, ConscienceManifest, DisclosureNotice, FocusConfig, IdentityBlock, PersonaGrant,
+    ProtectedDirective,
 };
 
 /// 变更事件的类别标记。
@@ -148,7 +149,36 @@ pub struct SeaChangeEvent {
     pub at_ms: u64,
     /// 给审计看的一句话，不含任何条目正文。
     pub summary: String,
+    /// 改到名字或自述时，记下是从哪一版改来的；定下以谁为准时，几版都列上，第一个是留下的。
+    /// 空的表示这是他头一次写下自己；没有这一项就接在最近的一版后面。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub core_from: Option<Vec<ArtifactId>>,
     pub deltas: Vec<SeaDelta>,
+}
+
+impl SeaChangeEvent {
+    fn touches_core(&self) -> bool {
+        self.core_from.is_some() || touches_core(&self.deltas)
+    }
+}
+
+/// 名字与自述合起来算「他是谁」；往事、关系和性情不算，底线由人签，也不算。
+fn touches_core(deltas: &[SeaDelta]) -> bool {
+    deltas.iter().any(|delta| {
+        matches!(
+            delta,
+            SeaDelta::EntryPut {
+                layer: SeaLayer::Identity,
+                ..
+            } | SeaDelta::EntryPatch {
+                layer: SeaLayer::Identity,
+                ..
+            } | SeaDelta::EntryRemove {
+                layer: SeaLayer::Identity,
+                ..
+            }
+        )
+    })
 }
 
 /// 一个条目的钥匙在私有状态块里的名字。
@@ -361,12 +391,18 @@ pub fn commit<S: AtomicLocalAppendStore>(
         }
     }
     let changes = keys.changes.into_values().collect();
+    let core_from = if before.is_some() && touches_core(&deltas) {
+        Some(replay_all(spine)?.core_versions)
+    } else {
+        None
+    };
     let event = SeaChangeEvent {
         kind: String::from(SEA_CHANGE_KIND),
         schema_version: after.schema_version.clone(),
         actor: String::from(actor),
         at_ms: now_ms,
         summary: String::from(summary),
+        core_from,
         deltas,
     };
     let payload = to_json(&event, "序列化变更事件失败")?;
@@ -374,6 +410,38 @@ pub fn commit<S: AtomicLocalAppendStore>(
     // 事件已经落盘；封包只是整理，没做成就留给下一次。
     let _ = spine.pack_if_due(PackCompartment::Core);
     Ok(Some(appended.seq))
+}
+
+/// 几台设备各自改过「他是谁」之后，定下以哪一版为准；其余几版到此为止，往事不受影响。
+pub fn settle_core<S: AtomicLocalAppendStore>(
+    spine: &mut SpineEngine<S>,
+    keep: ArtifactId,
+    actor: &str,
+    now_ms: u64,
+) -> Result<()> {
+    let replayed = replay_all(spine)?;
+    let current = replayed
+        .conscience
+        .ok_or_else(|| integrity("nothing to settle"))?;
+    let mut core_from = replayed.core_versions;
+    core_from.extend(replayed.elsewhere.iter().map(|other| other.version));
+    let at = core_from
+        .iter()
+        .position(|version| *version == keep)
+        .ok_or_else(|| integrity("unknown core version"))?;
+    core_from.swap(0, at);
+    let event = SeaChangeEvent {
+        kind: String::from(SEA_CHANGE_KIND),
+        schema_version: current.schema_version,
+        actor: String::from(actor),
+        at_ms: now_ms,
+        summary: String::from("定下以哪一版为准"),
+        core_from: Some(core_from),
+        deltas: Vec::new(),
+    };
+    let payload = to_json(&event, "序列化变更事件失败")?;
+    spine.append_event_atomic(PackCompartment::Core, &payload, Vec::new(), now_ms)?;
+    Ok(())
 }
 
 /// 新来源写者的提交上下文；候选良知在收到 Committed 后才可发布。
@@ -575,6 +643,7 @@ pub fn commit_with_source<S: AtomicLocalAppendStore>(
         actor: context.actor.into(),
         at_ms: context.wall_ms,
         summary: context.summary.into(),
+        core_from: None,
         deltas,
     };
     let payload = to_json(&event, "source journal")?;
@@ -584,7 +653,7 @@ pub fn commit_with_source<S: AtomicLocalAppendStore>(
 }
 
 /// 一层里的条目：保持先后次序，按编号直接定位。
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Slots {
     items: Vec<Option<serde_json::Value>>,
     index: HashMap<String, usize>,
@@ -623,6 +692,27 @@ impl Slots {
     }
 }
 
+/// 这一版的他说自己是谁。只看内容：两台设备改成一模一样，就没有什么要定的。
+fn says(identity: &Slots) -> Vec<(&str, &str)> {
+    let mut lines: Vec<_> = identity
+        .items
+        .iter()
+        .flatten()
+        .filter_map(|entry| Some((entry.get("id")?.as_str()?, entry.get("value")?.as_str()?)))
+        .collect();
+    lines.sort_unstable();
+    lines
+}
+
+/// 还没有被后来的改动接替的一版。
+struct CoreHead {
+    device: DeviceId,
+    at_ms: u64,
+    /// 这一版的来路里，本机最后一次改动排在第几条；没有就是本机从没参与过。
+    ours: Option<usize>,
+    identity: Slots,
+}
+
 #[derive(Default)]
 struct Rebuilt {
     schema_version: String,
@@ -631,6 +721,8 @@ struct Rebuilt {
         Vec<ProtectedDirective>,
         ConscienceManifest,
     )>,
+    /// 已被接替的各版，供晚到的分支接上。
+    past: BTreeMap<ArtifactId, Slots>,
     entries: BTreeMap<SeaLayer, Slots>,
     focus: Option<FocusConfig>,
     disclosures: Vec<DisclosureNotice>,
@@ -839,6 +931,19 @@ pub struct Replayed {
     pub conscience: Option<Conscience>,
     /// 被抹除过的全部条目。本机据此销毁对应的钥匙。
     pub erased: Vec<(SeaLayer, String)>,
+    /// 本机正在用的「他是谁」是哪一版；内容相同的几版都列上。
+    pub core_versions: Vec<ArtifactId>,
+    /// 别的设备上改成了另一个样子、还没定以谁为准的版本。
+    pub elsewhere: Vec<OtherCore>,
+}
+
+/// 另一台设备上的「他是谁」。
+#[derive(Clone, Debug, PartialEq)]
+pub struct OtherCore {
+    pub version: ArtifactId,
+    pub device: DeviceId,
+    pub at_ms: u64,
+    pub identity: Vec<IdentityBlock>,
 }
 
 /// 由脊柱里的变更事件重放出良知。还没有任何变更事件时返回 `None`。
@@ -852,8 +957,43 @@ pub fn replay<S: MaterializedStore>(spine: &SpineEngine<S>) -> Result<Option<Con
 /// 整条日志只读一遍、只解析一遍，同时给出良知与抹除清单。
 pub fn replay_all<S: MaterializedStore>(spine: &SpineEngine<S>) -> Result<Replayed> {
     let (sources, changes) = source::read_journal(spine)?;
+    let here = spine.local_device().device_id();
     let mut rebuilt = Rebuilt::default();
-    for (hash, change) in changes {
+    let mut heads: BTreeMap<ArtifactId, CoreHead> = BTreeMap::new();
+    let mut known = BTreeSet::new();
+    for (order, entry) in changes.into_iter().enumerate() {
+        let (hash, change) = (entry.hash, entry.change);
+        let core_change = change.touches_core();
+        let mut ours = (entry.device == here).then_some(order);
+        if core_change {
+            // 上一版还在路上、或者这是最初的一版：先接在最近的一版后面，等前文到齐会重算。
+            let from: Vec<ArtifactId> = if let Some(from) = &change.core_from
+                && from.iter().all(|parent| known.contains(parent))
+            {
+                from.clone()
+            } else {
+                let mut all: Vec<_> = heads.iter().map(|(id, head)| (head.at_ms, *id)).collect();
+                all.sort_unstable_by(|a, b| b.cmp(a));
+                all.into_iter().map(|(_, id)| id).collect()
+            };
+            let mut base = from
+                .first()
+                .and_then(|id| heads.get(id))
+                .map(|h| h.identity.clone());
+            // 从一版已被接替的旧版上改来的：另起一支。
+            if base.is_none() {
+                base = from.first().and_then(|id| rebuilt.past.get(id)).cloned();
+            }
+            for parent in &from {
+                if let Some(head) = heads.remove(parent) {
+                    ours = ours.max(head.ours);
+                    rebuilt.past.insert(*parent, head.identity);
+                }
+            }
+            rebuilt
+                .entries
+                .insert(SeaLayer::Identity, base.unwrap_or_default());
+        }
         // Source records cannot replace the conscience schema via audit metadata.
         if !sources.is_source_event(hash) {
             rebuilt.schema_version = change.schema_version;
@@ -873,8 +1013,51 @@ pub fn replay_all<S: MaterializedStore>(spine: &SpineEngine<S>) -> Result<Replay
             }
             rebuilt.apply(delta, spine.store())?;
         }
+        if core_change {
+            known.insert(hash);
+            heads.insert(
+                hash,
+                CoreHead {
+                    device: entry.device,
+                    at_ms: change.at_ms,
+                    ours,
+                    identity: rebuilt
+                        .entries
+                        .remove(&SeaLayer::Identity)
+                        .unwrap_or_default(),
+                },
+            );
+        }
+    }
+    // 没定之前各用各的：本机改过的那一支优先，都没改过就用最近的。
+    let current = heads
+        .iter()
+        .max_by_key(|(id, head)| (head.ours, head.at_ms, **id))
+        .map(|(id, _)| *id);
+    let mut core_versions = Vec::new();
+    let mut elsewhere = Vec::new();
+    if let Some(current) = current
+        && let Some(chosen) = heads.remove(&current)
+    {
+        core_versions.push(current);
+        for (version, head) in heads {
+            if says(&head.identity) == says(&chosen.identity) {
+                core_versions.push(version);
+            // 钥匙还在路上、读不出来的先不提，到了再说。
+            } else if !says(&head.identity).is_empty() {
+                elsewhere.push(OtherCore {
+                    version,
+                    device: head.device,
+                    at_ms: head.at_ms,
+                    identity: head.identity.into_vec()?,
+                });
+            }
+        }
+        rebuilt.entries.insert(SeaLayer::Identity, chosen.identity);
     }
     Ok(Replayed {
+        core_versions,
+        elsewhere,
         conscience: rebuilt.finish()?,
         erased: sources
             .tombstones

@@ -716,6 +716,7 @@ fn cursor_lanes_and_devices_are_not_max_merged() -> TestResult {
 fn signed_source_cannot_claim_applied_entries_without_their_initial_put() -> TestResult {
     let (_db, mut spine, before) = fixture()?;
     let event = journal::SeaChangeEvent {
+        core_from: None,
         kind: journal::SEA_CHANGE_KIND.into(),
         schema_version: before.schema_version,
         actor: "system".into(),
@@ -978,6 +979,7 @@ fn body_id_attack(layer: SeaLayer, deleted: bool) -> TestResult {
         .entries
         .retain(|entry| entry.layer == layer);
     let change = journal::SeaChangeEvent {
+        core_from: None,
         kind: journal::SEA_CHANGE_KIND.into(),
         schema_version: empty.schema_version,
         actor: "system".into(),

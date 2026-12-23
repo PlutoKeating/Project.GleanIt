@@ -122,7 +122,7 @@ test("首轮请求组装前核心已有值，工作目录取自 session.header.c
     assert.equal(contextText(recall), "");
 
     // 工具由适配包直接注册；九个工具都在。
-    assert.equal(fake.mcp.length, 9);
+    assert.equal(fake.mcp.length, 10);
 
     const sent: unknown = JSON.parse(readFileSync(stdinLog, "utf8"));
     assert.deepEqual(sent, {

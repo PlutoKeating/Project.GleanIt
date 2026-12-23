@@ -136,6 +136,31 @@ pub struct SeaSelf {
     /// 他最近独处时做了什么。
     #[serde(default)]
     pub lately: SelfLately,
+    /// 别的设备上改成了另一个样子，等他自己定以哪一版为准。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elsewhere: Vec<SelfElsewhere>,
+}
+
+/// 另一台设备上的他：名字或自述和这台不一样。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SelfElsewhere {
+    pub version: String,
+    pub device_id: String,
+    pub at_ms: u64,
+    pub identity: Vec<IdentityItem>,
+}
+
+fn identity_items(blocks: &[gleanit_ewave::IdentityBlock]) -> Vec<IdentityItem> {
+    blocks
+        .iter()
+        .map(|block| IdentityItem {
+            id: block.id.clone(),
+            label: block.label.clone(),
+            text: block.value.clone(),
+            layer: String::from(block.authority.as_str()),
+            since_ms: block.provenance.at_ms,
+        })
+        .collect()
 }
 
 /// 他独处时：回想、出去读、想先提的事，和你给他定的节律。
@@ -679,8 +704,6 @@ fn spine_kind_summary(kind: &str) -> (&'static str, &'static str) {
         k if k.starts_with("memory") => ("往事", "记忆物化"),
         k if k.starts_with("conscience") => ("良知", "良知事件"),
         k if k.starts_with("fabric") || k.starts_with("device") => ("设备", "设备与组网"),
-        k if k.starts_with("group") => ("群组", "群组事件"),
-        k if k.starts_with("channel") => ("通道", "通道事件"),
         k if k.starts_with("run") || k.starts_with("worker") => ("运行", "受管运行"),
         _ => ("记录", "系统事件"),
     }
@@ -698,17 +721,17 @@ impl DaemonMutableState {
         let episodes = &conscience.episodes;
         SeaSelf {
             lately: SelfLately::default(),
-            identity: conscience
-                .identity
+            elsewhere: self
+                .elsewhere
                 .iter()
-                .map(|block| IdentityItem {
-                    id: block.id.clone(),
-                    label: block.label.clone(),
-                    text: block.value.clone(),
-                    layer: String::from(block.authority.as_str()),
-                    since_ms: block.provenance.at_ms,
+                .map(|other| SelfElsewhere {
+                    version: other.version.to_string(),
+                    device_id: other.device.to_string(),
+                    at_ms: other.at_ms,
+                    identity: identity_items(&other.identity),
                 })
                 .collect(),
+            identity: identity_items(&conscience.identity),
             core_values: active_values
                 .clone()
                 .filter(|value| value.authority == Authority::SelfCore)
@@ -1103,6 +1126,9 @@ impl SharedDaemonCore {
     }
 
     pub(crate) fn sea_self(&self) -> IpcResponse {
+        if let Err(err) = self.resync_sea_from_spine() {
+            return from_error(&err);
+        }
         let home = self.config.gleanit_home.clone();
         self.with_state(|state| {
             let mut view = state.sea_self();
@@ -1138,19 +1164,6 @@ impl SharedDaemonCore {
         match self.sea_self() {
             IpcResponse::SeaSelf(view) => IpcResponse::SeaRhythmSet(view),
             other => other,
-        }
-    }
-
-    /// 本人给他起名字、写自述。
-    pub(crate) fn sea_identity_set(&self, name: Option<&str>, about: Option<&str>) -> IpcResponse {
-        let home = self.config.gleanit_home.clone();
-        match self.with_state(|state| state.owner_set_identity(&home, name, about, now_unix_ms())) {
-            Some(Ok(_)) => match self.sea_self() {
-                IpcResponse::SeaSelf(view) => IpcResponse::SeaIdentitySet(view),
-                other => other,
-            },
-            Some(Err(err)) => from_error(&err),
-            None => error("STORAGE_ERROR", BUSY),
         }
     }
 

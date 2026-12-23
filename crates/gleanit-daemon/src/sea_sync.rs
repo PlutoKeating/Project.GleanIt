@@ -2,17 +2,14 @@
 
 use std::fs;
 
-use gleanit_ewave::Conscience;
-use gleanit_ewave::journal::{self, entry_key_blob_name};
+use gleanit_ewave::journal::{self, Replayed, entry_key_blob_name};
 use gleanit_spine::{MaterializedStore, RusqliteWalStore, SpineEngine};
 use gleanit_types::{GleanItError, Result};
 
 use crate::daemon::{SharedDaemonCore, now_unix_ms};
 
 /// 重放出良知，并销毁已抹除条目还留在本机的钥匙。
-pub(crate) fn replay_and_forget(
-    spine: &mut SpineEngine<RusqliteWalStore>,
-) -> Result<Option<Conscience>> {
+pub(crate) fn replay_and_forget(spine: &mut SpineEngine<RusqliteWalStore>) -> Result<Replayed> {
     let replayed = journal::replay_all(spine)?;
     for (layer, id) in &replayed.erased {
         let name = entry_key_blob_name(*layer, id);
@@ -20,7 +17,7 @@ pub(crate) fn replay_and_forget(
             spine.store_mut().delete_private_blob(&name)?;
         }
     }
-    Ok(replayed.conscience)
+    Ok(replayed)
 }
 
 impl SharedDaemonCore {
@@ -35,7 +32,9 @@ impl SharedDaemonCore {
         if state.aligned_at == Some(state.kernel.spine().store().change_count()) {
             return Ok(false);
         }
-        let Some(replayed) = replay_and_forget(state.kernel.spine_mut())? else {
+        let replayed = replay_and_forget(state.kernel.spine_mut())?;
+        state.elsewhere = replayed.elsewhere;
+        let Some(replayed) = replayed.conscience else {
             return Ok(false);
         };
         state.aligned_at = Some(state.kernel.spine().store().change_count());

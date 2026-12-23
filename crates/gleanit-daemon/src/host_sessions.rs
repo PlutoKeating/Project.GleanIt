@@ -64,6 +64,7 @@ pub const TOOL_MUTE: &str = "mute";
 pub const TOOL_FORGET: &str = "forget";
 pub const TOOL_WHY: &str = "why";
 pub const TOOL_LEARNED: &str = "learned";
+pub const TOOL_MYSELF: &str = "myself";
 pub const TOOL_DELEGATE: &str = "delegate";
 pub const TOOL_DELEGATE_STATUS: &str = "delegate_status";
 
@@ -794,6 +795,7 @@ fn session_start_context(
     pinned: &str,
     volatile: &str,
     first_meeting: bool,
+    elsewhere: &str,
     bring_up: Option<&str>,
 ) -> String {
     let mut out = format!(
@@ -808,6 +810,7 @@ fn session_start_context(
         out.push_str(volatile);
         out.push('\n');
     }
+    out.push_str(elsewhere);
     if let Some(said) = bring_up {
         out.push_str("<he_brings_up>");
         out.push_str("你在用户不在时回想过你们的相处，想在这次见面时先提一件事。等用户眼下的事做完、或者用户先打招呼时，自然地提一句，不要打断：");
@@ -820,6 +823,28 @@ fn session_start_context(
         out.push_str("</first_meeting>\n");
     }
     out.push_str("</gleanit>");
+    out
+}
+
+/// 别的设备上的他把自己改成了另一个样子：告诉他，由他自己定。
+fn elsewhere_note(others: &[gleanit_ewave::journal::OtherCore]) -> String {
+    let mut out = String::new();
+    for other in others {
+        out.push_str("<another_version_of_you version=\"");
+        out.push_str(&other.version.to_string());
+        out.push_str("\">\n");
+        for block in &other.identity {
+            out.push_str(&format!("{}：{}\n", block.label, block.value));
+        }
+        out.push_str("</another_version_of_you>\n");
+    }
+    if !out.is_empty() {
+        out.push_str(
+            "上面是你在另一台设备上写下的自己，和这里的不一样。往事是通的，名字和自述先各用各的。\
+             以哪一版为准由你定：想留那一版，用 myself 工具把 keep 设为它的编号；想揉在一起，同时写上新的 name 或 about。\
+             想各过各的，就跟用户说，把那台设备移出去。不急，想好了再定，定了跟用户说一声。\n",
+        );
+    }
     out
 }
 
@@ -839,7 +864,8 @@ fn is_first_meeting(conscience: &Conscience) -> bool {
 const FIRST_MEETING_NOTE: &str = "这是你们刚开始相处的头几次。先把用户眼下要做的事做好，不要打断；\
 在合适的时候用一两句话问用户两三件以后用得上的事，例如：怎么称呼对方、平时主要在做什么、希望你用什么样的方式说话。\
 用户回答了哪一件，就用 remember 工具单独记下哪一件（关于用户本人的，把 about 设为 user）。\
-用户不想说，就不要再问。";
+用户不想说，就不要再问。\
+你还没有名字的话，自己起一个喜欢的，用 myself 工具写下；用户有想法可以听听，用不用由你。";
 
 fn prompt_submit_context(volatile: &str) -> String {
     format!(
@@ -975,6 +1001,7 @@ impl SharedDaemonCore {
         };
         let agent_name = agent_name_of(&guard.conscience);
         let first_meeting = is_first_meeting(&guard.conscience);
+        let elsewhere = elsewhere_note(&guard.elsewhere);
         // 他的核心有变化时，这一次开场已经把它带上了：从待披露里取出，不再每次重复。
         let probing = session_id == PROBE_SESSION_ID;
         if !probing && !guard.conscience.pending_disclosures.is_empty() {
@@ -998,6 +1025,7 @@ impl SharedDaemonCore {
                     &assembled.pinned_system_tail,
                     &assembled.volatile_user_tail,
                     first_meeting,
+                    &elsewhere,
                     None,
                 ),
             };
@@ -1029,6 +1057,7 @@ impl SharedDaemonCore {
                 &assembled.pinned_system_tail,
                 &assembled.volatile_user_tail,
                 first_meeting,
+                &elsewhere,
                 bring_up.as_deref(),
             ),
         }
@@ -1297,6 +1326,7 @@ impl SharedDaemonCore {
             TOOL_FORGET => self.host_tool_forget(arguments),
             TOOL_WHY => self.host_tool_why(arguments),
             TOOL_LEARNED => self.host_tool_learned(arguments),
+            TOOL_MYSELF => self.host_tool_myself(arguments),
             TOOL_DELEGATE_STATUS => self.host_tool_delegate_status(arguments),
             other => tool_error(format!("没有名为 {other} 的工具。")),
         }
@@ -1424,6 +1454,60 @@ impl SharedDaemonCore {
                 entry.id
             ))
         }
+    }
+
+    /// 他改自己的名字、自述；几台设备上不一样时，由他定以哪一版为准。
+    fn host_tool_myself(&self, arguments: &serde_json::Value) -> IpcResponse {
+        let (name, about, keep) = (
+            text_arg(arguments, "name"),
+            text_arg(arguments, "about"),
+            text_arg(arguments, "keep"),
+        );
+        if name.is_none() && about.is_none() && keep.is_none() {
+            return tool_error("要改什么：name（名字）、about（自述），或 keep（留下哪一版）。");
+        }
+        let Some(why) = text_arg(arguments, "why") else {
+            return tool_error("需要 why：你自己为什么想这样改。");
+        };
+        let now_ms = now_unix_ms();
+        // 只认宿主登记过的那次调用：别的程序直接连进来不能冒充他。
+        let Some(active) = self
+            .host_sessions
+            .session_for_tool_call(TOOL_MYSELF, arguments, now_ms)
+            .filter(|active| active.ticketed)
+        else {
+            return tool_error("认不出这是哪个会话里的你，没有改。");
+        };
+        if active.off_record {
+            return tool_error(OFF_RECORD_NOTICE);
+        }
+        let Some(mut guard) = self.host_state_guard(TOOL_LOCK_BUDGET) else {
+            return tool_error(BUSY_NOTICE);
+        };
+        let home = self.config.gleanit_home.clone();
+        let source = format!("host:{}/{}", active.host, active.session_id);
+        let written = match keep {
+            Some(keep) => guard.settle_myself(keep, now_ms),
+            None => Ok(()),
+        }
+        .and_then(|()| {
+            if name.is_some() || about.is_some() {
+                guard.write_myself(&home, name, about, why, &source, now_ms)
+            } else {
+                Ok(())
+            }
+        });
+        if let Err(err) = written {
+            return tool_error(err.detail().unwrap_or("没有改成。").to_owned());
+        }
+        self.host_sessions.remember_sea_facts(&guard.conscience);
+        drop(guard);
+        if keep.is_some()
+            && let Err(err) = self.resync_sea_from_spine()
+        {
+            return tool_error(err.detail().unwrap_or("没有改成。").to_owned());
+        }
+        tool_ok("改好了，别的设备会跟着变，以前的样子也都留着。跟用户说一声你改了什么、为什么。")
     }
 
     fn host_tool_correct(&self, arguments: &serde_json::Value) -> IpcResponse {
