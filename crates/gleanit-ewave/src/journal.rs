@@ -20,8 +20,7 @@ use source::{EntryRef, integrity, parse_change};
 pub use source::{SourceBatch, SourceState, replay_sources};
 
 use crate::conscience::{
-    Conscience, ConscienceManifest, DisclosureNotice, Episode, FocusConfig, IdentityBlock,
-    MemoryEntry, PersonaGrant, ProtectedDirective, Relationship, ValueEntry,
+    Conscience, ConscienceManifest, DisclosureNotice, FocusConfig, PersonaGrant, ProtectedDirective,
 };
 
 /// 变更事件的类别标记。
@@ -60,8 +59,15 @@ pub enum SeaDelta {
     SourceBatch {
         batch: SourceBatch,
     },
-    /// 新增或整条替换一个条目；正文已封存。
+    /// 写下一个完整的条目；正文已封存。
     EntryPut {
+        layer: SeaLayer,
+        id: String,
+        sealed: SealedEntry,
+    },
+    /// 改动已有条目的几个字段；封存的正文是 [`EntryPatch`]。
+    /// 几台设备分头改同一条的不同字段时，合流后都留得住。
+    EntryPatch {
         layer: SeaLayer,
         id: String,
         sealed: SealedEntry,
@@ -90,6 +96,46 @@ pub enum SeaDelta {
     PeerLinksSet {
         links: BTreeMap<String, String>,
     },
+}
+
+/// 一次改动碰到的字段：改成什么，去掉哪些。
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EntryPatch {
+    set: serde_json::Map<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unset: Vec<String>,
+}
+
+impl EntryPatch {
+    fn between(before: &str, after: &str) -> Result<Self> {
+        type Fields = serde_json::Map<String, serde_json::Value>;
+        let parse = |json| {
+            serde_json::from_str::<Fields>(json)
+                .map_err(|e| serialization_error("解析条目失败", &e))
+        };
+        let (mut before, after) = (parse(before)?, parse(after)?);
+        let mut patch = Self::default();
+        for (field, value) in after {
+            if before.remove(&field).as_ref() != Some(&value) {
+                patch.set.insert(field, value);
+            }
+        }
+        patch.unset = before.into_iter().map(|(field, _)| field).collect();
+        Ok(patch)
+    }
+
+    fn apply_to(self, entry: &mut serde_json::Value) -> Result<()> {
+        let fields = entry
+            .as_object_mut()
+            .filter(|_| !self.set.contains_key("id") && !self.unset.iter().any(|f| f == "id"))
+            .ok_or_else(|| integrity("invalid sealed entry patch"))?;
+        for field in &self.unset {
+            fields.remove(field);
+        }
+        fields.extend(self.set);
+        Ok(())
+    }
 }
 
 /// 一条变更事件。除条目正文外，其余字段都是明文，可直接用于审计。
@@ -173,6 +219,8 @@ enum PlainDelta {
         layer: SeaLayer,
         id: String,
         json: String,
+        /// 改动之前的样子；新写下的条目没有。
+        before: Option<String>,
     },
     Remove {
         layer: SeaLayer,
@@ -199,21 +247,24 @@ fn diff(before: Option<&Conscience>, after: &Conscience) -> Result<Vec<PlainDelt
     }
 
     let after_entries = flatten_entries(after)?;
-    let before_entries: BTreeMap<(SeaLayer, String), String> = match before {
+    let mut before_entries: BTreeMap<(SeaLayer, String), String> = match before {
         Some(b) => flatten_entries(b)?.into_iter().collect(),
         None => BTreeMap::new(),
     };
-    let after_keys: BTreeSet<(SeaLayer, String)> =
-        after_entries.iter().map(|(key, _)| key.clone()).collect();
     for ((layer, id), json) in after_entries {
-        if before_entries.get(&(layer, id.clone())) != Some(&json) {
-            deltas.push(PlainDelta::Put { layer, id, json });
+        let before = before_entries.remove(&(layer, id.clone()));
+        if before.as_ref() != Some(&json) {
+            deltas.push(PlainDelta::Put {
+                layer,
+                id,
+                json,
+                before,
+            });
         }
     }
+    // 剩下的是改动之后不在了的。
     for (layer, id) in before_entries.into_keys() {
-        if !after_keys.contains(&(layer, id.clone())) {
-            deltas.push(PlainDelta::Remove { layer, id });
-        }
+        deltas.push(PlainDelta::Remove { layer, id });
     }
 
     if before.is_none_or(|b| b.focus != after.focus) {
@@ -278,10 +329,29 @@ pub fn commit<S: AtomicLocalAppendStore>(
     };
     for delta in plain {
         match delta {
-            PlainDelta::Put { layer, id, json } => {
+            PlainDelta::Put {
+                layer,
+                id,
+                json,
+                before,
+            } => {
                 let key = keys.obtain_key(layer, &id)?;
-                let sealed = seal_entry(&key, &id, json.as_bytes())?;
-                deltas.push(SeaDelta::EntryPut { layer, id, sealed });
+                deltas.push(match before {
+                    None => SeaDelta::EntryPut {
+                        sealed: seal_entry(&key, &id, json.as_bytes())?,
+                        layer,
+                        id,
+                    },
+                    Some(before) => {
+                        let patch = EntryPatch::between(&before, &json)?;
+                        let patch = to_json(&patch, "序列化条目改动失败")?;
+                        SeaDelta::EntryPatch {
+                            sealed: seal_entry(&key, &id, patch.as_bytes())?,
+                            layer,
+                            id,
+                        }
+                    }
+                });
             }
             PlainDelta::Remove { layer, id } => {
                 keys.destroy_key(layer, &id)?;
@@ -438,7 +508,9 @@ pub fn commit_with_source<S: AtomicLocalAppendStore>(
     let mut deltas = Vec::new();
     for plain in diff(Some(before), after)? {
         match plain {
-            PlainDelta::Put { layer, id, json } => {
+            PlainDelta::Put {
+                layer, id, json, ..
+            } => {
                 if !allowed.contains(&EntryRef {
                     layer,
                     id: id.clone(),
@@ -512,24 +584,14 @@ pub fn commit_with_source<S: AtomicLocalAppendStore>(
 }
 
 /// 一层里的条目：保持先后次序，按编号直接定位。
-struct Slots<T> {
-    items: Vec<Option<T>>,
+#[derive(Default)]
+struct Slots {
+    items: Vec<Option<serde_json::Value>>,
     index: HashMap<String, usize>,
 }
 
-impl<T> Default for Slots<T> {
-    fn default() -> Self {
-        Self {
-            items: Vec::new(),
-            index: HashMap::new(),
-        }
-    }
-}
-
-impl<T: serde::de::DeserializeOwned> Slots<T> {
-    fn put(&mut self, id: &str, value: serde_json::Value) -> Result<()> {
-        let entry = serde_json::from_value(value)
-            .map_err(|e| serialization_error("解析变更事件里的条目失败", &e))?;
+impl Slots {
+    fn put(&mut self, id: &str, entry: serde_json::Value) {
         match self.index.get(id) {
             Some(&at) => self.items[at] = Some(entry),
             None => {
@@ -537,7 +599,10 @@ impl<T: serde::de::DeserializeOwned> Slots<T> {
                 self.items.push(Some(entry));
             }
         }
-        Ok(())
+    }
+
+    fn get_mut(&mut self, id: &str) -> Option<&mut serde_json::Value> {
+        self.items[*self.index.get(id)?].as_mut()
     }
 
     fn remove(&mut self, id: &str) {
@@ -546,8 +611,15 @@ impl<T: serde::de::DeserializeOwned> Slots<T> {
         }
     }
 
-    fn into_vec(self) -> Vec<T> {
-        self.items.into_iter().flatten().collect()
+    fn into_vec<T: serde::de::DeserializeOwned>(self) -> Result<Vec<T>> {
+        self.items
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                serde_json::from_value(entry)
+                    .map_err(|e| serialization_error("解析变更事件里的条目失败", &e))
+            })
+            .collect()
     }
 }
 
@@ -559,11 +631,7 @@ struct Rebuilt {
         Vec<ProtectedDirective>,
         ConscienceManifest,
     )>,
-    identity: Slots<IdentityBlock>,
-    values: Slots<ValueEntry>,
-    relationships: Slots<Relationship>,
-    memories: Slots<MemoryEntry>,
-    episodes: Slots<Episode>,
+    entries: BTreeMap<SeaLayer, Slots>,
     focus: Option<FocusConfig>,
     disclosures: Vec<DisclosureNotice>,
     grants_given: Vec<PersonaGrant>,
@@ -580,26 +648,13 @@ fn bound_entry_value(plaintext: &[u8], signed_id: &str) -> Result<serde_json::Va
     Ok(value)
 }
 
+fn parse_patch(plaintext: &[u8]) -> Result<EntryPatch> {
+    serde_json::from_slice(plaintext).map_err(|_| integrity("invalid sealed entry patch"))
+}
+
 impl Rebuilt {
     fn remove(&mut self, layer: SeaLayer, id: &str) {
-        match layer {
-            SeaLayer::Identity => self.identity.remove(id),
-            SeaLayer::Value => self.values.remove(id),
-            SeaLayer::Relationship => self.relationships.remove(id),
-            SeaLayer::Memory => self.memories.remove(id),
-            SeaLayer::Episode => self.episodes.remove(id),
-        }
-    }
-
-    fn put(&mut self, layer: SeaLayer, id: &str, plaintext: &[u8]) -> Result<()> {
-        let value = bound_entry_value(plaintext, id)?;
-        match layer {
-            SeaLayer::Identity => self.identity.put(id, value),
-            SeaLayer::Value => self.values.put(id, value),
-            SeaLayer::Relationship => self.relationships.put(id, value),
-            SeaLayer::Memory => self.memories.put(id, value),
-            SeaLayer::Episode => self.episodes.put(id, value),
-        }
+        self.entries.entry(layer).or_default().remove(id);
     }
 
     fn apply<S: MaterializedStore>(&mut self, delta: SeaDelta, store: &S) -> Result<()> {
@@ -610,12 +665,21 @@ impl Rebuilt {
                 // 先留着手上的版本，钥匙一到就会重放。
                 Some(key) => {
                     if let Ok(plaintext) = open_entry(&key, &id, &sealed) {
-                        self.put(layer, &id, &plaintext)?;
+                        let entry = bound_entry_value(&plaintext, &id)?;
+                        self.entries.entry(layer).or_default().put(&id, entry);
                     }
                 }
                 // 钥匙不在了：这一条已被抹除，连它更早的版本也一并拿掉。
                 None => self.remove(layer, &id),
             },
+            SeaDelta::EntryPatch { layer, id, sealed } => {
+                if let Some(key) = load_key(store, layer, &id)?
+                    && let Ok(plaintext) = open_entry(&key, &id, &sealed)
+                    && let Some(entry) = self.entries.entry(layer).or_default().get_mut(&id)
+                {
+                    parse_patch(&plaintext)?.apply_to(entry)?;
+                }
+            }
             SeaDelta::EntryRemove { layer, id } => self.remove(layer, &id),
             SeaDelta::DirectivesSigned {
                 root,
@@ -633,24 +697,27 @@ impl Rebuilt {
         Ok(())
     }
 
-    fn finish(self) -> Option<Conscience> {
-        let (root_directives, operator_directives, manifest) = self.directives?;
-        Some(Conscience {
+    fn finish(mut self) -> Result<Option<Conscience>> {
+        let Some((root_directives, operator_directives, manifest)) = self.directives else {
+            return Ok(None);
+        };
+        let mut entries = |layer| self.entries.remove(&layer).unwrap_or_default();
+        Ok(Some(Conscience {
             schema_version: self.schema_version,
             root_directives,
             operator_directives,
             manifest,
-            identity: self.identity.into_vec(),
-            values: self.values.into_vec(),
-            relationships: self.relationships.into_vec(),
-            memories: self.memories.into_vec(),
+            identity: entries(SeaLayer::Identity).into_vec()?,
+            values: entries(SeaLayer::Value).into_vec()?,
+            relationships: entries(SeaLayer::Relationship).into_vec()?,
+            memories: entries(SeaLayer::Memory).into_vec()?,
             focus: self.focus.unwrap_or_default(),
             grants_given: self.grants_given,
             grants_received: self.grants_received,
-            episodes: self.episodes.into_vec(),
+            episodes: entries(SeaLayer::Episode).into_vec()?,
             peer_links: self.peer_links,
             pending_disclosures: self.disclosures,
-        })
+        }))
     }
 }
 
@@ -680,6 +747,7 @@ pub fn entry_history<S: MaterializedStore>(
         return Ok(Vec::new());
     };
     let mut versions = Vec::new();
+    let mut current: Option<serde_json::Value> = None;
     for (event, _) in spine.store().list_all_events()? {
         let Some(change) = parse_change(&event.payload_utf8)? else {
             continue;
@@ -688,25 +756,41 @@ pub fn entry_history<S: MaterializedStore>(
             if !sources.applies_delta(event.event_blake3, index) {
                 continue;
             }
-            if let SeaDelta::EntryPut {
-                layer: delta_layer,
-                id: delta_id,
+            let (SeaDelta::EntryPut {
+                layer: of,
+                id: name,
                 sealed,
-            } = delta
-                && *delta_layer == layer
-                && delta_id == id
-            {
-                let Ok(plaintext) = open_entry(&key, id, sealed) else {
+            }
+            | SeaDelta::EntryPatch {
+                layer: of,
+                id: name,
+                sealed,
+            }) = delta
+            else {
+                continue;
+            };
+            if *of != layer || name != id {
+                continue;
+            }
+            let Ok(plaintext) = open_entry(&key, id, sealed) else {
+                continue;
+            };
+            let value = if matches!(delta, SeaDelta::EntryPut { .. }) {
+                bound_entry_value(&plaintext, id)?
+            } else {
+                let Some(mut value) = current.clone() else {
                     continue;
                 };
-                let value = bound_entry_value(&plaintext, id)?;
-                versions.push(EntryVersion {
-                    at_ms: change.at_ms,
-                    actor: change.actor.clone(),
-                    summary: change.summary.clone(),
-                    value,
-                });
-            }
+                parse_patch(&plaintext)?.apply_to(&mut value)?;
+                value
+            };
+            current = Some(value.clone());
+            versions.push(EntryVersion {
+                at_ms: change.at_ms,
+                actor: change.actor.clone(),
+                summary: change.summary.clone(),
+                value,
+            });
         }
     }
     Ok(versions)
@@ -778,7 +862,8 @@ pub fn replay_all<S: MaterializedStore>(spine: &SpineEngine<S>) -> Result<Replay
             if !sources.applies_delta(hash, index) {
                 continue;
             }
-            if let SeaDelta::EntryPut { layer, id, .. } = &delta
+            if let SeaDelta::EntryPut { layer, id, .. } | SeaDelta::EntryPatch { layer, id, .. } =
+                &delta
                 && sources.tombstones.contains(&EntryRef {
                     layer: *layer,
                     id: id.clone(),
@@ -790,7 +875,7 @@ pub fn replay_all<S: MaterializedStore>(spine: &SpineEngine<S>) -> Result<Replay
         }
     }
     Ok(Replayed {
-        conscience: rebuilt.finish(),
+        conscience: rebuilt.finish()?,
         erased: sources
             .tombstones
             .into_iter()

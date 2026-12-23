@@ -292,6 +292,61 @@ fn a_destroyed_key_alone_is_enough_for_replay_to_treat_the_entry_as_erased() -> 
     Ok(())
 }
 
+/// 两台设备分头改同一条：一台让它别再提，一台改了正文。合流后两处改动都在。
+#[test]
+fn changes_to_different_fields_made_apart_both_survive() -> TestResult {
+    let (mut a, guard) = test_spine("fields")?;
+    let root_key = AccountRootKey::from_bytes([0x42u8; 32]);
+    let other = DeviceIdentity::generate(DeviceId::new_v4())?;
+    a.epoch_ring_mut()
+        .add_device(&root_key, other.public_record())?;
+    let mut b = SpineEngine::new(
+        a.agent_id(),
+        other.clone(),
+        a.epoch_ring().clone(),
+        HlcTimestamp::from_parts(BASE_MS, 0, 2),
+        RusqliteWalStore::open(&guard.0.join("other.sqlite"))?,
+    )?;
+    let base = sample()?;
+    journal::commit(&mut a, None, &base, "system", "建立基线", BASE_MS)?;
+    let pour = |from: &SpineEngine<RusqliteWalStore>,
+                into: &mut SpineEngine<RusqliteWalStore>,
+                author: &DeviceIdentity|
+     -> TestResult {
+        for (event, compartment) in from.store().list_all_events()? {
+            if event.header.device_id == author.device_id() {
+                into.ingest_remote_event(event, compartment, author.ed25519_public_key(), BASE_MS)?;
+            }
+        }
+        Ok(())
+    };
+    let first = a.local_device().clone();
+    pour(&a, &mut b, &first)?;
+    for (layer, id) in journal::entry_key_references(&a)? {
+        let name = entry_key_blob_name(layer, &id);
+        let key = a.store().get_private_blob(&name)?.ok_or("key")?;
+        b.store_mut().put_private_blob(&name, &key)?;
+    }
+
+    let mut quiet = base.clone();
+    quiet.memories[0].muted = true;
+    journal::commit(&mut a, Some(&base), &quiet, "owner", "别再提", BASE_MS + 10)?;
+    let mut edited = base.clone();
+    edited.memories[0].content = String::from("对青霉素和头孢都过敏。");
+    edited.memories[0].topic = Some(String::from("健康"));
+    journal::commit(&mut b, Some(&base), &edited, "owner", "更正", BASE_MS + 20)?;
+
+    pour(&a, &mut b, &first)?;
+    pour(&b, &mut a, &other)?;
+    edited.memories[0].muted = true;
+    assert_eq!(journal::replay(&a)?, Some(edited.clone()));
+    assert_eq!(journal::replay(&b)?, Some(edited));
+    let versions = journal::entry_history(&a, SeaLayer::Memory, "mem-allergy")?;
+    assert_eq!(versions.len(), 3);
+    assert_eq!(versions[2].value["muted"], true);
+    Ok(())
+}
+
 /// 写下它的那台设备的钥匙还没送到：别的条目照常读得出来，钥匙并进来之后它也回来。
 #[test]
 fn an_entry_whose_key_is_still_on_its_way_never_blocks_the_rest() -> TestResult {

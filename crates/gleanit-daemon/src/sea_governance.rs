@@ -641,6 +641,7 @@ fn layer_label(layer: SeaLayer) -> &'static str {
 fn single_entry_of(change: &SeaChangeEvent) -> Option<String> {
     let mut ids = change.deltas.iter().filter_map(|delta| match delta {
         journal::SeaDelta::EntryPut { layer, id, .. }
+        | journal::SeaDelta::EntryPatch { layer, id, .. }
         | journal::SeaDelta::EntryRemove { layer, id } => {
             (*layer != SeaLayer::Episode).then(|| id.clone())
         }
@@ -656,6 +657,7 @@ fn change_kind(change: &SeaChangeEvent) -> String {
         .iter()
         .filter_map(|delta| match delta {
             journal::SeaDelta::EntryPut { layer, .. }
+            | journal::SeaDelta::EntryPatch { layer, .. }
             | journal::SeaDelta::EntryRemove { layer, .. } => Some(layer_label(*layer)),
             journal::SeaDelta::DirectivesSigned { .. } => Some("底线"),
             journal::SeaDelta::FocusSet { .. } => Some("迎合"),
