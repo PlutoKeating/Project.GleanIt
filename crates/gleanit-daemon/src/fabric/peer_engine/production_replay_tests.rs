@@ -356,7 +356,6 @@ fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
         provider,
         gleanit_sandbox::SandboxManager::new(gleanit_sandbox::SandboxConfig::new(&home.0)),
         gleanit_kernel::HeartScheduler::new(1, 0.15, gleanit_kernel::SleepPhase::Awake),
-        gleanit_kernel::LeasePosture::PartitionLocal,
     ))));
     let db = rusqlite::Connection::open(home.0.join("spine/spine.sqlite"))?;
     if fail_cleanup {

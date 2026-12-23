@@ -1774,10 +1774,6 @@ fn map_ipc_error_code(code: &str, detail: String) -> GleanItError {
         "CONSCIENCE_VIOLATION" => GleanItError::ConscienceViolation { detail },
         "SERIALIZATION_ERROR" => GleanItError::SerializationError { detail },
         "INTEGRITY_VIOLATION" => GleanItError::IntegrityViolation { detail },
-        "STALE_LEASE_EPOCH" => GleanItError::StaleLeaseEpoch {
-            provided: 0,
-            current: 0,
-        },
         _ => GleanItError::StorageError { detail },
     }
 }

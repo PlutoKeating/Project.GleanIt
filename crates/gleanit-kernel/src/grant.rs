@@ -1,11 +1,11 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
-//! 确定性能力授权交集引擎（`Grant = WorkerCeiling ∩ ScopeChain ∩ AuthoredBindings`）、两态租约门禁与动作审计账本。
+//! 确定性能力授权交集引擎（`Grant = WorkerCeiling ∩ ScopeChain ∩ AuthoredBindings`）与动作审计账本。
 
 use std::collections::BTreeSet;
 
-use gleanit_types::{Epoch, GleanItError, HlcTimestamp, Result, RunId};
+use gleanit_types::{GleanItError, HlcTimestamp, Result, RunId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -18,14 +18,6 @@ use crate::run_machine::RunMode;
 pub enum PrincipalRole {
     Router,
     Worker,
-}
-
-/// 两态围栏租约姿态（联网见证全权态 vs 断网分区本地受限态）。
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "posture", rename_all = "snake_case")]
-pub enum LeasePosture {
-    Witnessed { witness_epoch: Epoch },
-    PartitionLocal,
 }
 
 /// 能力集合抽象（支持全集单位元与显式有限集合交集运算）。
@@ -123,7 +115,6 @@ pub struct GrantContext {
     pub worker_ceiling: CapabilitySet,
     pub scope_chain: ScopeChain,
     pub authored_bindings: BTreeSet<String>,
-    pub lease_posture: LeasePosture,
 }
 
 /// 能力调用请求（即使模型传入伪造的 `model_claimed_sink`，内核亦完全忽略）。
@@ -154,33 +145,20 @@ pub enum MovementOutcome {
     Granted,
     DeliveryRefused,
     PermissionDenied,
-    QueuedPartitionOutbox,
 }
 
-/// 不可变动作审计记录（含拒绝投递与断网暂存记录）。
+/// 不可变动作审计记录（含被拒绝的动作）。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MovementRecord {
     pub movement_id: Uuid,
     pub run_id: Option<RunId>,
     pub principal: PrincipalRole,
     pub run_mode: Option<RunMode>,
-    pub lease_posture: LeasePosture,
     pub capability_id: String,
     pub resolved_sink: Option<SinkClass>,
     pub outcome: MovementOutcome,
     pub detail: String,
     pub hlc: HlcTimestamp,
-}
-
-/// 断网分区本地租约期间暂存的非幂等公网外发队列项。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OutboxItem {
-    pub outbox_id: Uuid,
-    pub run_id: Option<RunId>,
-    pub capability_id: String,
-    pub arguments_json: String,
-    pub idempotency_key: Option<String>,
-    pub queued_hlc: HlcTimestamp,
 }
 
 /// 通过全部门禁核准的能力调用凭证。
@@ -192,11 +170,10 @@ pub struct GrantedInvocation {
     pub movement_id: Uuid,
 }
 
-/// 内核动作账本与断网暂存发件箱。
+/// 内核动作账本。
 #[derive(Clone, Debug, Default)]
 pub struct MovementLedger {
     records: Vec<MovementRecord>,
-    outbox: Vec<OutboxItem>,
 }
 
 impl MovementLedger {
@@ -210,26 +187,12 @@ impl MovementLedger {
         &self.records
     }
 
-    #[must_use]
-    pub fn outbox(&self) -> &[OutboxItem] {
-        &self.outbox
-    }
-
     pub fn record_movement(&mut self, record: MovementRecord) {
         self.records.push(record);
     }
 
-    pub fn enqueue_outbox(&mut self, item: OutboxItem) {
-        self.outbox.push(item);
-    }
-
-    pub fn drain_reconciled_outbox(&mut self, _witness_epoch: Epoch) -> Vec<OutboxItem> {
-        std::mem::take(&mut self.outbox)
-    }
-
     pub(crate) fn clear_for_rehydrate(&mut self) {
         self.records.clear();
-        self.outbox.clear();
     }
 }
 
@@ -342,7 +305,6 @@ impl GrantEngine {
                 run_id: ctx.run_id,
                 principal: ctx.principal,
                 run_mode: ctx.run_mode,
-                lease_posture: ctx.lease_posture,
                 capability_id: invocation.capability_id.clone(),
                 resolved_sink: None,
                 outcome: MovementOutcome::PermissionDenied,
@@ -374,7 +336,6 @@ impl GrantEngine {
                 run_id: ctx.run_id,
                 principal: ctx.principal,
                 run_mode: ctx.run_mode,
-                lease_posture: ctx.lease_posture,
                 capability_id: invocation.capability_id.clone(),
                 resolved_sink: Some(resolved_sink),
                 outcome: MovementOutcome::PermissionDenied,
@@ -400,7 +361,6 @@ impl GrantEngine {
                 run_id: ctx.run_id,
                 principal: ctx.principal,
                 run_mode: ctx.run_mode,
-                lease_posture: ctx.lease_posture,
                 capability_id: invocation.capability_id.clone(),
                 resolved_sink: Some(resolved_sink),
                 outcome: MovementOutcome::DeliveryRefused,
@@ -422,7 +382,6 @@ impl GrantEngine {
                 run_id: ctx.run_id,
                 principal: ctx.principal,
                 run_mode: ctx.run_mode,
-                lease_posture: ctx.lease_posture,
                 capability_id: invocation.capability_id.clone(),
                 resolved_sink: Some(resolved_sink),
                 outcome: MovementOutcome::PermissionDenied,
@@ -432,50 +391,12 @@ impl GrantEngine {
             return Err(GleanItError::PermissionDenied { detail });
         }
 
-        // 4. 两态围栏租约门禁：PartitionLocal 放行本地对话、探索与紧急本地看护告警，非幂等公网外发暂存 Outbox
-        if ctx.lease_posture == LeasePosture::PartitionLocal {
-            let blocked_in_partition = (resolved_sink == SinkClass::HighRiskExternalWrite
-                && !desc.idempotent)
-                || (surface == ExecutionSurface::ExternalChannel
-                    && !desc.idempotent
-                    && resolved_sink != SinkClass::EmergencyLocalAlert);
-
-            if blocked_in_partition {
-                ledger.enqueue_outbox(OutboxItem {
-                    outbox_id: Uuid::new_v4(),
-                    run_id: ctx.run_id,
-                    capability_id: invocation.capability_id.clone(),
-                    arguments_json: invocation.arguments_json.clone(),
-                    idempotency_key: invocation.idempotency_key.clone(),
-                    queued_hlc: hlc,
-                });
-                let detail = format!(
-                    "断网分区受限租约：非幂等外发动作 `{}` 已暂存 Outbox 待重获见证纪元后对账发送",
-                    invocation.capability_id
-                );
-                ledger.record_movement(MovementRecord {
-                    movement_id: Uuid::new_v4(),
-                    run_id: ctx.run_id,
-                    principal: ctx.principal,
-                    run_mode: ctx.run_mode,
-                    lease_posture: ctx.lease_posture,
-                    capability_id: invocation.capability_id.clone(),
-                    resolved_sink: Some(resolved_sink),
-                    outcome: MovementOutcome::QueuedPartitionOutbox,
-                    detail: detail.clone(),
-                    hlc,
-                });
-                return Err(GleanItError::PartitionRestricted { detail });
-            }
-        }
-
         let movement_id = Uuid::new_v4();
         ledger.record_movement(MovementRecord {
             movement_id,
             run_id: ctx.run_id,
             principal: ctx.principal,
             run_mode: ctx.run_mode,
-            lease_posture: ctx.lease_posture,
             capability_id: invocation.capability_id.clone(),
             resolved_sink: Some(resolved_sink),
             outcome: MovementOutcome::Granted,

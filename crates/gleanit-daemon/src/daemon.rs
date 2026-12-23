@@ -32,8 +32,8 @@ use gleanit_harness::{
 };
 use gleanit_kernel::{
     BlindKernel, CapabilityDescriptor, CapabilityInvocation, CapabilityOrigin, CapabilitySet,
-    CleanRoomVerifierDag, ExecutionSurface, HeartScheduler, LeasePosture, PrincipalRole,
-    ScopeChain, SinkClass, SleepPhase, VerificationMark,
+    CleanRoomVerifierDag, ExecutionSurface, HeartScheduler, PrincipalRole, ScopeChain, SinkClass,
+    SleepPhase, VerificationMark,
 };
 use gleanit_sandbox::{
     NetworkPolicy, SandboxConfig, SandboxExecSpec, SandboxManager, SandboxMode, TicketRequest,
@@ -2881,7 +2881,6 @@ impl GleanItDaemon {
             spine,
             kernel_sandbox,
             HeartScheduler::new(1, 0.15, SleepPhase::Awake),
-            LeasePosture::PartitionLocal,
         );
         register_standard_capabilities(&mut kernel)?;
         let _ = kernel.rehydrate_from_spine()?;

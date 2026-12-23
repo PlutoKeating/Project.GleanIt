@@ -1,6 +1,6 @@
 //! Durable caller-owned RunId recovery on the real SQLite spine.
 use gleanit_crypto::{AccountRootKey, DeviceIdentity, EpochKeyRing};
-use gleanit_kernel::{BlindKernel, HeartScheduler, LeasePosture, RunStatus, SleepPhase};
+use gleanit_kernel::{BlindKernel, HeartScheduler, RunStatus, SleepPhase};
 use gleanit_sandbox::{SandboxConfig, SandboxManager};
 use gleanit_spine::{MaterializedStore, RusqliteWalStore, SpineEngine};
 use gleanit_types::{AgentId, DeviceId, HlcTimestamp, RunId};
@@ -48,7 +48,6 @@ impl Fixture {
             )?,
             SandboxManager::new(SandboxConfig::new(&self.home)),
             HeartScheduler::new(1, 0.2, SleepPhase::Awake),
-            LeasePosture::PartitionLocal,
         ))
     }
     fn sql(&self, sql: &str) -> TestResult {

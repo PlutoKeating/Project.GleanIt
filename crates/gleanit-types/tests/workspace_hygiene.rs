@@ -238,18 +238,7 @@ fn frozen_spec_vectors_and_v1_fixtures_are_complete_and_valid() -> TestResult {
         .ok_or("缺少 padded_bucket_len")?;
     assert!(bucket_len >= 256 && bucket_len.is_power_of_two());
 
-    // 4. anp_p9_mentions.json
-    let mentions: serde_json::Value = serde_json::from_str(&fs::read_to_string(
-        vectors_dir.join("anp_p9_mentions.json"),
-    )?)?;
-    assert_eq!(mentions["schema_version"], 1);
-    assert_eq!(mentions["constants"]["max_consecutive_agent_hops"], 3);
-    let cases = mentions["floor_control_cases"]
-        .as_array()
-        .ok_or("缺少 floor_control_cases")?;
-    assert!(cases.len() >= 6);
-
-    // 5. V1 synthetic fixtures
+    // 4. V1 synthetic fixtures
     let fixtures_dir = root.join("crates/gleanit-spine/tests/fixtures");
     let soul_spec: serde_json::Value = serde_json::from_str(&fs::read_to_string(
         fixtures_dir.join("v1_soul_v14/.soul-spec.json"),

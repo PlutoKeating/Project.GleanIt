@@ -1394,7 +1394,7 @@ impl SerpentineGraph {
     /// 当规范嵌入器恢复在线后，批量对离线合并入队的异源节点补算向量并重建全图 CF。
     pub fn reembed_pending(&mut self) -> Result<usize> {
         if !self.embedder_online {
-            return Err(GleanItError::PartitionRestricted {
+            return Err(GleanItError::StorageError {
                 detail: String::from("规范嵌入器仍处于离线状态，无法执行 reembed_pending"),
             });
         }

@@ -10,7 +10,7 @@ use gleanit_spine::{MaterializedRun, MaterializedStore, SpineEngine};
 use gleanit_types::{ArtifactId, GleanItError, HlcTimestamp, Result, RunId};
 use serde::{Deserialize, Serialize};
 
-use crate::grant::{MovementRecord, OutboxItem};
+use crate::grant::MovementRecord;
 use crate::registry::{EvolvedSkillDescriptor, SinkClass};
 use crate::verifier::VerificationMark;
 
@@ -147,8 +147,6 @@ pub(crate) struct KernelSpineEnvelope {
 pub(crate) enum KernelSpinePayload {
     RunUpserted { run: Box<RunRecord> },
     MovementLogged { movement: MovementRecord },
-    OutboxQueued { item: OutboxItem },
-    OutboxDrained { epoch: u64, drained_count: usize },
     WriteAheadTokenIssued { token: WriteAheadIdempotencyToken },
     SkillSynthesized { skill: EvolvedSkillDescriptor },
 }
@@ -296,8 +294,6 @@ impl RunStateMachine {
                     applied = applied.saturating_add(1);
                 }
                 KernelSpinePayload::MovementLogged { .. }
-                | KernelSpinePayload::OutboxQueued { .. }
-                | KernelSpinePayload::OutboxDrained { .. }
                 | KernelSpinePayload::SkillSynthesized { .. } => {}
             }
         }

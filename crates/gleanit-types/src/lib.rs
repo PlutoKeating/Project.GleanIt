@@ -66,14 +66,10 @@ pub enum ErrorCode {
     ClockDriftExceeded,
     HlcCounterOverflow,
     EpochOverflow,
-    StaleLeaseEpoch,
-    PartitionRestricted,
     DeliveryRefused,
     PermissionDenied,
     VerificationFailed,
     ConscienceViolation,
-    WatermarkConflict,
-    FloorSilenced,
     CredentialRejected,
     ModelNotConfigured,
     SandboxViolation,
@@ -91,14 +87,10 @@ impl ErrorCode {
             Self::ClockDriftExceeded => "CLOCK_DRIFT_EXCEEDED",
             Self::HlcCounterOverflow => "HLC_COUNTER_OVERFLOW",
             Self::EpochOverflow => "EPOCH_OVERFLOW",
-            Self::StaleLeaseEpoch => "STALE_LEASE_EPOCH",
-            Self::PartitionRestricted => "PARTITION_RESTRICTED",
             Self::DeliveryRefused => "DELIVERY_REFUSED",
             Self::PermissionDenied => "PERMISSION_DENIED",
             Self::VerificationFailed => "VERIFICATION_FAILED",
             Self::ConscienceViolation => "CONSCIENCE_VIOLATION",
-            Self::WatermarkConflict => "WATERMARK_CONFLICT",
-            Self::FloorSilenced => "FLOOR_SILENCED",
             Self::CredentialRejected => "CREDENTIAL_REJECTED",
             Self::ModelNotConfigured => "MODEL_NOT_CONFIGURED",
             Self::SandboxViolation => "SANDBOX_VIOLATION",
@@ -139,12 +131,6 @@ pub enum GleanItError {
     #[error("纪元编号 Epoch 递增溢出")]
     EpochOverflow,
 
-    #[error("过期的租约纪元 (provided={provided}, current={current})")]
-    StaleLeaseEpoch { provided: u64, current: u64 },
-
-    #[error("断网分区受限租约禁止非幂等公网外发: {detail}")]
-    PartitionRestricted { detail: String },
-
     #[error("投递被内核门禁拒绝: {detail}")]
     DeliveryRefused { detail: String },
 
@@ -156,12 +142,6 @@ pub enum GleanItError {
 
     #[error("良知权威段保护拦截: {detail}")]
     ConscienceViolation { detail: String },
-
-    #[error("群组未读水位线冲突 (last_seen={last_seen_seq}, head={head_seq})")]
-    WatermarkConflict { last_seen_seq: u64, head_seq: u64 },
-
-    #[error("ANP-P9 群组发言门禁静默拦截: {detail}")]
-    FloorSilenced { detail: String },
 
     #[error("零凭据代理拒绝请求: {detail}")]
     CredentialRejected { detail: String },
@@ -198,14 +178,10 @@ impl GleanItError {
             Self::ClockDriftExceeded { .. } => ErrorCode::ClockDriftExceeded,
             Self::HlcCounterOverflow => ErrorCode::HlcCounterOverflow,
             Self::EpochOverflow => ErrorCode::EpochOverflow,
-            Self::StaleLeaseEpoch { .. } => ErrorCode::StaleLeaseEpoch,
-            Self::PartitionRestricted { .. } => ErrorCode::PartitionRestricted,
             Self::DeliveryRefused { .. } => ErrorCode::DeliveryRefused,
             Self::PermissionDenied { .. } => ErrorCode::PermissionDenied,
             Self::VerificationFailed { .. } => ErrorCode::VerificationFailed,
             Self::ConscienceViolation { .. } => ErrorCode::ConscienceViolation,
-            Self::WatermarkConflict { .. } => ErrorCode::WatermarkConflict,
-            Self::FloorSilenced { .. } => ErrorCode::FloorSilenced,
             Self::CredentialRejected { .. } => ErrorCode::CredentialRejected,
             Self::ModelNotConfigured { .. } => ErrorCode::ModelNotConfigured,
             Self::SandboxViolation { .. } => ErrorCode::SandboxViolation,
@@ -224,22 +200,18 @@ impl GleanItError {
         match self {
             Self::InvalidId { detail, .. }
             | Self::IntegrityViolation { detail }
-            | Self::PartitionRestricted { detail }
             | Self::DeliveryRefused { detail }
             | Self::PermissionDenied { detail }
             | Self::VerificationFailed { detail }
             | Self::ConscienceViolation { detail }
-            | Self::FloorSilenced { detail }
             | Self::CredentialRejected { detail }
             | Self::ModelNotConfigured { detail }
             | Self::SandboxViolation { detail }
             | Self::SerializationError { detail }
             | Self::StorageError { detail } => Some(detail),
-            Self::ClockDriftExceeded { .. }
-            | Self::HlcCounterOverflow
-            | Self::EpochOverflow
-            | Self::StaleLeaseEpoch { .. }
-            | Self::WatermarkConflict { .. } => None,
+            Self::ClockDriftExceeded { .. } | Self::HlcCounterOverflow | Self::EpochOverflow => {
+                None
+            }
         }
     }
 }

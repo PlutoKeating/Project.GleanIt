@@ -85,7 +85,6 @@ impl McpBridgeSession {
             worker_ceiling: self.worker_ceiling.clone(),
             scope_chain: self.scope_chain.clone(),
             authored_bindings: self.authored_bindings.clone(),
-            lease_posture: kernel.lease_posture(),
         };
 
         let effective = GrantEngine::compute_effective_grant(kernel.registry(), &ctx);

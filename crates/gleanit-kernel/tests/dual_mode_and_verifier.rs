@@ -11,13 +11,13 @@ use gleanit_crypto::{AccountRootKey, DeviceIdentity, EpochKeyRing};
 use gleanit_kernel::{
     BlindKernel, CapabilityDescriptor, CapabilityInvocation, CapabilityOrigin, CapabilitySet,
     CleanRoomVerifierDag, EndogenousDrives, EvolvedSkillSpec, ExecutionSurface,
-    ExternalWriteDisposition, FALL_ASLEEP_THRESHOLD, HeartScheduler, HostInhibitors, LeasePosture,
+    ExternalWriteDisposition, FALL_ASLEEP_THRESHOLD, HeartScheduler, HostInhibitors,
     MovementOutcome, NATURAL_WAKE_THRESHOLD, PrincipalRole, RunMode, RunStatus, ScopeChain,
     SinkClass, SleepPhase, VerifierNode, WakeSignalResult, compute_workspace_tree_blake3,
 };
 use gleanit_sandbox::{SandboxCommand, SandboxConfig, SandboxManager};
 use gleanit_spine::{MaterializedStore, RusqliteWalStore, SpineEngine};
-use gleanit_types::{AgentId, DeviceId, Epoch, ErrorCode, HlcTimestamp};
+use gleanit_types::{AgentId, DeviceId, ErrorCode, HlcTimestamp};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -46,10 +46,7 @@ impl Drop for TempDirGuard {
     }
 }
 
-fn build_test_kernel(
-    tmp: &TempDirGuard,
-    posture: LeasePosture,
-) -> Result<BlindKernel<RusqliteWalStore>, Box<dyn Error>> {
+fn build_test_kernel(tmp: &TempDirGuard) -> Result<BlindKernel<RusqliteWalStore>, Box<dyn Error>> {
     let glit_home = tmp.path().join("glit_home");
     let fake_user_home = tmp.path().join("user_home");
     fs::create_dir_all(&glit_home)?;
@@ -73,7 +70,7 @@ fn build_test_kernel(
     let sandbox = SandboxManager::new(sbx_cfg);
     let heart = HeartScheduler::new(0xfeed_face_cafe_babe, 0.20, SleepPhase::Awake);
 
-    let mut kernel = BlindKernel::new(spine, sandbox, heart, posture);
+    let mut kernel = BlindKernel::new(spine, sandbox, heart);
     for desc in [
         CapabilityDescriptor {
             capability_id: String::from("fs.local_read"),
@@ -143,12 +140,7 @@ fn build_test_kernel(
 fn explore_run_synthesizes_and_executes_sandbox_skill_immediately_but_refuses_external_writes()
 -> TestResult {
     let tmp = TempDirGuard::new("glit_explore_skill")?;
-    let mut kernel = build_test_kernel(
-        &tmp,
-        LeasePosture::Witnessed {
-            witness_epoch: Epoch::new(1),
-        },
-    )?;
+    let mut kernel = build_test_kernel(&tmp)?;
 
     let explore_ws = tmp.path().join("explore_cow_ws");
     fs::create_dir_all(explore_ws.join("skills"))?;
@@ -257,12 +249,7 @@ fn explore_run_synthesizes_and_executes_sandbox_skill_immediately_but_refuses_ex
 #[test]
 fn router_principal_deprivation_and_multi_hop_scope_chain_attenuation() -> TestResult {
     let tmp = TempDirGuard::new("glit_router_scope")?;
-    let mut kernel = build_test_kernel(
-        &tmp,
-        LeasePosture::Witnessed {
-            witness_epoch: Epoch::new(1),
-        },
-    )?;
+    let mut kernel = build_test_kernel(&tmp)?;
 
     let ws = tmp.path().join("commit_ws");
     fs::create_dir_all(&ws)?;
@@ -351,10 +338,9 @@ fn router_principal_deprivation_and_multi_hop_scope_chain_attenuation() -> TestR
 }
 
 #[test]
-fn partition_local_lease_queues_public_writes_while_permitting_local_dialogue_explore_and_emergency_alert()
--> TestResult {
-    let tmp = TempDirGuard::new("glit_partition_lease")?;
-    let mut kernel = build_test_kernel(&tmp, LeasePosture::PartitionLocal)?;
+fn external_writes_get_a_write_ahead_token_and_duplicates_are_suppressed() -> TestResult {
+    let tmp = TempDirGuard::new("glit_external_writes")?;
+    let mut kernel = build_test_kernel(&tmp)?;
 
     let ws = tmp.path().join("guardian_ws");
     fs::create_dir_all(&ws)?;
@@ -367,7 +353,7 @@ fn partition_local_lease_queues_public_writes_while_permitting_local_dialogue_ex
         String::from("world.public_dispatch"),
     ]);
 
-    // 1. PartitionLocal 下允许本地对话与长辈紧急本地告警
+    // 1. 本地对话与紧急本地告警直接放行
     let local_dialogue = kernel.authorize_capability(
         PrincipalRole::Router,
         Some(commit_run.run_id),
@@ -393,37 +379,10 @@ fn partition_local_lease_queues_public_writes_while_permitting_local_dialogue_ex
     )?;
     assert_eq!(siren.granted.resolved_sink, SinkClass::EmergencyLocalAlert);
 
-    // 2. PartitionLocal 下非幂等公网外发返回 PartitionRestricted 并暂存 Outbox
+    // 2. 非幂等公网外发先落写前幂等锁，重复去重、篡改拒绝
     let mut pub_call =
         CapabilityInvocation::new("world.public_dispatch", r#"{"body":"notify clinic"}"#);
     pub_call.idempotency_key = Some(String::from("op-notify-001"));
-    let part_err = kernel
-        .authorize_capability(
-            PrincipalRole::Worker,
-            Some(commit_run.run_id),
-            CapabilitySet::All,
-            ScopeChain::unrestricted(),
-            bindings.clone(),
-            &pub_call,
-            1_795_400_003_300,
-        )
-        .err()
-        .ok_or("断网分区租约必须拦截非幂等公网外发")?;
-    assert_eq!(part_err.code(), ErrorCode::PartitionRestricted);
-    assert_eq!(kernel.ledger().outbox().len(), 1);
-    assert_eq!(
-        kernel.ledger().outbox()[0].capability_id,
-        "world.public_dispatch"
-    );
-
-    // 3. 重获 Hub witness_epoch 后对账排空 Outbox，并验证写前幂等锁去重与防篡改
-    kernel.set_lease_posture(LeasePosture::Witnessed {
-        witness_epoch: Epoch::new(2),
-    });
-    let drained = kernel.drain_reconciled_outbox(Epoch::new(2))?;
-    assert_eq!(drained.len(), 1);
-    assert!(kernel.ledger().outbox().is_empty());
-
     let first_write = kernel.authorize_capability(
         PrincipalRole::Worker,
         Some(commit_run.run_id),
@@ -478,12 +437,7 @@ fn partition_local_lease_queues_public_writes_while_permitting_local_dialogue_ex
 fn routine_commit_run_completes_with_zero_verifier_subprocesses_and_blocks_sink_spoofing()
 -> TestResult {
     let tmp = TempDirGuard::new("glit_routine_commit")?;
-    let mut kernel = build_test_kernel(
-        &tmp,
-        LeasePosture::Witnessed {
-            witness_epoch: Epoch::new(1),
-        },
-    )?;
+    let mut kernel = build_test_kernel(&tmp)?;
 
     // 1. 日常问答 / 陪伴 Commit Run：仅触及 LocalRead 与 RoutineResponse -> 0 次洁净室子进程秒结！
     let routine_run = kernel.spawn_commit_run("日常伴学答疑", None, 1_795_400_004_000)?;
@@ -557,12 +511,7 @@ fn routine_commit_run_completes_with_zero_verifier_subprocesses_and_blocks_sink_
 fn clean_room_verifier_blocks_reward_hacking_vacuous_zero_tests_and_toctou_mutation_then_mints_mark()
 -> TestResult {
     let tmp = TempDirGuard::new("glit_cleanroom_dag")?;
-    let mut kernel = build_test_kernel(
-        &tmp,
-        LeasePosture::Witnessed {
-            witness_epoch: Epoch::new(1),
-        },
-    )?;
+    let mut kernel = build_test_kernel(&tmp)?;
 
     let candidate_ws = tmp.path().join("candidate_repo");
     let locked_suite_dir = tmp.path().join("kernel_locked_suite");
@@ -889,7 +838,7 @@ fn heart_scheduler_two_process_sleep_circadian_inhibitors_emergency_bypass_and_s
 #[test]
 fn cross_run_evolved_skill_isolation_dag_cycle_guard_and_full_kernel_rehydration() -> TestResult {
     let tmp = TempDirGuard::new("glit_rehydrate_iso")?;
-    let mut kernel = build_test_kernel(&tmp, LeasePosture::PartitionLocal)?;
+    let mut kernel = build_test_kernel(&tmp)?;
 
     let ws_a = tmp.path().join("ws_a");
     let ws_b = tmp.path().join("ws_b");
@@ -936,7 +885,7 @@ fn cross_run_evolved_skill_isolation_dag_cycle_guard_and_full_kernel_rehydration
         .ok_or("跨 Run 调用沙箱自演化技能必须被 GrantEngine 拒绝")?;
     assert_eq!(cross_err.code(), ErrorCode::PermissionDenied);
 
-    // 断网暂存一条 Outbox 后模拟重启/漂移重水合：断言 Outbox、动作账本与 Run 状态严格幂等恢复
+    // 记一笔外发后模拟重启：动作账本与 Run 状态严格幂等恢复
     let _ = kernel.authorize_capability(
         PrincipalRole::Worker,
         Some(run_b.run_id),
@@ -946,7 +895,6 @@ fn cross_run_evolved_skill_isolation_dag_cycle_guard_and_full_kernel_rehydration
         &CapabilityInvocation::new("world.public_dispatch", r#"{"pending":true}"#),
         1_795_400_006_400,
     );
-    assert_eq!(kernel.ledger().outbox().len(), 1);
     let expected_records_len = kernel.ledger().records().len();
     let expected_run_b = kernel
         .runs()
@@ -956,7 +904,6 @@ fn cross_run_evolved_skill_isolation_dag_cycle_guard_and_full_kernel_rehydration
 
     let _ = kernel.rehydrate_from_spine()?;
     let _ = kernel.rehydrate_from_spine()?;
-    assert_eq!(kernel.ledger().outbox().len(), 1);
     assert_eq!(kernel.ledger().records().len(), expected_records_len);
     assert_eq!(kernel.runs().get_run(run_b.run_id), Some(&expected_run_b));
 
@@ -988,19 +935,16 @@ fn cross_run_evolved_skill_isolation_dag_cycle_guard_and_full_kernel_rehydration
 
 #[cfg(target_os = "linux")]
 #[test]
-fn regression_round1_finding1_partition_outbox_enforces_clean_room_verifier_and_reconciles_completed_marked_runs()
+fn external_write_after_verification_invalidates_the_receipt_and_requires_reverification()
 -> TestResult {
-    let tmp = TempDirGuard::new("glit_r1_f1_outbox_verify")?;
-    let mut kernel = build_test_kernel(&tmp, LeasePosture::PartitionLocal)?;
+    let tmp = TempDirGuard::new("glit_external_write_reverify")?;
+    let mut kernel = build_test_kernel(&tmp)?;
 
     let ws_ok = tmp.path().join("ws_verified");
-    let ws_aborted = tmp.path().join("ws_aborted");
     let suite_dir = tmp.path().join("locked_suite");
     fs::create_dir_all(&ws_ok)?;
-    fs::create_dir_all(&ws_aborted)?;
     fs::create_dir_all(&suite_dir)?;
     fs::write(ws_ok.join("payload.txt"), "APPROVED_ARTIFACT\n")?;
-    fs::write(ws_aborted.join("payload.txt"), "ABORTED_ARTIFACT\n")?;
     fs::write(
         suite_dir.join("verify.sh"),
         "#!/bin/sh\ntest -f \"$GLEANIT_CANDIDATE_WORKSPACE/payload.txt\"\necho 'test result: ok. 2 passed; 0 failed; 0 ignored;'\n",
@@ -1016,10 +960,8 @@ fn regression_round1_finding1_partition_outbox_enforces_clean_room_verifier_and_
     );
 
     let run_ok = kernel.spawn_commit_run("离线高危外发待验任务", Some(ws_ok), 1_795_400_010_000)?;
-    let run_aborted =
-        kernel.spawn_commit_run("离线高危中途放弃任务", Some(ws_aborted), 1_795_400_010_050)?;
 
-    // 先让 run_ok 进入 VerifiedPendingMark，再在 PartitionLocal 下触发 HighRiskExternalWrite：
+    // 先让 run_ok 进入 VerifiedPendingMark，再触发 HighRiskExternalWrite：
     // 必须记录 touched_sinks 并将 VerifiedPendingMark 退回 Active！
     let pre_receipt = kernel.verify_commit_candidate(run_ok.run_id, &dag, 1_795_400_010_100)?;
     assert_eq!(
@@ -1032,21 +974,17 @@ fn regression_round1_finding1_partition_outbox_enforces_clean_room_verifier_and_
         CapabilityInvocation::new("world.public_dispatch", r#"{"target":"partner_a"}"#);
     call_ok.idempotency_key = Some(String::from("idem-r1-ok"));
 
-    let part_err_1 = kernel
-        .authorize_capability(
-            PrincipalRole::Worker,
-            Some(run_ok.run_id),
-            CapabilitySet::All,
-            ScopeChain::unrestricted(),
-            bindings.clone(),
-            &call_ok,
-            1_795_400_010_200,
-        )
-        .err()
-        .ok_or("断网分区下必须暂存 Outbox 并返回 PartitionRestricted")?;
-    assert_eq!(part_err_1.code(), ErrorCode::PartitionRestricted);
+    kernel.authorize_capability(
+        PrincipalRole::Worker,
+        Some(run_ok.run_id),
+        CapabilitySet::All,
+        ScopeChain::unrestricted(),
+        bindings.clone(),
+        &call_ok,
+        1_795_400_010_200,
+    )?;
 
-    // 1a. 离线入队高危动作后，VerifiedPendingMark 必须已降级回 Active（旧 pre_receipt 失效）且严禁免检结项！
+    // 1a. 高危外发之后，VerifiedPendingMark 必须已降级回 Active（旧 pre_receipt 失效）且严禁免检结项！
     let after_queue = kernel.runs().get_run(run_ok.run_id).ok_or("缺少 run_ok")?;
     assert_eq!(after_queue.status, RunStatus::Active);
     assert!(after_queue.requires_clean_room_verifier());
@@ -1054,64 +992,19 @@ fn regression_round1_finding1_partition_outbox_enforces_clean_room_verifier_and_
     let stale_finalize_err = kernel
         .finalize_commit_with_receipt(&pre_receipt, 1_795_400_010_250)
         .err()
-        .ok_or("入队新外部写后旧候选收据必须失效")?;
+        .ok_or("新的外部写之后旧候选收据必须失效")?;
     assert_eq!(stale_finalize_err.code(), ErrorCode::VerificationFailed);
 
     let bypass_err = kernel
         .complete_commit_run_without_verifier(run_ok.run_id, 1_795_400_010_300)
         .err()
-        .ok_or("存在断网暂存高危动作的 Commit Run 严禁免检直接结项")?;
+        .ok_or("触及高危动作的 Commit Run 严禁免检直接结项")?;
     assert_eq!(bypass_err.code(), ErrorCode::VerificationFailed);
 
-    // 1b. run_aborted 也在离线时暂存一条高危动作，随后被中止 Aborted
-    let mut call_aborted =
-        CapabilityInvocation::new("world.public_dispatch", r#"{"target":"partner_abort"}"#);
-    call_aborted.idempotency_key = Some(String::from("idem-r1-abort"));
-    let _ = kernel.authorize_capability(
-        PrincipalRole::Worker,
-        Some(run_aborted.run_id),
-        CapabilitySet::All,
-        ScopeChain::unrestricted(),
-        bindings,
-        &call_aborted,
-        1_795_400_010_350,
-    );
-    let aborted_rec = kernel.abort_run(run_aborted.run_id, "用户取消任务", 1_795_400_010_400)?;
-    assert_eq!(aborted_rec.status, RunStatus::Aborted);
-
-    // 1c. 离线状态下，run_ok 通过断网洁净室 DAG 完成验收并签发 VerificationMark 进入 Completed
+    // 1b. run_ok 重新通过断网洁净室 DAG 完成验收并签发 VerificationMark 进入 Completed
     let completion = kernel.complete_commit_run(run_ok.run_id, Some(&dag), 1_795_400_010_500)?;
     assert_eq!(completion.final_status, RunStatus::Completed);
     assert!(completion.verification_mark.is_some());
-
-    // 1d. 恢复联网 Witnessed 纪元后排空 Outbox 并逐条对账签发写前幂等锁：
-    //     已通过洁净室签发 Mark 的 Completed Run 允许签发幂等令牌（重复提交自动幂等去重）；
-    //     已 Aborted 的 Run 条目必须被硬拒绝！
-    let witness_ep = Epoch::new(5);
-    kernel.set_lease_posture(LeasePosture::Witnessed {
-        witness_epoch: witness_ep,
-    });
-    let drained = kernel.drain_reconciled_outbox(witness_ep)?;
-    assert_eq!(drained.len(), 2);
-
-    let first_disp =
-        kernel.commit_reconciled_outbox_item(&drained[0], witness_ep, 1_795_400_010_600)?;
-    assert!(matches!(
-        first_disp,
-        ExternalWriteDisposition::PermittedNew { .. }
-    ));
-    let dup_disp =
-        kernel.commit_reconciled_outbox_item(&drained[0], witness_ep, 1_795_400_010_650)?;
-    assert!(matches!(
-        dup_disp,
-        ExternalWriteDisposition::DuplicateSuppressed { .. }
-    ));
-
-    let aborted_err = kernel
-        .commit_reconciled_outbox_item(&drained[1], witness_ep, 1_795_400_010_700)
-        .err()
-        .ok_or("已中止 Aborted Run 的暂存外发项必须被拒绝")?;
-    assert_eq!(aborted_err.code(), ErrorCode::VerificationFailed);
 
     Ok(())
 }
@@ -1120,12 +1013,7 @@ fn regression_round1_finding1_partition_outbox_enforces_clean_room_verifier_and_
 fn regression_round1_finding2_no_unpersisted_hlc_drift_and_rehydrate_resets_evolved_registry_and_checks_schema()
 -> TestResult {
     let tmp = TempDirGuard::new("glit_r1_f2_hlc_rehydrate")?;
-    let mut kernel = build_test_kernel(
-        &tmp,
-        LeasePosture::Witnessed {
-            witness_epoch: Epoch::new(1),
-        },
-    )?;
+    let mut kernel = build_test_kernel(&tmp)?;
 
     let ws = tmp.path().join("ws_drift");
     fs::create_dir_all(ws.join("skills"))?;
@@ -1249,12 +1137,7 @@ fn regression_round1_finding2_no_unpersisted_hlc_drift_and_rehydrate_resets_evol
 fn regression_round1_finding3_register_evolved_skill_blocks_cross_run_clobber_while_allowing_same_run_refinement()
 -> TestResult {
     let tmp = TempDirGuard::new("glit_r1_f3_skill_clobber")?;
-    let mut kernel = build_test_kernel(
-        &tmp,
-        LeasePosture::Witnessed {
-            witness_epoch: Epoch::new(1),
-        },
-    )?;
+    let mut kernel = build_test_kernel(&tmp)?;
 
     let ws_a = tmp.path().join("ws_run_a");
     let ws_b = tmp.path().join("ws_run_b");
