@@ -69,7 +69,8 @@ fn chunks_of(topic: &str, origin: &str, text: &str) -> impl Iterator<Item = Chun
     })
 }
 
-/// Markdown 与纯文本：按标题切段，没有标题的按空行切段；太短的段合进下一段。
+/// Markdown 与纯文本：按标题切段，没有标题的按空行切段。
+/// 太短的段合进下一段，最后剩下的合进上一段；整篇只有几个字也原样带进来。
 pub(crate) fn chunk_markdown(topic: &str, origin: &str, raw: &str) -> Vec<Chunk> {
     let body = raw
         .strip_prefix("---")
@@ -93,8 +94,15 @@ pub(crate) fn chunk_markdown(topic: &str, origin: &str, raw: &str) -> Vec<Chunk>
             current.push('\n');
         }
     }
-    if current.trim().chars().count() >= MIN_CHUNK_CHARS {
-        sections.push(current.trim().to_owned());
+    let last = current.trim();
+    match sections.last_mut() {
+        Some(previous) if last.chars().count() < MIN_CHUNK_CHARS => {
+            if !last.is_empty() {
+                previous.push('\n');
+                previous.push_str(last);
+            }
+        }
+        _ => sections.push(last.to_owned()),
     }
     sections
         .iter()
@@ -183,7 +191,7 @@ pub(crate) fn chunk_character_card(origin: &str, value: &Value) -> Option<Vec<Ch
         ("scenario", "场景"),
     ] {
         let text = data[field].as_str().unwrap_or_default().trim();
-        if text.chars().count() >= MIN_CHUNK_CHARS {
+        if !text.is_empty() {
             out.extend(chunks_of(
                 name,
                 origin,
@@ -441,6 +449,20 @@ mod tests {
         assert!(chunks[0].text.contains("发布日定在周四"));
         assert!(chunks[1].text.contains("迁移先在预发环境演练"));
         assert!(!chunks.iter().any(|c| c.text.contains("title: x")));
+    }
+
+    #[test]
+    fn a_few_words_are_never_dropped() {
+        let texts = |raw| {
+            chunk_markdown("a", "a.md", raw)
+                .into_iter()
+                .map(|c| c.text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(texts("她怕黑\n"), ["她怕黑"]);
+        let tail = texts("发布日定在周四，发版前跑完全量门禁。\n\n别忘了");
+        assert_eq!(tail, ["发布日定在周四，发版前跑完全量门禁。\n别忘了"]);
+        assert!(texts(" \n\n").is_empty());
     }
 
     #[test]
