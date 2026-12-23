@@ -218,7 +218,14 @@ pub struct DelegateRunResponse {
 /// One OS process lock for every writer and adoption stage. The fixed inode is
 /// outside both directories moved by adoption; never unlink it on shutdown.
 struct HomeLock {
-    _file: fs::File,
+    file: fs::File,
+}
+
+impl Drop for HomeLock {
+    /// 明确解锁：正在启动的子进程会短暂握着这个文件的副本，只关掉自己这份，锁还在。
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 impl HomeLock {
@@ -246,7 +253,7 @@ impl HomeLock {
         file.set_permissions(fs::Permissions::from_mode(0o600))
             .map_err(|_| denied())?;
         file.try_lock().map_err(|_| denied())?;
-        Ok(Self { _file: file })
+        Ok(Self { file })
     }
 }
 
