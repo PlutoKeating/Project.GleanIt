@@ -36,8 +36,8 @@ pub mod web_console;
 
 pub use daemon::{
     DaemonConfig, DaemonHandle, DaemonRuntimeInfo, DaemonStatus, DelegateRunRequest,
-    DelegateRunResponse, GleanItDaemon, export_offline_or_via_ipc, import_v1_offline_or_via_ipc,
-    resolve_gleanit_home, resolve_web_console_dir, restore_offline,
+    DelegateRunResponse, GleanItDaemon, export_offline_or_via_ipc, resolve_gleanit_home,
+    resolve_web_console_dir, restore_offline,
 };
 pub use fabric::{FabricNodesReport, FabricPeerRow, FabricStatus};
 pub use local_ipc::{IpcClient, IpcRequest, IpcResponse, validate_loopback_host_and_origin};

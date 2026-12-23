@@ -1140,6 +1140,19 @@ impl SharedDaemonCore {
         }
     }
 
+    /// 本人给他起名字、写自述。
+    pub(crate) fn sea_identity_set(&self, name: Option<&str>, about: Option<&str>) -> IpcResponse {
+        let home = self.config.gleanit_home.clone();
+        match self.with_state(|state| state.owner_set_identity(&home, name, about, now_unix_ms())) {
+            Some(Ok(_)) => match self.sea_self() {
+                IpcResponse::SeaSelf(view) => IpcResponse::SeaIdentitySet(view),
+                other => other,
+            },
+            Some(Err(err)) => from_error(&err),
+            None => error("STORAGE_ERROR", BUSY),
+        }
+    }
+
     pub(crate) fn sea_user(&self) -> IpcResponse {
         self.with_state(|state| IpcResponse::SeaUser(state.sea_user()))
             .unwrap_or_else(|| error("STORAGE_ERROR", BUSY))

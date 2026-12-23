@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gleanit_crypto::{PackCompartment, hex_encode};
-use gleanit_spine::{MaterializedMemory, MaterializedStore, SpineEngine};
+use gleanit_spine::{MaterializedStore, SpineEngine};
 use gleanit_types::{GleanItError, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -701,14 +701,6 @@ impl ConscienceArbiter {
                     "MEMORY 自由段零弹窗即时写入",
                     now_ms,
                 )?;
-                let updated_hlc = spine.local_hlc();
-                spine.store_mut().upsert_memory(&MaterializedMemory {
-                    memory_id: prop.target_id.clone(),
-                    category: String::from("memory"),
-                    authority: Authority::Memory.numeric(),
-                    content: prop.new_value.clone(),
-                    updated_hlc,
-                })?;
 
                 self.processed_keys
                     .insert(full_idem_key, ProposalStatus::Accepted);
@@ -872,14 +864,6 @@ impl ConscienceArbiter {
                     "有界段预算内零弹窗即时演化提交",
                     now_ms,
                 )?;
-                let updated_hlc = spine.local_hlc();
-                spine.store_mut().upsert_memory(&MaterializedMemory {
-                    memory_id: prop.target_id.clone(),
-                    category: prop.target_authority.as_str().to_ascii_lowercase(),
-                    authority: prop.target_authority.numeric(),
-                    content: prop.new_value.clone(),
-                    updated_hlc,
-                })?;
 
                 self.processed_keys
                     .insert(full_idem_key, ProposalStatus::Accepted);
@@ -1167,14 +1151,6 @@ impl ConscienceArbiter {
                 "满足 C 档多独立证据 + 冷却期 + 异构双 Reflector 门槛，自动升格 SELF_CORE",
                 now_ms,
             )?;
-            let updated_hlc = spine.local_hlc();
-            spine.store_mut().upsert_memory(&MaterializedMemory {
-                memory_id: prop.target_id.clone(),
-                category: String::from("self_core"),
-                authority: Authority::SelfCore.numeric(),
-                content: prop.new_value.clone(),
-                updated_hlc,
-            })?;
 
             self.last_core_change_by_target
                 .insert(prop.target_id.clone(), now_ms);

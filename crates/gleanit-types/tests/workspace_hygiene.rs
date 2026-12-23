@@ -190,7 +190,7 @@ fn workspace_enforces_forbid_unsafe_and_naming_conventions() -> TestResult {
 }
 
 #[test]
-fn frozen_spec_vectors_and_v1_fixtures_are_complete_and_valid() -> TestResult {
+fn frozen_spec_vectors_are_complete_and_valid() -> TestResult {
     let root = repo_root()?;
     let vectors_dir = root.join("spec/vectors");
 
@@ -220,18 +220,6 @@ fn frozen_spec_vectors_and_v1_fixtures_are_complete_and_valid() -> TestResult {
         .as_u64()
         .ok_or("缺少 padded_bucket_len")?;
     assert!(bucket_len >= 256 && bucket_len.is_power_of_two());
-
-    // 3. V1 synthetic fixtures
-    let fixtures_dir = root.join("crates/gleanit-spine/tests/fixtures");
-    let soul_spec: serde_json::Value = serde_json::from_str(&fs::read_to_string(
-        fixtures_dir.join("v1_soul_v14/.soul-spec.json"),
-    )?)?;
-    assert_eq!(soul_spec["version"], 14);
-    let memory_md = fs::read_to_string(fixtures_dir.join("v1_soul_v14/memories/MEMORY.md"))?;
-    assert!(memory_md.contains("\n§\n"));
-    let sample_sql = fs::read_to_string(fixtures_dir.join("v1_quetzal_sample.sql"))?;
-    assert!(sample_sql.contains("3399359240601601"));
-    assert!(sample_sql.contains("1489000737013761"));
 
     Ok(())
 }

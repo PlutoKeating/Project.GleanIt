@@ -17,7 +17,7 @@ use gleanit_daemon::host_connect::{
 use gleanit_daemon::host_hook::{HOST_CLAUDE_CODE, run_hook, run_status_line};
 use gleanit_daemon::{
     DaemonConfig, DelegateRunRequest, GleanItDaemon, IpcClient, IpcRequest, IpcResponse,
-    export_offline_or_via_ipc, import_v1_offline_or_via_ipc, resolve_gleanit_home, restore_offline,
+    export_offline_or_via_ipc, resolve_gleanit_home, restore_offline,
 };
 use gleanit_harness::{
     CodingAgentKind, DiscoveryConfig, discover_coding_agents, discover_coding_agents_patiently,
@@ -48,21 +48,20 @@ Commands:
   export      Export readable Markdown + Spine ZIP; with a passphrase it also carries a recovery bundle
   import      Restore an export into an empty home (asks for the export passphrase)
   approve     List what waits for your decision; approve <id> applies it, --deny drops it
+  identity    Say who he is: --name <name>, --about <file>; without flags, show it
   bring       Bring in notes, host rule files, chat exports and character cards as memories;
+              --about-me files them under what he knows about you;
               --undo <batch> takes a batch back out; --watch <dir> keeps a notes folder flowing in
   reflect     Have him look back on recent sessions now (normally runs by itself while you are away);
               --quiet stops him from bringing things up first, --speak-first turns it back on;
               --explore sends him out to read about something he got curious about (read-only);
               --quiet-hours 23-8 keeps both out of those hours (off to clear)
-  import-v1   Idempotently migrate legacy V1 soul repo and SQLite sessions
   login       Sign in with your browser; register this Agent or report pairing_required
   pair        Signed invitation pairing (start | join | approve | status | resume | cancel | revoke)
   nodes       List this Agent's devices and how each is connected
   sayit       Product: connect --projects id,id (or --all-projects) | reauthorize | status | disconnect | cancel | pull [--home DIR]
   jellit      Product: connect | reauthorize | status | disconnect | cancel; --purpose behavior|feedback
               Product data pull is not connected in this build.
-              本版本仅完成领域包的声明、校验与切换审计；
-              实机执行（紧急告警、引用强制、答案拦截）随 Runner 接入生效
 
 Host entry points (invoked by the attached host, not by people):
   hook        Host hook entry: reads the host event on stdin, never blocks the host
@@ -2104,11 +2103,13 @@ fn run_bring(args: &[String]) -> Result<()> {
     let mut home: Option<PathBuf> = None;
     let mut undo: Option<String> = None;
     let mut watch: Option<(PathBuf, bool)> = None;
+    let mut about_me = false;
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
             "--home" => home = Some(PathBuf::from(parse_flag_value(args, &mut i, "--home")?)),
+            "--about-me" => about_me = true,
             "--undo" => undo = Some(parse_flag_value(args, &mut i, "--undo")?.clone()),
             "--watch" => {
                 watch = Some((
@@ -2173,7 +2174,7 @@ fn run_bring(args: &[String]) -> Result<()> {
     if paths.is_empty() {
         return Err(GleanItError::StorageError {
             detail: String::from(
-                "用法: glit bring <文件或目录>...（Markdown、纯文本、对话导出的 conversations.json、角色卡 JSON 或 PNG）；glit bring --undo <批次>；glit bring --watch <目录> 一直看着一个笔记目录（--unwatch 取消）",
+                "用法: glit bring <文件或目录>...（Markdown、纯文本、对话导出的 conversations.json、角色卡 JSON 或 PNG）；--about-me 把这些记进「关于我」；glit bring --undo <批次>；glit bring --watch <目录> 一直看着一个笔记目录（--unwatch 取消）",
             ),
         });
     }
@@ -2181,7 +2182,7 @@ fn run_bring(args: &[String]) -> Result<()> {
         .into_iter()
         .map(|p| fs::canonicalize(&p).unwrap_or(p))
         .collect();
-    match client.call(&IpcRequest::ImportNotes { paths })? {
+    match client.call(&IpcRequest::ImportNotes { paths, about_me })? {
         IpcResponse::ImportNotes(report) => {
             println!(
                 "带进来 {} 条（来自 {} 个文件），批次 {}。不想要了：glit bring --undo {}",
@@ -2284,6 +2285,57 @@ fn run_reflect(args: &[String]) -> Result<()> {
     }
 }
 
+/// `glit identity`：给他起名字、写自述；不带参数就看现在的样子。
+fn run_identity(args: &[String]) -> Result<()> {
+    let mut home: Option<PathBuf> = None;
+    let mut name: Option<String> = None;
+    let mut about: Option<String> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--home" => home = Some(PathBuf::from(parse_flag_value(args, &mut i, "--home")?)),
+            "--name" => name = Some(parse_flag_value(args, &mut i, "--name")?.clone()),
+            "--about" => {
+                let path = parse_flag_value(args, &mut i, "--about")?;
+                about = Some(
+                    fs::read_to_string(path).map_err(|e| GleanItError::StorageError {
+                        detail: format!("读不了自述文件 {path}: {e}"),
+                    })?,
+                );
+            }
+            other => {
+                return Err(GleanItError::StorageError {
+                    detail: format!(
+                        "用法: glit identity [--name 名字] [--about 文件]（不认识 {other}）"
+                    ),
+                });
+            }
+        }
+        i += 1;
+    }
+    let client = require_daemon(&resolve_gleanit_home(home))?;
+    let request = if name.is_none() && about.is_none() {
+        IpcRequest::SeaSelf
+    } else {
+        IpcRequest::SeaIdentitySet { name, about }
+    };
+    match client.call(&request)? {
+        IpcResponse::SeaSelf(view) | IpcResponse::SeaIdentitySet(view) => {
+            if view.identity.is_empty() {
+                println!("他还没有名字。用 glit identity --name <名字> 给他起一个。");
+            }
+            for block in &view.identity {
+                println!("{}：{}", block.label, block.text);
+            }
+            Ok(())
+        }
+        IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),
+        other => Err(GleanItError::StorageError {
+            detail: format!("意外的回答: {other:?}"),
+        }),
+    }
+}
+
 /// `glit import <导出包>`：把导出恢复进一个空的家目录。
 fn run_import(args: &[String]) -> Result<()> {
     let mut home: Option<PathBuf> = None;
@@ -2379,61 +2431,6 @@ fn run_export(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn run_import_v1(args: &[String]) -> Result<()> {
-    let mut home: Option<PathBuf> = None;
-    let mut soul_dir: Option<PathBuf> = None;
-    let mut db_paths = Vec::<PathBuf>::new();
-
-    let mut i = 0usize;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--home" => {
-                i += 1;
-                let v = args.get(i).ok_or_else(|| GleanItError::StorageError {
-                    detail: String::from("--home 缺少目录参数"),
-                })?;
-                home = Some(PathBuf::from(v));
-            }
-            "--soul-dir" => {
-                i += 1;
-                let v = args.get(i).ok_or_else(|| GleanItError::StorageError {
-                    detail: String::from("--soul-dir 缺少目录参数"),
-                })?;
-                soul_dir = Some(PathBuf::from(v));
-            }
-            "--db" => {
-                i += 1;
-                let v = args.get(i).ok_or_else(|| GleanItError::StorageError {
-                    detail: String::from("--db 缺少数据库路径参数"),
-                })?;
-                db_paths.push(PathBuf::from(v));
-            }
-            other => {
-                return Err(GleanItError::StorageError {
-                    detail: format!("glit import-v1 未知参数: {other}"),
-                });
-            }
-        }
-        i += 1;
-    }
-
-    let soul = soul_dir.ok_or_else(|| GleanItError::StorageError {
-        detail: String::from("用法: glit import-v1 --soul-dir <dir> [--db <path>...]"),
-    })?;
-    let glit_home = resolve_gleanit_home(home);
-    let (report, via_ipc) = import_v1_offline_or_via_ipc(&glit_home, Path::new(&soul), &db_paths)?;
-    println!(
-        "import-v1 complete (mode={}): events={}, memories={}, threads={}, messages={}, skipped_duplicates={}",
-        if via_ipc { "ipc" } else { "offline" },
-        report.imported_events,
-        report.memories_imported,
-        report.threads_imported,
-        report.messages_imported,
-        report.skipped_duplicates
-    );
-    Ok(())
-}
-
 fn parse_optional_home(args: &[String]) -> Result<Option<PathBuf>> {
     let mut home = None;
     let mut i = 0usize;
@@ -2509,7 +2506,7 @@ fn dispatch_cli(raw_args: Vec<String>) -> Result<()> {
         "mcp" => run_host_mcp(rest),
         "statusline" => run_host_status_line(rest),
         "export" => run_export(rest),
-        "import-v1" => run_import_v1(rest),
+        "identity" => run_identity(rest),
         "login" => run_login(rest),
         "pair" => run_pair(rest),
         "nodes" => run_nodes(rest),

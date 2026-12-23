@@ -2,7 +2,7 @@
 //!
 //! 导出包里有三样东西：
 //! 1. **人读得懂的海**（`海/*.md`）：他是谁、关于你、往事、底线。不靠任何软件也读得到。
-//! 2. **签名的事件与物化视图**（`.gleanit-spine/`）：用纪元密钥加密，与原来逐条一致。
+//! 2. **签名的事件**（`.gleanit-spine/`）：用纪元密钥加密，与原来逐条一致。
 //! 3. **恢复包**（`.gleanit-recovery/bundle.json`）：身份、密钥与每个条目的钥匙，
 //!    用本人口令封存。没有口令，这份导出只能读、不能恢复。
 //!
@@ -44,8 +44,7 @@ pub(crate) struct RecoveryPayload {
     pub membership_state_json: Option<String>,
     /// 每个条目的钥匙：私有状态块的名字与内容。
     pub entry_keys: Vec<(String, String)>,
-    /// 应急找回所需的签名密文历史；旧恢复包没有此字段时保持兼容。
-    #[serde(default)]
+    /// 应急找回所需的签名密文历史。
     pub spine_packs: Vec<SealedPackfile>,
     /// 本机的检索索引。
     pub graph_json_v2: String,

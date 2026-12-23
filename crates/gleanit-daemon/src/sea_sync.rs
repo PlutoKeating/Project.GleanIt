@@ -23,9 +23,6 @@ impl SharedDaemonCore {
             if store.get_private_blob(&name)?.is_some() {
                 store.delete_private_blob(&name)?;
             }
-            // A previous attempt may have committed key deletion before the
-            // memory/FTS transaction failed. Retry plaintext cleanup independently.
-            store.delete_memory(&id)?;
         }
         let Some(replayed) = journal::replay(guard.kernel.spine_mut())? else {
             return Ok(false);

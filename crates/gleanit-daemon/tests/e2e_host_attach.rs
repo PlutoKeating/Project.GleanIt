@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use gleanit_daemon::{DaemonConfig, GleanItDaemon, IpcClient, IpcRequest, IpcResponse};
+use gleanit_daemon::{DaemonConfig, GleanItDaemon, IpcClient};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -37,10 +37,6 @@ impl Drop for TempGuard {
 
 fn glit() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_glit"))
-}
-
-fn fixture_soul() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../gleanit-spine/tests/fixtures/v1_soul_v14")
 }
 
 /// 一个只认得插件子命令的假 `claude`：把每次调用记进日志，回一行宿主格式的成功结果。
@@ -234,18 +230,7 @@ fn injected_context(output: &Output) -> Result<String, Box<dyn Error>> {
 fn start_daemon_with_fixture(rig: &Rig) -> Result<gleanit_daemon::DaemonHandle, Box<dyn Error>> {
     let daemon = GleanItDaemon::start(DaemonConfig::new(rig.glit_home.clone()))?;
     let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
-    match client.call(&IpcRequest::ImportV1 {
-        soul_dir: fixture_soul(),
-        db_paths: Vec::new(),
-    })? {
-        IpcResponse::ImportV1(report) => {
-            assert!(
-                report.memories_imported >= 5,
-                "夹具里的记忆应当导入: {report:?}"
-            );
-        }
-        other => return Err(format!("导入夹具失败: {other:?}").into()),
-    }
+    common::seed_sea(&client)?;
     Ok(daemon)
 }
 
@@ -288,7 +273,7 @@ fn a_claude_code_session_gets_his_core_then_relevant_memories_and_survives_compa
     assert!(start.status.success());
     let core = injected_context(&start)?;
     assert!(core.contains("<ewave_pinned>"), "开场应带入核心: {core}");
-    assert!(core.contains("青羽"), "他的名字来自带进来的灵魂: {core}");
+    assert!(core.contains("青羽"), "开场要带上他的名字: {core}");
     assert!(
         core.contains("诚实、审慎与好奇心"),
         "自述应在核心里: {core}"
@@ -599,17 +584,25 @@ fn what_he_knows_survives_a_hard_kill_and_keys_live_apart_from_the_snapshot() ->
     );
     let _guard = DaemonProcessGuard(&rig);
 
-    let soul = fixture_soul();
-    let import = rig.glit(
-        &["import-v1", "--soul-dir", &soul.to_string_lossy()],
-        None,
-        &[],
-    )?;
-    assert!(
-        import.status.success(),
-        "导入失败: {}",
-        String::from_utf8_lossy(&import.stderr)
-    );
+    let fixture = common::sea_fixture();
+    let (about, past) = (fixture.join("about.md"), fixture.join("past.md"));
+    for args in [
+        vec![
+            "identity",
+            "--name",
+            "青羽",
+            "--about",
+            &about.to_string_lossy(),
+        ],
+        vec!["bring", &past.to_string_lossy()],
+    ] {
+        let out = rig.glit(&args, None, &[])?;
+        assert!(
+            out.status.success(),
+            "glit {args:?} 失败: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 
     // 强杀：不给守护进程任何收尾的机会。
     let status = rig.glit(&["status", "--json"], None, &[])?;
@@ -631,7 +624,7 @@ fn what_he_knows_survives_a_hard_kill_and_keys_live_apart_from_the_snapshot() ->
         String::from_utf8_lossy(&up_again.stderr)
     );
 
-    // 导入的东西是经变更事件写进脊柱的，强杀之后重放就都在。
+    // 写下的东西都经变更事件进了脊柱，强杀之后重放就都在。
     let core = hook_context(
         &rig,
         &json!({"hook_event_name": "SessionStart", "session_id": "after-kill", "source": "startup"}),

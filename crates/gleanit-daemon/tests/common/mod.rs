@@ -11,6 +11,34 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// 合成的一片海：`about.md` 是自述，`past.md` 是往事，`you.md` 是关于本人的。
+pub fn sea_fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sea")
+}
+
+/// 按本人会用的入口播种一片海：起名字、写自述、带进笔记。
+pub fn seed_sea(client: &gleanit_daemon::IpcClient) -> Result<(), Box<dyn std::error::Error>> {
+    use gleanit_daemon::{IpcRequest, IpcResponse};
+    let fixture = sea_fixture();
+    let named = client.call(&IpcRequest::SeaIdentitySet {
+        name: Some(String::from("青羽")),
+        about: Some(std::fs::read_to_string(fixture.join("about.md"))?),
+    })?;
+    if !matches!(named, IpcResponse::SeaIdentitySet(_)) {
+        return Err(format!("写不进名字与自述: {named:?}").into());
+    }
+    for (file, about_me, expected) in [("past.md", false, 3), ("you.md", true, 2)] {
+        match client.call(&IpcRequest::ImportNotes {
+            paths: vec![fixture.join(file)],
+            about_me,
+        })? {
+            IpcResponse::ImportNotes(report) if report.added == expected => {}
+            other => return Err(format!("带不进 {file}: {other:?}").into()),
+        }
+    }
+    Ok(())
+}
+
 /// Unix 域套接字路径预算：`sun_path` 上限 108 字节，预留嵌套片段与安全余量后按 100 校验。
 pub const UNIX_SOCKET_PATH_BUDGET: usize = 100;
 

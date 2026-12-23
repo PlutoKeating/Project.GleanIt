@@ -407,7 +407,6 @@ fn web_rpc_enforces_method_allowlist_and_web_token_cannot_touch_admin_ipc() -> T
 
     for method in [
         "export",
-        "import_v1",
         "fabric_login",
         "fabric_pair_start",
         "group_list",

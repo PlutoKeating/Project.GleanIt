@@ -2205,20 +2205,30 @@ fn governance_child_probe() {
     fs::write(&out_path, report.to_string()).expect("写入治理面探针报告");
 }
 
-/// 起真实守护进程并导入 V1 夹具，得到一片有内容的海。
+/// 起真实守护进程并播种一片合成的海。
 fn seeded_daemon(tag: &str) -> (TempDir, gleanit_daemon::DaemonHandle, IpcClient) {
     let home = TempDir::new(tag);
     let daemon = start_real_daemon(&home.path().join("h"));
     let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
-    let soul = manifest_dir().join("../../crates/gleanit-spine/tests/fixtures/v1_soul_v14");
-    if let IpcResponse::Error { code, detail } = client
-        .call(&IpcRequest::ImportV1 {
-            soul_dir: soul,
-            db_paths: Vec::new(),
-        })
-        .expect("导入 V1 夹具")
-    {
-        panic!("导入 V1 夹具失败: {code} {detail}")
+    let fixture = manifest_dir().join("../../crates/gleanit-daemon/tests/fixtures/sea");
+    for request in [
+        IpcRequest::SeaIdentitySet {
+            name: Some(String::from("青羽")),
+            about: Some(fs::read_to_string(fixture.join("about.md")).expect("读自述夹具")),
+        },
+        IpcRequest::ImportNotes {
+            paths: vec![fixture.join("past.md")],
+            about_me: false,
+        },
+        IpcRequest::ImportNotes {
+            paths: vec![fixture.join("you.md")],
+            about_me: true,
+        },
+    ] {
+        if let IpcResponse::Error { code, detail } = client.call(&request).expect("播种一片海")
+        {
+            panic!("播种一片海失败: {code} {detail}")
+        }
     }
     (home, daemon, client)
 }

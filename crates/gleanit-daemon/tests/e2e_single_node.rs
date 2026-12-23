@@ -23,7 +23,6 @@ use gleanit_harness::GatewayUpstreamEndpoints;
 use gleanit_kernel::CleanRoomVerifierDag;
 use gleanit_sandbox::SandboxCommand;
 use gleanit_spine::{MaterializedStore, RusqliteWalStore};
-use rusqlite::Connection;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -53,15 +52,6 @@ fn write_executable_script(path: &Path, body: &str) -> Result<(), Box<dyn Error>
     fs::write(path, body)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
     Ok(())
-}
-
-fn repo_root() -> Result<PathBuf, Box<dyn Error>> {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest_dir
-        .parent()
-        .and_then(Path::parent)
-        .ok_or("无法定位工作区根目录")?;
-    Ok(root.to_path_buf())
 }
 
 struct MockUpstreamServer {
@@ -376,17 +366,6 @@ echo 'GLIT_VERIFIER_REPORT: {"executed_tests": 4, "passed_tests": 4, "failed_tes
         "#!/bin/sh\necho 'GLIT_VERIFIER_REPORT: {\"executed_tests\": 0, \"passed_tests\": 0, \"failed_tests\": 0}'\n",
     )?;
 
-    // 准备合成 V1 SQLite 会话数据库夹具用于 `glit import-v1`
-    let root = repo_root()?;
-    let v1_soul_dir = root.join("crates/gleanit-spine/tests/fixtures/v1_soul_v14");
-    let v1_sql =
-        fs::read_to_string(root.join("crates/gleanit-spine/tests/fixtures/v1_quetzal_sample.sql"))?;
-    let v1_db_path = tmp.path().join("legacy_v1.db");
-    {
-        let conn = Connection::open(&v1_db_path)?;
-        conn.execute_batch(&v1_sql)?;
-    }
-
     let glit_bin = PathBuf::from(env!("CARGO_BIN_EXE_glit"));
     let daemon_bin = PathBuf::from(env!("CARGO_BIN_EXE_gleanitd"));
 
@@ -426,22 +405,17 @@ echo 'GLIT_VERIFIER_REPORT: {"executed_tests": 4, "passed_tests": 4, "failed_tes
         "glit agents 必须在 <10ms 内返回"
     );
 
-    // 3. 在线薄客户端模式执行 `glit import-v1`（零 SQLITE_BUSY！）
-    let import_out = Command::new(&glit_bin)
+    // 3. 守护进程在线时给他起名字
+    let identity_out = Command::new(&glit_bin)
         .env("GLEANIT_HOME", &glit_home)
-        .args([
-            "import-v1",
-            "--soul-dir",
-            &v1_soul_dir.to_string_lossy(),
-            "--db",
-            &v1_db_path.to_string_lossy(),
-        ])
+        .args(["identity", "--name", "青羽"])
         .output()?;
     assert!(
-        import_out.status.success(),
-        "在线 glit import-v1 失败: {}",
-        String::from_utf8_lossy(&import_out.stderr)
+        identity_out.status.success(),
+        "glit identity 失败: {}",
+        String::from_utf8_lossy(&identity_out.stderr)
     );
+    assert!(String::from_utf8_lossy(&identity_out.stdout).contains("名字：青羽"));
 
     // 4. 自家对话入口不存在：`glit chat` 不是合法子命令，守护进程也没有对话接口，
     //    因此守护进程自身从不向上游模型发请求。
@@ -611,7 +585,7 @@ echo 'GLIT_VERIFIER_REPORT: {"executed_tests": 4, "passed_tests": 4, "failed_tes
     {
         let zf = File::open(&offline_zip)?;
         let mut archive = zip::ZipArchive::new(zf)?;
-        assert!(archive.by_name("SOUL.md").is_ok());
+        assert!(archive.by_name("海/他.md").is_ok());
         let mut manifest_entry = archive.by_name(".gleanit-spine/manifest.json")?;
         let mut manifest_raw = Vec::new();
         manifest_entry.read_to_end(&mut manifest_raw)?;

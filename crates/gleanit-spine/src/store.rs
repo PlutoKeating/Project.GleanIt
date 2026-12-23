@@ -3,48 +3,12 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use gleanit_crypto::{PackCompartment, SealedPackfile, hex_decode_fixed, hex_encode};
-use gleanit_types::{
-    AgentId, ArtifactId, DeviceId, GleanItError, HlcTimestamp, Result, RunId, ThreadId,
-};
+use gleanit_types::{AgentId, ArtifactId, DeviceId, GleanItError, HlcTimestamp, Result, RunId};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::ledger::{SpineCheckpoint, SpineEvent, SpineEventHeader};
-
-/// 物化记忆条目。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MaterializedMemory {
-    pub memory_id: String,
-    pub category: String,
-    pub authority: u8,
-    pub content: String,
-    pub updated_hlc: HlcTimestamp,
-}
-
-/// 物化会话线程记录。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MaterializedThread {
-    pub thread_id: ThreadId,
-    pub legacy_key: String,
-    pub title: String,
-    pub channel: String,
-    pub created_ms: u64,
-    pub updated_ms: u64,
-    pub archived: bool,
-}
-
-/// 物化消息记录。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MaterializedMessage {
-    pub message_id: String,
-    pub thread_key: String,
-    pub role: String,
-    pub channel: String,
-    pub body_origin: String,
-    pub content: String,
-    pub ts_ms: u64,
-}
 
 /// 物化 `Run` 执行断点记录。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,43 +83,14 @@ pub trait MaterializedStore {
     fn latest_checkpoint(&self) -> Result<Option<SpineCheckpoint>>;
     fn list_checkpoints(&self) -> Result<Vec<SpineCheckpoint>>;
 
-    fn upsert_memory(&mut self, memory: &MaterializedMemory) -> Result<()>;
-    /// 删除一条物化的记忆及其全文索引，并把腾出的页清零。不存在时不算错误。
-    fn delete_memory(&mut self, memory_id: &str) -> Result<()>;
-    fn list_memories(&self) -> Result<Vec<MaterializedMemory>>;
-    fn search_memories_fts(&self, query: &str, limit: usize) -> Result<Vec<MaterializedMemory>>;
-
-    fn upsert_thread(&mut self, thread: &MaterializedThread) -> Result<()>;
-    fn list_threads(&self) -> Result<Vec<MaterializedThread>>;
-
-    fn upsert_message(&mut self, message: &MaterializedMessage) -> Result<()>;
-    fn list_messages(&self, thread_key: Option<&str>) -> Result<Vec<MaterializedMessage>>;
-    fn search_messages_fts(&self, query: &str, limit: usize) -> Result<Vec<MaterializedMessage>>;
-
     fn upsert_run(&mut self, run: &MaterializedRun) -> Result<()>;
     fn list_runs(&self) -> Result<Vec<MaterializedRun>>;
 
-    fn upsert_markdown_doc(
-        &mut self,
-        rel_path: &str,
-        content: &str,
-        updated_hlc: HlcTimestamp,
-    ) -> Result<()>;
-    fn list_markdown_docs(&self) -> Result<Vec<(String, String)>>;
-
-    /// 不可导出的私有状态块（群组 MLS 私钥材料等）：仅存于本地脊柱库，绝不进入可读 ZIP 导出。
+    /// 不可导出的私有状态块（条目钥匙、产品令牌等）：仅存于本地脊柱库，绝不进入可读 ZIP 导出。
     fn put_private_blob(&mut self, blob_key: &str, payload_json: &str) -> Result<()>;
     fn get_private_blob(&self, blob_key: &str) -> Result<Option<String>>;
     /// 删除一个私有状态块，并要求存储把腾出的页清零：条目钥匙就放在这里，删除必须是真删。
     fn delete_private_blob(&mut self, blob_key: &str) -> Result<()>;
-
-    fn has_v1_import_digest(&self, digest: &ArtifactId) -> Result<bool>;
-    fn record_v1_import_digest(
-        &mut self,
-        digest: &ArtifactId,
-        source_kind: &str,
-        source_key: &str,
-    ) -> Result<()>;
 }
 
 /// 需要多行原子提交与精确族删除的本地私有状态能力。
@@ -295,11 +230,6 @@ fn parse_compartment(s: &str) -> Result<PackCompartment> {
     }
 }
 
-fn escape_fts_phrase(query: &str) -> String {
-    let escaped = query.replace('"', "\"\"");
-    format!("\"{escaped}\"")
-}
-
 /// 基于 `rusqlite` `journal_mode = WAL` + `FTS5 trigram` 的本地物化存储实现。
 pub struct RusqliteWalStore {
     conn: Connection,
@@ -369,50 +299,6 @@ impl RusqliteWalStore {
                 checkpoint_json TEXT NOT NULL
             );
 
-            CREATE TABLE IF NOT EXISTS memories (
-                memory_id TEXT PRIMARY KEY,
-                category TEXT NOT NULL,
-                authority INTEGER NOT NULL,
-                content TEXT NOT NULL,
-                updated_hlc_hex TEXT NOT NULL
-            );
-
-            CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
-                memory_id UNINDEXED,
-                category,
-                content,
-                tokenize = 'trigram'
-            );
-
-            CREATE TABLE IF NOT EXISTS threads (
-                legacy_key TEXT PRIMARY KEY,
-                thread_id TEXT NOT NULL,
-                title TEXT NOT NULL,
-                channel TEXT NOT NULL,
-                created_ms INTEGER NOT NULL,
-                updated_ms INTEGER NOT NULL,
-                archived INTEGER NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS messages (
-                message_id TEXT PRIMARY KEY,
-                thread_key TEXT NOT NULL,
-                role TEXT NOT NULL,
-                channel TEXT NOT NULL,
-                body_origin TEXT NOT NULL,
-                content TEXT NOT NULL,
-                ts_ms INTEGER NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_messages_thread_ts ON messages(thread_key, ts_ms);
-
-            CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-                message_id UNINDEXED,
-                thread_key UNINDEXED,
-                role,
-                content,
-                tokenize = 'trigram'
-            );
-
             CREATE TABLE IF NOT EXISTS runs (
                 run_id TEXT PRIMARY KEY,
                 mode TEXT NOT NULL,
@@ -427,26 +313,7 @@ impl RusqliteWalStore {
                 payload_json TEXT NOT NULL,
                 updated_hlc_hex TEXT NOT NULL
             );
-
-            CREATE TABLE IF NOT EXISTS markdown_docs (
-                rel_path TEXT PRIMARY KEY,
-                content TEXT NOT NULL,
-                updated_hlc_hex TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS v1_import_dedup (
-                digest_hex TEXT PRIMARY KEY,
-                source_kind TEXT NOT NULL,
-                source_key TEXT NOT NULL
-            );
             ",
-        )
-        .map_err(sql_err)?;
-
-        // 全文索引默认只给删掉的行打标记，词条还留在索引里；要求它删的时候把词条一并拿掉。
-        conn.execute(
-            "INSERT INTO memories_fts(memories_fts, rank) VALUES('secure-delete', 1);",
-            [],
         )
         .map_err(sql_err)?;
 
@@ -476,60 +343,6 @@ impl RusqliteWalStore {
         self.conn
             .query_row("PRAGMA journal_mode;", [], |row| row.get(0))
             .map_err(sql_err)
-    }
-
-    /// 本机设备名下 AAD 纪元与包内任一事件纪元不一致的包。旧版封包把一个分舱的
-    /// 未封包事件一律按当前纪元打包，跨 `EpochKey[e]` 轮换时会产生这种包，对端会整包
-    /// 拒收。只处理本机自己的包：只有本机能按纪元重新封包它们。
-    pub fn misgrouped_pack_ids(&self, device_id: DeviceId) -> Result<Vec<ArtifactId>> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT p.pack_id FROM packfiles p
-                 WHERE p.device_id = ?1 AND EXISTS (
-                     SELECT 1 FROM spine_events e
-                     WHERE e.pack_id = p.pack_id AND e.epoch <> p.epoch
-                 )
-                 ORDER BY p.first_seq ASC, p.pack_id ASC;",
-            )
-            .map_err(sql_err)?;
-        let rows = stmt
-            .query_map(params![device_id.to_string()], |row| {
-                row.get::<_, String>(0)
-            })
-            .map_err(sql_err)?;
-        let mut out = Vec::new();
-        for item in rows {
-            out.push(ArtifactId::from_hex(&item.map_err(sql_err)?)?);
-        }
-        Ok(out)
-    }
-
-    /// 删掉本机混纪元包的记录并把事件退回未封包状态，下一次 `seal_checkpoint` 按纪元
-    /// 重建。事件本身的签名、序号与哈希链不变。
-    pub fn discard_misgrouped_packs(&mut self, device_id: DeviceId) -> Result<usize> {
-        let ids = self.misgrouped_pack_ids(device_id)?;
-        if ids.is_empty() {
-            return Ok(0);
-        }
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(sql_err)?;
-        for pack_id in &ids {
-            tx.execute(
-                "UPDATE spine_events SET pack_id = NULL WHERE pack_id = ?1;",
-                params![pack_id.to_hex()],
-            )
-            .map_err(sql_err)?;
-            tx.execute(
-                "DELETE FROM packfiles WHERE pack_id = ?1;",
-                params![pack_id.to_hex()],
-            )
-            .map_err(sql_err)?;
-        }
-        tx.commit().map_err(sql_err)?;
-        Ok(ids.len())
     }
 
     /// 本机是否还有未封包事件。对端只能按包取历史，所以有未封包事件就必须先封包。
@@ -1209,431 +1022,6 @@ impl MaterializedStore for RusqliteWalStore {
         Ok(out)
     }
 
-    fn upsert_memory(&mut self, memory: &MaterializedMemory) -> Result<()> {
-        let tx = self.conn.transaction().map_err(sql_err)?;
-        tx.execute(
-            "INSERT INTO memories (memory_id, category, authority, content, updated_hlc_hex)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(memory_id) DO UPDATE SET
-                category = excluded.category,
-                authority = excluded.authority,
-                content = excluded.content,
-                updated_hlc_hex = excluded.updated_hlc_hex;",
-            params![
-                &memory.memory_id,
-                &memory.category,
-                i64::from(memory.authority),
-                &memory.content,
-                memory.updated_hlc.to_hex(),
-            ],
-        )
-        .map_err(sql_err)?;
-        tx.execute(
-            "DELETE FROM memories_fts WHERE memory_id = ?1;",
-            params![&memory.memory_id],
-        )
-        .map_err(sql_err)?;
-        tx.execute(
-            "INSERT INTO memories_fts (memory_id, category, content) VALUES (?1, ?2, ?3);",
-            params![&memory.memory_id, &memory.category, &memory.content],
-        )
-        .map_err(sql_err)?;
-        tx.commit().map_err(sql_err)?;
-        Ok(())
-    }
-
-    fn list_memories(&self) -> Result<Vec<MaterializedMemory>> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT memory_id, category, authority, content, updated_hlc_hex
-                 FROM memories ORDER BY memory_id ASC;",
-            )
-            .map_err(sql_err)?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, u8>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                ))
-            })
-            .map_err(sql_err)?;
-        let mut out = Vec::new();
-        for item in rows {
-            let (memory_id, category, authority, content, hlc_hex) = item.map_err(sql_err)?;
-            out.push(MaterializedMemory {
-                memory_id,
-                category,
-                authority,
-                content,
-                updated_hlc: HlcTimestamp::from_hex(&hlc_hex)?,
-            });
-        }
-        Ok(out)
-    }
-
-    fn delete_memory(&mut self, memory_id: &str) -> Result<()> {
-        self.conn
-            .pragma_update(None, "secure_delete", "ON")
-            .map_err(sql_err)?;
-        let tx = self.conn.transaction().map_err(sql_err)?;
-        tx.execute(
-            "DELETE FROM memories_fts WHERE memory_id = ?1;",
-            params![memory_id],
-        )
-        .map_err(sql_err)?;
-        tx.execute(
-            "DELETE FROM memories WHERE memory_id = ?1;",
-            params![memory_id],
-        )
-        .map_err(sql_err)?;
-        tx.commit().map_err(sql_err)?;
-        self.purge_freed_pages()
-    }
-
-    fn search_memories_fts(&self, query: &str, limit: usize) -> Result<Vec<MaterializedMemory>> {
-        let trimmed = query.trim();
-        if trimmed.is_empty() || limit == 0 {
-            return Ok(Vec::new());
-        }
-        let lim = u64_to_i64(limit as u64);
-        let mut out = Vec::new();
-
-        if trimmed.chars().count() >= 3 {
-            let fts_q = escape_fts_phrase(trimmed);
-            let mut stmt = self
-                .conn
-                .prepare(
-                    "SELECT m.memory_id, m.category, m.authority, m.content, m.updated_hlc_hex
-                     FROM memories_fts f
-                     JOIN memories m ON m.memory_id = f.memory_id
-                     WHERE memories_fts MATCH ?1
-                     ORDER BY rank
-                     LIMIT ?2;",
-                )
-                .map_err(sql_err)?;
-            let rows = stmt
-                .query_map(params![fts_q, lim], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, u8>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
-                    ))
-                })
-                .map_err(sql_err)?;
-            for item in rows {
-                let (memory_id, category, authority, content, hlc_hex) = item.map_err(sql_err)?;
-                out.push(MaterializedMemory {
-                    memory_id,
-                    category,
-                    authority,
-                    content,
-                    updated_hlc: HlcTimestamp::from_hex(&hlc_hex)?,
-                });
-            }
-        } else {
-            let like_pat = format!("%{trimmed}%");
-            let mut stmt = self
-                .conn
-                .prepare(
-                    "SELECT memory_id, category, authority, content, updated_hlc_hex
-                     FROM memories WHERE content LIKE ?1 ORDER BY memory_id ASC LIMIT ?2;",
-                )
-                .map_err(sql_err)?;
-            let rows = stmt
-                .query_map(params![like_pat, lim], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, u8>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
-                    ))
-                })
-                .map_err(sql_err)?;
-            for item in rows {
-                let (memory_id, category, authority, content, hlc_hex) = item.map_err(sql_err)?;
-                out.push(MaterializedMemory {
-                    memory_id,
-                    category,
-                    authority,
-                    content,
-                    updated_hlc: HlcTimestamp::from_hex(&hlc_hex)?,
-                });
-            }
-        }
-        Ok(out)
-    }
-
-    fn upsert_thread(&mut self, thread: &MaterializedThread) -> Result<()> {
-        self.conn
-            .execute(
-                "INSERT INTO threads (legacy_key, thread_id, title, channel, created_ms, updated_ms, archived)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                 ON CONFLICT(legacy_key) DO UPDATE SET
-                    title = CASE WHEN excluded.updated_ms >= threads.updated_ms THEN excluded.title ELSE threads.title END,
-                    channel = CASE WHEN excluded.updated_ms >= threads.updated_ms THEN excluded.channel ELSE threads.channel END,
-                    created_ms = CASE
-                        WHEN excluded.created_ms > 0 AND (threads.created_ms = 0 OR excluded.created_ms < threads.created_ms)
-                        THEN excluded.created_ms
-                        ELSE threads.created_ms
-                    END,
-                    archived = CASE WHEN excluded.updated_ms >= threads.updated_ms THEN excluded.archived ELSE threads.archived END,
-                    updated_ms = MAX(threads.updated_ms, excluded.updated_ms);",
-                params![
-                    &thread.legacy_key,
-                    thread.thread_id.to_string(),
-                    &thread.title,
-                    &thread.channel,
-                    u64_to_i64(thread.created_ms),
-                    u64_to_i64(thread.updated_ms),
-                    i64::from(thread.archived),
-                ],
-            )
-            .map_err(sql_err)?;
-        Ok(())
-    }
-
-    fn list_threads(&self) -> Result<Vec<MaterializedThread>> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT legacy_key, thread_id, title, channel, created_ms, updated_ms, archived
-                 FROM threads ORDER BY created_ms ASC, legacy_key ASC;",
-            )
-            .map_err(sql_err)?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, i64>(4)?,
-                    r.get::<_, i64>(5)?,
-                    r.get::<_, i64>(6)?,
-                ))
-            })
-            .map_err(sql_err)?;
-        let mut out = Vec::new();
-        for item in rows {
-            let (legacy_key, tid_str, title, channel, c_ms, u_ms, arch) = item.map_err(sql_err)?;
-            out.push(MaterializedThread {
-                thread_id: ThreadId::from_str(&tid_str)?,
-                legacy_key,
-                title,
-                channel,
-                created_ms: i64_to_u64(c_ms),
-                updated_ms: i64_to_u64(u_ms),
-                archived: arch != 0,
-            });
-        }
-        Ok(out)
-    }
-
-    fn upsert_message(&mut self, message: &MaterializedMessage) -> Result<()> {
-        let tx = self.conn.transaction().map_err(sql_err)?;
-        tx.execute(
-            "INSERT INTO messages (message_id, thread_key, role, channel, body_origin, content, ts_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT(message_id) DO UPDATE SET
-                content = excluded.content,
-                ts_ms = excluded.ts_ms;",
-            params![
-                &message.message_id,
-                &message.thread_key,
-                &message.role,
-                &message.channel,
-                &message.body_origin,
-                &message.content,
-                u64_to_i64(message.ts_ms),
-            ],
-        )
-        .map_err(sql_err)?;
-        tx.execute(
-            "DELETE FROM messages_fts WHERE message_id = ?1;",
-            params![&message.message_id],
-        )
-        .map_err(sql_err)?;
-        tx.execute(
-            "INSERT INTO messages_fts (message_id, thread_key, role, content)
-             VALUES (?1, ?2, ?3, ?4);",
-            params![
-                &message.message_id,
-                &message.thread_key,
-                &message.role,
-                &message.content
-            ],
-        )
-        .map_err(sql_err)?;
-        tx.commit().map_err(sql_err)?;
-        Ok(())
-    }
-
-    fn list_messages(&self, thread_key: Option<&str>) -> Result<Vec<MaterializedMessage>> {
-        let mut out = Vec::new();
-        if let Some(tk) = thread_key {
-            let mut stmt = self
-                .conn
-                .prepare(
-                    "SELECT message_id, thread_key, role, channel, body_origin, content, ts_ms
-                     FROM messages WHERE thread_key = ?1 ORDER BY ts_ms ASC, message_id ASC;",
-                )
-                .map_err(sql_err)?;
-            let rows = stmt
-                .query_map(params![tk], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
-                        r.get::<_, String>(5)?,
-                        r.get::<_, i64>(6)?,
-                    ))
-                })
-                .map_err(sql_err)?;
-            for item in rows {
-                let (message_id, thread_key, role, channel, body_origin, content, ts) =
-                    item.map_err(sql_err)?;
-                out.push(MaterializedMessage {
-                    message_id,
-                    thread_key,
-                    role,
-                    channel,
-                    body_origin,
-                    content,
-                    ts_ms: i64_to_u64(ts),
-                });
-            }
-        } else {
-            let mut stmt = self
-                .conn
-                .prepare(
-                    "SELECT message_id, thread_key, role, channel, body_origin, content, ts_ms
-                     FROM messages ORDER BY ts_ms ASC, message_id ASC;",
-                )
-                .map_err(sql_err)?;
-            let rows = stmt
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
-                        r.get::<_, String>(5)?,
-                        r.get::<_, i64>(6)?,
-                    ))
-                })
-                .map_err(sql_err)?;
-            for item in rows {
-                let (message_id, thread_key, role, channel, body_origin, content, ts) =
-                    item.map_err(sql_err)?;
-                out.push(MaterializedMessage {
-                    message_id,
-                    thread_key,
-                    role,
-                    channel,
-                    body_origin,
-                    content,
-                    ts_ms: i64_to_u64(ts),
-                });
-            }
-        }
-        Ok(out)
-    }
-
-    fn search_messages_fts(&self, query: &str, limit: usize) -> Result<Vec<MaterializedMessage>> {
-        let trimmed = query.trim();
-        if trimmed.is_empty() || limit == 0 {
-            return Ok(Vec::new());
-        }
-        let lim = u64_to_i64(limit as u64);
-        let mut out = Vec::new();
-        if trimmed.chars().count() >= 3 {
-            let fts_q = escape_fts_phrase(trimmed);
-            let mut stmt = self
-                .conn
-                .prepare(
-                    "SELECT m.message_id, m.thread_key, m.role, m.channel, m.body_origin, m.content, m.ts_ms
-                     FROM messages_fts f
-                     JOIN messages m ON m.message_id = f.message_id
-                     WHERE messages_fts MATCH ?1
-                     ORDER BY rank
-                     LIMIT ?2;",
-                )
-                .map_err(sql_err)?;
-            let rows = stmt
-                .query_map(params![fts_q, lim], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
-                        r.get::<_, String>(5)?,
-                        r.get::<_, i64>(6)?,
-                    ))
-                })
-                .map_err(sql_err)?;
-            for item in rows {
-                let (message_id, thread_key, role, channel, body_origin, content, ts) =
-                    item.map_err(sql_err)?;
-                out.push(MaterializedMessage {
-                    message_id,
-                    thread_key,
-                    role,
-                    channel,
-                    body_origin,
-                    content,
-                    ts_ms: i64_to_u64(ts),
-                });
-            }
-        } else {
-            let like_pat = format!("%{trimmed}%");
-            let mut stmt = self
-                .conn
-                .prepare(
-                    "SELECT message_id, thread_key, role, channel, body_origin, content, ts_ms
-                     FROM messages WHERE content LIKE ?1 ORDER BY ts_ms ASC LIMIT ?2;",
-                )
-                .map_err(sql_err)?;
-            let rows = stmt
-                .query_map(params![like_pat, lim], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
-                        r.get::<_, String>(5)?,
-                        r.get::<_, i64>(6)?,
-                    ))
-                })
-                .map_err(sql_err)?;
-            for item in rows {
-                let (message_id, thread_key, role, channel, body_origin, content, ts) =
-                    item.map_err(sql_err)?;
-                out.push(MaterializedMessage {
-                    message_id,
-                    thread_key,
-                    role,
-                    channel,
-                    body_origin,
-                    content,
-                    ts_ms: i64_to_u64(ts),
-                });
-            }
-        }
-        Ok(out)
-    }
-
     fn upsert_run(&mut self, run: &MaterializedRun) -> Result<()> {
         self.conn
             .execute(
@@ -1693,25 +1081,6 @@ impl MaterializedStore for RusqliteWalStore {
         Ok(out)
     }
 
-    fn upsert_markdown_doc(
-        &mut self,
-        rel_path: &str,
-        content: &str,
-        updated_hlc: HlcTimestamp,
-    ) -> Result<()> {
-        self.conn
-            .execute(
-                "INSERT INTO markdown_docs (rel_path, content, updated_hlc_hex)
-                 VALUES (?1, ?2, ?3)
-                 ON CONFLICT(rel_path) DO UPDATE SET
-                    content = excluded.content,
-                    updated_hlc_hex = excluded.updated_hlc_hex;",
-                params![rel_path, content, updated_hlc.to_hex()],
-            )
-            .map_err(sql_err)?;
-        Ok(())
-    }
-
     fn put_private_blob(&mut self, blob_key: &str, payload_json: &str) -> Result<()> {
         self.conn
             .execute(
@@ -1753,50 +1122,6 @@ impl MaterializedStore for RusqliteWalStore {
             Some(row) => Ok(Some(row.get::<_, String>(0).map_err(sql_err)?)),
             None => Ok(None),
         }
-    }
-
-    fn list_markdown_docs(&self) -> Result<Vec<(String, String)>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT rel_path, content FROM markdown_docs ORDER BY rel_path ASC;")
-            .map_err(sql_err)?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            .map_err(sql_err)?;
-        let mut out = Vec::new();
-        for item in rows {
-            out.push(item.map_err(sql_err)?);
-        }
-        Ok(out)
-    }
-
-    fn has_v1_import_digest(&self, digest: &ArtifactId) -> Result<bool> {
-        let found: Option<i64> = self
-            .conn
-            .query_row(
-                "SELECT 1 FROM v1_import_dedup WHERE digest_hex = ?1;",
-                params![digest.to_hex()],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(sql_err)?;
-        Ok(found.is_some())
-    }
-
-    fn record_v1_import_digest(
-        &mut self,
-        digest: &ArtifactId,
-        source_kind: &str,
-        source_key: &str,
-    ) -> Result<()> {
-        self.conn
-            .execute(
-                "INSERT OR IGNORE INTO v1_import_dedup (digest_hex, source_kind, source_key)
-                 VALUES (?1, ?2, ?3);",
-                params![digest.to_hex(), source_kind, source_key],
-            )
-            .map_err(sql_err)?;
-        Ok(())
     }
 }
 

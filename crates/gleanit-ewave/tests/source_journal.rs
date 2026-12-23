@@ -823,9 +823,8 @@ macro_rules! delegate_ref {
 }
 use gleanit_crypto::SealedPackfile;
 use gleanit_spine::{
-    AtomicLocalAppendStore, LocalAppendCommit, LocalAppendError, MaterializedMemory,
-    MaterializedMessage, MaterializedRun, MaterializedThread, PreparedLocalAppend, SpineCheckpoint,
-    SpineEvent, SpineEventHead,
+    AtomicLocalAppendStore, LocalAppendCommit, LocalAppendError, MaterializedRun,
+    PreparedLocalAppend, SpineCheckpoint, SpineEvent, SpineEventHead,
 };
 use gleanit_types::{ArtifactId, Result as StoreResult};
 impl MaterializedStore for LostAckStore {
@@ -836,15 +835,9 @@ impl MaterializedStore for LostAckStore {
         commit_verified_event_batch(keys: &[(DeviceId,[u8;32])], events: &[(SpineEvent,PackCompartment,Option<ArtifactId>)], packs: &[SealedPackfile]) -> StoreResult<()>;
         put_packfile(pack: &SealedPackfile) -> StoreResult<()>;
         put_checkpoint(checkpoint: &SpineCheckpoint) -> StoreResult<()>;
-        upsert_memory(memory: &MaterializedMemory) -> StoreResult<()>;
-        delete_memory(id: &str) -> StoreResult<()>;
-        upsert_thread(thread: &MaterializedThread) -> StoreResult<()>;
-        upsert_message(message: &MaterializedMessage) -> StoreResult<()>;
         upsert_run(run: &MaterializedRun) -> StoreResult<()>;
-        upsert_markdown_doc(path: &str, content: &str, hlc: HlcTimestamp) -> StoreResult<()>;
         put_private_blob(key: &str, value: &str) -> StoreResult<()>;
         delete_private_blob(key: &str) -> StoreResult<()>;
-        record_v1_import_digest(digest: &ArtifactId, kind: &str, key: &str) -> StoreResult<()>;
     }
     delegate_ref! {
         get_device_pubkey(device: DeviceId) -> StoreResult<Option<[u8;32]>>;
@@ -858,15 +851,8 @@ impl MaterializedStore for LostAckStore {
         list_packfiles() -> StoreResult<Vec<SealedPackfile>>;
         latest_checkpoint() -> StoreResult<Option<SpineCheckpoint>>;
         list_checkpoints() -> StoreResult<Vec<SpineCheckpoint>>;
-        list_memories() -> StoreResult<Vec<MaterializedMemory>>;
-        search_memories_fts(query: &str, limit: usize) -> StoreResult<Vec<MaterializedMemory>>;
-        list_threads() -> StoreResult<Vec<MaterializedThread>>;
-        list_messages(thread: Option<&str>) -> StoreResult<Vec<MaterializedMessage>>;
-        search_messages_fts(query: &str, limit: usize) -> StoreResult<Vec<MaterializedMessage>>;
         list_runs() -> StoreResult<Vec<MaterializedRun>>;
-        list_markdown_docs() -> StoreResult<Vec<(String,String)>>;
         get_private_blob(key: &str) -> StoreResult<Option<String>>;
-        has_v1_import_digest(digest: &ArtifactId) -> StoreResult<bool>;
     }
 }
 impl AtomicLocalAppendStore for LostAckStore {

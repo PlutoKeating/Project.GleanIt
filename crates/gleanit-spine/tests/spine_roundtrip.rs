@@ -7,13 +7,10 @@ use gleanit_crypto::{
     AccountRootKey, DeviceIdentity, EpochKeyRing, PackCompartment, hex_decode_fixed, open_packfile,
 };
 use gleanit_spine::{
-    MaterializedMemory, MaterializedMessage, MaterializedRun, MaterializedStore,
-    MaterializedThread, RusqliteWalStore, SpineEngine, SpineEvent, ZipExportOptions,
-    encode_events_jsonl,
+    MaterializedRun, MaterializedStore, RusqliteWalStore, SpineEngine, SpineEvent,
+    ZipExportOptions, encode_events_jsonl,
 };
-use gleanit_types::{
-    AgentId, ArtifactId, DeviceId, Epoch, ErrorCode, HlcTimestamp, RunId, ThreadId,
-};
+use gleanit_types::{AgentId, ArtifactId, DeviceId, Epoch, ErrorCode, HlcTimestamp, RunId};
 use zip::ZipArchive;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -321,42 +318,7 @@ fn compartment_isolation_auto_pack_500_wal_fts5_and_zip_roundtrip() -> TestResul
     );
     assert!(engine.store().latest_checkpoint()?.is_some());
 
-    // 物化表与 FTS5 检索测试
     let hlc_now = engine.local_hlc();
-    engine.store_mut().upsert_memory(&MaterializedMemory {
-        memory_id: String::from("mem-001"),
-        category: String::from("memory"),
-        authority: 30,
-        content: String::from("羽蛇神单写者脊柱采用 zstd 1MiB 窗口压缩与分桶填充"),
-        updated_hlc: hlc_now,
-    })?;
-    let fts_mems = engine.store().search_memories_fts("分桶填充", 10)?;
-    assert_eq!(fts_mems.len(), 1);
-    assert_eq!(fts_mems[0].memory_id, "mem-001");
-
-    let th_id = ThreadId::new_v4();
-    engine.store_mut().upsert_thread(&MaterializedThread {
-        thread_id: th_id,
-        legacy_key: String::from("th-main"),
-        title: String::from("架构回归会话"),
-        channel: String::from("local"),
-        created_ms: 1_795_400_000_000,
-        updated_ms: 1_795_400_001_000,
-        archived: false,
-    })?;
-    engine.store_mut().upsert_message(&MaterializedMessage {
-        message_id: String::from("msg-001"),
-        thread_key: String::from("th-main"),
-        role: String::from("user"),
-        channel: String::from("local"),
-        body_origin: String::from("desktop"),
-        content: String::from("请验证洁净室客观校验器防奖励作弊机制"),
-        ts_ms: 1_795_400_001_050,
-    })?;
-    let fts_msgs = engine.store().search_messages_fts("洁净室客观校验器", 10)?;
-    assert_eq!(fts_msgs.len(), 1);
-    assert_eq!(fts_msgs[0].message_id, "msg-001");
-
     engine.store_mut().upsert_run(&MaterializedRun {
         run_id,
         mode: String::from("commit"),
@@ -365,20 +327,6 @@ fn compartment_isolation_auto_pack_500_wal_fts5_and_zip_roundtrip() -> TestResul
         detail: String::from("通过全部测试向量"),
         updated_hlc: hlc_now,
     })?;
-
-    engine
-        .store_mut()
-        .upsert_markdown_doc("SOUL.md", "# 羽蛇\n\n忠于内在价值坐标。\n", hlc_now)?;
-    engine.store_mut().upsert_markdown_doc(
-        "conscience/SELF_CORE.md",
-        "# 核心价值\n\n诚实、审慎、可验证。\n",
-        hlc_now,
-    )?;
-    engine.store_mut().upsert_markdown_doc(
-        "skills/hello-tool/SKILL.md",
-        "# hello-tool\n\n合成技能说明。\n",
-        hlc_now,
-    )?;
 
     // 双模 ZIP 导出与无损导入往返
     let zip_path = dir.join("export_bundle.zip");
@@ -397,10 +345,6 @@ fn compartment_isolation_auto_pack_500_wal_fts5_and_zip_roundtrip() -> TestResul
         for idx in 0..archive.len() {
             names.push(archive.by_index(idx)?.name()?.into_owned());
         }
-        assert!(names.iter().any(|n| n == "SOUL.md"));
-        assert!(names.iter().any(|n| n.starts_with("conscience/")));
-        assert!(names.iter().any(|n| n.starts_with("memories/")));
-        assert!(names.iter().any(|n| n.starts_with("skills/")));
         assert!(names.iter().any(|n| n == ".gleanit-spine/manifest.json"));
         assert!(names.iter().any(|n| n.starts_with(".gleanit-spine/packs/")));
     }
@@ -420,49 +364,26 @@ fn compartment_isolation_auto_pack_500_wal_fts5_and_zip_roundtrip() -> TestResul
     let imported_count = restored_engine.import_zip(&zip_path, 1_795_400_002_000)?;
     assert_eq!(imported_count, 502);
     assert_eq!(restored_engine.store().list_all_events()?.len(), 502);
-    assert_eq!(restored_engine.store().list_memories()?.len(), 1);
-    assert!(
-        restored_engine
-            .store()
-            .list_markdown_docs()?
-            .iter()
-            .any(|(p, _)| p == "SOUL.md")
-    );
 
-    // 验证纯可读 Markdown 导出模式（include_spine_packs = false）不含加密包且可导入至全新 Agent
-    let md_zip_path = dir.join("markdown_only.zip");
-    engine.export_zip(
-        &md_zip_path,
+    // 不带签名历史的导出只供阅读：里面没有加密包，也不能导入。
+    let readable_zip = dir.join("readable_only.zip");
+    gleanit_spine::export_zip_archive_with(
+        &engine,
+        &readable_zip,
         ZipExportOptions {
             include_spine_packs: false,
         },
+        &[(String::from("海/往事.md"), "# 往事\n".as_bytes().to_vec())],
     )?;
-    {
-        let zf = File::open(&md_zip_path)?;
-        let mut archive = ZipArchive::new(zf)?;
-        let mut md_names = Vec::new();
-        for idx in 0..archive.len() {
-            md_names.push(archive.by_index(idx)?.name()?.into_owned());
-        }
-        assert!(md_names.iter().any(|n| n == "SOUL.md"));
-        assert!(!md_names.iter().any(|n| n.starts_with(".gleanit-spine/")));
-    }
-
-    let fresh_agent = AgentId::new_v4();
-    let fresh_root = AccountRootKey::generate()?;
-    let fresh_dev = DeviceIdentity::generate(DeviceId::new_v4())?;
-    let fresh_ring =
-        EpochKeyRing::new_genesis(fresh_agent, &fresh_root, fresh_dev.public_record())?;
-    let mut md_engine = SpineEngine::new(
-        fresh_agent,
-        fresh_dev.clone(),
-        fresh_ring,
-        HlcTimestamp::from_parts(1_795_400_005_000, 0, fresh_dev.device_id().hlc_node_tag()),
-        RusqliteWalStore::open(&dir.join("md_restored.sqlite"))?,
-    )?;
-    let md_imported = md_engine.import_zip(&md_zip_path, 1_795_400_006_000)?;
-    assert!(md_imported >= 4);
-    assert_eq!(md_engine.store().list_memories()?.len(), 1);
+    assert!(gleanit_spine::read_archive_entry(&readable_zip, "海/往事.md")?.is_some());
+    assert!(
+        gleanit_spine::read_archive_entry(&readable_zip, ".gleanit-spine/manifest.json")?.is_none()
+    );
+    assert!(
+        restored_engine
+            .import_zip(&readable_zip, 1_795_400_006_000)
+            .is_err()
+    );
 
     fs::remove_dir_all(&dir)?;
     Ok(())
@@ -559,24 +480,6 @@ fn zip_manifest_is_encrypted_authenticated_and_rejects_rogue_device_or_tampering
         "{\"kind\":\"memory.observe\",\"secret\":\"TAIL_SECRET_PAYLOAD_8821\"}",
         1_795_400_000_100,
     )?;
-    engine_a.store_mut().upsert_message(&MaterializedMessage {
-        message_id: String::from("msg-sec-1"),
-        thread_key: String::from("th-sec"),
-        role: String::from("user"),
-        channel: String::from("local"),
-        body_origin: String::from("laptop"),
-        content: String::from("ULTRA_SECRET_TRANSCRIPT_9941"),
-        ts_ms: 1_795_400_000_110,
-    })?;
-    let hlc_a = engine_a.local_hlc();
-    engine_a.store_mut().upsert_memory(&MaterializedMemory {
-        memory_id: String::from("mem-sec-1"),
-        category: String::from("memory"),
-        authority: 30,
-        content: String::from("CORE_MEMORY_SECRET_7731"),
-        updated_hlc: hlc_a,
-    })?;
-
     let zip_path = dir.join("backup_sec.zip");
     engine_a.export_zip(
         &zip_path,
@@ -606,10 +509,7 @@ fn zip_manifest_is_encrypted_authenticated_and_rejects_rogue_device_or_tampering
     assert!(!manifest_text.is_empty());
     for forbidden_plaintext in [
         "TAIL_SECRET_PAYLOAD_8821",
-        "ULTRA_SECRET_TRANSCRIPT_9941",
-        "CORE_MEMORY_SECRET_7731",
         "\"tail_events\"",
-        "\"messages\"",
         "\"device_pubkeys\"",
     ] {
         assert!(
@@ -669,7 +569,7 @@ fn zip_manifest_is_encrypted_authenticated_and_rejects_rogue_device_or_tampering
     assert_eq!(tamper_err.code(), ErrorCode::IntegrityViolation);
 
     // 3. 即使攻击者持有旧 EpochKey 重密封了合法 AEAD 信封，只要没有 AccountRootKey 根私钥，
-    //    伪造成员设备变更签名或注入越界 markdown_docs 路径（如 ../escape.md）仍必须被拦截！
+    //    伪造成员设备变更签名或注入越界的封包路径仍必须被拦截！
     let fake_root = AccountRootKey::generate()?;
     let forged_membership = fake_root.sign_membership_change(
         agent_id,
@@ -692,33 +592,21 @@ fn zip_manifest_is_encrypted_authenticated_and_rejects_rogue_device_or_tampering
         (
             "forged_rogue_member.zip",
             serde_json::json!({
-                "version": 2,
+                "version": 3,
                 "agent_id": agent_id,
                 "membership_changes": [forged_membership],
                 "pack_files": [],
-                "tail_events": [[rogue_ev, "core"]],
-                "checkpoints": [],
-                "memories": [],
-                "threads": [],
-                "messages": [],
-                "runs": [],
-                "markdown_docs": []
+                "tail_events": [[rogue_ev, "core"]]
             }),
         ),
         (
-            "forged_doc_traversal.zip",
+            "forged_pack_traversal.zip",
             serde_json::json!({
-                "version": 2,
+                "version": 3,
                 "agent_id": agent_id,
                 "membership_changes": [],
-                "pack_files": [],
-                "tail_events": [],
-                "checkpoints": [],
-                "memories": [],
-                "threads": [],
-                "messages": [],
-                "runs": [],
-                "markdown_docs": [["../escape.md", "pwned"]]
+                "pack_files": ["../escape.qzp"],
+                "tail_events": []
             }),
         ),
     ] {
@@ -743,11 +631,9 @@ fn zip_manifest_is_encrypted_authenticated_and_rejects_rogue_device_or_tampering
         assert_eq!(err.code(), ErrorCode::IntegrityViolation);
     }
 
-    // 4. 验证合法未篡改的加密备份包无损恢复全部事件、消息与记忆！
+    // 4. 验证合法未篡改的加密备份包无损恢复全部事件
     let restored_events = target_engine.import_zip(&zip_path, 1_795_400_000_600)?;
     assert_eq!(restored_events, 1);
-    assert_eq!(target_engine.store().list_messages(None)?.len(), 1);
-    assert_eq!(target_engine.store().list_memories()?.len(), 1);
 
     fs::remove_dir_all(&dir)?;
     Ok(())
@@ -1002,114 +888,6 @@ fn epoch_rotation_splits_packs_and_peer_ingests_every_epoch() -> TestResult {
             .collect::<Vec<_>>(),
         vec![1, 1, 2]
     );
-
-    fs::remove_dir_all(&dir)?;
-    Ok(())
-}
-
-#[test]
-fn misgrouped_pack_repair_unpacks_and_reseals_by_epoch() -> TestResult {
-    let dir = temp_test_dir("misgrouped-repair")?;
-    let agent_id = AgentId::new_v4();
-    let root = AccountRootKey::generate()?;
-    let dev = DeviceIdentity::generate(DeviceId::new_v4())?;
-    let mut ring = EpochKeyRing::new_genesis(agent_id, &root, dev.public_record())?;
-
-    let store = RusqliteWalStore::open(&dir.join("writer.sqlite"))?;
-    let mut writer = SpineEngine::new(
-        agent_id,
-        dev.clone(),
-        ring.clone(),
-        HlcTimestamp::from_parts(1_795_600_000_000, 0, dev.device_id().hlc_node_tag()),
-        store,
-    )?;
-    writer.append_event(
-        PackCompartment::Core,
-        "{\"kind\":\"legacy.epoch1\"}",
-        1_795_600_000_001,
-    )?;
-    let extra = DeviceIdentity::generate(DeviceId::new_v4())?;
-    ring.add_device(&root, extra.public_record())?;
-    ring.revoke_device(&root, extra.device_id())?;
-    *writer.epoch_ring_mut() = ring.clone();
-    writer.append_event(
-        PackCompartment::Core,
-        "{\"kind\":\"legacy.epoch2\"}",
-        1_795_600_000_002,
-    )?;
-
-    // 复刻旧版产物：把两个纪元的事件塞进一个 AAD 纪元为 2 的包。
-    let events = writer
-        .store()
-        .list_unpacked_events(dev.device_id(), PackCompartment::Core)?;
-    assert_eq!(events.len(), 2);
-    let jsonl = gleanit_spine::encode_events_jsonl(&events)?;
-    let key = ring.epoch_key(Epoch::new(2)).ok_or("missing epoch2")?;
-    let legacy = gleanit_crypto::seal_packfile(
-        agent_id,
-        dev.device_id(),
-        PackCompartment::Core,
-        Epoch::new(2),
-        key,
-        1,
-        2,
-        events[0].header.hlc,
-        events[1].header.hlc,
-        jsonl.as_bytes(),
-    )?;
-    writer.store_mut().put_packfile(&legacy)?;
-    writer.store_mut().mark_events_packed(
-        dev.device_id(),
-        PackCompartment::Core,
-        1,
-        2,
-        legacy.pack_id,
-    )?;
-    assert_eq!(
-        writer.store().misgrouped_pack_ids(dev.device_id())?,
-        vec![legacy.pack_id],
-        "先要能识别旧版混纪元包"
-    );
-    assert!(
-        !writer.store().has_unpacked_events(dev.device_id())?,
-        "混纪元包内的事件此刻都已封包"
-    );
-
-    assert_eq!(
-        writer
-            .store_mut()
-            .discard_misgrouped_packs(dev.device_id())?,
-        1
-    );
-    assert!(
-        writer
-            .store()
-            .misgrouped_pack_ids(dev.device_id())?
-            .is_empty()
-    );
-    assert!(
-        writer.store().has_unpacked_events(dev.device_id())?,
-        "退回后必须能被历史页发现并重新封包"
-    );
-    assert_eq!(
-        writer
-            .store()
-            .list_unpacked_events(dev.device_id(), PackCompartment::Core)?
-            .len(),
-        2,
-        "修复后事件必须退回未封包状态"
-    );
-    assert!(writer.store().list_packfiles()?.is_empty());
-
-    let resealed = writer.seal_checkpoint(None, 1_795_600_000_003)?;
-    assert_eq!(resealed.len(), 2, "重新封包必须按纪元拆开");
-    assert!(
-        writer
-            .store()
-            .misgrouped_pack_ids(dev.device_id())?
-            .is_empty()
-    );
-    assert!(!writer.store().has_unpacked_events(dev.device_id())?);
 
     fs::remove_dir_all(&dir)?;
     Ok(())

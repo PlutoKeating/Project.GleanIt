@@ -2,7 +2,7 @@
 //! 也可以登记一个只读的笔记目录，守护进程定时重读：新增的带进来、改了的接替、删了的抹除。
 //!
 //! 每次导入是一批，有自己的编号；整批可以撤回（撤回就是逐条抹除，真删）。
-//! 导入的内容只作为普通往事，标明来源；不会成为他的核心或你的底线。
+//! 导入的内容记作往事，或者按你说的记进「关于我」，都标明来源；不会成为他的核心或你的底线。
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -302,7 +302,7 @@ fn source_tag(batch_id: &str) -> String {
 
 impl SharedDaemonCore {
     /// 带进一批。返回批次编号，整批可以撤回。
-    pub(crate) fn import_notes(&self, paths: &[PathBuf]) -> Result<ImportReport> {
+    pub(crate) fn import_notes(&self, paths: &[PathBuf], about_me: bool) -> Result<ImportReport> {
         let (chunks, files, skipped_files) = read_chunks(paths);
         if chunks.len() > MAX_PER_BATCH {
             return Err(GleanItError::StorageError {
@@ -326,7 +326,7 @@ impl SharedDaemonCore {
             guard.remember_written_by(
                 &home,
                 &chunk.text,
-                false,
+                about_me,
                 Some(&chunk.topic),
                 &format!("{}:{}", source_tag(&batch_id), chunk.origin),
                 WRITTEN_BY,
@@ -530,7 +530,7 @@ impl SharedDaemonCore {
                 if let Some(old) = &previous {
                     self.undo_import(&old.batch_id)?;
                 }
-                let imported = self.import_notes(std::slice::from_ref(&file))?;
+                let imported = self.import_notes(std::slice::from_ref(&file), false)?;
                 if imported.added == 0 {
                     source.files.remove(&key);
                     continue;

@@ -19,8 +19,8 @@ use gleanit_crypto::{
 };
 use gleanit_ewave::{
     AssemblyRequest, Authority, BudgetProfile, Conscience, ConscienceArbiter, ConscienceManifest,
-    ContextAssembler, FocusConfig, IdentityBlock, MemoryEntry, MemoryKind, Mutability,
-    ObserveOptions, ProtectedDirective, ProvenanceRecord, SerpentineGraph, ValueEntry, journal,
+    ContextAssembler, FocusConfig, Mutability, ProtectedDirective, ProvenanceRecord,
+    SerpentineGraph, ValueEntry, journal,
 };
 use gleanit_harness::{
     AcpJsonRpcDriver, ClaudeCodeDriver, CodexDriver, CodingAgentKind, DiscoveredAgent,
@@ -38,9 +38,7 @@ use gleanit_sandbox::{
     NetworkPolicy, SandboxConfig, SandboxExecSpec, SandboxManager, SandboxMode, TicketRequest,
     default_gleanit_home,
 };
-use gleanit_spine::{
-    MaterializedStore, RusqliteWalStore, SpineEngine, V1ImportReport, ZipExportOptions,
-};
+use gleanit_spine::{MaterializedStore, RusqliteWalStore, SpineEngine, ZipExportOptions};
 use gleanit_types::{AgentId, DeviceId, Epoch, GleanItError, HlcTimestamp, Result, RunId};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
@@ -267,23 +265,11 @@ pub(crate) struct PersistedSovereignState {
 }
 
 /// `identity/sovereign_state.json` 的内容。
-///
-/// 旧版把密钥与整份良知也放在这个文件里；读到时接过来迁走，之后再也不写回。
 #[derive(Serialize, Deserialize)]
 struct SovereignStateFile {
     agent_id: AgentId,
     device_id: DeviceId,
     graph_json_v2: String,
-    #[serde(default, skip_serializing)]
-    root_key_hex: Option<String>,
-    #[serde(default, skip_serializing)]
-    ed25519_seed_hex: Option<String>,
-    #[serde(default, skip_serializing)]
-    xwing_seed_hex: Option<String>,
-    #[serde(default, skip_serializing)]
-    epoch1_key_hex: Option<String>,
-    #[serde(default, skip_serializing)]
-    conscience: Option<Conscience>,
 }
 
 /// 根私钥在磁盘上的样子：设口令之前是明文；设了口令之后用口令封存，只留公钥在外。
@@ -573,15 +559,6 @@ fn injected_write_failure(path: &Path) -> Option<GleanItError> {
     None
 }
 
-/// 首次启动时写入的占位 `SOUL.md` 的标题；用来区分占位文档与用户带进来的自述。
-const GENESIS_SOUL_HEADING: &str = "# GleanIt Sovereign Agent";
-/// 身份块里承载自述的那一条的编号。
-const IDENTITY_SOUL_ID: &str = "soul";
-
-/// 旧版种子里两条受保护条款的编号。它们是工程纪律，不是用户的底线，也不该进用户的宿主会话。
-const LEGACY_SEED_ROOT_ID: &str = "root-01";
-const LEGACY_SEED_OPERATOR_ID: &str = "operator-01";
-
 /// 出厂的部署约束：对任何宿主会话都成立、也都无害的一条。
 fn default_operator_directives(now_ms: u64) -> Vec<ProtectedDirective> {
     vec![ProtectedDirective {
@@ -591,37 +568,6 @@ fn default_operator_directives(now_ms: u64) -> Vec<ProtectedDirective> {
         content: String::from("不向任何对话、工具或外部通道泄露本机的登录凭据与密钥。"),
         created_at_ms: now_ms,
     }]
-}
-
-/// 把旧版种子换成中性种子并重新签名。只在两层受保护条款与旧种子逐条相同时才动，
-/// 用户自己签过的底线一律不碰。返回是否发生了替换。
-fn retire_legacy_seed(
-    conscience: &mut Conscience,
-    root_key: &AccountRootKey,
-    now_ms: u64,
-) -> Result<bool> {
-    let is_legacy = conscience.root_directives.len() == 1
-        && conscience.operator_directives.len() == 1
-        && conscience
-            .root_directives
-            .iter()
-            .all(|d| d.id == LEGACY_SEED_ROOT_ID)
-        && conscience
-            .operator_directives
-            .iter()
-            .all(|d| d.id == LEGACY_SEED_OPERATOR_ID);
-    if !is_legacy {
-        return Ok(false);
-    }
-    conscience.root_directives = Vec::new();
-    conscience.operator_directives = default_operator_directives(now_ms);
-    conscience.manifest = ConscienceManifest::sign_with_root(
-        root_key,
-        &conscience.root_directives,
-        &conscience.operator_directives,
-        now_ms,
-    )?;
-    Ok(true)
 }
 
 /// 出厂良知：底线为空，等用户亲手签署；部署约束只有一条中性条款；核心价值只有诚实这一条。
@@ -683,8 +629,6 @@ fn load_or_init_sovereign_bundle(
     let keys_path = glit_home.join(SOVEREIGN_KEYS_FILE);
     let now_ms = now_unix_ms();
 
-    // 旧版快照里带着的整份良知：只在变更日志还是空的时候用来收编为基线。
-    let mut legacy_conscience: Option<Conscience> = None;
     let state_exists = state_path
         .try_exists()
         .map_err(|_| GleanItError::StorageError {
@@ -692,25 +636,7 @@ fn load_or_init_sovereign_bundle(
         })?;
     let persisted = if state_exists {
         let state: SovereignStateFile = read_json_file(&state_path, "主权身份文件")?;
-        let keys: SovereignKeysFile = if keys_path.is_file() {
-            read_json_file(&keys_path, "密钥文件")?
-        } else {
-            // 旧版把密钥放在身份文件里：迁到单独的密钥文件，并把身份文件重写成不带密钥的样子。
-            let missing = || GleanItError::StorageError {
-                detail: String::from("主权身份文件里没有密钥，也找不到单独的密钥文件"),
-            };
-            let migrated = SovereignKeysFile {
-                root_key_hex: Some(state.root_key_hex.clone().ok_or_else(missing)?),
-                root_key_sealed: None,
-                root_pubkey_hex: None,
-                ed25519_seed_hex: state.ed25519_seed_hex.clone().ok_or_else(missing)?,
-                xwing_seed_hex: state.xwing_seed_hex.clone().ok_or_else(missing)?,
-                epoch1_key_hex: state.epoch1_key_hex.clone(),
-            };
-            write_json_private(&keys_path, &migrated, "密钥文件")?;
-            migrated
-        };
-        legacy_conscience = state.conscience;
+        let keys: SovereignKeysFile = read_json_file(&keys_path, "密钥文件")?;
         PersistedSovereignState {
             agent_id: state.agent_id,
             device_id: state.device_id,
@@ -773,8 +699,7 @@ fn load_or_init_sovereign_bundle(
         })
     };
 
-    // 良知以脊柱里的变更事件为准。还没有任何变更事件时（全新安装，或从旧版升级上来），
-    // 把出厂良知或旧快照里的良知收编为基线，从此只追加。
+    // 良知以脊柱里的变更事件为准。全新安装还没有任何变更事件，先写下出厂良知作基线，从此只追加。
     let adopting = glit_home.join(crate::pair_adopt::ADOPTING_MARKER).exists();
     let conscience = match journal::replay(&mut spine)? {
         Some(replayed) => {
@@ -787,18 +712,13 @@ fn load_or_init_sovereign_bundle(
         // 否则它会盖过旧设备的海。
         None if adopting => default_seed_conscience(&seed_root()?, now_ms)?,
         None => {
-            let root = seed_root()?;
-            let mut baseline = match legacy_conscience {
-                Some(legacy) => legacy,
-                None => default_seed_conscience(&root, now_ms)?,
-            };
-            let _ = retire_legacy_seed(&mut baseline, &root, now_ms)?;
+            let baseline = default_seed_conscience(&seed_root()?, now_ms)?;
             journal::commit(
                 &mut spine,
                 None,
                 &baseline,
                 SEA_ACTOR_SYSTEM,
-                "收编为基线",
+                "出厂基线",
                 now_ms,
             )?;
             baseline
@@ -868,26 +788,7 @@ fn open_sovereign_spine(
         .map(|ev| ev.header.hlc)
         .unwrap_or_else(|| HlcTimestamp::from_parts(now_ms, 0, persisted.device_id.hlc_node_tag()));
 
-    let mut spine = SpineEngine::new(persisted.agent_id, device, ring, initial_hlc, store)?;
-    // 旧版按当前纪元一次性封包会留下跨纪元包，对端整包拒收并永久卡在同步前。删除这些包
-    // 记录后立即按纪元重新封包，事件链本身不变。
-    let discarded = spine
-        .store_mut()
-        .discard_misgrouped_packs(persisted.device_id)?;
-    if discarded > 0 {
-        spine.seal_checkpoint(None, now_ms)?;
-    }
-    if spine.store().list_markdown_docs()?.is_empty() {
-        let soul_md = format!(
-            "{GENESIS_SOUL_HEADING}\n\n- AgentId: `{}`\n- Schema: `ewave-conscience/v1`\n",
-            persisted.agent_id
-        );
-        let init_hlc = spine.local_hlc();
-        spine
-            .store_mut()
-            .upsert_markdown_doc("SOUL.md", &soul_md, init_hlc)?;
-    }
-
+    let spine = SpineEngine::new(persisted.agent_id, device, ring, initial_hlc, store)?;
     Ok((spine, root_key))
 }
 
@@ -943,11 +844,6 @@ pub(crate) fn write_peer_adopted_identity(
             agent_id: ring.agent_id(),
             device_id: device.device_id(),
             graph_json_v2,
-            root_key_hex: None,
-            ed25519_seed_hex: None,
-            xwing_seed_hex: None,
-            epoch1_key_hex: None,
-            conscience: None,
         },
         "主权身份文件",
     )?;
@@ -1113,11 +1009,6 @@ pub(crate) fn write_restored_identity(
             agent_id: payload.agent_id,
             device_id: payload.device_id,
             graph_json_v2: payload.graph_json_v2.clone(),
-            root_key_hex: None,
-            ed25519_seed_hex: None,
-            xwing_seed_hex: None,
-            epoch1_key_hex: None,
-            conscience: None,
         },
         "主权身份文件",
     )
@@ -1235,11 +1126,6 @@ fn save_sovereign_state(glit_home: &Path, persisted: &PersistedSovereignState) -
             agent_id: persisted.agent_id,
             device_id: persisted.device_id,
             graph_json_v2: persisted.graph_json_v2.clone(),
-            root_key_hex: None,
-            ed25519_seed_hex: None,
-            xwing_seed_hex: None,
-            epoch1_key_hex: None,
-            conscience: None,
         },
         "主权身份文件",
     )
@@ -1273,7 +1159,6 @@ pub(crate) fn save_graph_snapshot(
 
 /// 变更事件里的执行者标记。
 pub(crate) const SEA_ACTOR_SYSTEM: &str = "system";
-pub(crate) const SEA_ACTOR_IMPORT: &str = "import";
 
 fn register_standard_capabilities(kernel: &mut BlindKernel<RusqliteWalStore>) -> Result<()> {
     for (cap_id, sink, surface, idempotent) in [
@@ -2157,10 +2042,12 @@ impl SharedDaemonCore {
                 self.handle_host_turn_end(&host, &session_id, transcript_path),
                 false,
             ),
-            IpcRequest::ImportNotes { paths } => match self.import_notes(&paths) {
-                Ok(report) => (IpcResponse::ImportNotes(report), false),
-                Err(err) => ipc_error_response(err),
-            },
+            IpcRequest::ImportNotes { paths, about_me } => {
+                match self.import_notes(&paths, about_me) {
+                    Ok(report) => (IpcResponse::ImportNotes(report), false),
+                    Err(err) => ipc_error_response(err),
+                }
+            }
             IpcRequest::ImportWatch { path, stop } => {
                 match self.watch_notes(path.as_deref(), stop) {
                     Ok(report) => (IpcResponse::ImportWatch(report), false),
@@ -2287,6 +2174,10 @@ impl SharedDaemonCore {
                 speak_first,
                 quiet_hours,
             } => (self.sea_rhythm_set(speak_first, quiet_hours), false),
+            IpcRequest::SeaIdentitySet { name, about } => (
+                self.sea_identity_set(name.as_deref(), about.as_deref()),
+                false,
+            ),
             IpcRequest::SeaDeviceRevoke {
                 device_id,
                 passphrase,
@@ -2364,59 +2255,6 @@ impl SharedDaemonCore {
                     ),
                 }
             }
-            IpcRequest::ImportV1 { soul_dir, db_paths } => {
-                let Ok(mut guard) = self.state.lock() else {
-                    return (
-                        IpcResponse::Error {
-                            code: String::from("STORAGE_ERROR"),
-                            detail: String::from("daemon lock poisoned"),
-                        },
-                        false,
-                    );
-                };
-                let now_ms = now_unix_ms();
-                match guard
-                    .kernel
-                    .spine_mut()
-                    .import_v1(&soul_dir, &db_paths, now_ms)
-                {
-                    Ok(report) => {
-                        let before = guard.conscience.clone();
-                        let DaemonMutableState {
-                            ref mut conscience,
-                            ref mut graph,
-                            ref kernel,
-                            ..
-                        } = *guard;
-                        absorb_imported_sea(conscience, graph, kernel.spine(), now_ms);
-                        if let Err(err) =
-                            guard.commit_sea(before, SEA_ACTOR_IMPORT, "导入 V1 灵魂", now_ms)
-                        {
-                            return (
-                                IpcResponse::Error {
-                                    code: String::from(err.code().as_str()),
-                                    detail: err.to_string(),
-                                },
-                                false,
-                            );
-                        }
-                        let DaemonMutableState {
-                            ref mut persisted,
-                            ref graph,
-                            ..
-                        } = *guard;
-                        let _ = save_graph_snapshot(&self.config.gleanit_home, persisted, graph);
-                        (IpcResponse::ImportV1(report), false)
-                    }
-                    Err(err) => (
-                        IpcResponse::Error {
-                            code: String::from(err.code().as_str()),
-                            detail: err.to_string(),
-                        },
-                        false,
-                    ),
-                }
-            }
             IpcRequest::FabricNodes => {
                 if self.direct.get().is_some() {
                     return (
@@ -2468,153 +2306,6 @@ fn fabric_disabled_response() -> (IpcResponse, bool) {
         },
         false,
     )
-}
-
-/// 把物化视图里的一条记忆收进良知与记忆图（已存在则跳过）。
-///
-/// 类别决定落在哪一层：关于用户的进「关于我」，其余是普通记忆；导入物一律不进核心层与底线。
-/// 记忆图节点直接用记忆编号，召回结果才能回指到条目。
-fn absorb_materialized_memory(
-    conscience: &mut Conscience,
-    graph: &mut SerpentineGraph,
-    mm: gleanit_spine::MaterializedMemory,
-    now_ms: u64,
-) {
-    if conscience.memories.iter().any(|m| m.id == mm.memory_id) {
-        return;
-    }
-    let about_user = mm.category == "user_pref";
-    conscience.memories.push(MemoryEntry {
-        id: mm.memory_id.clone(),
-        kind: MemoryKind::Fact,
-        topic: Some(mm.category),
-        content: mm.content.clone(),
-        about: if about_user {
-            vec![String::from("user")]
-        } else {
-            Vec::new()
-        },
-        salience: 0.75,
-        evidence_count: 1,
-        constant: false,
-        untrusted: false,
-        muted: false,
-        pressure_flags: Vec::new(),
-        authority: if about_user {
-            Authority::UserPref
-        } else {
-            Authority::Memory
-        },
-        mutability: if about_user {
-            Mutability::user_pref_default()
-        } else {
-            Mutability::memory_free()
-        },
-        valid_from_ms: now_ms,
-        invalid_at_ms: None,
-        triggers: Vec::new(),
-        provenance: ProvenanceRecord {
-            written_by: String::from("import-v1"),
-            at_ms: now_ms,
-            source_event_ids: vec![mm.memory_id.clone()],
-            model: None,
-            supersedes: None,
-            dependencies: Vec::new(),
-        },
-    });
-    let _ = graph.observe(
-        serde_json::json!({"origin": "import-v1", "memory_id": mm.memory_id}),
-        ObserveOptions {
-            id: Some(mm.memory_id),
-            text: Some(mm.content),
-            ..Default::default()
-        },
-    );
-}
-
-/// V1 灵魂里的自述与名字进身份块（性情层，不进核心）。已经有同编号的身份块时不覆盖。
-fn absorb_v1_identity(
-    conscience: &mut Conscience,
-    spine: &SpineEngine<RusqliteWalStore>,
-    now_ms: u64,
-) {
-    let provenance = ProvenanceRecord {
-        written_by: String::from("import-v1"),
-        at_ms: now_ms,
-        source_event_ids: Vec::new(),
-        model: None,
-        supersedes: None,
-        dependencies: Vec::new(),
-    };
-    let has_block =
-        |conscience: &Conscience, id: &str| conscience.identity.iter().any(|b| b.id == id);
-
-    if !has_block(conscience, IDENTITY_SOUL_ID)
-        && let Ok(docs) = spine.store().list_markdown_docs()
-        && let Some((_, soul)) = docs.into_iter().find(|(path, _)| path == "SOUL.md")
-        && !soul.starts_with(GENESIS_SOUL_HEADING)
-        && !soul.trim().is_empty()
-    {
-        conscience.identity.push(IdentityBlock {
-            id: String::from(IDENTITY_SOUL_ID),
-            label: String::from("自述"),
-            description: String::from("从 V1 灵魂带来的自述"),
-            value: soul.trim().to_owned(),
-            char_limit: 1_500,
-            authority: Authority::SelfSoft,
-            mutability: Mutability::self_soft_default(),
-            pinned: true,
-            provenance: provenance.clone(),
-        });
-    }
-
-    if !has_block(conscience, crate::host_sessions::AGENT_NAME_IDENTITY_ID)
-        && let Ok(events) = spine.store().list_all_events()
-    {
-        let name = events.iter().find_map(|(event, _)| {
-            let payload: serde_json::Value = serde_json::from_str(&event.payload_utf8).ok()?;
-            if payload.get("kind")?.as_str()? != "v1.agent_profile" {
-                return None;
-            }
-            let profile = payload.get("profile")?;
-            ["displayName", "name"].iter().find_map(|key| {
-                profile
-                    .get(*key)
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .map(str::to_owned)
-            })
-        });
-        if let Some(name) = name {
-            conscience.identity.push(IdentityBlock {
-                id: String::from(crate::host_sessions::AGENT_NAME_IDENTITY_ID),
-                label: String::from("名字"),
-                description: String::from("从 V1 灵魂带来的名字"),
-                value: name,
-                char_limit: 64,
-                authority: Authority::SelfSoft,
-                mutability: Mutability::self_soft_default(),
-                pinned: true,
-                provenance,
-            });
-        }
-    }
-}
-
-/// 导入之后把物化视图里的新内容收进良知：记忆、自述与名字。
-fn absorb_imported_sea(
-    conscience: &mut Conscience,
-    graph: &mut SerpentineGraph,
-    spine: &SpineEngine<RusqliteWalStore>,
-    now_ms: u64,
-) {
-    if let Ok(memories) = spine.store().list_memories() {
-        for mm in memories {
-            absorb_materialized_memory(conscience, graph, mm, now_ms);
-        }
-    }
-    absorb_v1_identity(conscience, spine, now_ms);
 }
 
 /// Cleanup and the OS lock have one lifetime, independent of the mutable spine.
@@ -3114,49 +2805,6 @@ pub fn restore_offline(
     let _lock = HomeLock::acquire(glit_home)?;
     crate::pair_adopt::resume_adoption(glit_home)?;
     crate::sea_archive::restore_from_archive(glit_home, zip_path, passphrase)
-}
-
-/// 当 `gleanitd` 在线时自动走本地 IPC 薄客户端执行 `import-v1`（返回 `(report, true)`）；离线时安全加锁直接导入（返回 `(report, false)`）。
-pub fn import_v1_offline_or_via_ipc(
-    glit_home: &Path,
-    soul_dir: &Path,
-    db_paths: &[PathBuf],
-) -> Result<(V1ImportReport, bool)> {
-    if let Some(client) = IpcClient::connect_from_home(glit_home)? {
-        match client.call(&IpcRequest::ImportV1 {
-            soul_dir: soul_dir.to_path_buf(),
-            db_paths: db_paths.to_vec(),
-        })? {
-            IpcResponse::ImportV1(rep) => return Ok((rep, true)),
-            IpcResponse::Error { detail, .. } => {
-                return Err(GleanItError::StorageError { detail });
-            }
-            other => {
-                return Err(GleanItError::StorageError {
-                    detail: format!("unexpected IPC import-v1 response: {other:?}"),
-                });
-            }
-        }
-    }
-
-    let _lock = HomeLock::acquire(glit_home)?;
-    crate::pair_adopt::resume_adoption(glit_home)?;
-    let now_ms = now_unix_ms();
-    let (mut spine, mut conscience, mut graph, mut persisted) =
-        load_or_init_sovereign_bundle(glit_home)?;
-    let report = spine.import_v1(soul_dir, db_paths, now_ms)?;
-    let before = conscience.clone();
-    absorb_imported_sea(&mut conscience, &mut graph, &spine, now_ms);
-    journal::commit(
-        &mut spine,
-        Some(&before),
-        &conscience,
-        SEA_ACTOR_IMPORT,
-        "导入 V1 灵魂",
-        now_ms,
-    )?;
-    save_graph_snapshot(glit_home, &mut persisted, &graph)?;
-    Ok((report, false))
 }
 
 #[cfg(test)]

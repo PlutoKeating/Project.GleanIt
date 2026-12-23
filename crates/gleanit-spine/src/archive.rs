@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -13,12 +13,13 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::SpineEngine;
-use crate::ledger::{SpineCheckpoint, SpineEvent};
-use crate::store::{
-    MaterializedMemory, MaterializedMessage, MaterializedRun, MaterializedStore, MaterializedThread,
-};
+use crate::ledger::SpineEvent;
+use crate::store::MaterializedStore;
 
-/// ZIP 导出配置选项（可读 Markdown 树 + 可选 `.gleanit-spine/` 签名加密备份包）。
+/// 加密清单的格式版本。
+const MANIFEST_VERSION: u32 = 3;
+
+/// ZIP 导出选项：是否带上 `.gleanit-spine/` 里加密的签名历史。
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ZipExportOptions {
     pub include_spine_packs: bool,
@@ -40,12 +41,6 @@ struct SpineArchiveManifestPayload {
     membership_changes: Vec<SignedMembershipChange>,
     pack_files: Vec<String>,
     tail_events: Vec<(SpineEvent, PackCompartment)>,
-    checkpoints: Vec<SpineCheckpoint>,
-    memories: Vec<MaterializedMemory>,
-    threads: Vec<MaterializedThread>,
-    messages: Vec<MaterializedMessage>,
-    runs: Vec<MaterializedRun>,
-    markdown_docs: Vec<(String, String)>,
 }
 
 fn validate_safe_rel_path(rel_path: &str) -> Result<()> {
@@ -92,8 +87,7 @@ pub fn export_zip_archive<S: MaterializedStore>(
     export_zip_archive_with(engine, zip_path, options, &[])
 }
 
-/// 导出时另外放进几份文件（例如由良知整理出的可读文档、口令封存的恢复包）。
-/// 路径与已有文件重名时，以这里给的为准。
+/// 导出时另外放进几份文件（由良知整理出的可读文档、口令封存的恢复包）。
 pub fn export_zip_archive_with<S: MaterializedStore>(
     engine: &SpineEngine<S>,
     zip_path: &Path,
@@ -116,64 +110,8 @@ pub fn export_zip_archive_with<S: MaterializedStore>(
     })?;
     let mut writer = ZipWriter::new(file);
 
-    let docs = engine.store().list_markdown_docs()?;
-    let mut written_paths = BTreeSet::new();
-
     for (rel_path, bytes) in extra_files {
         write_zip_entry(&mut writer, rel_path, bytes)?;
-        written_paths.insert(rel_path.clone());
-    }
-    for (rel_path, content) in &docs {
-        if written_paths.contains(rel_path) {
-            continue;
-        }
-        write_zip_entry(&mut writer, rel_path, content.as_bytes())?;
-        written_paths.insert(rel_path.clone());
-    }
-
-    if !written_paths.contains("SOUL.md") {
-        let default_soul = format!("# GleanIt Agent\n\n- Agent ID: `{}`\n", engine.agent_id());
-        write_zip_entry(&mut writer, "SOUL.md", default_soul.as_bytes())?;
-        written_paths.insert(String::from("SOUL.md"));
-    }
-
-    if !written_paths.iter().any(|p| p.starts_with("conscience/")) {
-        write_zip_entry(
-            &mut writer,
-            "conscience/README.md",
-            b"# Conscience\n\nExported sovereign conscience anchor.\n",
-        )?;
-        written_paths.insert(String::from("conscience/README.md"));
-    }
-
-    let memories = engine.store().list_memories()?;
-    if !written_paths.contains("memories/MEMORY.md") {
-        let general_mems: Vec<&str> = memories
-            .iter()
-            .filter(|m| m.category != "user_pref")
-            .map(|m| m.content.as_str())
-            .collect();
-        let mem_body = general_mems.join("\n§\n");
-        write_zip_entry(&mut writer, "memories/MEMORY.md", mem_body.as_bytes())?;
-        written_paths.insert(String::from("memories/MEMORY.md"));
-    }
-    if !written_paths.contains("memories/USER.md") {
-        let user_mems: Vec<&str> = memories
-            .iter()
-            .filter(|m| m.category == "user_pref")
-            .map(|m| m.content.as_str())
-            .collect();
-        let user_body = user_mems.join("\n§\n");
-        write_zip_entry(&mut writer, "memories/USER.md", user_body.as_bytes())?;
-        written_paths.insert(String::from("memories/USER.md"));
-    }
-
-    if !written_paths.iter().any(|p| p.starts_with("skills/")) {
-        write_zip_entry(
-            &mut writer,
-            "skills/README.md",
-            b"# Skills\n\nNo custom skills exported.\n",
-        )?;
     }
 
     if options.include_spine_packs {
@@ -199,17 +137,11 @@ pub fn export_zip_archive_with<S: MaterializedStore>(
 
         let tail_events = engine.store().list_all_unpacked_events()?;
         let payload = SpineArchiveManifestPayload {
-            version: 2,
+            version: MANIFEST_VERSION,
             agent_id: engine.agent_id(),
             membership_changes: engine.epoch_ring().membership_log().to_vec(),
             pack_files: pack_entry_names,
             tail_events,
-            checkpoints: engine.store().list_checkpoints()?,
-            memories,
-            threads: engine.store().list_threads()?,
-            messages: engine.store().list_messages(None)?,
-            runs: engine.store().list_runs()?,
-            markdown_docs: docs,
         };
         let payload_json =
             serde_json::to_vec(&payload).map_err(|e| GleanItError::SerializationError {
@@ -292,192 +224,105 @@ pub fn import_zip_archive<S: MaterializedStore>(
         entries.insert(name, buf);
     }
 
-    if let Some(manifest_raw) = entries.get(".gleanit-spine/manifest.json") {
-        let envelope: SealedManifestEnvelope =
-            serde_json::from_slice(manifest_raw).map_err(|e| GleanItError::IntegrityViolation {
-                detail: format!("归档 .gleanit-spine/manifest.json 不是合法的加密信封: {e}"),
-            })?;
-        let manifest_epoch = Epoch::new(envelope.epoch);
-        let manifest_key = engine
-            .epoch_ring()
-            .epoch_key(manifest_epoch)
-            .ok_or_else(|| GleanItError::PermissionDenied {
-                detail: format!("缺少解密归档 manifest 所需的 EpochKey[{manifest_epoch}]"),
-            })?
-            .clone();
+    let manifest_raw = entries.get(".gleanit-spine/manifest.json").ok_or_else(|| {
+        GleanItError::IntegrityViolation {
+            detail: String::from("这份导出里没有签名历史，只能阅读，不能恢复。"),
+        }
+    })?;
 
-        let plain_manifest = open_manifest_envelope(engine.agent_id(), &envelope, &manifest_key)?;
-        let manifest: SpineArchiveManifestPayload = serde_json::from_slice(&plain_manifest)
-            .map_err(|e| GleanItError::IntegrityViolation {
-                detail: format!("解密后的归档清单 JSON 结构损坏: {e}"),
-            })?;
+    let envelope: SealedManifestEnvelope =
+        serde_json::from_slice(manifest_raw).map_err(|e| GleanItError::IntegrityViolation {
+            detail: format!("归档 .gleanit-spine/manifest.json 不是合法的加密信封: {e}"),
+        })?;
+    let manifest_epoch = Epoch::new(envelope.epoch);
+    let manifest_key = engine
+        .epoch_ring()
+        .epoch_key(manifest_epoch)
+        .ok_or_else(|| GleanItError::PermissionDenied {
+            detail: format!("缺少解密归档 manifest 所需的 EpochKey[{manifest_epoch}]"),
+        })?
+        .clone();
 
-        if manifest.version != 2 || manifest.agent_id != engine.agent_id() {
+    let plain_manifest = open_manifest_envelope(engine.agent_id(), &envelope, &manifest_key)?;
+    let manifest: SpineArchiveManifestPayload =
+        serde_json::from_slice(&plain_manifest).map_err(|e| GleanItError::IntegrityViolation {
+            detail: format!("解密后的归档清单 JSON 结构损坏: {e}"),
+        })?;
+
+    if manifest.version != MANIFEST_VERSION || manifest.agent_id != engine.agent_id() {
+        return Err(GleanItError::IntegrityViolation {
+            detail: String::from("解密后的归档清单 AgentId 或版本不匹配"),
+        });
+    }
+
+    // 严格凭 AccountRootKey 根签名校验所有成员设备公钥（严禁采信未签名设备公钥表！）
+    let root_vk = *engine.epoch_ring().root_verifying_key();
+    let mut verified_pubkeys = BTreeMap::<DeviceId, [u8; 32]>::new();
+    for (&dev_id, dev_rec) in engine.epoch_ring().active_devices() {
+        verified_pubkeys.insert(dev_id, dev_rec.ed25519_pubkey);
+    }
+    for change in &manifest.membership_changes {
+        if change.agent_id != engine.agent_id() {
             return Err(GleanItError::IntegrityViolation {
-                detail: String::from("解密后的归档清单 AgentId 或版本不匹配"),
+                detail: String::from("归档成员变更记录的 AgentId 与当前脊柱不一致"),
             });
         }
-
-        // 严格凭 AccountRootKey 根签名校验所有成员设备公钥（严禁采信未签名设备公钥表！）
-        let root_vk = *engine.epoch_ring().root_verifying_key();
-        let mut verified_pubkeys = BTreeMap::<DeviceId, [u8; 32]>::new();
-        for (&dev_id, dev_rec) in engine.epoch_ring().active_devices() {
-            verified_pubkeys.insert(dev_id, dev_rec.ed25519_pubkey);
-        }
-        for change in &manifest.membership_changes {
-            if change.agent_id != engine.agent_id() {
-                return Err(GleanItError::IntegrityViolation {
-                    detail: String::from("归档成员变更记录的 AgentId 与当前脊柱不一致"),
-                });
-            }
-            AccountRootKey::verify_membership_change(&root_vk, change)?;
-            if change.op == MemberOperation::AddDevice {
-                verified_pubkeys.insert(change.device_id, change.ed25519_pubkey);
-            }
-        }
-
-        // 校验全部 markdown_docs 相对路径安全性
-        for (rel_path, _) in &manifest.markdown_docs {
-            validate_safe_rel_path(rel_path)?;
-        }
-
-        let mut decoded_packs =
-            Vec::<(SealedPackfile, EpochKey, [u8; 32])>::with_capacity(manifest.pack_files.len());
-        for pack_entry in &manifest.pack_files {
-            validate_safe_rel_path(pack_entry)?;
-            let pack_raw =
-                entries
-                    .get(pack_entry)
-                    .ok_or_else(|| GleanItError::IntegrityViolation {
-                        detail: format!("归档清单引用的 Packfile 缺失: {pack_entry}"),
-                    })?;
-            let pack: SealedPackfile =
-                serde_json::from_slice(pack_raw).map_err(|e| GleanItError::IntegrityViolation {
-                    detail: format!("反序列化归档 Packfile {pack_entry} 失败: {e}"),
-                })?;
-            let ep = Epoch::new(pack.aad.epoch);
-            let ep_key = engine
-                .epoch_ring()
-                .epoch_key(ep)
-                .ok_or_else(|| GleanItError::PermissionDenied {
-                    detail: format!("缺少解封归档 Packfile 所需的 EpochKey[{ep}]"),
-                })?
-                .clone();
-            let sender_pk = *verified_pubkeys.get(&pack.aad.device_id).ok_or_else(|| {
-                GleanItError::IntegrityViolation {
-                    detail: format!(
-                        "归档 Packfile 设备 {} 未通过 AccountRootKey 根签名授权核验",
-                        pack.aad.device_id
-                    ),
-                }
-            })?;
-            decoded_packs.push((pack, ep_key, sender_pk));
-        }
-
-        let mut tail_with_keys = Vec::<(SpineEvent, PackCompartment, [u8; 32])>::with_capacity(
-            manifest.tail_events.len(),
-        );
-        for (ev, comp) in manifest.tail_events {
-            let sender_pk = *verified_pubkeys.get(&ev.header.device_id).ok_or_else(|| {
-                GleanItError::IntegrityViolation {
-                    detail: format!(
-                        "归档尾部事件设备 {} 未通过 AccountRootKey 根签名授权核验",
-                        ev.header.device_id
-                    ),
-                }
-            })?;
-            tail_with_keys.push((ev, comp, sender_pk));
-        }
-
-        let pack_refs: Vec<(&SealedPackfile, &EpochKey, &[u8; 32])> =
-            decoded_packs.iter().map(|(p, k, pk)| (p, k, pk)).collect();
-        let imported_events =
-            engine.ingest_verified_batch(&pack_refs, &tail_with_keys, local_trusted_wall_ms)?;
-
-        for cp in &manifest.checkpoints {
-            engine.store_mut().put_checkpoint(cp)?;
-        }
-        for mem in &manifest.memories {
-            engine.store_mut().upsert_memory(mem)?;
-        }
-        for th in &manifest.threads {
-            engine.store_mut().upsert_thread(th)?;
-        }
-        for msg in &manifest.messages {
-            engine.store_mut().upsert_message(msg)?;
-        }
-        for run in &manifest.runs {
-            engine.store_mut().upsert_run(run)?;
-        }
-        let hlc_now = engine.local_hlc();
-        for (rel_path, content) in &manifest.markdown_docs {
-            engine
-                .store_mut()
-                .upsert_markdown_doc(rel_path, content, hlc_now)?;
-        }
-
-        return Ok(imported_events.len());
-    }
-
-    // 纯可读 Markdown ZIP 导入模式（解析 memories/*.md 段落并生成签名脊柱事件）
-    let mut imported = 0usize;
-    for (name, bytes) in entries {
-        if let Ok(text) = std::str::from_utf8(&bytes) {
-            if name == "memories/MEMORY.md" || name == "memories/USER.md" {
-                let (category, authority) = if name == "memories/USER.md" {
-                    ("user_pref", 40u8)
-                } else {
-                    ("memory", 30u8)
-                };
-                for seg in text
-                    .replace("\r\n", "\n")
-                    .split("\n§\n")
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    let ev_json = serde_json::json!({
-                        "kind": "memory.zip_import",
-                        "category": category,
-                        "authority": authority,
-                        "content": seg,
-                    });
-                    let ev_str = serde_json::to_string(&ev_json).map_err(|e| {
-                        GleanItError::SerializationError {
-                            detail: format!("序列化 Markdown 归档记忆失败: {e}"),
-                        }
-                    })?;
-                    let ev = engine.append_event(
-                        PackCompartment::Core,
-                        &ev_str,
-                        local_trusted_wall_ms,
-                    )?;
-                    engine.store_mut().upsert_memory(&MaterializedMemory {
-                        memory_id: format!("zip-mem-{}", &ev.event_blake3.to_hex()[0..16]),
-                        category: String::from(category),
-                        authority,
-                        content: seg.to_owned(),
-                        updated_hlc: ev.header.hlc,
-                    })?;
-                    imported += 1;
-                }
-            } else {
-                let ev_json = serde_json::json!({
-                    "kind": "doc.zip_import",
-                    "path": name,
-                });
-                let ev_str = serde_json::to_string(&ev_json).map_err(|e| {
-                    GleanItError::SerializationError {
-                        detail: format!("序列化 Markdown 归档文档失败: {e}"),
-                    }
-                })?;
-                let ev =
-                    engine.append_event(PackCompartment::Core, &ev_str, local_trusted_wall_ms)?;
-                engine
-                    .store_mut()
-                    .upsert_markdown_doc(&name, text, ev.header.hlc)?;
-                imported += 1;
-            }
+        AccountRootKey::verify_membership_change(&root_vk, change)?;
+        if change.op == MemberOperation::AddDevice {
+            verified_pubkeys.insert(change.device_id, change.ed25519_pubkey);
         }
     }
-    Ok(imported)
+
+    let mut decoded_packs =
+        Vec::<(SealedPackfile, EpochKey, [u8; 32])>::with_capacity(manifest.pack_files.len());
+    for pack_entry in &manifest.pack_files {
+        validate_safe_rel_path(pack_entry)?;
+        let pack_raw = entries
+            .get(pack_entry)
+            .ok_or_else(|| GleanItError::IntegrityViolation {
+                detail: format!("归档清单引用的 Packfile 缺失: {pack_entry}"),
+            })?;
+        let pack: SealedPackfile =
+            serde_json::from_slice(pack_raw).map_err(|e| GleanItError::IntegrityViolation {
+                detail: format!("反序列化归档 Packfile {pack_entry} 失败: {e}"),
+            })?;
+        let ep = Epoch::new(pack.aad.epoch);
+        let ep_key = engine
+            .epoch_ring()
+            .epoch_key(ep)
+            .ok_or_else(|| GleanItError::PermissionDenied {
+                detail: format!("缺少解封归档 Packfile 所需的 EpochKey[{ep}]"),
+            })?
+            .clone();
+        let sender_pk = *verified_pubkeys.get(&pack.aad.device_id).ok_or_else(|| {
+            GleanItError::IntegrityViolation {
+                detail: format!(
+                    "归档 Packfile 设备 {} 未通过 AccountRootKey 根签名授权核验",
+                    pack.aad.device_id
+                ),
+            }
+        })?;
+        decoded_packs.push((pack, ep_key, sender_pk));
+    }
+
+    let mut tail_with_keys =
+        Vec::<(SpineEvent, PackCompartment, [u8; 32])>::with_capacity(manifest.tail_events.len());
+    for (ev, comp) in manifest.tail_events {
+        let sender_pk = *verified_pubkeys.get(&ev.header.device_id).ok_or_else(|| {
+            GleanItError::IntegrityViolation {
+                detail: format!(
+                    "归档尾部事件设备 {} 未通过 AccountRootKey 根签名授权核验",
+                    ev.header.device_id
+                ),
+            }
+        })?;
+        tail_with_keys.push((ev, comp, sender_pk));
+    }
+
+    let pack_refs: Vec<(&SealedPackfile, &EpochKey, &[u8; 32])> =
+        decoded_packs.iter().map(|(p, k, pk)| (p, k, pk)).collect();
+    let imported_events =
+        engine.ingest_verified_batch(&pack_refs, &tail_with_keys, local_trusted_wall_ms)?;
+
+    Ok(imported_events.len())
 }

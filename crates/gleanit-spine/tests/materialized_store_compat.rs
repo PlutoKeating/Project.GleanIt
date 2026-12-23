@@ -8,11 +8,10 @@ use std::collections::BTreeMap;
 
 use gleanit_crypto::{PackCompartment, SealedPackfile};
 use gleanit_spine::{
-    AtomicLocalAppendStore, AtomicPrivateBlobStore, MaterializedMemory, MaterializedMessage,
-    MaterializedRun, MaterializedStore, MaterializedThread, RusqliteWalStore, SpineCheckpoint,
-    SpineEvent, SpineEventHead,
+    AtomicLocalAppendStore, AtomicPrivateBlobStore, MaterializedRun, MaterializedStore,
+    RusqliteWalStore, SpineCheckpoint, SpineEvent, SpineEventHead,
 };
-use gleanit_types::{ArtifactId, DeviceId, HlcTimestamp, Result};
+use gleanit_types::{ArtifactId, DeviceId, Result};
 
 #[derive(Default)]
 struct LegacyOnlyStore {
@@ -100,55 +99,11 @@ impl MaterializedStore for LegacyOnlyStore {
         Ok(Vec::new())
     }
 
-    fn upsert_memory(&mut self, _: &MaterializedMemory) -> Result<()> {
-        Ok(())
-    }
-
-    fn delete_memory(&mut self, _: &str) -> Result<()> {
-        Ok(())
-    }
-
-    fn list_memories(&self) -> Result<Vec<MaterializedMemory>> {
-        Ok(Vec::new())
-    }
-
-    fn search_memories_fts(&self, _: &str, _: usize) -> Result<Vec<MaterializedMemory>> {
-        Ok(Vec::new())
-    }
-
-    fn upsert_thread(&mut self, _: &MaterializedThread) -> Result<()> {
-        Ok(())
-    }
-
-    fn list_threads(&self) -> Result<Vec<MaterializedThread>> {
-        Ok(Vec::new())
-    }
-
-    fn upsert_message(&mut self, _: &MaterializedMessage) -> Result<()> {
-        Ok(())
-    }
-
-    fn list_messages(&self, _: Option<&str>) -> Result<Vec<MaterializedMessage>> {
-        Ok(Vec::new())
-    }
-
-    fn search_messages_fts(&self, _: &str, _: usize) -> Result<Vec<MaterializedMessage>> {
-        Ok(Vec::new())
-    }
-
     fn upsert_run(&mut self, _: &MaterializedRun) -> Result<()> {
         Ok(())
     }
 
     fn list_runs(&self) -> Result<Vec<MaterializedRun>> {
-        Ok(Vec::new())
-    }
-
-    fn upsert_markdown_doc(&mut self, _: &str, _: &str, _: HlcTimestamp) -> Result<()> {
-        Ok(())
-    }
-
-    fn list_markdown_docs(&self) -> Result<Vec<(String, String)>> {
         Ok(Vec::new())
     }
 
@@ -164,14 +119,6 @@ impl MaterializedStore for LegacyOnlyStore {
 
     fn delete_private_blob(&mut self, blob_key: &str) -> Result<()> {
         self.private_blobs.remove(blob_key);
-        Ok(())
-    }
-
-    fn has_v1_import_digest(&self, _: &ArtifactId) -> Result<bool> {
-        Ok(false)
-    }
-
-    fn record_v1_import_digest(&mut self, _: &ArtifactId, _: &str, _: &str) -> Result<()> {
         Ok(())
     }
 }

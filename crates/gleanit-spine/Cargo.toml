@@ -1,6 +1,6 @@
 [package]
 name = "gleanit-spine"
-description = "GleanIt V2 单主权签名 HLC 状态脊柱、SQLite WAL 物化视图、可读 ZIP 归档与 V1 单向幂等迁移"
+description = "GleanIt V2 单主权签名 HLC 状态脊柱、SQLite WAL 存储与 ZIP 归档"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

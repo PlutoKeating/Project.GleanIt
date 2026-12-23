@@ -3,7 +3,7 @@
 
 //! 治理面的接口（docs/GOVERNANCE_SURFACE.md 第 3 节）：只看和签。
 //!
-//! 用 V1 夹具导入一片海，然后按治理面的用法走一遍：总览、他、往事、单条的来历、
+//! 播种一片合成的海，然后按治理面的用法走一遍：总览、他、往事、单条的来历、
 //! 改 / 不主动提 / 抹除、签底线（第一次签即设口令，之后口令不对就签不了）、迎合、记录。
 
 mod common;
@@ -47,15 +47,7 @@ fn the_governance_surface_can_look_and_sign_but_never_talk() -> TestResult {
     let home = root.join("h");
     let mut daemon = GleanItDaemon::start(DaemonConfig::new(home.clone()))?;
     let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
-    let soul = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../gleanit-spine/tests/fixtures/v1_soul_v14");
-    call(
-        &client,
-        &IpcRequest::ImportV1 {
-            soul_dir: soul,
-            db_paths: Vec::new(),
-        },
-    )?;
+    common::seed_sea(&client)?;
 
     // 总览：名字、底线未签、计数。
     let overview = call(&client, &IpcRequest::SeaOverview)?;
@@ -69,7 +61,7 @@ fn the_governance_surface_can_look_and_sign_but_never_talk() -> TestResult {
     );
     assert_eq!(data["sync"]["state"], "local-only");
 
-    // 他：身份来自导入的自述。
+    // 他：身份是本人写下的名字与自述。
     let me = call(&client, &IpcRequest::SeaSelf)?;
     let identity = me["data"]["identity"].to_string();
     assert!(identity.contains("青羽"), "{identity}");
@@ -250,15 +242,7 @@ fn an_export_carries_him_to_an_empty_home_and_only_the_passphrase_opens_it() -> 
     let zip = root.join("sea.zip");
     let mut daemon = GleanItDaemon::start(DaemonConfig::new(home_a.clone()))?;
     let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
-    let soul = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../gleanit-spine/tests/fixtures/v1_soul_v14");
-    call(
-        &client,
-        &IpcRequest::ImportV1 {
-            soul_dir: soul,
-            db_paths: Vec::new(),
-        },
-    )?;
+    common::seed_sea(&client)?;
     let page = call(
         &client,
         &IpcRequest::SeaMemories {
@@ -433,7 +417,13 @@ fn notes_and_chat_exports_come_in_as_one_batch_and_can_be_taken_back_out() -> Te
     let daemon = GleanItDaemon::start(DaemonConfig::new(root.join("h")))?;
     let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
 
-    let brought = call(&client, &IpcRequest::ImportNotes { paths: vec![notes] })?;
+    let brought = call(
+        &client,
+        &IpcRequest::ImportNotes {
+            paths: vec![notes],
+            about_me: false,
+        },
+    )?;
     assert_eq!(brought["data"]["added"], 3, "{brought}");
     assert_eq!(brought["data"]["files"], 2, "{brought}");
     let batch = brought["data"]["batch_id"]

@@ -3,7 +3,7 @@ use crate::{DaemonConfig, GleanItDaemon};
 use gleanit_crypto::{DeviceIdentity, roster::Checkpoint};
 use gleanit_crypto::{EntryKey, PackCompartment};
 use gleanit_ewave::journal::{self, SeaChangeEvent, SeaDelta, SeaLayer};
-use gleanit_spine::{MaterializedMemory, MaterializedStore};
+use gleanit_spine::MaterializedStore;
 use gleanit_types::{AgentId, DeviceId};
 use std::{error::Error, fs, path::PathBuf};
 
@@ -33,17 +33,9 @@ fn actual_core_retries_memory_and_fts_erasure_after_key_was_already_deleted()
     {
         let mut state = core.state.lock().map_err(|_| "core lock")?;
         let spine = state.kernel.spine_mut();
-        let hlc = spine.local_hlc();
         spine
             .store_mut()
             .put_private_blob(&name, &EntryKey::generate().to_hex())?;
-        spine.store_mut().upsert_memory(&MaterializedMemory {
-            memory_id: id.into(),
-            category: "memory".into(),
-            authority: 30,
-            content: "synthetic forbidden residue".into(),
-            updated_hlc: hlc,
-        })?;
         let now = crate::daemon::now_unix_ms();
         let event = SeaChangeEvent {
             kind: journal::SEA_CHANGE_KIND.into(),
@@ -59,46 +51,27 @@ fn actual_core_retries_memory_and_fts_erasure_after_key_was_already_deleted()
         spine.append_event(PackCompartment::Core, &serde_json::to_string(&event)?, now)?;
     }
     let db = rusqlite::Connection::open(home.0.join("spine/spine.sqlite"))?;
-    db.execute_batch("CREATE TRIGGER fail_peer_memory_delete BEFORE DELETE ON memories WHEN OLD.memory_id='peer-erasure-retry' BEGIN SELECT RAISE(ABORT,'synthetic memory delete failure'); END;")?;
-    assert!(core.resync_sea_from_spine().is_err());
-    assert!(
-        core.state
+    db.execute_batch(&format!("CREATE TRIGGER fail_key_delete BEFORE DELETE ON private_blobs WHEN OLD.blob_key='{name}' BEGIN SELECT RAISE(ABORT,'synthetic key delete failure'); END;"))?;
+    let key_exists = || -> Result<bool, Box<dyn Error>> {
+        Ok(core
+            .state
             .lock()
             .map_err(|_| "core lock")?
             .kernel
             .spine()
             .store()
             .get_private_blob(&name)?
-            .is_none()
-    );
-    let count = |table: &str| -> Result<i64, rusqlite::Error> {
-        db.query_row(
-            &format!("SELECT count(*) FROM {table} WHERE memory_id=?1"),
-            [id],
-            |r| r.get(0),
-        )
+            .is_some())
     };
-    assert_eq!(count("memories")?, 1);
-    assert_eq!(
-        count("memories_fts")?,
-        1,
-        "failed deletion transaction retains FTS too"
-    );
-    db.execute_batch("DROP TRIGGER fail_peer_memory_delete;")?;
-    core.resync_sea_from_spine()?;
-    core.resync_sea_from_spine()?;
-    assert_eq!(count("memories")?, 0);
-    assert_eq!(count("memories_fts")?, 0);
     assert!(
-        core.state
-            .lock()
-            .map_err(|_| "core lock")?
-            .kernel
-            .spine()
-            .store()
-            .get_private_blob(&name)?
-            .is_none()
+        core.resync_sea_from_spine().is_err(),
+        "钥匙销毁失败必须报出来"
     );
+    assert!(key_exists()?);
+    db.execute_batch("DROP TRIGGER fail_key_delete;")?;
+    core.resync_sea_from_spine()?;
+    core.resync_sea_from_spine()?;
+    assert!(!key_exists()?, "下一次重放要把上次没销毁的钥匙销毁掉");
     drop(core);
     daemon.shutdown()?;
     Ok(())
@@ -279,14 +252,6 @@ fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
         )?;
         state.conscience = after;
         let spine = state.kernel.spine_mut();
-        let hlc = spine.local_hlc();
-        spine.store_mut().upsert_memory(&MaterializedMemory {
-            memory_id: id.into(),
-            category: "memory".into(),
-            authority: 30,
-            content: "synthetic bounded tombstone".into(),
-            updated_hlc: hlc,
-        })?;
         spine
             .epoch_ring_mut()
             .add_device(&root, remote.public_record())?;
@@ -358,7 +323,7 @@ fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
     ))));
     let db = rusqlite::Connection::open(home.0.join("spine/spine.sqlite"))?;
     if fail_cleanup {
-        db.execute_batch("CREATE TRIGGER fail_budgeted_memory_delete BEFORE DELETE ON memories WHEN OLD.memory_id='budgeted-erasure' BEGIN SELECT RAISE(ABORT,'synthetic cleanup failure'); END;")?;
+        db.execute_batch(&format!("CREATE TRIGGER fail_budgeted_key_delete BEFORE DELETE ON private_blobs WHEN OLD.blob_key='{blob}' BEGIN SELECT RAISE(ABORT,'synthetic cleanup failure'); END;"))?;
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -382,9 +347,8 @@ fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
         assert_eq!(core.state.lock().map_err(|_| "core")?.kernel.spine().store().list_device_events(remote.device_id())?.len(), 1, "last budgeted page was not ingested");
         if fail_cleanup {
             assert!(result.is_err(), "SQL cleanup failure must be surfaced, not hidden as Syncing");
-            assert!(core.state.lock().map_err(|_| "core")?.kernel.spine().store().get_private_blob(&blob)?.is_none());
-            assert_eq!(db.query_row("SELECT count(*) FROM memories WHERE memory_id=?1", [id], |r| r.get::<_,i64>(0))?, 1);
-            db.execute_batch("DROP TRIGGER fail_budgeted_memory_delete;")?;
+            assert!(core.state.lock().map_err(|_| "core")?.kernel.spine().store().get_private_blob(&blob)?.is_some());
+            db.execute_batch("DROP TRIGGER fail_budgeted_key_delete;")?;
             // A new engine has no in-memory retry flag/cursor. The signed SQLite
             // history itself must drive local retry before any network work.
             receiver.stop(&ln).await?;
@@ -394,7 +358,6 @@ fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
             assert_eq!(result?, PeerSyncState::Syncing);
         }
         assert!(core.state.lock().map_err(|_| "core")?.kernel.spine().store().get_private_blob(&blob)?.is_none(), "ingested tombstone still has its key");
-        for table in ["memories", "memories_fts"] { assert_eq!(db.query_row(&format!("SELECT count(*) FROM {table} WHERE memory_id=?1"), [id], |r| r.get::<_,i64>(0))?, 0, "{table} still holds the erased body"); }
         assert!(!core.state.lock().map_err(|_| "core")?.conscience.memories.iter().any(|m| m.id == id), "live conscience was not replayed");
         receiver.stop(&ln).await?;
         Ok::<(),Box<dyn Error>>(())

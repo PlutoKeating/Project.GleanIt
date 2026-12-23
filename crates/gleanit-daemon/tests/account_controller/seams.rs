@@ -304,9 +304,7 @@ fn moving_spine_cannot_admit_a_second_daemon_and_process_exit_releases_home_lock
 
 #[test]
 fn offline_writers_use_the_same_home_process_lock() -> TestResult {
-    use gleanit_daemon::{
-        export_offline_or_via_ipc, import_v1_offline_or_via_ipc, restore_offline,
-    };
+    use gleanit_daemon::{export_offline_or_via_ipc, restore_offline};
     let home = Home::new()?;
     let file = fs::OpenOptions::new()
         .read(true)
@@ -326,7 +324,6 @@ fn offline_writers_use_the_same_home_process_lock() -> TestResult {
             None,
         )
         .err(),
-        import_v1_offline_or_via_ipc(&home.0, &home.0.join("notes"), &[]).err(),
         restore_offline(&home.0, &zip, "fixture-passphrase").err(),
     ];
     for error in errors {

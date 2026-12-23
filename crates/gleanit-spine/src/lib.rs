@@ -1,11 +1,10 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
-//! `gleanit-spine` — GleanIt V2 单主权签名 HLC 事件脊柱、SQLite WAL 物化视图、
-//! 可读 Markdown + `.gleanit-spine/` 双模 ZIP 归档包与 `import-v1` 单向幂等迁移引擎。
+//! `gleanit-spine` — GleanIt V2 单主权签名 HLC 事件脊柱、SQLite WAL 存储与
+//! ZIP 归档包（可读文档 + `.gleanit-spine/` 加密的签名历史）。
 
 pub mod archive;
-pub mod import_v1;
 pub mod ledger;
 pub mod store;
 
@@ -13,19 +12,18 @@ pub use archive::{
     ZipExportOptions, export_zip_archive, export_zip_archive_with, import_zip_archive,
     read_archive_entry,
 };
-pub use import_v1::{V1ImportReport, run_import_v1};
 pub use ledger::{
     AUTO_PACK_EVENT_THRESHOLD, SpineCheckpoint, SpineEvent, SpineEventHeader, compute_event_blake3,
     encode_events_jsonl, parse_events_jsonl,
 };
 pub use store::{
     AtomicLocalAppendStore, AtomicPrivateBlobStore, LocalAppendCommit, LocalAppendError,
-    MaterializedMemory, MaterializedMessage, MaterializedRun, MaterializedStore,
-    MaterializedThread, PreparedLocalAppend, PrivateBlobCas, RusqliteWalStore, SpineEventHead,
+    MaterializedRun, MaterializedStore, PreparedLocalAppend, PrivateBlobCas, RusqliteWalStore,
+    SpineEventHead,
 };
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gleanit_crypto::{
     DeviceIdentity, EpochKey, EpochKeyRing, PackCompartment, SealedPackfile, open_packfile,
@@ -617,15 +615,6 @@ impl<S: MaterializedStore> SpineEngine<S> {
 
     pub fn import_zip(&mut self, zip_path: &Path, local_trusted_wall_ms: u64) -> Result<usize> {
         import_zip_archive(self, zip_path, local_trusted_wall_ms)
-    }
-
-    pub fn import_v1(
-        &mut self,
-        soul_dir: &Path,
-        db_paths: &[PathBuf],
-        local_wall_ms: u64,
-    ) -> Result<V1ImportReport> {
-        run_import_v1(self, soul_dir, db_paths, local_wall_ms)
     }
 }
 

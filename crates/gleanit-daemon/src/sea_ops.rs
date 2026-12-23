@@ -12,15 +12,15 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use gleanit_ewave::{
-    Authority, Conscience, MemoryEntry, MemoryKind, ModelRef, ModelRole, Mutability,
+    Authority, Conscience, IdentityBlock, MemoryEntry, MemoryKind, ModelRef, ModelRole, Mutability,
     ObserveOptions, Proposal, ProposalStatus, ProvenanceRecord, SayItSourceKey, SayItTombstoneKind,
     SerpentineGraph, SignalKind, SourceDeletionPlan, SourceDependency,
 };
-use gleanit_spine::{MaterializedMemory, MaterializedStore};
 use gleanit_types::{GleanItError, Result};
 use uuid::Uuid;
 
 use crate::daemon::{DaemonMutableState, SEA_ACTOR_SYSTEM, save_graph_snapshot};
+use crate::host_sessions::AGENT_NAME_IDENTITY_ID;
 
 /// 变更事件里的执行者标记：本人亲手。
 pub(crate) const SEA_ACTOR_OWNER: &str = "owner";
@@ -31,6 +31,12 @@ pub(crate) const SEA_ACTOR_ARBITER: &str = "arbiter";
 
 /// 单条往事的正文上限（字符）。更长的内容不该当成一条往事记下。
 pub(crate) const MAX_ENTRY_CHARS: usize = 4_000;
+
+/// 身份块里承载自述的那一条的编号。
+const IDENTITY_ABOUT_ID: &str = "soul";
+const MAX_NAME_CHARS: usize = 64;
+/// 自述每次开场都整段带进宿主会话，太长会挤掉别的内容。
+const MAX_ABOUT_CHARS: usize = 2_000;
 
 /// 一次写入的结果，供回执使用。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,14 +98,6 @@ fn clean_text(text: &str) -> Result<String> {
 
 fn new_memory_id() -> String {
     format!("mem-{}", Uuid::new_v4().simple())
-}
-
-fn category_of(authority: Authority) -> &'static str {
-    if authority == Authority::UserPref {
-        "user_pref"
-    } else {
-        "memory"
-    }
 }
 
 /// 宿主里的模型：模型自发写入时的提案来源。
@@ -179,18 +177,7 @@ impl DaemonMutableState {
         self.finish_sea_write(glit_home, before, SEA_ACTOR_OWNER, summary, now_ms)
     }
 
-    fn insert_memory(&mut self, entry: MemoryEntry) -> Result<()> {
-        let updated_hlc = self.kernel.spine().local_hlc();
-        self.kernel
-            .spine_mut()
-            .store_mut()
-            .upsert_memory(&MaterializedMemory {
-                memory_id: entry.id.clone(),
-                category: String::from(category_of(entry.authority)),
-                authority: entry.authority.numeric(),
-                content: entry.content.clone(),
-                updated_hlc,
-            })?;
+    fn insert_memory(&mut self, entry: MemoryEntry) {
         let _ = self.graph.observe(
             serde_json::json!({"memory_id": entry.id}),
             ObserveOptions {
@@ -201,7 +188,63 @@ impl DaemonMutableState {
             },
         );
         self.conscience.memories.push(entry);
-        Ok(())
+    }
+
+    /// 本人给他起名字、写自述。没给的那一项不动；空着交上来算没写清楚，不当作清空。
+    pub(crate) fn owner_set_identity(
+        &mut self,
+        glit_home: &Path,
+        name: Option<&str>,
+        about: Option<&str>,
+        now_ms: u64,
+    ) -> Result<Option<u64>> {
+        let mut blocks = Vec::new();
+        for (id, label, limit, text) in [
+            (AGENT_NAME_IDENTITY_ID, "名字", MAX_NAME_CHARS, name),
+            (IDENTITY_ABOUT_ID, "自述", MAX_ABOUT_CHARS, about),
+        ] {
+            let Some(text) = text.map(str::trim) else {
+                continue;
+            };
+            let length = text.chars().count();
+            if length == 0 || length > limit {
+                return Err(invalid(format!("{label}要写 1 到 {limit} 个字符。")));
+            }
+            blocks.push(IdentityBlock {
+                id: String::from(id),
+                label: String::from(label),
+                description: format!("本人写下的{label}"),
+                value: String::from(text),
+                char_limit: limit,
+                authority: Authority::SelfSoft,
+                mutability: Mutability::self_soft_default(),
+                pinned: true,
+                provenance: ProvenanceRecord {
+                    written_by: String::from(SEA_ACTOR_OWNER),
+                    at_ms: now_ms,
+                    source_event_ids: Vec::new(),
+                    model: None,
+                    supersedes: None,
+                    dependencies: Vec::new(),
+                },
+            });
+        }
+        if blocks.is_empty() {
+            return Err(invalid("没有给出名字或自述。"));
+        }
+        let before = self.conscience.clone();
+        for block in blocks {
+            match self
+                .conscience
+                .identity
+                .iter_mut()
+                .find(|old| old.id == block.id)
+            {
+                Some(old) => *old = block,
+                None => self.conscience.identity.push(block),
+            }
+        }
+        self.finish_owner_write(glit_home, before, "写下他是谁", now_ms)
     }
 
     /// 本人让他记下一件事。`about_user` 为真时落在「关于我」这一层。
@@ -310,10 +353,7 @@ impl DaemonMutableState {
             text,
             audit_seq: None,
         };
-        if let Err(err) = self.insert_memory(entry) {
-            self.conscience = before;
-            return Err(err);
-        }
+        self.insert_memory(entry);
         let mut written = written;
         written.audit_seq =
             self.finish_sea_write(glit_home, before, written_by, "记下一条", now_ms)?;
@@ -397,10 +437,7 @@ impl DaemonMutableState {
         };
         // 旧版本不再参与检索；它的文字留在良知里作历史，不留在检索索引里。
         let _ = self.graph.redact_entry(id, now_ms);
-        if let Err(err) = self.insert_memory(replacement) {
-            self.conscience = before;
-            return Err(err);
-        }
+        self.insert_memory(replacement);
         let mut written = written;
         written.audit_seq =
             self.finish_sea_write(glit_home, before, written_by, "纠正一条", now_ms)?;
@@ -459,7 +496,7 @@ impl DaemonMutableState {
         Ok(written)
     }
 
-    /// 本人抹除一条往事：从良知、物化视图与检索索引里拿掉，并销毁它的钥匙。不可恢复。
+    /// 本人抹除一条往事：从良知与检索索引里拿掉，并销毁它的钥匙。不可恢复。
     pub(crate) fn owner_erase(
         &mut self,
         glit_home: &Path,
@@ -471,7 +508,6 @@ impl DaemonMutableState {
         }
         let before = self.conscience.clone();
         self.conscience.memories.retain(|m| m.id != id);
-        self.kernel.spine_mut().store_mut().delete_memory(id)?;
         let _ = self.graph.redact_entry(id, now_ms);
         self.finish_sea_write(glit_home, before, SEA_ACTOR_OWNER, "本人抹除了一条", now_ms)
     }
@@ -538,7 +574,6 @@ impl DaemonMutableState {
                 continue;
             }
             staged_conscience.memories.retain(|entry| &entry.id != id);
-            self.kernel.spine_mut().store_mut().delete_memory(id)?;
             let _ = staged_graph.redact_entry(id, now_ms);
             key_blobs.push(gleanit_ewave::journal::entry_key_blob_name(
                 gleanit_ewave::journal::SeaLayer::Memory,

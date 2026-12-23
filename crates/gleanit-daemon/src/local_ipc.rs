@@ -18,7 +18,6 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use gleanit_harness::DiscoveryReport;
-use gleanit_spine::V1ImportReport;
 use gleanit_types::{GleanItError, Result};
 use serde::{Deserialize, Serialize};
 
@@ -126,6 +125,9 @@ pub enum IpcRequest {
     /// 把笔记、宿主的规则与记忆文件、对话导出包带进来（一批，可整批撤回）。
     ImportNotes {
         paths: Vec<PathBuf>,
+        /// 为真时记进「关于我」这一层；否则记作往事。
+        #[serde(default)]
+        about_me: bool,
     },
     /// 撤回一批导入：逐条抹除。
     ImportUndo {
@@ -185,6 +187,13 @@ pub enum IpcRequest {
         speak_first: bool,
         quiet_hours: Option<(u8, u8)>,
     },
+    /// 本人给他起名字、写自述。没给的那一项不动。
+    SeaIdentitySet {
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        about: Option<String>,
+    },
     SeaDeviceRevoke {
         device_id: String,
         passphrase: String,
@@ -212,10 +221,6 @@ pub enum IpcRequest {
         /// 本人口令：给了就在导出包里放进恢复包。
         #[serde(default)]
         passphrase: Option<String>,
-    },
-    ImportV1 {
-        soul_dir: PathBuf,
-        db_paths: Vec<PathBuf>,
     },
     /// `glit nodes`：列出 fabric 对等节点、路径类型与当前 Router 租约持有者。
     FabricNodes,
@@ -259,6 +264,7 @@ pub enum IpcResponse {
     SeaBaselineSign(crate::sea_governance::BaselineSigned),
     SeaFocusSet(crate::sea_governance::SeaUs),
     SeaRhythmSet(crate::sea_governance::SeaSelf),
+    SeaIdentitySet(crate::sea_governance::SeaSelf),
     SeaDeviceRevoke(crate::sea_governance::DevicesView),
     /// 回合结束的回执：这一回合留下了几处改动。
     HostTurnSummary {
@@ -272,7 +278,6 @@ pub enum IpcResponse {
     Ack {
         detail: String,
     },
-    ImportV1(V1ImportReport),
     FabricNodes(Box<FabricNodesReport>),
     Error {
         code: String,

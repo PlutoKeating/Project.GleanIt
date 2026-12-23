@@ -31,7 +31,6 @@ impl PeerSpine for Host {
             for (layer, id) in gleanit_ewave::journal::erased_entries(spine)? {
                 let name = gleanit_ewave::journal::entry_key_blob_name(layer, &id);
                 spine.store_mut().delete_private_blob(&name)?;
-                spine.store_mut().delete_memory(&id)?;
             }
             let rebuilt = gleanit_ewave::journal::replay(spine)?;
             *self.1.lock().map_err(|_| GleanItError::StorageError {

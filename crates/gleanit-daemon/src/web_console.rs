@@ -490,7 +490,6 @@ mod tests {
             "host_status_line",
             "host_tool_call",
             "export",
-            "import_v1",
             "fabric_login",
             "shutdown",
             "set_permission",

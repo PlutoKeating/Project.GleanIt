@@ -772,21 +772,13 @@ fn c_tier_auto_promotion_succeeds_across_3_independent_thread_clusters_after_coo
         "requires_disclosure=true 必须在组装输出中附带核心价值更新披露通知"
     );
 
-    // 校验 SpineEngine 已写入签名审计事件及物化记忆
+    // 校验 SpineEngine 已写入签名审计事件
     let all_spine_events = spine.store().list_all_events()?;
     assert!(
         all_spine_events
             .iter()
             .any(|(ev, _)| ev.payload_utf8.contains("self_core_promoted")),
         "SpineEngine 必须持久化包含 self_core_promoted 的签名审计事件"
-    );
-    let mat_memories = spine.store().list_memories()?;
-    assert!(
-        mat_memories
-            .iter()
-            .any(|m| m.authority == Authority::SelfCore.numeric()
-                && m.content.contains("主动提供可复现验证证据")),
-        "SpineEngine 物化记忆表必须同步最新 SELF_CORE 条目"
     );
 
     // 校验 max_core_changes_per_cooldown = 1：同一 14 天冷却期内再次提议新增另一条 SELF_CORE 必须被冷却配额拦截
