@@ -21,7 +21,7 @@ export const messages: Messages = {
         },
         {
           kind: "p",
-          text: "DeepSeek Harness 以标准 dsh 适配包的形式接上：`glit connect` 会让 dsh 在一个 profile 里安装 `gleanit-dsh-bundle`。它不碰你的补丁文件。已经开着的 dsh 重启后生效。默认的 profile 是 `web`；桌面版要用 `--profile desktop`：",
+          text: "DeepSeek Harness 需要 0.3。`glit connect` 把适配包写进它的一个 profile，不碰你的补丁文件。已经开着的 dsh 重启后生效。默认的 profile 是 `web`；桌面版要用 `--profile desktop`：",
         },
         { kind: "cmd", head: "Terminal", text: "glit connect --profile desktop" },
         { kind: "h2", id: "use", step: 2, text: "照常启动编程工具" },
@@ -72,7 +72,7 @@ export const messages: Messages = {
         },
         {
           kind: "p",
-          text: "DeepSeek Harness is connected as a standard dsh bundle: `glit connect` has dsh install `gleanit-dsh-bundle` into a profile. Your patch files are not touched. A running dsh picks it up after a restart. The default profile is `web`; for the desktop app use `--profile desktop`:",
+          text: "DeepSeek Harness 0.3 is required. `glit connect` writes the bundle into one of its profiles and leaves your patch files alone. A running dsh picks it up after a restart. The default profile is `web`; for the desktop app use `--profile desktop`:",
         },
         { kind: "cmd", head: "Terminal", text: "glit connect --profile desktop" },
         { kind: "h2", id: "use", step: 2, text: "Start your host as usual" },

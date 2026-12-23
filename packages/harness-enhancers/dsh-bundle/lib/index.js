@@ -1,204 +1,185 @@
-// GleanIt 接进 DeepSeek Harness（dsh，Cordis 插件）。
+// GleanIt 接进 DeepSeek Harness（dsh）。
 //
 // 插件里不写业务逻辑：每个挂点都把 dsh 的事件改写成 `glit hook --host dsh` 认得的样子交给 glit，
-// MCP 工具由补丁里的 `dsh-mcp-client` 配置行登记为 `glit mcp --host dsh`。
+// 工具经 dsh 自带的 MCP 客户端接到 `glit mcp --host dsh`。
 //
-// 三条纪律：
-//   1. 任何失败都放行——守护进程不在、超时、答复畸形，宿主照常工作；
-//   2. 子代理与受管运行里什么都不做；
-//   3. shell 冒充守卫是本地纯函数，守护进程不在时仍然成立。
+//   1. 任何失败都放行：后台程序不在、超时、答复畸形，dsh 照常工作；
+//   2. 子代理与后台任务里什么都不做；
+//   3. 命令行冒充守卫是本地纯函数，后台程序不在时仍然成立。
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { expandCommand, loadCommands } from "./commands.js";
 import { HOST_ONLY_DENIAL, denyReasonFor, hookSessionOf, isSubagentSession, ownToolName, sessionCwd, shellTargetsOf, typedText, } from "./guard.js";
 import { HOOK_TIMEOUT_MS, runHook } from "./hook.js";
-import { locateGlit, recordGlitPath } from "./glit-locate.js";
-import { registerTools } from "./mcp.js";
-import { bootstrap } from "./bootstrap.js";
-import { createRequire } from "node:module";
-/** Cordis 插件名；也用于诊断。 */
 export const name = "gleanit";
-const VERSION = createRequire(import.meta.url)("../package.json").version;
-let bootstrapStarted = false;
-/** 依赖的宿主服务：提示词与 MCP 管理。 */
-export const inject = ["systemPrompt", "tools"];
-/** 宿主标识，交给 `glit hook --host`。 */
+export const inject = ["systemPrompt", "tools", "commands", "sessionPersistence"];
 const HOST = "dsh";
-/** 提示词贡献的排序位；放在常规内容之后。 */
-const CONTEXT_ORDER = 9_000;
-/** 受管运行（守护进程拉起的宿主）不挂用户层插件。 */
-const MANAGED_RUN_ENV = "GLEANIT_MANAGED_RUN";
-function warn(ctx, message) {
-    try {
-        ctx.logger.warn(message);
-    }
-    catch {
-        // 日志本身失败也不能挡住宿主。
-    }
+const MCP_CLIENT = "@deepseek-ai/dsh-mcp-client";
+/** 核心放在常规提示词之后。 */
+const CORE_ORDER = 9_000;
+/** `glit connect` 写下的 glit 路径。 */
+function connectedGlit() {
+    const raw = readFileSync(new URL("../glit.json", import.meta.url), "utf8");
+    return JSON.parse(raw).glit_bin;
 }
-/** 从钩子答复里取出要带进上下文的文字。 */
-function additionalContext(reply) {
+function hookOutput(reply) {
     const specific = reply?.["hookSpecificOutput"];
-    if (typeof specific !== "object" || specific === null)
-        return "";
-    const context = specific["additionalContext"];
+    return typeof specific === "object" && specific !== null ? specific : {};
+}
+function additionalContext(reply) {
+    const context = hookOutput(reply)["additionalContext"];
     return typeof context === "string" ? context : "";
 }
-/** 从钩子答复里取出拒绝说明。 */
 function denialReason(reply) {
-    const specific = reply?.["hookSpecificOutput"];
-    if (typeof specific !== "object" || specific === null)
+    const output = hookOutput(reply);
+    if (output["permissionDecision"] !== "deny")
         return null;
-    const record = specific;
-    if (record["permissionDecision"] !== "deny")
-        return null;
-    const reason = record["permissionDecisionReason"];
+    const reason = output["permissionDecisionReason"];
     return typeof reason === "string" && reason !== "" ? reason : HOST_ONLY_DENIAL;
 }
-/** 会话 id：`session.id` 与 `session.header.id` 同值，优先前者。 */
 function sessionIdOf(agent) {
-    const id = agent.session.id ?? agent.session.header.id;
-    return typeof id === "string" && id !== "" ? id : undefined;
+    return agent.session.id ?? agent.session.header.id ?? "";
 }
-/** 当前进程是否处在受管运行里。 */
-function managedRun() {
-    return (process.env[MANAGED_RUN_ENV] ?? "") !== "";
+/** 附在用户那句话后面、给模型看的内容。来源标明是我们，不算用户说的。 */
+function contextMessage(text) {
+    return Object.freeze({
+        id: randomUUID(),
+        role: "user",
+        content: Object.freeze([Object.freeze({ type: "text", text })]),
+        source: Object.freeze({ kind: name, form: "recall" }),
+    });
 }
-/**
- * 挂上 GleanIt：登记 MCP、按会话注入核心与往事、守住 shell 冒充。
- * @param ctx 插件上下文。
- * @param options 可注入的时限与定位方式。
- */
-export function apply(ctx, options = {}) {
-    if (managedRun())
-        return;
-    const hookTimeoutMs = options.hookTimeoutMs ?? HOOK_TIMEOUT_MS;
-    const fallbackCwd = options.fallbackCwd ?? process.cwd();
-    const located = (options.locate ?? (() => locateGlit()))();
-    const glitPath = located?.path ?? null;
-    if (glitPath === null) {
-        const auto = options.autoBootstrap ?? (process.env["GLEANIT_DSH_NO_BOOTSTRAP"] !== "1");
-        warn(ctx, auto
-            ? "gleanit: 没找到 glit；钩子与 MCP 保持关闭，shell 守卫仍然生效。后台开始拉取完整运行时。"
-            : "gleanit: 没找到 glit；钩子与 MCP 保持关闭，shell 守卫仍然生效。自动拉取已关闭。");
-        if (auto && !bootstrapStarted) {
-            bootstrapStarted = true;
-            void bootstrap({ version: VERSION });
-        }
-    }
-    else {
-        // 只补齐已有回执，让安装器与宿主对 glit 路径有同一份事实。
-        recordGlitPath(glitPath);
-        registerTools(ctx, glitPath);
-    }
-    const hook = async (event) => {
-        if (glitPath === null)
-            return null;
-        return runHook(event, {
-            command: glitPath,
-            args: ["hook", "--host", HOST],
-            timeoutMs: hookTimeoutMs,
+function registerCommands(ctx, commands) {
+    for (const command of commands) {
+        ctx.commands.register({
+            name: command.name,
+            description: command.description,
+            ...(command.hint === undefined ? {} : { input: { hint: command.hint } }),
+            handler: ({ agent, rawInput }) => {
+                agent.followup(Object.freeze({
+                    id: randomUUID(),
+                    role: "user",
+                    content: Object.freeze([
+                        Object.freeze({ type: "text", text: `/${command.name}${rawInput}`.trimEnd() }),
+                    ]),
+                    source: Object.freeze({ kind: "user" }),
+                }));
+                return { kind: "success" };
+            },
         });
+    }
+}
+export async function apply(ctx, options) {
+    if ((process.env["GLEANIT_MANAGED_RUN"] ?? "") !== "")
+        return;
+    const glit = options?.glit ?? connectedGlit();
+    const commands = loadCommands(options?.commandsDir ?? fileURLToPath(new URL("../commands", import.meta.url)));
+    const hook = (event) => runHook(event, {
+        command: glit,
+        args: ["hook", "--host", HOST],
+        timeoutMs: options?.hookTimeoutMs ?? HOOK_TIMEOUT_MS,
+    });
+    /** 每个会话的核心；空串表示还没取到，下一句话再试。 */
+    const cores = new WeakMap();
+    const startSession = async (agent, source) => {
+        const reply = await hook({
+            hook_event_name: "SessionStart",
+            session_id: sessionIdOf(agent),
+            cwd: sessionCwd(agent.session.header, process.cwd()),
+            source,
+        });
+        cores.set(agent, additionalContext(reply));
     };
-    const sessions = new WeakMap();
-    ctx.on("agent/created", async ({ agent }) => {
+    /** dsh 把这段对话记在哪个文件里；还没落盘时没有。 */
+    const transcriptOf = async (agent) => {
         try {
-            const header = agent.session.header;
-            if (isSubagentSession(header))
-                return;
-            const sessionId = sessionIdOf(agent);
-            if (sessionId === undefined)
-                return;
-            const state = { core: "", recall: "" };
-            sessions.set(agent, state);
-            // 注册在 agent 作用域：随 agent 释放，不会串到别的会话。
-            // 用 context() 而不是 section：context 在每次请求组装时按当时的文字送出，
-            // 而 section 在 agent/created 之外、pre-step 之前就已经求值，首轮会拿到空串。
-            agent.ctx.systemPrompt.context({
-                name: "gleanit-core",
-                order: CONTEXT_ORDER,
-                interpolate: false,
-                text: () => state.core,
-            });
-            agent.ctx.systemPrompt.context({
-                name: "gleanit-recall",
-                order: CONTEXT_ORDER + 1,
-                interpolate: false,
-                text: () => state.recall,
-            });
-            // 这里在会话创建完成之前跑完，首轮请求组装时 core 已经有值。
-            const reply = await hook({
-                hook_event_name: "SessionStart",
-                session_id: sessionId,
-                cwd: sessionCwd(header, fallbackCwd),
-                source: "startup",
-            });
-            state.core = additionalContext(reply);
+            const path = (await ctx.sessionPersistence.stat(sessionIdOf(agent)))?.location?.path;
+            return path === undefined ? {} : { transcript_path: path };
         }
-        catch (error) {
-            warn(ctx, "gleanit: 会话开始失败（已放行）：" + String(error));
+        catch {
+            return {};
         }
+    };
+    ctx.on("agent/created", async ({ agent, source }) => {
+        if (isSubagentSession(agent.session.header) || sessionIdOf(agent) === "")
+            return;
+        cores.set(agent, "");
+        agent.ctx.systemPrompt.context({
+            name: "gleanit-core",
+            order: CORE_ORDER,
+            interpolate: false,
+            text: () => cores.get(agent) ?? "",
+        });
+        await startSession(agent, source);
     });
     ctx.on("agent/pre-step", async (payload, next) => {
-        try {
-            const state = sessions.get(payload.agent);
-            const sessionId = sessionIdOf(payload.agent);
-            const text = typedText(payload.messages);
-            if (state !== undefined && sessionId !== undefined && text !== "") {
-                const reply = await hook({
-                    hook_event_name: "UserPromptSubmit",
-                    session_id: sessionId,
-                    cwd: sessionCwd(payload.agent.session.header, fallbackCwd),
-                    prompt: text,
-                });
-                state.recall = additionalContext(reply);
-            }
-        }
-        catch (error) {
-            warn(ctx, "gleanit: 提交钩子失败（已放行）：" + String(error));
-        }
-        return next();
+        const decision = await next();
+        const { agent } = payload;
+        const core = cores.get(agent);
+        if (decision.kind === "reject" || core === undefined)
+            return decision;
+        const text = typedText(decision.messages);
+        if (text === "")
+            return decision;
+        if (core === "")
+            await startSession(agent, "startup");
+        const reply = await hook({
+            hook_event_name: "UserPromptSubmit",
+            session_id: sessionIdOf(agent),
+            cwd: sessionCwd(agent.session.header, process.cwd()),
+            prompt: text,
+            ...(await transcriptOf(agent)),
+        });
+        // 往事跟着带来它的那句话留在对话里：之后每次请求都在同一个位置，前缀缓存一直命中。
+        const added = [additionalContext(reply), expandCommand(commands, text) ?? ""]
+            .filter((part) => part.trim() !== "")
+            .map(contextMessage);
+        return added.length === 0
+            ? decision
+            : { ...decision, messages: [...decision.messages, ...added] };
     });
     ctx.on("tools/pre-execute", async (exec, next) => {
-        try {
-            // 本机守卫先跑：守护进程不在也不能让 `glit hook` 从命令行打进来。
-            const denial = denyReasonFor(exec.name, exec.arguments);
-            if (denial !== null)
-                return { kind: "deny", reason: denial };
-            const own = ownToolName(exec.name);
-            const isShell = shellTargetsOf(exec.name, exec.arguments).length > 0;
-            if ((own !== null || isShell) && glitPath !== null) {
-                const session = hookSessionOf(exec, fallbackCwd);
-                if (session !== null) {
-                    const reply = await hook({
-                        hook_event_name: "PreToolUse",
-                        session_id: session.id,
-                        cwd: session.cwd,
-                        tool_name: exec.name,
-                        tool_input: exec.arguments ?? {},
-                    });
-                    const reason = denialReason(reply);
-                    if (reason !== null)
-                        return { kind: "deny", reason };
-                }
-            }
-        }
-        catch (error) {
-            warn(ctx, "gleanit: 工具守卫失败（已放行）：" + String(error));
+        const denial = denyReasonFor(exec.name, exec.arguments);
+        if (denial !== null)
+            return { kind: "deny", reason: denial };
+        const session = hookSessionOf(exec, process.cwd());
+        const watched = ownToolName(exec.name) !== null || shellTargetsOf(exec.name, exec.arguments).length > 0;
+        if (watched && session !== null) {
+            const reason = denialReason(await hook({
+                hook_event_name: "PreToolUse",
+                session_id: session.id,
+                cwd: session.cwd,
+                tool_name: exec.name,
+                tool_input: exec.arguments ?? {},
+            }));
+            if (reason !== null)
+                return { kind: "deny", reason };
         }
         return next();
     });
     ctx.on("agent/turn-stopping", async ({ agent }) => {
-        try {
-            const state = sessions.get(agent);
-            if (state === undefined)
-                return;
-            const sessionId = sessionIdOf(agent);
-            if (sessionId !== undefined) {
-                await hook({ hook_event_name: "Stop", session_id: sessionId });
-            }
-            // 往事只属于刚才那一轮；回合结束就清掉，下一轮的首步不带旧往事。
-            state.recall = "";
-        }
-        catch (error) {
-            warn(ctx, "gleanit: 回合结束钩子失败（已放行）：" + String(error));
-        }
+        if (!cores.has(agent))
+            return;
+        await hook({
+            hook_event_name: "Stop",
+            session_id: sessionIdOf(agent),
+            ...(await transcriptOf(agent)),
+        });
     });
+    registerCommands(ctx, commands);
+    try {
+        const client = await (options?.mcpClient ?? (() => import(MCP_CLIENT)))();
+        const home = process.env["GLEANIT_HOME"];
+        await ctx.plugin(client, {
+            transport: "stdio",
+            serverName: name,
+            command: glit,
+            args: ["mcp", "--host", HOST],
+            ...(home === undefined ? {} : { env: { GLEANIT_HOME: home } }),
+        });
+    }
+    catch (error) {
+        ctx.logger.warn(`gleanit: 工具没有接上（其余照常）：${String(error)}`);
+    }
 }

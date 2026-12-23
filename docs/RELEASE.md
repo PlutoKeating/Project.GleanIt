@@ -58,7 +58,7 @@ GleanIt 的安装包用共用发行工具 `@plutokeating/release-kit`（规范 v
 
 并发安装可以分别下载和验签。写入同一 prefix 前，安装器用 Linux `flock`（util-linux）独占锁定该目录，在锁内重新核对已装版本。备份、替换、健康检查、失败回滚及成功写入版本收据都在锁内完成；取锁失败不替换程序。
 
-安装后自动接入会调用第三方宿主 CLI（dsh 可尝试按包名取插件）。仅在隔离外网的 Linux 用户/网络命名空间内执行这个可选步骤；隔离不可用或宿主缺插件时可稍后单独运行 `glit connect`，后者可能访问网络。已启动守护进程的正常运行流量不属于发行下载协议。
+安装后自动接入会调用第三方宿主 CLI。仅在隔离外网的 Linux 用户/网络命名空间内执行这个可选步骤；隔离不可用或宿主缺插件时可稍后单独运行 `glit connect`，后者可能访问网络。已启动守护进程的正常运行流量不属于发行下载协议。
 
 `scripts/tests/install_resolution.fixture.sh` 用回环服务器扮演 release-kit 来源，列出每种情形的响应与请求序列；从仓库根运行 `bash scripts/tests/install_verify_sig.test.sh`。更严格的 Linux 验收运行 `bash scripts/tests/install_network.test.sh`：只启用 loopback，并记录和检查整棵进程树的 IP 目的地（需 unshare、ip、strace）。成功须验签并执行本地安全包的版本检查；跳转、传输、验签、摘要错误不得改装、换源或换版本。
 
@@ -100,7 +100,7 @@ sha256sum -c "$ASSET.sha256"      # macOS: shasum -a 256 -c "$ASSET.sha256"
 
 ## 6. 已知限制
 
-- 只发 Linux x64 / arm64 运行时（四个程序与 `bin/web`）。Windows、macOS、Linux 桌面包与 dsh 适配包在本地构建与测试，不在发行范围。
+- 只发 Linux x64 / arm64 运行时（四个程序与 `bin/web`）。Windows、macOS 与 Linux 桌面包在本地构建与测试，不在发行范围。各编程工具的插件内嵌在 `glit` 里，随它一起发。
 - arm64 包是交叉编译，验收在 binfmt 模拟的 arm64 容器里运行，没有 arm64 真机。
 
 ## 7. 回滚

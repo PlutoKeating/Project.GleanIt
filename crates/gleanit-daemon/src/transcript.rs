@@ -5,7 +5,7 @@
 //! 所以中途失败不会漏掉任何一段。无痕期间说的话不会被取出来。
 
 use std::fs;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -31,10 +31,60 @@ const HOST_INSERTED_PREFIXES: &[&str] = &[
 /// 一段相处读到了哪里。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ReadMark {
+    /// 读到第几个字节；压缩过的记录按解压之后算。
     pub offset: u64,
+    /// 压缩过的记录读到末尾时文件有多大：之后只要大小没变，就没有新内容。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub packed_len: Option<u64>,
     /// 读到这里时是否处在无痕状态。
     #[serde(default)]
     pub off_record: bool,
+}
+
+impl ReadMark {
+    /// 文件现在这么大，是不是还有没读过的。
+    pub(crate) fn has_more(&self, file_len: u64) -> bool {
+        file_len != self.packed_len.unwrap_or(self.offset)
+    }
+}
+
+/// zstd 数据开头的四个字节。
+const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
+
+/// dsh 把记录逐批压缩后追加；其余宿主写明文。
+fn is_packed(file: &mut fs::File) -> std::io::Result<bool> {
+    let mut magic = Vec::new();
+    file.by_ref().take(4).read_to_end(&mut magic)?;
+    file.seek(SeekFrom::Start(0))?;
+    Ok(magic == ZSTD_MAGIC)
+}
+
+/// 解压着读。最后一批可能正写到一半：读到那里就算到头，留到下次。
+struct Unpacked<R: Read>(R);
+
+impl<R: Read> Read for Unpacked<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.0.read(buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(0),
+            other => other,
+        }
+    }
+}
+
+/// 记录末尾最多 `max` 个字节，以及它是否就是从头开始的全部。
+pub(crate) fn read_tail(path: &Path, max: u64) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut file = fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    if is_packed(&mut file)? {
+        Unpacked(zstd::Decoder::new(file)?).read_to_end(&mut bytes)?;
+        let extra = (bytes.len() as u64).saturating_sub(max);
+        bytes.drain(..usize::try_from(extra).unwrap_or(usize::MAX));
+        return Ok((bytes, extra == 0));
+    }
+    let start = file.metadata()?.len().saturating_sub(max);
+    file.seek(SeekFrom::Start(start))?;
+    file.read_to_end(&mut bytes)?;
+    Ok((bytes, start == 0))
 }
 
 /// 从对话记录里取出的一段。
@@ -57,6 +107,8 @@ fn assistant_text(line: &Value) -> Option<String> {
             return None;
         }
         (payload.get("content")?, "output_text")
+    } else if line.get("type").and_then(Value::as_str) == Some("assistant/message") {
+        (line.pointer("/data/message/content")?, "text")
     } else {
         if line.get("type").and_then(Value::as_str) != Some("assistant")
             || line.get("isSidechain").and_then(Value::as_bool) == Some(true)
@@ -93,6 +145,18 @@ fn clipped(text: &str) -> String {
     out
 }
 
+/// 这一行是什么时候说的。dsh 记的是毫秒数，其余宿主记的是文字。
+fn said_at(line: &Value) -> Option<String> {
+    if let Some(text) = line.get("timestamp").and_then(Value::as_str) {
+        return Some(String::from(text));
+    }
+    let seconds = line.get("time")?.as_i64()? / 1_000;
+    time::OffsetDateTime::from_unix_timestamp(seconds)
+        .ok()?
+        .format(&time::format_description::well_known::Rfc3339)
+        .ok()
+}
+
 /// 从 `mark` 接着读，最多取约 `max_chars` 个字符。
 ///
 /// 末尾还没写完的一行留到下次。文件比上次读到的位置还短，说明它被宿主换过，从头读。
@@ -102,13 +166,26 @@ pub(crate) fn read_chunk(
     max_chars: usize,
 ) -> std::io::Result<TranscriptChunk> {
     let mut file = fs::File::open(path)?;
-    let mut at = if file.metadata()?.len() < mark.offset {
-        ReadMark::default()
-    } else {
-        mark
+    let file_len = file.metadata()?.len();
+    let packed = is_packed(&mut file)?;
+    let mut at = ReadMark {
+        packed_len: None,
+        ..mark
     };
-    file.seek(SeekFrom::Start(at.offset))?;
-    let mut reader = BufReader::new(file);
+    let mut reader: Box<dyn BufRead> = if packed {
+        let mut unpacked = BufReader::new(Unpacked(zstd::Decoder::new(file)?));
+        let skipped = std::io::copy(&mut unpacked.by_ref().take(at.offset), &mut std::io::sink())?;
+        if skipped < at.offset {
+            return read_chunk(path, ReadMark::default(), max_chars);
+        }
+        Box::new(unpacked)
+    } else {
+        if file_len < at.offset {
+            at = ReadMark::default();
+        }
+        file.seek(SeekFrom::Start(at.offset))?;
+        Box::new(BufReader::new(file))
+    };
     let mut chunk = TranscriptChunk::default();
     let mut lines: Vec<String> = Vec::new();
     let mut user_lines: Vec<String> = Vec::new();
@@ -118,6 +195,7 @@ pub(crate) fn read_chunk(
         raw.clear();
         let read = reader.read_until(b'\n', &mut raw)?;
         if read == 0 || raw.last() != Some(&b'\n') {
+            at.packed_len = packed.then_some(file_len);
             break;
         }
         let after = at.offset + read as u64;
@@ -133,6 +211,7 @@ pub(crate) fn read_chunk(
                     at = ReadMark {
                         offset: after,
                         off_record: state,
+                        packed_len: None,
                     };
                     continue;
                 }
@@ -160,10 +239,7 @@ pub(crate) fn read_chunk(
         }
         chars += cost;
         if chunk.began_at.is_none() {
-            chunk.began_at = line
-                .get("timestamp")
-                .and_then(Value::as_str)
-                .map(String::from);
+            chunk.began_at = said_at(&line);
         }
         if speaker == "用户" {
             user_lines.push(text.clone());
@@ -259,6 +335,61 @@ mod tests {
         );
         assert!(!all.contains("秘密"), "{all}");
         assert!(mark.off_record, "无痕状态要跟着位置一起记住");
+        std::fs::remove_file(&path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn dsh_talks_are_read_from_a_log_that_grows_in_compressed_batches() -> TestResult {
+        let said = |kind: &str, text: &str| {
+            serde_json::json!({"type": "user/message", "seq": 1, "time": 1_798_000_000_000_u64,
+                "data": {"role": "user", "content": [{"type": "text", "text": text}],
+                    "source": {"kind": kind}}})
+        };
+        let batch = |lines: &[serde_json::Value]| {
+            let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+            zstd::encode_all(text.as_bytes(), 3)
+        };
+        let path = std::env::temp_dir().join(format!("glit-chunk-dsh-{}", std::process::id()));
+        let mut log = batch(&[
+            serde_json::json!({"type": "session", "version": 4}),
+            said("user", "我下周搬家"),
+            said("gleanit", "带进来的往事"),
+        ])?;
+        log.extend(batch(&[
+            serde_json::json!({"type": "assistant/message", "data": {"message":
+            {"role": "assistant", "content": [{"type": "reasoning", "text": "想一想"},
+                {"type": "text", "text": "需要列清单吗"}]}}}),
+        ])?);
+        std::fs::write(&path, &log)?;
+        let first = read_chunk(&path, ReadMark::default(), 1_000)?;
+        assert_eq!(first.text, "用户：我下周搬家\n模型：需要列清单吗");
+        assert_eq!(first.user_text, "我下周搬家");
+        assert_eq!(first.began_at.as_deref(), Some("2026-12-23T04:26:40Z"));
+        assert!(!first.next.has_more(log.len() as u64), "读完了就不再重复读");
+
+        // 又聊了一句，最后一批只写了一半：先读写完的，写完之后再续上。
+        let later = batch(&[said("user", "清单不用了")])?;
+        let last = batch(&[said("user", "改成月底搬")])?;
+        log.extend(&later);
+        let half = [log.as_slice(), &last[..last.len() / 2]].concat();
+        std::fs::write(&path, &half)?;
+        assert!(first.next.has_more(half.len() as u64));
+        let second = read_chunk(&path, first.next, 1_000)?;
+        assert_eq!(second.user_text, "清单不用了");
+        log.extend(&last);
+        std::fs::write(&path, &log)?;
+        assert_eq!(
+            read_chunk(&path, second.next, 1_000)?.user_text,
+            "改成月底搬"
+        );
+        use crate::host_sessions::transcript_contains_prompt as holds;
+        assert_eq!(holds(&path, "改成月底搬"), Some(true));
+        assert_eq!(
+            holds(&path, "带进来的往事"),
+            Some(false),
+            "我们附上的不算用户说的"
+        );
         std::fs::remove_file(&path)?;
         Ok(())
     }

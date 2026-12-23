@@ -1,24 +1,50 @@
-//! 接上 DeepSeek Harness（dsh）：把标准 bundle `gleanit-dsh-bundle` 装进指定 profile。
+//! 接上 DeepSeek Harness（dsh）：把随 `glit` 一起发的适配包写进指定 profile。
 //!
-//! 旧版本在 `$DSH_HOME/cordis.patch.yml` 末尾写一段带标记的补丁，插件也放在
-//! `GLEANIT_HOME/hosts/dsh/`。那种做法绕过了 dsh 自己的包管理，升级与卸载都不受控。
-//! 现在只走 `dsh plugin --profile <p> add|remove`，用户自己的补丁一个字都不动；第一次连接时
-//! 会把旧补丁段与旧插件目录清理掉。
+//! dsh 从 profile 自己的 `node_modules` 找适配包，按 `package.json` 里的 `dsh.profile.bundles` 加载。
+//! 这里直接写好这两处，不需要 pnpm，也不联网；适配包和 `glit` 永远是同一个版本。
+//! 原件留在 `GLEANIT_HOME/hosts/dsh/`，以 `file:` 依赖登记，用户以后自己装别的插件时 pnpm 也认得它。
+//! 用户自己的补丁文件一个字都不动。
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use gleanit_types::Result;
+use serde_json::Value;
 
-use crate::host_connect::{DoctorLine, doctor_line, run_host_cli, storage_error, write_private};
+use crate::host_connect::{
+    DoctorLine, TPL_COMMANDS, doctor_line, run_host_cli, storage_error, write_private,
+};
 use crate::local_ipc::IpcClient;
 
 /// 宿主标识。
 pub const HOST_DSH: &str = "dsh";
 /// dsh 的默认 profile；桌面版用 `desktop`，可通过 `--profile` 或 `GLEANIT_DSH_PROFILE` 覆盖。
 pub const DEFAULT_PROFILE: &str = "web";
-/// 已发布到 registry 的适配包名；安装器可以用 `GLEANIT_DSH_BUNDLE` 指向本地 `.tgz`。
+/// 适配包在 profile 里的名字。
 pub const BUNDLE_NAME: &str = "gleanit-dsh-bundle";
+
+macro_rules! bundle_file {
+    ($path:literal) => {
+        (
+            $path,
+            include_str!(concat!(
+                "../../../packages/harness-enhancers/dsh-bundle/",
+                $path
+            )),
+        )
+    };
+}
+
+/// 适配包的全部文件（命令文案与 Claude Code 插件共用一份，另外写出）。
+const BUNDLE_FILES: &[(&str, &str)] = &[
+    bundle_file!("package.json"),
+    bundle_file!("cordis.patch.yml"),
+    bundle_file!("lib/index.js"),
+    bundle_file!("lib/commands.js"),
+    bundle_file!("lib/guard.js"),
+    bundle_file!("lib/hook.js"),
+    bundle_file!("lib/managed.js"),
+];
 
 /// 接上 dsh 所需的全部位置。
 #[derive(Clone, Debug)]
@@ -42,11 +68,22 @@ impl DshTarget {
         self.host_dir().join("connect.json")
     }
 
+    /// 适配包的原件。
+    fn source_dir(&self) -> PathBuf {
+        self.host_dir().join(BUNDLE_NAME)
+    }
+
+    fn profile_dir(&self) -> PathBuf {
+        self.dsh_home.join("profiles").join(&self.profile)
+    }
+
     fn profile_manifest(&self) -> PathBuf {
-        self.dsh_home
-            .join("profiles")
-            .join(&self.profile)
-            .join("package.json")
+        self.profile_dir().join("package.json")
+    }
+
+    /// dsh 加载的那一份。
+    fn installed_dir(&self) -> PathBuf {
+        self.profile_dir().join("node_modules").join(BUNDLE_NAME)
     }
 
     /// 该 profile 是否已经初始化（`glit doctor` 只对存在的 profile 报诊断）。
@@ -69,85 +106,201 @@ pub fn dsh_home_dir() -> Option<PathBuf> {
         })
 }
 
-fn bundle_spec() -> String {
-    std::env::var("GLEANIT_DSH_BUNDLE")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| BUNDLE_NAME.to_owned())
+fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
 fn manifest_lists_bundle(target: &DshTarget) -> bool {
-    let Ok(raw) = fs::read_to_string(target.profile_manifest()) else {
-        return false;
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return false;
-    };
-    value
-        .get("dsh")
-        .and_then(|d| d.get("profile"))
-        .and_then(|p| p.get("bundles"))
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|bundles| {
-            bundles
-                .iter()
-                .any(|b| b.as_str().is_some_and(|s| s == BUNDLE_NAME))
+    read_json(&target.profile_manifest())
+        .and_then(|manifest| {
+            manifest
+                .pointer("/dsh/profile/bundles")
+                .and_then(Value::as_array)
+                .map(|bundles| bundles.iter().any(|b| b.as_str() == Some(BUNDLE_NAME)))
         })
+        .unwrap_or(false)
 }
 
-/// 接上 dsh：把标准 bundle 装进 profile。
-///
-/// # Errors
-/// `dsh plugin add` 失败、超时或 profile 清单写不进去时返回错误。
-pub fn connect_dsh(target: &DshTarget) -> Result<()> {
-    fs::create_dir_all(target.host_dir())
-        .map_err(|e| storage_error(format!("无法创建 dsh 接入目录: {e}")))?;
-    let spec = bundle_spec();
+/// 在 profile 清单里登记或去掉适配包，其余内容原样保留。
+fn list_bundle(target: &DshTarget, listed: bool) -> Result<()> {
+    let path = target.profile_manifest();
+    let unreadable = || storage_error(format!("读不懂 dsh 的 profile 清单 {}", path.display()));
+    let mut manifest = read_json(&path).ok_or_else(unreadable)?;
+    let bundles = manifest
+        .pointer_mut("/dsh/profile/bundles")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(unreadable)?;
+    bundles.retain(|b| b.as_str() != Some(BUNDLE_NAME));
+    if listed {
+        bundles.push(Value::from(BUNDLE_NAME));
+    }
+    let dependencies = manifest
+        .as_object_mut()
+        .ok_or_else(unreadable)?
+        .entry("dependencies")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or_else(unreadable)?;
+    dependencies.remove(BUNDLE_NAME);
+    if listed {
+        dependencies.insert(
+            String::from(BUNDLE_NAME),
+            Value::from(format!("file:{}", target.source_dir().display())),
+        );
+    }
+    let mut text = serde_json::to_string_pretty(&manifest)
+        .map_err(|e| storage_error(format!("写不出 dsh 的 profile 清单: {e}")))?;
+    text.push('\n');
+    crate::daemon::write_private_file_atomic(&path, text.as_bytes())
+}
+
+/// 删掉一个目录；如果是链接，只删链接本身。
+fn remove_dir(path: &Path) -> Result<()> {
+    let removed = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_symlink() => fs::remove_file(path),
+        Ok(_) => fs::remove_dir_all(path),
+        Err(_) => return Ok(()),
+    };
+    removed.map_err(|e| storage_error(format!("删除 {} 失败: {e}", path.display())))
+}
+
+/// 写出一份完整的适配包。先删后写：pnpm 装的旧文件是硬链接，直接覆盖会改到它的公共缓存。
+fn write_bundle(dir: &Path, glit_bin: &Path) -> Result<()> {
+    remove_dir(dir)?;
+    for (name, content) in BUNDLE_FILES {
+        write_private(&dir.join(name), content)?;
+    }
+    for (name, content) in TPL_COMMANDS {
+        write_private(&dir.join("commands").join(name), content)?;
+    }
+    write_private(
+        &dir.join("glit.json"),
+        &serde_json::json!({ "glit_bin": glit_bin.to_string_lossy() }).to_string(),
+    )
+}
+
+/// 让 dsh 自己把这个 profile 的配置拼出来（第一次用时它会顺带初始化 profile）。
+fn composed_profile(target: &DshTarget) -> Result<String> {
     run_host_cli(
         &target.dsh_bin,
-        &["plugin", "--profile", &target.profile, "add", &spec],
-    )?;
-    if !manifest_lists_bundle(target) {
-        return Err(storage_error(format!(
-            "dsh 没有把 {} 写进 profile {} 的 bundle 列表",
-            BUNDLE_NAME, target.profile
+        &["--profile", &target.profile, "--dump-config"],
+    )
+}
+
+fn loads_bundle(composed: &str) -> bool {
+    composed
+        .lines()
+        .any(|line| line.trim_start_matches([' ', '-']).trim() == "id: gleanit")
+}
+
+/// 已经接了他的全部 profile。
+fn attached(target: &DshTarget) -> Vec<DshTarget> {
+    fs::read_dir(target.dsh_home.join("profiles"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .map(|profile| DshTarget {
+            profile,
+            ..target.clone()
+        })
+        .filter(manifest_lists_bundle)
+        .collect()
+}
+
+fn attach(target: &DshTarget) -> Result<()> {
+    write_bundle(&target.installed_dir(), &target.glit_bin)?;
+    list_bundle(target, true)
+}
+
+fn detach(target: &DshTarget) -> Result<()> {
+    list_bundle(target, false)?;
+    remove_dir(&target.installed_dir())
+}
+
+/// 接上 dsh。重复执行会按新版本刷新，以前接过的其他 profile 一起刷新。
+///
+/// # Errors
+/// profile 写不进去，或 dsh 不肯加载适配包时返回错误。
+pub fn connect_dsh(target: &DshTarget) -> Result<()> {
+    if !target.profile_manifest_exists() {
+        composed_profile(target)?;
+    }
+    write_bundle(&target.source_dir(), &target.glit_bin)?;
+    attach(target)?;
+    if !loads_bundle(&composed_profile(target)?) {
+        detach(target)?;
+        return Err(storage_error(String::from(
+            "这个版本的 dsh 不肯加载适配包，需要 dsh 0.3",
         )));
+    }
+    for other in attached(target) {
+        attach(&other)?;
     }
     write_private(
         &target.record_path(),
         &serde_json::json!({
             "glit_bin": target.glit_bin.to_string_lossy(),
+            "dsh_bin": target.dsh_bin.to_string_lossy(),
             "profile": target.profile,
-            "bundle": BUNDLE_NAME,
         })
         .to_string(),
     )
 }
 
-/// 撤下：从 profile 里移除 bundle。
+/// 接上时记下的一项。
+fn recorded(glit_home: &Path, key: &str) -> Option<String> {
+    read_json(&glit_home.join("hosts").join(HOST_DSH).join("connect.json"))?
+        .get(key)?
+        .as_str()
+        .map(String::from)
+}
+
+/// 接在哪个 profile 上；还没接过时是默认的那个。
+#[must_use]
+pub fn connected_profile(glit_home: &Path) -> String {
+    recorded(glit_home, "profile").unwrap_or_else(|| String::from(DEFAULT_PROFILE))
+}
+
+/// 撤下：从接过的每个 profile 里移除适配包，删掉原件与接入记录。
 ///
 /// # Errors
-/// `dsh plugin remove` 失败或超时返回错误。
+/// profile 清单写不进去，或目录删不掉时返回错误。
 pub fn disconnect_dsh(target: &DshTarget) -> Result<()> {
-    let profile = fs::read_to_string(target.record_path())
-        .ok()
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-        .and_then(|v| {
-            v.get("profile")
-                .and_then(serde_json::Value::as_str)
-                .map(String::from)
-        })
-        .unwrap_or_else(|| target.profile.clone());
-    let _ = run_host_cli(
-        &target.dsh_bin,
-        &["plugin", "--profile", &profile, "remove", BUNDLE_NAME],
-    )?;
-    let record = target.record_path();
-    if record.exists() {
-        fs::remove_file(&record)
-            .map_err(|e| storage_error(format!("删除 dsh 接入记录失败: {e}")))?;
+    for profile in attached(target) {
+        detach(&profile)?;
     }
-    Ok(())
+    remove_dir(&target.host_dir())
+}
+
+/// 借 dsh 回想时要用的程序与附加配置。
+#[derive(Clone, Debug)]
+pub(crate) struct DshRunner {
+    pub dsh_bin: PathBuf,
+    pub overlay: PathBuf,
+}
+
+/// 接上过 dsh 时，准备好一份只用于回想的附加配置：用上用户在 dsh 里的登录，并管住工具。
+pub(crate) fn dsh_runner(glit_home: &Path) -> Option<DshRunner> {
+    let dsh_bin = PathBuf::from(recorded(glit_home, "dsh_bin")?);
+    let host_dir = glit_home.join("hosts").join(HOST_DSH);
+    let plugin = host_dir.join(BUNDLE_NAME).join("lib/managed.js");
+    if !dsh_bin.is_file() || !plugin.is_file() {
+        return None;
+    }
+    let overlay = host_dir.join("reflection.yml");
+    let quoted = serde_json::to_string(&plugin.to_string_lossy()).ok()?;
+    write_private(
+        &overlay,
+        &format!(
+            "- id: credentials\n  disabled: false\n\
+             - id: authorization\n  disabled: false\n\
+             - id: deepseek-account\n  disabled: false\n\
+             - insert:\n    - id: gleanit-managed\n      name: {quoted}\n      inject: [tools]\n"
+        ),
+    )
+    .ok()?;
+    Some(DshRunner { dsh_bin, overlay })
 }
 
 /// 管理页「宿主」页用的本机状态。
@@ -158,8 +311,7 @@ pub(crate) fn dsh_local_state(glit_home: &Path) -> crate::host_connect::ClaudeCo
             glit_bin: PathBuf::new(),
             dsh_home,
             dsh_bin: PathBuf::new(),
-            profile: std::env::var("GLEANIT_DSH_PROFILE")
-                .unwrap_or_else(|_| DEFAULT_PROFILE.to_owned()),
+            profile: connected_profile(glit_home),
         })
     });
     let on_path = std::env::var_os("PATH").is_some_and(|paths| {
@@ -178,14 +330,26 @@ pub(crate) fn dsh_local_state(glit_home: &Path) -> crate::host_connect::ClaudeCo
     }
 }
 
-/// 诊断：守护进程、bundle 是否在 profile 里。
+/// 诊断：后台程序在不在，dsh 肯不肯加载适配包，适配包是不是这一版。
 #[must_use]
 pub fn doctor_dsh(glit_home: &Path, target: &DshTarget) -> Vec<DoctorLine> {
     let daemon_ok = IpcClient::connect_from_home(glit_home)
         .ok()
         .flatten()
         .is_some();
-    let listed = manifest_lists_bundle(target);
+    let current = BUNDLE_FILES.iter().all(|(name, content)| {
+        fs::read_to_string(target.installed_dir().join(name))
+            .is_ok_and(|on_disk| on_disk == *content)
+    });
+    let bundle = if !manifest_lists_bundle(target) {
+        (false, "还没接上：执行 glit connect")
+    } else if !current {
+        (false, "不是这一版：执行 glit connect")
+    } else if composed_profile(target).is_ok_and(|composed| loads_bundle(&composed)) {
+        (true, "已接上；开着的 dsh 重启后生效")
+    } else {
+        (false, "dsh 不肯加载：需要 dsh 0.3")
+    };
     vec![
         doctor_line(
             daemon_ok,
@@ -196,85 +360,110 @@ pub fn doctor_dsh(glit_home: &Path, target: &DshTarget) -> Vec<DoctorLine> {
                 "没有运行：在终端执行 glit up"
             },
         ),
-        if listed {
-            doctor_line(
-                true,
-                "适配包",
-                "已列入 dsh profile；已经开着的 dsh 重启后生效",
-            )
-        } else {
-            doctor_line(false, "适配包", "不在 dsh profile 里：执行 glit connect")
-        },
+        doctor_line(bundle.0, "适配包", bundle.1),
     ]
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
-    use super::{DshTarget, connect_dsh, disconnect_dsh, manifest_lists_bundle};
+    use super::{BUNDLE_FILES, DshTarget, connect_dsh, disconnect_dsh, dsh_runner, read_json};
 
-    #[cfg(unix)]
-    fn fake_dsh(
-        root: &std::path::Path,
-        profile: &str,
-        bundle: &str,
-    ) -> Result<DshTarget, Box<dyn std::error::Error>> {
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// 假 dsh：第一次用时初始化 profile，拼配置时看清单里有没有适配包。
+    fn fake_dsh(name: &str, accepts: bool) -> Result<DshTarget, Box<dyn std::error::Error>> {
         use std::os::unix::fs::PermissionsExt as _;
-        std::fs::create_dir_all(root)?;
+        let root = std::env::temp_dir().join(format!("glit-dsh-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let profile = root.join(".dsh/profiles/web");
+        std::fs::create_dir_all(&root)?;
         let bin = root.join("dsh");
-        let manifest = root
-            .join(".dsh/profiles")
-            .join(profile)
-            .join("package.json");
-        let script = format!(
-            "#!/bin/sh\n\
-             if [ \"$1\" = plugin ] && [ \"$4\" = add ]; then\n\
-               mkdir -p '{}'\n\
-               printf '{{\"dsh\":{{\"profile\":{{\"bundles\":[\"{}\"]}}}}}}' > '{}'\n\
-               exit 0\n\
-             fi\n\
-             if [ \"$1\" = plugin ] && [ \"$4\" = remove ]; then rm -f '{}'; exit 0; fi\n\
-             exit 1\n",
-            manifest
-                .parent()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default(),
-            bundle,
-            manifest.display(),
-            manifest.display()
-        );
-        std::fs::write(&bin, script)?;
-        let mut perms = std::fs::metadata(&bin)?.permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&bin, perms)?;
+        let shown = if accepts {
+            "- id: gleanit"
+        } else {
+            "- id: other"
+        };
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\nmkdir -p '{dir}'\ncd '{dir}'\n\
+                 [ -f package.json ] || printf '%s' '{{\"name\":\"dsh-profile-web\",\"dsh\":{{\"profile\":{{\"bundles\":[\"@deepseek-ai/dsh-base\"]}}}}}}' > package.json\n\
+                 if grep -q gleanit-dsh-bundle package.json; then echo '{shown}'; fi\n",
+                dir = profile.display()
+            ),
+        )?;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))?;
         Ok(DshTarget {
             glit_home: root.join("home"),
             glit_bin: root.join("bin/glit"),
             dsh_home: root.join(".dsh"),
             dsh_bin: bin,
-            profile: profile.to_owned(),
+            profile: String::from("web"),
         })
     }
 
-    #[cfg(unix)]
     #[test]
-    fn connect_adds_the_bundle_and_disconnect_removes_it() -> Result<(), Box<dyn std::error::Error>>
-    {
-        let root =
-            std::env::temp_dir().join(format!("glit-dsh-bundle-{}", crate::daemon::now_unix_ms()));
-        let target = fake_dsh(&root, "web", "gleanit-dsh-bundle")?;
-        std::fs::create_dir_all(&target.dsh_home)?;
+    fn the_bundle_goes_in_and_comes_out_without_a_package_manager() -> TestResult {
+        let target = fake_dsh("round", true)?;
+        // 以前由 pnpm 装的那一份是指向别处的链接：只换掉链接，别处的文件不能动。
+        let elsewhere = target.dsh_home.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere)?;
+        std::fs::write(elsewhere.join("package.json"), "别处的")?;
+        std::fs::create_dir_all(target.profile_dir().join("node_modules"))?;
+        std::os::unix::fs::symlink(&elsewhere, target.installed_dir())?;
+
         connect_dsh(&target)?;
-        assert!(manifest_lists_bundle(&target));
+        assert_eq!(
+            std::fs::read_to_string(elsewhere.join("package.json"))?,
+            "别处的"
+        );
+        let manifest = read_json(&target.profile_manifest()).ok_or("清单")?;
+        assert_eq!(
+            manifest["dsh"]["profile"]["bundles"],
+            serde_json::json!(["@deepseek-ai/dsh-base", "gleanit-dsh-bundle"])
+        );
+        assert!(
+            target
+                .installed_dir()
+                .join("commands/remember.md")
+                .is_file()
+        );
+        assert!(dsh_runner(&target.glit_home).is_some());
+
+        // 再接一个 profile：两个都在，撤下时一起撤。
+        let desktop = DshTarget {
+            profile: String::from("desktop"),
+            ..target.clone()
+        };
+        std::fs::create_dir_all(desktop.profile_dir())?;
+        std::fs::copy(target.profile_manifest(), desktop.profile_manifest())?;
+        connect_dsh(&target)?;
+        assert!(desktop.installed_dir().join("lib/index.js").is_file());
         disconnect_dsh(&target)?;
-        assert!(!manifest_lists_bundle(&target));
-        let _ = std::fs::remove_dir_all(&root);
+        assert!(!super::manifest_lists_bundle(&desktop) && !desktop.installed_dir().exists());
+        let manifest = read_json(&target.profile_manifest()).ok_or("清单")?;
+        assert_eq!(
+            manifest["dsh"]["profile"]["bundles"],
+            serde_json::json!(["@deepseek-ai/dsh-base"])
+        );
+        assert!(!target.installed_dir().exists() && !target.host_dir().exists());
+        std::fs::remove_dir_all(target.dsh_home.parent().ok_or("目录")?)?;
         Ok(())
     }
 
     #[test]
-    fn dsh_home_prefers_the_explicit_variable() {
-        // 只读检查：不设置进程环境，避免与并行测试互相影响。
-        let home = super::dsh_home_dir();
-        assert!(home.is_none() || home.is_some_and(|p| p.ends_with(".dsh")));
+    fn a_dsh_that_refuses_the_bundle_is_left_as_it_was() -> TestResult {
+        let target = fake_dsh("refuse", false)?;
+        assert!(connect_dsh(&target).is_err());
+        assert!(!super::manifest_lists_bundle(&target) && !target.installed_dir().exists());
+        std::fs::remove_dir_all(target.dsh_home.parent().ok_or("目录")?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_bundle_carries_the_same_version_as_glit() -> TestResult {
+        let manifest: serde_json::Value = serde_json::from_str(BUNDLE_FILES[0].1)?;
+        assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
+        Ok(())
     }
 }

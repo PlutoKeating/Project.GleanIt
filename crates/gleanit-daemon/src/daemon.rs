@@ -1806,7 +1806,8 @@ impl SharedDaemonCore {
                     .config
                     .preferred_worker_agent
                     .and_then(|pref| disc.agents.iter().find(|a| a.kind == pref))
-                    .or_else(|| disc.agents.first())
+                    // dsh 只认自己的登录，进不了隔离环境里的后台任务。
+                    .or_else(|| disc.agents.iter().find(|a| a.kind != CodingAgentKind::Dsh))
                     .ok_or_else(|| GleanItError::StorageError {
                         detail: String::from(
                             "本机未探测到可用 Coding Agent，请安装 opencode 或配置 worker_binary_override",

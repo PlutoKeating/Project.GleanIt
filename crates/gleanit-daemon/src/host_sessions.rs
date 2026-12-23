@@ -8,8 +8,6 @@
 //!    自动生效。没有证据的模型判断只当参考，外部文本不能获得同等地位；彻底抹除仍要明确意图。
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
@@ -178,8 +176,13 @@ const COMMAND_INTENTS: &[(&str, OwnerIntent)] = &[
 fn slash_command_name(prompt: &str) -> Option<String> {
     let first = prompt.split_whitespace().next()?;
     let name = first.strip_prefix('/')?;
-    // 插件命令形如 `/gleanit:remember`，取冒号后的部分。
-    Some(name.rsplit(':').next().unwrap_or(name).to_ascii_lowercase())
+    // 插件命令形如 `/gleanit:remember`；dsh 的命令名不能带冒号，写成 `/gleanit-remember`。
+    let name = name.rsplit(':').next().unwrap_or(name);
+    Some(
+        name.strip_prefix("gleanit-")
+            .unwrap_or(name)
+            .to_ascii_lowercase(),
+    )
 }
 
 /// 从用户原话里确定性地认出意图。不调用任何模型。
@@ -292,6 +295,24 @@ pub(crate) fn typed_user_text(line: &serde_json::Value) -> Option<String> {
             .collect();
         return (!text.is_empty()).then(|| text.join(""));
     }
+    // dsh 的对话记录：每条用户消息都写明来源，只有 `user` 是用户亲手输入的。
+    if line.get("type").and_then(serde_json::Value::as_str) == Some("user/message") {
+        let data = line.get("data")?;
+        if data
+            .pointer("/source/kind")
+            .and_then(serde_json::Value::as_str)
+            != Some("user")
+        {
+            return None;
+        }
+        let text: Vec<&str> = data
+            .get("content")?
+            .as_array()?
+            .iter()
+            .filter_map(|block| block.get("text").and_then(serde_json::Value::as_str))
+            .collect();
+        return (!text.is_empty()).then(|| text.join("\n"));
+    }
     if line.get("type").and_then(serde_json::Value::as_str) != Some("user") {
         return None;
     }
@@ -330,12 +351,7 @@ pub(crate) fn transcript_contains_prompt(path: &Path, prompt: &str) -> Option<bo
     if prompt.is_empty() {
         return Some(false);
     }
-    let mut file = fs::File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    let start = len.saturating_sub(TRANSCRIPT_TAIL_BYTES);
-    file.seek(SeekFrom::Start(start)).ok()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
+    let (bytes, from_start) = crate::transcript::read_tail(path, TRANSCRIPT_TAIL_BYTES).ok()?;
     let tail = String::from_utf8_lossy(&bytes);
     // 斜杠命令在对话记录里不是原样的一行，而是带命令名的标记。
     let command_marker = prompt
@@ -346,14 +362,14 @@ pub(crate) fn transcript_contains_prompt(path: &Path, prompt: &str) -> Option<bo
     // 从中间读起时第一行是残缺的，丢掉。
     let parsed: Vec<serde_json::Value> = tail
         .lines()
-        .skip(usize::from(start > 0))
+        .skip(usize::from(!from_start))
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .collect();
     // 认不出这是哪种宿主的对话记录时，是「无法核对」，不是「核对不上」。
     let recognised = parsed.iter().any(|line| {
         matches!(
             line.get("type").and_then(serde_json::Value::as_str),
-            Some("user" | "assistant" | "response_item")
+            Some("user" | "assistant" | "response_item" | "user/message")
         )
     });
     if !recognised {
@@ -375,7 +391,7 @@ pub(crate) fn transcript_contains_prompt(path: &Path, prompt: &str) -> Option<bo
                 .is_some_and(|marker| text.contains(marker))
     });
     // 没有从头读起时，这句话可能就在没读到的那一段里。
-    (found || start == 0).then_some(found)
+    (found || from_start).then_some(found)
 }
 
 /// 一个回合里对良知做过的一处改动，回合结束时如果核对不上就据此撤回。

@@ -9,7 +9,7 @@ GleanIt 给你的 AI 一份属于他自己的记忆和性格，换工具、换�
 - **他自己长大。** 名字、自述、底线都由他自己写，你在管理页里看得到。
 - **不占你的窗口。** GleanIt 没有聊天框，想和他说话，打开你平时用的编程工具就行。
 
-当前版本 `4.0.0`，提供 Linux x64 和 arm64 安装包。命令叫 `glit`，后台程序叫 `gleanitd`，数据默认放在 `~/.gleanit`（可用 `GLEANIT_HOME` 改）。
+当前版本 `4.1.0`，提供 Linux x64 和 arm64 安装包。命令叫 `glit`，后台程序叫 `gleanitd`，数据默认放在 `~/.gleanit`（可用 `GLEANIT_HOME` 改）。
 
 ## 1. 安装
 
@@ -46,7 +46,7 @@ glit doctor     # 看每个编程工具接得通不通
 | Claude Code | 不用 | 有斜杠命令和状态栏 |
 | Codex | 在 Codex 里打开 `/hooks`，信任 GleanIt 的四个钩子，只需一次 | 信任之前，记忆不会自动带入 |
 | OpenCode | 不用 | 支持 v2 |
-| DeepSeek Harness | 先装好 `pnpm`；接上时它正开着的话，重启一次 | 适配包没有随 4.0.0 更新 |
+| DeepSeek Harness | 接上时它正开着的话，重启一次 | 需要 0.3；命令写成 `/gleanit-remember` 这样，用短横线 |
 
 后来又装了新工具，运行 `glit connect`。要撤下来，运行 `glit connect --undo`。
 
@@ -81,7 +81,7 @@ glit doctor     # 看每个编程工具接得通不通
 | `glit up`、`glit down` | 启动、停止后台程序 |
 | `glit status` | 看是否在运行、记录、账号、别的设备和上次回想 |
 | `glit doctor` | 逐个检查编程工具接得通不通 |
-| `glit connect` | 接上本机的编程工具；`--undo` 撤下，`--profile <名字>` 指定 DeepSeek Harness 的配置（默认 `web`） |
+| `glit connect` | 接上本机的编程工具；`--undo` 撤下，`--profile <名字>` 指定 DeepSeek Harness 的配置（默认 `web`，桌面版是 `desktop`） |
 | `glit open` | 打开管理页 |
 | `glit identity` | 看他的名字和自述 |
 

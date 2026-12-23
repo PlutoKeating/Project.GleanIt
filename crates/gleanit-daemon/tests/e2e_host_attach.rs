@@ -83,23 +83,17 @@ fn write_fake_claude(dir: &Path) -> std::io::Result<PathBuf> {
         fs::set_permissions(&codex, fs::Permissions::from_mode(0o755))?;
         fs::set_permissions(&opencode, fs::Permissions::from_mode(0o755))?;
     }
-    // 假 DeepSeek Harness：只回答版本号。
+    // 假 DeepSeek Harness：回答版本号，拼出 profile 的配置。
     let dsh = dir.join("dsh");
     fs::write(
         &dsh,
         "#!/bin/sh\n\
-         if [ \"$1\" = \"--version\" ]; then echo 'DeepSeek Harness 0.2.2'; exit 0; fi\n\
-         if [ \"$1\" = \"plugin\" ]; then\n\
-           profile=\"$3\"\n\
-           verb=\"$4\"\n\
-           dir=\"$DSH_HOME/profiles/$profile\"\n\
-           mkdir -p \"$dir\"\n\
-           if [ \"$verb\" = \"add\" ]; then\n\
-             printf '{\"dsh\":{\"profile\":{\"bundles\":[\"@deepseek-ai/dsh-base\",\"gleanit-dsh-bundle\"]}}}' > \"$dir/package.json\"\n\
-           else\n\
-             printf '{\"dsh\":{\"profile\":{\"bundles\":[\"@deepseek-ai/dsh-base\"]}}}' > \"$dir/package.json\"\n\
-           fi\n\
-           echo \"$*\" >> \"$DSH_HOME/dsh-calls.log\"\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'DeepSeek Harness 0.3.0'; exit 0; fi\n\
+         if [ \"$3\" = \"--dump-config\" ]; then\n\
+           dir=\"$DSH_HOME/profiles/$2\"\n\
+           mkdir -p \"$dir\" && cd \"$dir\"\n\
+           [ -f package.json ] || printf '{\"dsh\":{\"profile\":{\"bundles\":[\"@deepseek-ai/dsh-base\"]}}}' > package.json\n\
+           grep -q gleanit-dsh-bundle package.json && echo '- id: gleanit'\n\
            exit 0\n\
          fi\n\
          exit 1\n",
@@ -1739,7 +1733,6 @@ fn opencode_gets_a_plugin_directory_that_brings_him_in_and_guards_the_shell() ->
     Ok(())
 }
 
-/// 用 node 加载 dsh 会加载的那份插件，给它一个替身 Cordis 上下文，按 dsh 的顺序触发挂点。
 #[test]
 fn deepseek_harness_bundle_is_added_to_the_profile_and_removed_cleanly() -> TestResult {
     let rig = Rig::new("dsh")?;

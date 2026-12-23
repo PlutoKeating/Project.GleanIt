@@ -36,7 +36,7 @@ const TPL_MCP: &str =
     include_str!("../../../packages/harness-enhancers/claude-code-plugin/plugin/.mcp.json");
 
 /// 插件里的斜杠命令：文件名与内容。命令集是显式写死的。
-const TPL_COMMANDS: &[(&str, &str)] = &[
+pub(crate) const TPL_COMMANDS: &[(&str, &str)] = &[
     (
         "correct.md",
         include_str!(

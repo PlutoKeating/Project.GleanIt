@@ -51,6 +51,7 @@ sha2.workspace = true
 futures-util.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 time.workspace = true
+zstd.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 
@@ -65,4 +66,3 @@ hmac.workspace = true
 rustls.workspace = true
 rcgen.workspace = true
 zip.workspace = true
-zstd.workspace = true

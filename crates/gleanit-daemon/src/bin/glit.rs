@@ -35,7 +35,7 @@ Usage:
 
 Commands:
   up          Start local gleanitd daemon and wait until it is ready
-  install     Register an unpacked runtime (internal: used by the dsh bootstrap);
+  install     Register an unpacked runtime (internal: used by the Windows installer);
               writes install/receipt.json and, on Windows, the logon task
   connect     Attach to the hosts on this machine (Claude Code, Codex, OpenCode, DeepSeek Harness);
               --undo detaches cleanly; --profile <p> picks the dsh profile (default web)
@@ -1476,9 +1476,8 @@ mod velopack_hook_tests {
 
 /// `glit install`：把已经解包的完整运行时登记成一次正式安装。
 ///
-/// dsh 首启引导在后台下载并验签完整发布、解包之后调用它。它写入 `install/receipt.json`
-/// （含 `glit_bin`），并在 Windows 上登记登录自启。它不下载、不验签——那两步由调用方完成，
-/// 避免把信任根分散到两个入口。
+/// Windows 安装器解包之后调用它。它写入 `install/receipt.json`（含 `glit_bin`），
+/// 并登记登录自启。下载与验签由安装器完成。
 fn run_install(args: &[String]) -> Result<()> {
     let mut runtime_root: Option<PathBuf> = None;
     let mut version: Option<String> = None;
@@ -1593,7 +1592,7 @@ fn run_install(args: &[String]) -> Result<()> {
             detail: e.to_string(),
         })?;
     println!("已登记安装：{}", receipt.version);
-    // 启动失败必须让调用方失败；dsh 引导据此只写 failed，绝不假装 ready。
+    // 启动失败必须让调用方失败。
     // 保留调用方给的 home，不能在这里退回默认家目录。
     run_up(&[
         String::from("--home"),
@@ -1677,11 +1676,11 @@ fn run_connect(args: &[String]) -> Result<()> {
         match gleanit_daemon::host_connect_dsh::connect_dsh(target) {
             Ok(()) => {
                 println!("已接上 DeepSeek Harness。");
-                println!("  适配包已列入 dsh 的 profile；已经开着的 dsh 重启后生效");
+                println!("  已经开着的 dsh 重启后生效");
             }
             Err(err) => println!(
                 "DeepSeek Harness 没有接上：{}",
-                err.detail().unwrap_or("写补丁失败")
+                err.detail().unwrap_or("写 profile 失败")
             ),
         }
     }
@@ -1774,8 +1773,7 @@ fn run_doctor(args: &[String]) -> Result<()> {
     }
     if let Some(dsh) = locate_dsh_target(
         &glit_home,
-        &std::env::var("GLEANIT_DSH_PROFILE")
-            .unwrap_or_else(|_| String::from(gleanit_daemon::host_connect_dsh::DEFAULT_PROFILE)),
+        &gleanit_daemon::host_connect_dsh::connected_profile(&glit_home),
     )? && dsh.profile_manifest_exists()
     {
         println!("DeepSeek Harness");

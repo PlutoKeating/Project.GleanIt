@@ -1,7 +1,6 @@
 import { GITHUB_URL, INSTALL_COMMAND } from "~/i18n/core";
 import type { Messages } from "~/lib/content";
 
-const DSH = "dsh plugin --profile web add gleanit-dsh-bundle";
 const BUILD = `git clone ${GITHUB_URL}\ncd Project.GleanIt\ncargo build -p gleanit-daemon --release`;
 
 export const messages: Messages = {
@@ -23,11 +22,6 @@ export const messages: Messages = {
           text: "Linux 安装器自动识别 x64 或 arm64，先验证签名和文件内容再安装。目前只提供 Linux（x64、arm64）。",
         },
 
-        {
-          kind: "p",
-          text: "已经在用 DeepSeek Harness，也可以在 dsh 里装适配包。完整运行时会在后台验签、下载并登记：",
-        },
-        { kind: "cmd", label: "DeepSeek Harness（桌面版把 web 换成 desktop）：", head: "Terminal", text: DSH },
         { kind: "h2", id: "connect", step: 2, text: "检查后台服务" },
         {
           kind: "p",
@@ -94,11 +88,6 @@ export const messages: Messages = {
           text: "The Linux installer detects x64 or arm64 and checks the signature and file contents before installing. Only Linux (x64, arm64) is available for now.",
         },
 
-        {
-          kind: "p",
-          text: "If you already use DeepSeek Harness, you can install the bundle inside dsh. The full runtime is verified, downloaded and registered in the background:",
-        },
-        { kind: "cmd", label: "DeepSeek Harness (use desktop instead of web for the desktop app):", head: "Terminal", text: DSH },
         { kind: "h2", id: "connect", step: 2, text: "Check the background service" },
         {
           kind: "p",

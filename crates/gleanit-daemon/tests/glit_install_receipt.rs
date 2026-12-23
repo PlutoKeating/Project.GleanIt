@@ -1,4 +1,4 @@
-//! dsh 首启引导解包后调用 `glit install` 的契约：回执必须带 glit_bin，且路径真实存在。
+//! `glit install` 的契约：回执必须带 glit_bin，且路径真实存在。
 
 use std::fs;
 use std::process::Command;
@@ -19,7 +19,7 @@ fn glit_install_writes_a_receipt_with_the_glit_binary() -> Result<(), Box<dyn st
             "--version",
             "2.1.2",
             "--entry",
-            "dsh-bootstrap",
+            "installer",
             "--home",
             home.to_str().ok_or("home path")?,
         ])
@@ -32,7 +32,7 @@ fn glit_install_writes_a_receipt_with_the_glit_binary() -> Result<(), Box<dyn st
     let receipt: serde_json::Value =
         serde_json::from_slice(&fs::read(home.join("install/receipt.json"))?)?;
     assert_eq!(receipt["version"], "2.1.2");
-    assert_eq!(receipt["entry"], "dsh_bootstrap");
+    assert_eq!(receipt["entry"], "installer");
     assert_eq!(receipt["install_root"], runtime.to_string_lossy().as_ref());
     let glit = receipt["glit_bin"].as_str().ok_or("glit_bin missing")?;
     assert!(std::path::Path::new(glit).is_file(), "{glit}");
