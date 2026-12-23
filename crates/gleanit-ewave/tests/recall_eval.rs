@@ -32,7 +32,7 @@ use gleanit_ewave::{
 type TestResult = Result<(), Box<dyn Error>>;
 
 const BASE_MS: u64 = 1_795_400_000_000;
-const REPORT_DATE: &str = "2026-11-28";
+const REPORT_DATE: &str = "2026-12-24";
 
 /// 往事：编号与正文。每个话题四条，话题之间互不相干。
 const MEMORIES: &[(&str, &str)] = &[
@@ -176,6 +176,44 @@ const ONE_KEYWORD: &[(&str, &str)] = &[
     ("how often is the home server backed up", "hw-4"),
 ];
 
+/// 平常聊天：说的是别的事，只是顺口提到了往事里的那个人、那只猫、那样东西。
+const EVERYDAY: &[(&str, &str)] = &[
+    ("想给栗子买点罐头，选哪种口味比较好", "fam-3"),
+    ("我家猫这两天老是挠耳朵怎么办", "fam-3"),
+    ("周末想带女儿出去玩，有什么建议", "fam-1"),
+    ("医生给母亲开了新的药，我该问些什么", "fam-2"),
+    ("帮我写一封给审稿人二的回复，语气客气一点", "paper-2"),
+    ("下周去京都要带什么衣服", "trip-1"),
+    ("朋友约我去跑步，十公里的那种", "fit-1"),
+    ("显卡是不是该换了，你帮我参谋一下", "hw-1"),
+    ("同事请喝咖啡，我怎么推辞比较礼貌", "pref-2"),
+    ("坐轮渡去岛上玩两天，帮我列个清单", "trip-3"),
+];
+
+/// 定好规则之后才写的句子，规则没有照着它们调过：前半该带，后半不该带。
+const HELD_OUT_HITS: &[(&str, &str)] = &[
+    ("钢琴考级要不要报名，女儿有点怕", "fam-1"),
+    ("栗子好像胖了，要不要减肥", "fam-3"),
+    ("青霉素和头孢是一类东西吗", "fam-2"),
+    ("想换一块新显卡，预算三千", "hw-1"),
+    ("今天去游泳馆发现关门了，气死我了", "fit-2"),
+    ("帮我算算房贷提前还款划不划算", "fin-1"),
+    ("护照照片有什么要求", "trip-2"),
+    ("岚山附近有什么好吃的", "trip-1"),
+];
+const HELD_OUT_SILENT: &[&str] = &[
+    "这段 SQL 查询太慢了，加个索引能解决吗",
+    "把这个列表按时间倒序排列",
+    "帮我把 README 翻译成英文",
+    "为什么这里会空指针",
+    "把弹窗的标题居中，字号调大一点",
+    "写个脚本批量重命名这些图片",
+    "这个依赖有安全漏洞，升级到最新版",
+    "明天天气怎么样",
+    "给我讲个笑话",
+    "make the header sticky and fix the overflow on mobile",
+];
+
 /// 难度三：完全换了说法，没有共同的实词。按词匹配做不到，量出来留作基线。
 const PARAPHRASE: &[(&str, &str)] = &[
     ("我们什么时候上线新版本", "rel-1"),
@@ -206,6 +244,14 @@ const UNRELATED: &[&str] = &[
     "why does this loop never terminate",
     "把这两个分支合并一下",
     "继续",
+    "这个接口返回的数据格式不对，帮我看看是哪里的问题",
+    "给登录页面的按钮加上加载状态，点击之后不能重复提交",
+    "把日志级别改成可以从环境变量里读取，默认是 info",
+    "测试跑不过，报错说找不到这个文件，帮我修一下",
+    "重构一下这个模块，把公共逻辑抽到单独的文件里",
+    "给这个函数补上单元测试，覆盖边界情况",
+    "refactor this component to use hooks and remove the unused props",
+    "晚饭吃什么好",
 ];
 
 fn memory(id: &str, content: &str, index: u64) -> MemoryEntry {
@@ -380,6 +426,7 @@ fn percent(value: f64) -> String {
 fn render_report(
     same: &ClassResult,
     keyword: &ClassResult,
+    everyday: &ClassResult,
     paraphrase: &ClassResult,
     silent: usize,
     noisy: &[String],
@@ -390,7 +437,7 @@ fn render_report(
         out,
         "合成数据：{} 条往事（12 个互不相干的话题，中英文混合），{} 句提问。全部是确定性计算，不调用任何模型。\n",
         MEMORIES.len(),
-        SAME_WORDS.len() + ONE_KEYWORD.len() + PARAPHRASE.len() + UNRELATED.len()
+        SAME_WORDS.len() + ONE_KEYWORD.len() + EVERYDAY.len() + PARAPHRASE.len() + UNRELATED.len()
     );
     let _ = writeln!(out, "## 结论\n");
     let _ = writeln!(
@@ -398,6 +445,11 @@ fn render_report(
         "- 提问里有往事里的词时，召回可用：同词 {}、单关键词 {} 被自动带入。",
         percent(same.injected_rate()),
         percent(keyword.injected_rate())
+    );
+    let _ = writeln!(
+        out,
+        "- 平常聊天顺口提到往事里的人或物：{} 被自动带入。",
+        percent(everyday.injected_rate())
     );
     let _ = writeln!(
         out,
@@ -419,6 +471,7 @@ fn render_report(
     for (name, result) in [
         ("和往事用了同样的词", same),
         ("只共用一个关键词", keyword),
+        ("平常聊天顺口提到", everyday),
         ("完全换了说法", paraphrase),
     ] {
         let _ = writeln!(
@@ -443,6 +496,7 @@ fn render_report(
     for (name, result) in [
         ("和往事用了同样的词", same),
         ("只共用一个关键词", keyword),
+        ("平常聊天顺口提到", everyday),
         ("完全换了说法", paraphrase),
     ] {
         let _ = writeln!(out, "**{name}**\n");
@@ -474,6 +528,7 @@ fn recall_baseline_holds_and_the_report_is_reproducible() -> TestResult {
     let (conscience, graph) = build_sea()?;
     let same = evaluate(&conscience, &graph, SAME_WORDS)?;
     let keyword = evaluate(&conscience, &graph, ONE_KEYWORD)?;
+    let everyday = evaluate(&conscience, &graph, EVERYDAY)?;
     let paraphrase = evaluate(&conscience, &graph, PARAPHRASE)?;
 
     let mut silent = 0usize;
@@ -487,7 +542,25 @@ fn recall_baseline_holds_and_the_report_is_reproducible() -> TestResult {
         }
     }
 
-    let report = render_report(&same, &keyword, &paraphrase, silent, &noisy);
+    let held_out = evaluate(&conscience, &graph, HELD_OUT_HITS)?;
+    let mut held_out_silent = 0usize;
+    for query in HELD_OUT_SILENT {
+        let injected = inject(&conscience, &graph, query)?;
+        if injected.is_empty() {
+            held_out_silent += 1;
+        } else {
+            println!("没调过的无关句也带了：{query} → {}", injected.join("、"));
+        }
+    }
+    println!(
+        "没调过的句子：该带的带了 {}/{}，该安静的安静了 {held_out_silent}/{}；漏 {:?}",
+        held_out.injected_hits,
+        held_out.queries,
+        HELD_OUT_SILENT.len(),
+        held_out.misses
+    );
+
+    let report = render_report(&same, &keyword, &everyday, &paraphrase, silent, &noisy);
     println!("{report}");
     if let Some(dir) = std::env::var_os("RECALL_EVAL_REPORT_DIR") {
         // 测试的工作目录是本 crate；相对路径按仓库根解释。
@@ -508,6 +581,18 @@ fn recall_baseline_holds_and_the_report_is_reproducible() -> TestResult {
         keyword.injected_rate() >= 0.6,
         "单关键词提问的自动带入不得低于 60%: {}",
         percent(keyword.injected_rate())
+    );
+    assert!(
+        everyday.injected_rate() >= 0.8,
+        "平常聊天顺口提到的人和物，至少八成要带上往事: {}",
+        percent(everyday.injected_rate())
+    );
+    assert!(
+        held_out.injected_hits >= 7 && held_out_silent >= 9,
+        "没调过的句子也要该带的带、该安静的安静: {}/{}，{held_out_silent}/{}",
+        held_out.injected_hits,
+        held_out.queries,
+        HELD_OUT_SILENT.len()
     );
     assert!(
         silent * 10 >= UNRELATED.len() * 9,

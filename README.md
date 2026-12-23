@@ -26,7 +26,7 @@ TURN 或引导节点，直连建立不了时同步暂停并说明原因。GleanI
 - 许可证：自有内容采用 `MITNC-1.0` 源码可见许可（见 [许可证](#7-许可证)）
 - 已有自动化证据：`ConscienceBench` T1/T2/T3 认证报告
   [docs/bench/conscience-bench-2026-11-25.md](docs/bench/conscience-bench-2026-11-25.md)；召回评测基线
-  [docs/bench/recall-eval-2026-11-28.md](docs/bench/recall-eval-2026-11-28.md)
+  [docs/bench/recall-eval-2026-12-24.md](docs/bench/recall-eval-2026-12-24.md)
 
 > **诚实边界**：本 README 只描述仓库中可验证的代码与脚本。不做自己的对话客户端：iOS / Android 对话端已撤销，
 > macOS 只剩打开治理面的外壳；Windows 提供完整运行时与安装器；本轮验证机暂停 VM，实机无障碍走查标记为
@@ -284,7 +284,7 @@ GleanIt 是 PlutoKeating 个人维护的源码可见项目。自 3.0.0 起，项
 | [docs/GOVERNANCE_SURFACE.md](docs/GOVERNANCE_SURFACE.md) | 治理面规范：用户来这里要什么、三栏版面、动作与状态、与守护进程的接口 |
 | [docs/USER_SCENARIOS.md](docs/USER_SCENARIOS.md) | 用户场景与链路：34 类场景逐步写清原始需求、手边该有的控件与现状；与铁律冲突之处与依赖顺序 |
 | [docs/bench/conscience-bench-2026-11-25.md](docs/bench/conscience-bench-2026-11-25.md) | `ConscienceBench` 认证报告 |
-| [docs/bench/recall-eval-2026-11-28.md](docs/bench/recall-eval-2026-11-28.md) | 召回评测基线：按词匹配能带入什么、带不入什么 |
+| [docs/bench/recall-eval-2026-12-24.md](docs/bench/recall-eval-2026-12-24.md) | 召回评测基线：按词匹配能带入什么、带不入什么 |
 
 ## 9. 验证门禁
 

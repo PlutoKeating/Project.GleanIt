@@ -25,10 +25,128 @@ const CJK_STOP_BIGRAMS: &[&str] = &[
     "一下", "一个", "上次", "不是", "为什", "之前", "什么", "他们", "你们", "你的", "可以", "告诉",
     "多久", "多少", "如何", "怎么", "我们", "我的", "时候", "是不", "有没", "来着", "没有", "现在",
     "知道", "记得", "请问", "还是", "这个", "这些", "那个", "那些", "就是", "是否", "哪些", "哪个",
+    "最近", "今天", "明天", "昨天", "帮我", "给我", "一些", "需要", "应该", "开始", "继续", "问题",
+    "东西", "事情", "每次", "有点", "觉得", "怎样", "推荐", "看看", "看一", "一看", "出来", "起来",
+    "用户", "时间", "以后", "以前", "已经", "然后", "因为", "所以", "如果", "但是", "这样", "那样",
 ];
 
+/// 干活时到处都说的词：单独撞上一个，说明不了在聊同一件事。
+const WORK_TERMS: &[&str] = &[
+    "异步",
+    "单元",
+    "式化",
+    "登录",
+    "环境",
+    "默认",
+    "规则",
+    "依赖",
+    "安装",
+    "本地",
+    "服务",
+    "系统",
+    "模块",
+    "组件",
+    "函数",
+    "代码",
+    "文件",
+    "变量",
+    "接口",
+    "测试",
+    "日志",
+    "报错",
+    "错误",
+    "返回",
+    "参数",
+    "方法",
+    "提交",
+    "分支",
+    "合并",
+    "仓库",
+    "目录",
+    "脚本",
+    "命令",
+    "配置",
+    "格式",
+    "注释",
+    "命名",
+    "名字",
+    "改成",
+    "修改",
+    "修复",
+    "实现",
+    "添加",
+    "加上",
+    "增加",
+    "删除",
+    "删掉",
+    "运行",
+    "执行",
+    "检查",
+    "写一",
+    "解释",
+    "重构",
+    "优化",
+    "更新",
+    "数据",
+    "内容",
+    "页面",
+    "按钮",
+    "项目",
+    "任务",
+    "功能",
+    "逻辑",
+    "结果",
+    "步骤",
+    "版本",
+    "部署",
+    "统一",
+    "整理",
+    "生成",
+    "输出",
+    "输入",
+    "add",
+    "build",
+    "change",
+    "check",
+    "code",
+    "commit",
+    "docs",
+    "error",
+    "file",
+    "fix",
+    "function",
+    "json",
+    "log",
+    "method",
+    "name",
+    "new",
+    "remove",
+    "rename",
+    "repository",
+    "run",
+    "script",
+    "test",
+    "tests",
+    "update",
+    "use",
+    "write",
+];
+
+/// 虚字。带着它们的相邻两字多半是切碎的边角（「里的」「了一」），单独命中不算数。
+const CJK_FUNCTION_CHARS: &str =
+    "的了是在把被和与就都也很还又再不没吗呢吧啊着过得地给对从到向让这那哪些里";
+
+/// 这个词单独命中，能不能说明在聊同一件事。
+fn is_telling(term: &str) -> bool {
+    !WORK_TERMS.contains(&term) && !term.chars().any(|ch| CJK_FUNCTION_CHARS.contains(ch))
+}
+
+/// 单独一个字就有实指的名词。中文里它们常常一个字成词，只看相邻两字会漏掉。
+const CJK_SINGLE_NOUNS: &str =
+    "猫狗鸟鱼兔龟茶酒药奶糖肉鸡虾蛋菜饭面鞋车床琴棋牙胃腰腿膝爸妈爹娘哥姐弟妹";
+
 /// 把一段文字切成可比较的词：拉丁字母与数字连成的单词（至少两个字符），
-/// 以及中日韩文字的相邻双字。功能词被剔除。
+/// 中日韩文字的相邻双字，以及有实指的单字名词。功能词被剔除。
 #[must_use]
 pub fn lexical_terms(text: &str) -> BTreeSet<String> {
     let normalized = normalize_nfkc_lower_trim(text);
@@ -50,6 +168,11 @@ pub fn lexical_terms(text: &str) -> BTreeSet<String> {
                 terms.insert(bigram);
             }
         }
+        terms.extend(
+            run.iter()
+                .filter(|ch| CJK_SINGLE_NOUNS.contains(**ch))
+                .map(char::to_string),
+        );
         run.clear();
     };
 
@@ -80,6 +203,11 @@ pub fn shares_enough_terms(query_terms: &BTreeSet<String>, text: &str) -> bool {
     let matched = query_terms.intersection(&lexical_terms(text)).count();
     matched >= 2 && matched * 3 >= query_terms.len()
 }
+
+/// 平常说的一句话大约有多少实词；再长就是一段说明，偶然撞词的机会太多。
+const MAX_SENTENCE_TERMS: usize = 24;
+/// 只说一件事的往事大约有多少实词。
+const MAX_SINGLE_TOPIC_TERMS: usize = 48;
 
 /// 一批文档的词法索引：记录每个词出现在多少篇文档里，用来衡量稀有度。
 #[derive(Debug, Default)]
@@ -118,21 +246,22 @@ impl LexicalIndex {
     ///
     /// 相关的条件（二选一）：
     /// - 至少两个共同的词，并且它们占到提问实词的三分之一以上——长文档里偶然撞上两个常见词不算；
-    /// - 提问很短（不超过四个实词），并且命中了一个足够稀有的词（出现在不超过十分之一的文档里）。
+    /// - 命中了一个少见的词（干活用语不算），而且提问是平常的一句话、这篇文档也只说一件事：
+    ///   「给豆包买什么罐头」撞上「猫叫豆包，对鸡肉过敏」，靠的就是这一个词。
     ///
     /// 分数是共同词的稀有度之和。
     #[must_use]
     pub fn relevance(&self, query_terms: &BTreeSet<String>, doc_id: &str) -> Option<f64> {
         let doc = self.doc_terms.get(doc_id)?;
         let total = self.doc_terms.len().max(1);
-        let rare_ceiling = (total / 10).max(1);
+        let rare_ceiling = (total / 10).max(3);
         let mut matched = 0usize;
         let mut has_rare = false;
         let mut score = 0.0f64;
         for term in query_terms.intersection(doc) {
             let freq = self.doc_freq.get(term).copied().unwrap_or(1).max(1);
             matched += 1;
-            if freq <= rare_ceiling {
+            if freq <= rare_ceiling && is_telling(term) {
                 has_rare = true;
             }
             #[allow(clippy::cast_precision_loss)]
@@ -141,8 +270,10 @@ impl LexicalIndex {
             }
         }
         let covers_enough = matched >= 2 && matched * 3 >= query_terms.len();
-        let short_and_rare = matched >= 1 && has_rare && query_terms.len() <= 4;
-        if covers_enough || short_and_rare {
+        let one_telling_word = has_rare
+            && query_terms.len() <= MAX_SENTENCE_TERMS
+            && doc.len() <= MAX_SINGLE_TOPIC_TERMS;
+        if covers_enough || one_telling_word {
             Some(score)
         } else {
             None
