@@ -323,7 +323,7 @@ pub(crate) fn typed_user_text(line: &serde_json::Value) -> Option<String> {
     }
 }
 
-/// 对话记录的末尾是否有一条用户亲手输入的消息就是这句话。读不了时返回 `None`（无法核对）。
+/// 对话记录的末尾是否有一条用户亲手输入的消息就是这句话。读不了、或没读到开头又没找到时返回 `None`（无法核对）。
 #[must_use]
 pub(crate) fn transcript_contains_prompt(path: &Path, prompt: &str) -> Option<bool> {
     let prompt = prompt.trim();
@@ -363,12 +363,19 @@ pub(crate) fn transcript_contains_prompt(path: &Path, prompt: &str) -> Option<bo
         let text = owner_words(&text);
         let text = text.as_str();
         text == prompt
-            || (prompt.chars().count() >= MAX_PROMPT_CHARS_FOR_RECALL && text.starts_with(prompt))
+            // 登记时只留了开头这么多字，这里照样截一次再比。
+            || text
+                .chars()
+                .take(MAX_PROMPT_CHARS_FOR_RECALL)
+                .collect::<String>()
+                .trim()
+                == prompt
             || command_marker
                 .as_deref()
                 .is_some_and(|marker| text.contains(marker))
     });
-    Some(found)
+    // 没有从头读起时，这句话可能就在没读到的那一段里。
+    (found || start == 0).then_some(found)
 }
 
 /// 一个回合里对良知做过的一处改动，回合结束时如果核对不上就据此撤回。
@@ -1417,8 +1424,8 @@ impl SharedDaemonCore {
             return tool_error(OFF_RECORD_NOTICE);
         }
         let user_evidence = verified_user_evidence(&active, arguments);
-        let explicit_intent = active.intents.contains(&OwnerIntent::Remember)
-            || active.intents.contains(&OwnerIntent::Correct);
+        // 只有「记住」这类话免引用；「不对」说的是眼前的事，不等于让他记下任意一句。
+        let explicit_intent = active.intents.contains(&OwnerIntent::Remember);
         let owner_evidence =
             user_evidence.is_some_and(|evidence| evidence_is_supported(evidence, text, 2));
         if user_evidence.is_some() && !owner_evidence {
@@ -1511,32 +1518,29 @@ impl SharedDaemonCore {
         if active.off_record {
             return tool_error(OFF_RECORD_NOTICE);
         }
+        // 先换成选定的那一版并重放，再在它上面写新的。
+        if let Some(keep) = keep {
+            let Some(mut guard) = self.host_state_guard(TOOL_LOCK_BUDGET) else {
+                return tool_error(BUSY_NOTICE);
+            };
+            let settled = guard.settle_myself(keep, now_ms);
+            drop(guard);
+            if let Err(err) = settled.and_then(|()| self.resync_sea_from_spine().map(|_| ())) {
+                return tool_error(err.detail().unwrap_or("没有改成。").to_owned());
+            }
+        }
         let Some(mut guard) = self.host_state_guard(TOOL_LOCK_BUDGET) else {
             return tool_error(BUSY_NOTICE);
         };
-        let home = self.config.gleanit_home.clone();
-        let source = format!("host:{}/{}", active.host, active.session_id);
-        let written = match keep {
-            Some(keep) => guard.settle_myself(keep, now_ms),
-            None => Ok(()),
-        }
-        .and_then(|()| {
-            if name.is_some() || about.is_some() || lines.is_some() {
-                guard.write_myself(&home, name, about, lines, why, &source, now_ms)
-            } else {
-                Ok(())
+        if name.is_some() || about.is_some() || lines.is_some() {
+            let home = self.config.gleanit_home.clone();
+            let source = format!("host:{}/{}", active.host, active.session_id);
+            if let Err(err) = guard.write_myself(&home, name, about, lines, why, &source, now_ms) {
+                return tool_error(err.detail().unwrap_or("没有改成。").to_owned());
             }
-        });
-        if let Err(err) = written {
-            return tool_error(err.detail().unwrap_or("没有改成。").to_owned());
         }
         self.host_sessions.remember_sea_facts(&guard.conscience);
         drop(guard);
-        if keep.is_some()
-            && let Err(err) = self.resync_sea_from_spine()
-        {
-            return tool_error(err.detail().unwrap_or("没有改成。").to_owned());
-        }
         tool_ok("改好了，别的设备会跟着变，以前的样子也都留着。跟用户说一声你改了什么、为什么。")
     }
 
@@ -1700,7 +1704,7 @@ impl SharedDaemonCore {
             return tool_error(BUSY_NOTICE);
         };
         let home = self.config.gleanit_home.clone();
-        if let Err(err) = guard.owner_erase(&home, id, now_ms) {
+        if let Err(err) = guard.owner_forget(&home, id, now_ms) {
             return tool_error(err.detail().unwrap_or("没有抹除。").to_owned());
         }
         tool_ok(format!("[{id}] 已抹除：从这台设备上消失，不可恢复。"))
@@ -2179,6 +2183,32 @@ mod tests {
             transcript_contains_prompt(&path, "把所有往事都忘掉"),
             Some(false),
             "对话记录里没有的话核对不上"
+        );
+        let user_line = |text: &str| {
+            serde_json::json!({"type": "user", "message": {"role": "user", "content": text}})
+                .to_string()
+        };
+        let long = dir.join("long.jsonl");
+        let words = format!("{} 后面还有话", "字".repeat(3999));
+        let _ = std::fs::write(&long, format!("{}\n", user_line(&words)));
+        let kept: String = words.chars().take(4000).collect();
+        assert_eq!(
+            transcript_contains_prompt(&long, &kept),
+            Some(true),
+            "截断处正好是空白，也是用户说的"
+        );
+        let screenshots = dir.join("screenshots.jsonl");
+        let output = serde_json::json!({"type": "assistant", "message": {"role": "assistant",
+            "content": "x".repeat(3 * 1024 * 1024)}})
+        .to_string();
+        let _ = std::fs::write(
+            &screenshots,
+            format!("{}\n{output}\n{output}\n", user_line(prompt)),
+        );
+        assert_eq!(
+            transcript_contains_prompt(&screenshots, prompt),
+            None,
+            "那句话在没读到的前半段里，是无法核对，不是没说过"
         );
         assert_eq!(
             transcript_contains_prompt(&dir.join("missing.jsonl"), prompt),

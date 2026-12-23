@@ -1385,3 +1385,43 @@ fn foreign_state_is_rejected_and_a_genuine_refusal_ends_the_login() -> TestResul
     assert_eq!(fixture.counts()?["token"], 0);
     Ok(())
 }
+
+#[test]
+fn a_lost_machine_comes_back_from_an_export_and_signs_in_again() -> TestResult {
+    use gleanit_daemon::{export_offline_or_via_ipc, restore_offline};
+    let fixture = Fixture::new()?;
+    let old = Home::new()?;
+    assert!(old.cli(&["up"])?.status.success());
+    assert_eq!(
+        successful(fixture.login(&old)?)?["state"],
+        "registry_active"
+    );
+    assert!(old.cli(&["down"])?.status.success());
+    let zip = old.0.join("sea.zip");
+    let (_, recoverable) = export_offline_or_via_ipc(
+        &old.0,
+        &zip,
+        gleanit_spine::ZipExportOptions {
+            include_spine_packs: true,
+        },
+        Some("fixture-passphrase"),
+    )?;
+    assert!(recoverable);
+    let keys: serde_json::Value =
+        serde_json::from_slice(&fs::read(old.0.join("identity/keys.json"))?)?;
+    assert!(
+        keys["root_key_hex"].is_null(),
+        "后台程序没开时设的口令也要锁上根密钥"
+    );
+    assert!(keys["root_key_sealed"].is_object());
+
+    let new = Home::new()?;
+    restore_offline(&new.0, &zip, "fixture-passphrase")?;
+    assert!(new.cli(&["up"])?.status.success());
+    assert_eq!(
+        successful(fixture.login(&new)?)?["state"],
+        "registry_active"
+    );
+    assert_eq!(fixture.counts()?["enroll"], 1, "恢复之后不重新登记");
+    Ok(())
+}

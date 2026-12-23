@@ -15,9 +15,9 @@ use std::path::Path;
 use gleanit_crypto::{
     PassphraseSealed, SealedPackfile, open_with_passphrase, seal_with_passphrase,
 };
-use gleanit_ewave::journal::{self, SeaLayer, entry_key_blob_name};
+use gleanit_ewave::journal;
 use gleanit_ewave::{Authority, Conscience};
-use gleanit_spine::{MaterializedStore, read_archive_entry};
+use gleanit_spine::{AtomicPrivateBlobStore, MaterializedStore, read_archive_entry};
 use gleanit_types::{AgentId, DeviceId, GleanItError, Result};
 use serde::{Deserialize, Serialize};
 
@@ -104,46 +104,14 @@ pub(crate) fn open_recovery_bundle(zip_path: &Path, passphrase: &str) -> Result<
     Ok(payload)
 }
 
-/// 良知里每个条目的钥匙（还在的那些）。
-pub(crate) fn collect_entry_keys<S: MaterializedStore>(
+/// 还在的每一把条目钥匙，包括别的设备上那一版他的；抹除过的钥匙早已不在库里。
+pub(crate) fn collect_entry_keys<S: MaterializedStore + AtomicPrivateBlobStore>(
     store: &S,
-    conscience: &Conscience,
 ) -> Result<Vec<(String, String)>> {
-    let mut names: Vec<String> = Vec::new();
-    names.extend(
-        conscience
-            .identity
-            .iter()
-            .map(|e| entry_key_blob_name(SeaLayer::Identity, &e.id)),
-    );
-    names.extend(
-        conscience
-            .values
-            .iter()
-            .map(|e| entry_key_blob_name(SeaLayer::Value, &e.id)),
-    );
-    names.extend(
-        conscience
-            .relationships
-            .iter()
-            .map(|e| entry_key_blob_name(SeaLayer::Relationship, &e.id)),
-    );
-    names.extend(
-        conscience
-            .memories
-            .iter()
-            .map(|e| entry_key_blob_name(SeaLayer::Memory, &e.id)),
-    );
-    names.extend(
-        conscience
-            .episodes
-            .iter()
-            .map(|e| entry_key_blob_name(SeaLayer::Episode, &e.id)),
-    );
-    names.sort();
-    names.dedup();
     let mut keys = Vec::new();
-    for name in names {
+    for name in
+        store.list_private_blob_keys_with_prefix(&format!("{}/", journal::ENTRY_KEY_PREFIX))?
+    {
         if let Some(value) = store.get_private_blob(&name)? {
             keys.push((name, value));
         }

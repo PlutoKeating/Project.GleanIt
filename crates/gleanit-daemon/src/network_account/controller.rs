@@ -677,18 +677,25 @@ impl Actor {
         // Trust only the root already used for this local Agent. Never the locator.
         // Anchor the exact local genesis when present; Registry replay must contain it.
         if pins.load(&access.subject_hash(), self.agent).is_err() {
-            let bytes = fs::read(&path).map_err(|_| error("local enrollment proof required"))?;
-            let request: EnrollmentRequest =
-                serde_json::from_slice(&bytes).map_err(|_| error("enrollment integrity"))?;
-            let proof = verify_prefix(
-                &access.subject_hash(),
-                self.agent,
-                &self.root,
-                &Checkpoint::default(),
-                std::slice::from_ref(&request.genesis),
-            )?;
+            // 从导出恢复的设备没有当初的登记文件：从头核对名册，每一条都要由本机这把根密钥签过。
+            let checkpoint = match fs::read(&path) {
+                Ok(bytes) => {
+                    let request: EnrollmentRequest = serde_json::from_slice(&bytes)
+                        .map_err(|_| error("enrollment integrity"))?;
+                    verify_prefix(
+                        &access.subject_hash(),
+                        self.agent,
+                        &self.root,
+                        &Checkpoint::default(),
+                        std::slice::from_ref(&request.genesis),
+                    )?
+                    .checkpoint
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Checkpoint::default(),
+                Err(_) => return Err(error("enrollment storage unavailable")),
+            };
             session
-                .confirm_pin(self.agent, self.root, proof.checkpoint)
+                .confirm_pin(self.agent, self.root, checkpoint)
                 .map_err(session_error)?;
         }
         if self.registry.is_none() {

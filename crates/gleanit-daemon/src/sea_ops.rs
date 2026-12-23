@@ -611,7 +611,7 @@ impl DaemonMutableState {
         Ok(written)
     }
 
-    /// 本人抹除一条往事：从良知与检索索引里拿掉，并销毁它的钥匙。不可恢复。
+    /// 抹除单独一条往事：从良知与检索索引里拿掉，并销毁它的钥匙。不可恢复。
     pub(crate) fn owner_erase(
         &mut self,
         glit_home: &Path,
@@ -623,6 +623,29 @@ impl DaemonMutableState {
         }
         let before = self.conscience.clone();
         self.conscience.memories.retain(|m| m.id != id);
+        self.finish_sea_write(glit_home, before, SEA_ACTOR_OWNER, "本人抹除了一条", now_ms)
+    }
+
+    /// 本人要忘掉一件事：连同被它接替的旧说法一起抹除。
+    pub(crate) fn owner_forget(
+        &mut self,
+        glit_home: &Path,
+        id: &str,
+        now_ms: u64,
+    ) -> Result<Option<u64>> {
+        if !self.conscience.memories.iter().any(|m| m.id == id) {
+            return Err(invalid(format!("没有找到编号为 {id} 的往事。")));
+        }
+        let before = self.conscience.clone();
+        let mut next = Some(String::from(id));
+        while let Some(id) = next {
+            next = self
+                .conscience
+                .memories
+                .iter()
+                .position(|m| m.id == id)
+                .and_then(|at| self.conscience.memories.remove(at).provenance.supersedes);
+        }
         self.finish_sea_write(glit_home, before, SEA_ACTOR_OWNER, "本人抹除了一条", now_ms)
     }
 

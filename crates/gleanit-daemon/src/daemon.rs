@@ -1066,13 +1066,12 @@ pub(crate) fn recovery_payload(
     glit_home: &Path,
     parts: (
         &SpineEngine<RusqliteWalStore>,
-        &Conscience,
         &SerpentineGraph,
         &PersistedSovereignState,
     ),
     root_key_hex: String,
 ) -> Result<crate::sea_archive::RecoveryPayload> {
-    let (spine, conscience, graph, persisted) = parts;
+    let (spine, graph, persisted) = parts;
     Ok(crate::sea_archive::RecoveryPayload {
         version: 1,
         agent_id: persisted.agent_id,
@@ -1082,7 +1081,7 @@ pub(crate) fn recovery_payload(
         xwing_seed_hex: persisted.xwing_seed_hex.clone(),
         epoch1_key_hex: persisted.epoch1_key_hex.clone(),
         membership_state_json: crate::sea_archive::read_membership_state(glit_home),
-        entry_keys: crate::sea_archive::collect_entry_keys(spine.store(), conscience)?,
+        entry_keys: crate::sea_archive::collect_entry_keys(spine.store())?,
         spine_packs: spine.store().list_packfiles()?,
         graph_json_v2: graph.to_json_v2()?,
     })
@@ -1104,11 +1103,13 @@ fn export_sea(
 ) -> Result<bool> {
     let (spine, conscience, graph, persisted) = parts;
     let mut extra = crate::sea_archive::readable_sea_files(conscience);
-    let recoverable = if let Some(passphrase) = passphrase.filter(|_| options.include_spine_packs) {
+    if let Some(passphrase) = passphrase {
         crate::sea_governance::require_owner_passphrase(glit_home, passphrase)?;
+    }
+    let recoverable = if let Some(passphrase) = passphrase.filter(|_| options.include_spine_packs) {
         let payload = recovery_payload(
             glit_home,
-            (spine, conscience, graph, persisted),
+            (spine, graph, persisted),
             hex_encode(persisted.root_key(Some(passphrase))?.as_bytes()),
         )?;
         extra.push((
@@ -2217,7 +2218,7 @@ impl SharedDaemonCore {
                         false,
                     );
                 };
-                match export_sea(
+                let exported = export_sea(
                     &self.config.gleanit_home,
                     &zip_path,
                     ZipExportOptions {
@@ -2230,23 +2231,25 @@ impl SharedDaemonCore {
                         &guard.graph,
                         &guard.persisted,
                     ),
-                ) {
-                    Ok(recoverable) => {
-                        // 口令核对过了：根私钥还是明文就顺手用它封存。
-                        if let Some(passphrase) = passphrase.as_deref() {
-                            let _ = guard.seal_root_with(&self.config.gleanit_home, passphrase);
-                        }
-                        (
-                            IpcResponse::Ack {
-                                detail: String::from(if recoverable {
-                                    "recoverable"
-                                } else {
-                                    "readable-only"
-                                }),
-                            },
-                            false,
-                        )
+                )
+                .and_then(|recoverable| {
+                    // 口令核对过了：根私钥还是明文就用它封存。
+                    if let Some(passphrase) = passphrase.as_deref() {
+                        guard.seal_root_with(&self.config.gleanit_home, passphrase)?;
                     }
+                    Ok(recoverable)
+                });
+                match exported {
+                    Ok(recoverable) => (
+                        IpcResponse::Ack {
+                            detail: String::from(if recoverable {
+                                "recoverable"
+                            } else {
+                                "readable-only"
+                            }),
+                        },
+                        false,
+                    ),
                     Err(err) => (
                         IpcResponse::Error {
                             code: String::from(err.code().as_str()),
@@ -2773,7 +2776,7 @@ pub fn export_offline_or_via_ipc(
 
     let _lock = HomeLock::acquire(glit_home)?;
     crate::pair_adopt::resume_adoption(glit_home)?;
-    let (spine, conscience, graph, persisted, _) = load_or_init_sovereign_bundle(glit_home)?;
+    let (spine, conscience, graph, mut persisted, _) = load_or_init_sovereign_bundle(glit_home)?;
     let recoverable = export_sea(
         glit_home,
         zip_path,
@@ -2781,6 +2784,9 @@ pub fn export_offline_or_via_ipc(
         passphrase,
         (&spine, &conscience, &graph, &persisted),
     )?;
+    if let Some(passphrase) = passphrase {
+        seal_root_key(glit_home, &mut persisted, spine.epoch_ring(), passphrase)?;
+    }
     Ok((false, recoverable))
 }
 
@@ -3008,10 +3014,7 @@ mod product_token_recovery_boundary_tests {
             );
         }
 
-        let entry_keys = crate::sea_archive::collect_entry_keys(
-            state.kernel.spine().store(),
-            &state.conscience,
-        )?;
+        let entry_keys = crate::sea_archive::collect_entry_keys(state.kernel.spine().store())?;
         let entry_keys_json = serde_json::to_vec(&entry_keys)?;
         for needle in &forbidden {
             assert!(!contains(&entry_keys_json, needle));
@@ -3019,12 +3022,7 @@ mod product_token_recovery_boundary_tests {
 
         let payload = recovery_payload(
             &home.0,
-            (
-                state.kernel.spine(),
-                &state.conscience,
-                &state.graph,
-                &state.persisted,
-            ),
+            (state.kernel.spine(), &state.graph, &state.persisted),
             gleanit_crypto::hex_encode(state.persisted.root_key(None)?.as_bytes()),
         )?;
         let payload_json = serde_json::to_vec(&payload)?;

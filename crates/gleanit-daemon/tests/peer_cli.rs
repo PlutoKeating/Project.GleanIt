@@ -833,14 +833,17 @@ fn the_rest_keep_syncing_after_one_is_revoked_and_while_the_cloud_is_unreachable
     assert_eq!(myself(&second)?.identity[0].text, "白鹭");
     write_myself(
         &first,
-        serde_json::json!({"keep": mine.elsewhere[0].version, "why": "还是那个名字更像我"}),
+        serde_json::json!({"keep": mine.elsewhere[0].version, "about": "喜欢下雨天。", "why": "还是那个名字更像我"}),
     )?;
     until(Duration::from_secs(40), || {
         let (one, two) = (myself(&first)?, myself(&second)?);
         Ok(one.elsewhere.is_empty()
             && two.elsewhere.is_empty()
             && one.identity[0].text == "白鹭"
-            && two.identity[0].text == "白鹭")
+            && two.identity[0].text == "白鹭"
+            && [&one, &two]
+                .iter()
+                .all(|he| he.identity.iter().any(|line| line.text == "喜欢下雨天。")))
     })?;
     eprintln!("[peer-cli] stage=revoke_third");
     assert_eq!(

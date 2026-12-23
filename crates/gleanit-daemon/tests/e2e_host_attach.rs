@@ -904,8 +904,24 @@ fn what_the_user_says_is_remembered_corrected_hushed_and_forgotten() -> TestResu
         None,
         "抹除之后，家目录的任何文件里都不该再有这段文字"
     );
+    let daemon_again = GleanItDaemon::start(DaemonConfig::new(rig.glit_home.clone()))?;
+    let client = IpcClient::from_runtime_info(
+        daemon_again.runtime_info(),
+        daemon_again.ipc_token().to_owned(),
+    );
+    let past = client.call(&gleanit_daemon::IpcRequest::SeaMemories {
+        query: None,
+        state: Some(String::from("expired")),
+        cursor: None,
+        limit: None,
+    })?;
+    assert!(
+        !serde_json::to_string(&past)?.contains("周四"),
+        "被它接替的旧说法也一起抹除: {past:?}"
+    );
+    drop(daemon_again);
 
-    // 重启之后：纠正留下的历史还在（旧的那条已作废），抹除的没有回来。
+    // 重启之后，抹除的没有回来。
     let daemon_again = GleanItDaemon::start(DaemonConfig::new(rig.glit_home.clone()))?;
     let after = Session::start(&rig, "w-4")?;
     let (found, _) = after.tool("recall", json!({"query": "鸢尾花计划的发布日"}))?;

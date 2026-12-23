@@ -26,7 +26,8 @@ use crate::conscience::{
 /// 变更事件的类别标记。
 pub const SEA_CHANGE_KIND: &str = "sea.change";
 /// 条目钥匙在本地私有存储里的键前缀。
-const ENTRY_KEY_PREFIX: &str = "sea.entry-key";
+/// 条目钥匙在私有状态里的名字前缀。
+pub const ENTRY_KEY_PREFIX: &str = "sea.entry-key";
 
 /// 条目所在的层。
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

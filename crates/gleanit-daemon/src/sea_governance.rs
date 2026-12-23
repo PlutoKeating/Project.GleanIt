@@ -1139,7 +1139,7 @@ impl SharedDaemonCore {
     pub(crate) fn sea_entry_erase(&self, id: &str) -> IpcResponse {
         let home = self.config.gleanit_home.clone();
         let now_ms = now_unix_ms();
-        match self.with_state(|state| state.owner_erase(&home, id, now_ms)) {
+        match self.with_state(|state| state.owner_forget(&home, id, now_ms)) {
             Some(Ok(seq)) => IpcResponse::SeaEntryErase(EntryWrite {
                 id: String::from(id),
                 audit_seq: seq.unwrap_or_default(),
