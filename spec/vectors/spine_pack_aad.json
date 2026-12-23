@@ -2,7 +2,6 @@
   "constants": {
     "event_hash_context": "quetzalcoatl/v2/spine-event-v1",
     "frame_header": "u32_be(compressed_len) || zstd_bytes || zero_pad_to_pow2_bucket",
-    "max_future_clock_drift_ms": 300000,
     "min_bucket_bytes": 256,
     "zstd_max_window_bytes": 1048576,
     "zstd_max_window_log": 20
@@ -45,12 +44,6 @@
       "expected_error_code": "INTEGRITY_VIOLATION",
       "id": "tampered_ciphertext_tag_byte",
       "tampered_ciphertext_last_byte_hex": "67"
-    },
-    {
-      "expected_error_code": "CLOCK_DRIFT_EXCEEDED",
-      "id": "future_hlc_10m_poisoning",
-      "local_trusted_wall_ms": 1795400000000,
-      "remote_hlc_u128_hex": "000001a2063709c000000000deadbeef"
     }
   ],
   "packfile": {

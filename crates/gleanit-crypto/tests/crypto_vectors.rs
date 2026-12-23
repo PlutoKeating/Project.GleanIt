@@ -404,7 +404,7 @@ fn spine_pack_aad_vector_zstd_window_guard_and_tamper_detection() -> TestResult 
     let random_sealed = seal_packfile(
         agent_id,
         device_id,
-        PackCompartment::ExternalChannel,
+        PackCompartment::Core,
         epoch,
         &epoch_key,
         10,
@@ -413,10 +413,7 @@ fn spine_pack_aad_vector_zstd_window_guard_and_tamper_detection() -> TestResult 
         max_hlc,
         b"{\"external\":true}\n",
     )?;
-    assert_eq!(
-        random_sealed.aad.compartment,
-        PackCompartment::ExternalChannel
-    );
+    assert_eq!(random_sealed.aad.compartment, PackCompartment::Core);
     assert!(random_sealed.aad.padded_len >= 256 && random_sealed.aad.padded_len.is_power_of_two());
     let random_opened = open_packfile(&random_sealed, &epoch_key)?;
     assert_eq!(random_opened, b"{\"external\":true}\n");

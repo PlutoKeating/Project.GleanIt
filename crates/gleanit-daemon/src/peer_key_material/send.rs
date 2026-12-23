@@ -292,7 +292,7 @@ fn make_snapshot<S: MaterializedStore>(
         KeyKind::EntryKeys => {
             for name in references(spine)? {
                 if let Some(key) = entry_key(spine, &name)? {
-                    refs.push(Reference::Entry(name, sha(key.as_ref())));
+                    refs.push(Reference::Entry(name, sha(&key.to_bytes())));
                 }
             }
         }
@@ -330,7 +330,7 @@ fn validate_snapshot<S: MaterializedStore>(
                     return Err(snapshot_expired());
                 }
                 let key = entry_key(spine, name)?.ok_or_else(snapshot_expired)?;
-                if &sha(key.as_ref()) != digest {
+                if &sha(&key.to_bytes()) != digest {
                     return Err(snapshot_expired());
                 }
             }
@@ -384,7 +384,7 @@ fn export<S: MaterializedStore>(
             let key = entry_key(spine, name)?.ok_or_else(snapshot_expired)?;
             Ok(KeyItem::Secret(SecretItem {
                 name: name.clone(),
-                sealed: seal_for_device(spine.agent_id(), recipient, name, key.as_ref())?.into(),
+                sealed: seal_for_device(spine.agent_id(), recipient, name, &key.to_bytes())?.into(),
             }))
         }
     }

@@ -30,12 +30,11 @@ fn integrity_err(detail: impl Into<String>) -> GleanItError {
     }
 }
 
-/// 敏感核心状态与外部不可信通道消息物理分包隔离域（防坑规范 #9）。
+/// 包所属的分舱，写进封包的附加认证数据。
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PackCompartment {
     Core,
-    ExternalChannel,
 }
 
 impl PackCompartment {
@@ -43,7 +42,6 @@ impl PackCompartment {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Core => "core",
-            Self::ExternalChannel => "external_channel",
         }
     }
 }

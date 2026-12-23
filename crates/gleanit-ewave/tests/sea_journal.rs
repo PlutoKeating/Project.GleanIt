@@ -8,7 +8,7 @@ use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
 
-use gleanit_crypto::{AccountRootKey, DeviceIdentity, EpochKeyRing};
+use gleanit_crypto::{AccountRootKey, DeviceIdentity, EntryKey, EpochKeyRing};
 use gleanit_ewave::journal::{self, SeaLayer, entry_key_blob_name};
 use gleanit_ewave::{
     Authority, Conscience, ConscienceManifest, FocusConfig, IdentityBlock, MemoryEntry, MemoryKind,
@@ -289,6 +289,27 @@ fn a_destroyed_key_alone_is_enough_for_replay_to_treat_the_entry_as_erased() -> 
         "钥匙不在的条目重放时必须消失，不能报错也不能复活"
     );
     assert!(replayed.memories.iter().any(|m| m.id == "mem-allergy"));
+    Ok(())
+}
+
+/// 写下它的那台设备的钥匙还没送到：别的条目照常读得出来，钥匙并进来之后它也回来。
+#[test]
+fn an_entry_whose_key_is_still_on_its_way_never_blocks_the_rest() -> TestResult {
+    let (mut spine, _guard) = test_spine("late_key")?;
+    let whole = sample()?;
+    journal::commit(&mut spine, None, &whole, "system", "建立基线", BASE_MS)?;
+    let name = entry_key_blob_name(SeaLayer::Identity, "name");
+    let theirs = EntryKey::from_hex(&spine.store().get_private_blob(&name)?.ok_or("key")?)?;
+    let mut ours = EntryKey::generate();
+    spine.store_mut().put_private_blob(&name, &ours.to_hex())?;
+
+    let partial = journal::replay(&spine)?.ok_or("replay")?;
+    assert!(partial.identity.is_empty());
+    assert_eq!(partial.memories, whole.memories);
+
+    assert!(ours.merge(&theirs));
+    spine.store_mut().put_private_blob(&name, &ours.to_hex())?;
+    assert_eq!(journal::replay(&spine)?, Some(whole));
     Ok(())
 }
 

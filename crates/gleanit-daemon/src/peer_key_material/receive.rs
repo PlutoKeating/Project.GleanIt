@@ -1,5 +1,5 @@
 use super::*;
-use gleanit_crypto::{hex_encode, open_for_device};
+use gleanit_crypto::open_for_device;
 use gleanit_fabric::peer_keys::{KeyItem, KeyKind, KeyPage, SealedSecret};
 use gleanit_spine::AtomicPrivateBlobStore;
 
@@ -128,18 +128,19 @@ fn apply_entries<S: AtomicPrivateBlobStore>(
         if !refs.contains(&item.name) {
             return Err(invalid("unknown entry reference"));
         }
-        let key = open_key(
+        let theirs = EntryKey::from_bytes(&Zeroizing::new(open_for_device(
             spine.agent_id(),
             spine.local_device(),
             &item.name,
-            &item.sealed,
-        )?;
-        if let Some(existing) = entry_key(spine, &item.name)? {
-            if existing != key {
-                return Err(invalid("entry key conflict"));
-            }
-        } else {
-            pending.insert(item.name.clone(), Zeroizing::new(hex_encode(key.as_ref())));
+            &item.sealed.clone().into(),
+        )?))?;
+        // 两边各写过同一编号的条目时，两把钥匙都留下。
+        let merged = match entry_key(spine, &item.name)? {
+            None => Some(theirs),
+            Some(mut ours) => ours.merge(&theirs).then_some(ours),
+        };
+        if let Some(key) = merged {
+            pending.insert(item.name.clone(), Zeroizing::new(key.to_hex()));
         }
     }
     for name in &refs {

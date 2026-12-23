@@ -205,63 +205,59 @@ fn tampering_pack_ciphertext_dek_or_aad_returns_integrity_violation() -> TestRes
 }
 
 #[test]
-fn future_10m_hlc_event_is_rejected_without_advancing_local_hlc() -> TestResult {
-    let dir = temp_test_dir("drift")?;
+fn a_fast_clock_never_blocks_sync_and_later_writes_still_come_after() -> TestResult {
+    let dir = temp_test_dir("fast_clock")?;
     let agent_id = AgentId::new_v4();
     let root_key = AccountRootKey::generate()?;
     let local_dev = DeviceIdentity::generate(DeviceId::new_v4())?;
     let remote_dev = DeviceIdentity::generate(DeviceId::new_v4())?;
-
     let mut ring = EpochKeyRing::new_genesis(agent_id, &root_key, local_dev.public_record())?;
     ring.add_device(&root_key, remote_dev.public_record())?;
 
-    let local_now_ms: u64 = 1_795_400_000_000;
-    let initial_hlc =
-        HlcTimestamp::from_parts(local_now_ms, 3, local_dev.device_id().hlc_node_tag());
-    let store = RusqliteWalStore::open(&dir.join("spine.sqlite"))?;
-    let mut engine = SpineEngine::new(agent_id, local_dev, ring, initial_hlc, store)?;
-
-    // 构造 +10m (600_000 ms > 300_000 ms) 未来偏置时钟签名事件（防坑规范 #10）
-    let poisoned_hlc = HlcTimestamp::from_parts(
-        local_now_ms + 10 * 60 * 1_000,
-        0,
-        remote_dev.device_id().hlc_node_tag(),
-    );
-    let poisoned_ev = SpineEvent::sign_new(
+    let now_ms: u64 = 1_795_400_000_000;
+    let tag = |dev: &DeviceIdentity| dev.device_id().hlc_node_tag();
+    let open = || {
+        SpineEngine::new(
+            agent_id,
+            local_dev.clone(),
+            ring.clone(),
+            HlcTimestamp::from_parts(now_ms, 3, tag(&local_dev)),
+            RusqliteWalStore::open(&dir.join("spine.sqlite"))?,
+        )
+    };
+    // 对方的钟快了一整年。
+    let ahead = HlcTimestamp::from_parts(now_ms + 365 * 86_400_000, 0, tag(&remote_dev));
+    let theirs = SpineEvent::sign_new(
         agent_id,
         &remote_dev,
         Epoch::new(1),
         1,
         ArtifactId::ZERO,
-        poisoned_hlc,
-        "{\"kind\":\"memory.observe\",\"summary\":\"未来时钟投毒尝试\"}",
+        ahead,
+        "{\"kind\":\"memory.observe\"}",
     )?;
+    let mut engine = open()?;
+    engine.ingest_remote_event(
+        theirs,
+        PackCompartment::Core,
+        remote_dev.ed25519_public_key(),
+        now_ms,
+    )?;
+    let after = engine.append_event(PackCompartment::Core, "{\"n\":1}", now_ms + 1)?;
+    assert!(after.header.hlc > ahead);
+    drop(engine);
 
-    let err = engine
-        .ingest_remote_event(
-            poisoned_ev,
-            PackCompartment::Core,
-            remote_dev.ed25519_public_key(),
-            local_now_ms,
-        )
-        .err()
-        .ok_or("+10m 未来 HLC 事件必须被拒收")?;
-    assert_eq!(err.code(), ErrorCode::ClockDriftExceeded);
-    // 关键断言：本机 HLC 绝不能被推高，数据库也绝不能落盘该事件！
-    assert_eq!(engine.local_hlc(), initial_hlc);
-    assert!(
-        engine
-            .store()
-            .list_device_events(remote_dev.device_id())?
-            .is_empty()
-    );
+    // 重启之后也一样：时钟从整个海里最晚的一条恢复。
+    let mut engine = open()?;
+    let reopened = engine.append_event(PackCompartment::Core, "{\"n\":2}", now_ms + 2)?;
+    assert!(reopened.header.hlc > after.header.hlc);
 
     fs::remove_dir_all(&dir)?;
     Ok(())
 }
 
 #[test]
-fn compartment_isolation_auto_pack_500_wal_fts5_and_zip_roundtrip() -> TestResult {
+fn auto_pack_500_wal_fts5_and_zip_roundtrip() -> TestResult {
     let dir = temp_test_dir("roundtrip")?;
     let agent_id = AgentId::new_v4();
     let root_key = AccountRootKey::generate()?;
@@ -279,7 +275,7 @@ fn compartment_isolation_auto_pack_500_wal_fts5_and_zip_roundtrip() -> TestResul
         store,
     )?;
 
-    // 验证满 500 条事件自动打包 + Core / ExternalChannel 分舱打包（防坑规范 #9）
+    // 验证满 500 条事件自动打包
     for i in 0..500 {
         engine.append_event(
             PackCompartment::Core,
@@ -299,23 +295,13 @@ fn compartment_isolation_auto_pack_500_wal_fts5_and_zip_roundtrip() -> TestResul
         1_795_400_001_000,
     )?;
     engine.append_event(
-        PackCompartment::ExternalChannel,
+        PackCompartment::Core,
         "{\"kind\":\"channel.inbound\",\"channel\":\"feishu\",\"text\":\"不可信外部入站消息\"}",
         1_795_400_001_001,
     )?;
     let run_id = RunId::new_v4();
     let checkpoint_packs = engine.seal_checkpoint(Some(run_id), 1_795_400_001_100)?;
-    assert_eq!(checkpoint_packs.len(), 2);
-    assert!(
-        checkpoint_packs
-            .iter()
-            .any(|p| p.aad.compartment == PackCompartment::Core)
-    );
-    assert!(
-        checkpoint_packs
-            .iter()
-            .any(|p| p.aad.compartment == PackCompartment::ExternalChannel)
-    );
+    assert_eq!(checkpoint_packs.len(), 1);
     assert!(engine.store().latest_checkpoint()?.is_some());
 
     let hlc_now = engine.local_hlc();
@@ -407,11 +393,11 @@ fn interleaved_compartments_partial_pack_preserves_unpacked_events_on_zip_roundt
         HlcTimestamp::from_parts(1_795_400_000_000, 0, dev_a.device_id().hlc_node_tag()),
         RusqliteWalStore::open(&dir.join("interleaved_a.sqlite"))?,
     )?;
-    // 设阈值为 2：seq=1 (Core), seq=2 (ExternalChannel), seq=3 (Core -> 触发 Core 单独封包，此时 seq=2 仍未封包！)
+    // 设阈值为 2：seq=2 触发封包，seq=3 仍未封包
     engine_a.set_auto_pack_threshold(2);
     engine_a.append_event(PackCompartment::Core, "{\"step\":1}", 1_795_400_000_010)?;
     engine_a.append_event(
-        PackCompartment::ExternalChannel,
+        PackCompartment::Core,
         "{\"inbound\":\"mid-unpacked\"}",
         1_795_400_000_020,
     )?;
@@ -421,7 +407,7 @@ fn interleaved_compartments_partial_pack_preserves_unpacked_events_on_zip_roundt
     assert_eq!(
         engine_a.store().list_all_unpacked_events()?.len(),
         1,
-        "夹在 Core first_seq..=last_seq 中间的未封包 ExternalChannel 事件不得被误标为已封包"
+        "封包之后写下的事件不得被误标为已封包"
     );
 
     let zip_path = dir.join("interleaved.zip");
@@ -442,7 +428,7 @@ fn interleaved_compartments_partial_pack_preserves_unpacked_events_on_zip_roundt
     let restored = engine_b.import_zip(&zip_path, 1_795_400_000_500)?;
     assert_eq!(restored, 3);
     assert_eq!(engine_b.store().list_all_events()?.len(), 3);
-    // 已在 Packfile 内的 seq=1 与 seq=3 恢复后必须保留各自的 pack_id，仅未封包的 seq=2 处于 unpacked 状态！
+    // 已在 Packfile 内的 seq=1 与 seq=2 恢复后必须保留各自的 pack_id，仅未封包的 seq=3 处于 unpacked 状态！
     assert_eq!(
         engine_b.store().list_all_unpacked_events()?.len(),
         1,
@@ -658,15 +644,12 @@ fn batch_ingest_interleaved_packs_marks_pack_id_and_broken_chain_is_atomic() -> 
         HlcTimestamp::from_parts(1_795_400_000_000, 0, dev_a.device_id().hlc_node_tag()),
         RusqliteWalStore::open(&dir.join("atomic_a.sqlite"))?,
     )?;
-    // 交错写入 seq=1(Core), seq=2(ExternalChannel), seq=3(Core)，然后 seal_checkpoint 生成 2 个交错 Packfiles
+    // 分两次封存，得到前后相接的 2 个 Packfiles
     engine_a.append_event(PackCompartment::Core, "{\"n\":1}", 1_795_400_000_010)?;
-    engine_a.append_event(
-        PackCompartment::ExternalChannel,
-        "{\"n\":2}",
-        1_795_400_000_020,
-    )?;
+    engine_a.append_event(PackCompartment::Core, "{\"n\":2}", 1_795_400_000_020)?;
+    let mut packs = engine_a.seal_checkpoint(None, 1_795_400_000_025)?;
     engine_a.append_event(PackCompartment::Core, "{\"n\":3}", 1_795_400_000_030)?;
-    let packs = engine_a.seal_checkpoint(None, 1_795_400_000_040)?;
+    packs.extend(engine_a.seal_checkpoint(None, 1_795_400_000_040)?);
     assert_eq!(packs.len(), 2);
 
     let epoch_key = ring.current_epoch_key().ok_or("缺少当前纪元密钥")?.clone();
@@ -679,7 +662,7 @@ fn batch_ingest_interleaved_packs_marks_pack_id_and_broken_chain_is_atomic() -> 
         RusqliteWalStore::open(&dir.join("atomic_b.sqlite"))?,
     )?;
 
-    // Part A: 批量原子合入交错分舱 Packfiles，验证 3 条事件全部合入且 pack_id 均非 NULL（unpacked == 0）
+    // Part A: 批量原子合入多个 Packfiles，验证 3 条事件全部合入且 pack_id 均非 NULL（unpacked == 0）
     let ingested = engine_b.ingest_remote_packfiles(
         &packs,
         &epoch_key,

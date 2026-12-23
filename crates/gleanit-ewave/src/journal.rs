@@ -606,9 +606,12 @@ impl Rebuilt {
         match delta {
             SeaDelta::SourceBatch { .. } => {}
             SeaDelta::EntryPut { layer, id, sealed } => match load_key(store, layer, &id)? {
+                // 事件的签名已经验过，解不开只说明写下它的那台设备的钥匙还没送到；
+                // 先留着手上的版本，钥匙一到就会重放。
                 Some(key) => {
-                    let plaintext = open_entry(&key, &id, &sealed)?;
-                    self.put(layer, &id, &plaintext)?;
+                    if let Ok(plaintext) = open_entry(&key, &id, &sealed) {
+                        self.put(layer, &id, &plaintext)?;
+                    }
                 }
                 // 钥匙不在了：这一条已被抹除，连它更早的版本也一并拿掉。
                 None => self.remove(layer, &id),
@@ -693,7 +696,9 @@ pub fn entry_history<S: MaterializedStore>(
                 && *delta_layer == layer
                 && delta_id == id
             {
-                let plaintext = open_entry(&key, id, sealed)?;
+                let Ok(plaintext) = open_entry(&key, id, sealed) else {
+                    continue;
+                };
                 let value = bound_entry_value(&plaintext, id)?;
                 versions.push(EntryVersion {
                     at_ms: change.at_ms,

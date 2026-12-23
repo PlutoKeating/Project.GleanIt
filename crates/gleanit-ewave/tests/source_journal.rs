@@ -843,6 +843,8 @@ impl MaterializedStore for LostAckStore {
         list_device_pubkeys() -> StoreResult<Vec<(DeviceId,[u8;32])>>;
         device_chain_head(device: DeviceId) -> StoreResult<Option<(u64,ArtifactId)>>;
         list_device_events(device: DeviceId) -> StoreResult<Vec<SpineEvent>>;
+        list_device_events_from(device: DeviceId, first: u64) -> StoreResult<Vec<SpineEvent>>;
+        latest_hlc() -> StoreResult<Option<gleanit_types::HlcTimestamp>>;
         list_all_events() -> StoreResult<Vec<(SpineEvent,PackCompartment)>>;
         spine_event_count_and_heads(limit: usize) -> StoreResult<(u64,Vec<SpineEventHead>)>;
         list_all_unpacked_events() -> StoreResult<Vec<(SpineEvent,PackCompartment)>>;

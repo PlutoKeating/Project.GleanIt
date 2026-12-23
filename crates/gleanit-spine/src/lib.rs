@@ -77,11 +77,11 @@ impl<S: MaterializedStore> SpineEngine<S> {
                 detail: String::from("EpochKeyRing agent_id 与 SpineEngine agent_id 不匹配"),
             });
         }
-        // 本机写过的事件比调用方给的时钟更靠后时，以事件为准。
+        // 海里最晚的一条比调用方给的时钟更靠后时，以它为准：别的设备钟快，
+        // 本机重启后写下的更正也要排在它后面。
         let hlc = store
-            .list_device_events(local_device.device_id())?
-            .last()
-            .map_or(initial_hlc, |event| initial_hlc.max(event.header.hlc));
+            .latest_hlc()?
+            .map_or(initial_hlc, |latest| initial_hlc.max(latest));
         store
             .register_device_pubkey(local_device.device_id(), local_device.ed25519_public_key())?;
         Ok(Self {
@@ -281,8 +281,7 @@ impl<S: MaterializedStore> SpineEngine<S> {
     }
 
     /// 校验并合入远端单写者签名事件：
-    /// 1. 优先执行 `+5m` 未来时钟投毒拦截（超限立即返回 `ClockDriftExceeded` 且绝不推高本机 HLC）；
-    /// 2. 校验 Ed25519 签名、`AgentId` 与单设备连续哈希链 `(seq, prev_blake3)`。
+    /// 校验 Ed25519 签名、`AgentId` 与单设备连续哈希链 `(seq, prev_blake3)`。
     pub fn ingest_remote_event(
         &mut self,
         event: SpineEvent,
@@ -290,9 +289,6 @@ impl<S: MaterializedStore> SpineEngine<S> {
         sender_ed25519_pubkey: &[u8; 32],
         local_trusted_wall_ms: u64,
     ) -> Result<()> {
-        // 防坑规范 #10：先校验远端物理时钟漂移，超 +5m 直接隔离拒收，绝不污染本机 HLC！
-        event.header.hlc.validate_drift(local_trusted_wall_ms)?;
-
         if event.header.agent_id != self.agent_id {
             return Err(GleanItError::IntegrityViolation {
                 detail: format!(
@@ -318,9 +314,10 @@ impl<S: MaterializedStore> SpineEngine<S> {
             }
             Some((last_seq, last_b3)) => {
                 if event.header.seq <= last_seq {
-                    let existing = self.store.list_device_events(sender_dev)?;
-                    if let Some(found) = existing.iter().find(|e| e.header.seq == event.header.seq)
-                    {
+                    let existing = self
+                        .store
+                        .list_device_events_from(sender_dev, event.header.seq)?;
+                    if let Some(found) = existing.first() {
                         if found.event_blake3 == event.event_blake3 {
                             return Ok(());
                         }
@@ -359,7 +356,7 @@ impl<S: MaterializedStore> SpineEngine<S> {
 
     /// 内部共享原子批次合入管线：
     /// 1. 每个 `SealedPackfile` 仅解密解压一次；
-    /// 2. 跨分舱（`Core` / `ExternalChannel`）按 `(device_id, seq)` 全局排序并完整预检哈希链连续性、签名与 `+5m` HLC 漂移；
+    /// 2. 按 `(device_id, seq)` 全局排序并完整预检哈希链连续性、签名；
     /// 3. 先在内存模拟推进 `next_hlc`，确保任何错误均不污染本机 `self.hlc` 或 SQLite；
     /// 4. 通过单事务 `commit_verified_event_batch` 原子落库并精确记录每条已封包事件的 `pack_id`。
     pub(crate) fn ingest_verified_batch(
@@ -430,7 +427,6 @@ impl<S: MaterializedStore> SpineEngine<S> {
                 if ev.header.hlc > actual_max_hlc {
                     actual_max_hlc = ev.header.hlc;
                 }
-                ev.header.hlc.validate_drift(local_trusted_wall_ms)?;
                 ev.verify(sender_pk)?;
 
                 device_pubkeys_map.insert(ev.header.device_id, *sender_pk);
@@ -465,7 +461,6 @@ impl<S: MaterializedStore> SpineEngine<S> {
                     detail: String::from("尾部事件 agent_id 与目标脊柱不一致"),
                 });
             }
-            ev.header.hlc.validate_drift(local_trusted_wall_ms)?;
             ev.verify(sender_pk)?;
             device_pubkeys_map.insert(ev.header.device_id, *sender_pk);
             let seq_map = by_device.entry(ev.header.device_id).or_default();
@@ -490,12 +485,12 @@ impl<S: MaterializedStore> SpineEngine<S> {
         let local_tag = self.local_device.device_id().hlc_node_tag();
 
         for (dev_id, seq_map) in by_device {
-            let existing_events = self.store.list_device_events(dev_id)?;
+            // 只读这一批覆盖到的那一段，不通读这台设备的全部历史。
+            let first_seq = seq_map.keys().next().copied().unwrap_or_default();
+            let existing_events = self.store.list_device_events_from(dev_id, first_seq)?;
             let existing_by_seq: BTreeMap<u64, &SpineEvent> =
                 existing_events.iter().map(|e| (e.header.seq, e)).collect();
-            let mut running_head: Option<(u64, ArtifactId)> = existing_events
-                .last()
-                .map(|last| (last.header.seq, last.event_blake3));
+            let mut running_head = self.store.device_chain_head(dev_id)?;
 
             for (seq, (ev, comp, opt_pack_id, _pk)) in seq_map {
                 if let Some(&already) = existing_by_seq.get(&seq) {
@@ -552,7 +547,7 @@ impl<S: MaterializedStore> SpineEngine<S> {
         Ok(returned_events)
     }
 
-    /// 校验并原子合入远端加密 Packfile（任一字节篡改、哈希链断裂或时钟超限均整包拒收、零脏写）。
+    /// 校验并原子合入远端加密 Packfile（任一字节篡改、哈希链断裂均整包拒收、零脏写）。
     pub fn ingest_remote_packfile(
         &mut self,
         pack: &SealedPackfile,
@@ -568,7 +563,7 @@ impl<S: MaterializedStore> SpineEngine<S> {
         )
     }
 
-    /// 原子批量合入远端多个 Packfiles（支持跨 `Core` / `ExternalChannel` 分舱交错序号排序验链）。
+    /// 原子批量合入远端多个 Packfiles（按序号排序验链）。
     pub fn ingest_remote_packfiles(
         &mut self,
         packs: &[SealedPackfile],
@@ -587,15 +582,13 @@ impl<S: MaterializedStore> SpineEngine<S> {
     }
 
     /// 显式封存检查点（例如 `Commit Run` 结项或设备主动挂起移交前）：
-    /// 将 `Core` 与 `ExternalChannel` 未封包事件分别密封为物理隔离的加密 Packfiles。
+    /// 将未封包事件密封为加密 Packfile。
     pub fn seal_checkpoint(
         &mut self,
         run_id: Option<RunId>,
         local_wall_ms: u64,
     ) -> Result<Vec<SealedPackfile>> {
-        let mut sealed = Vec::new();
-        sealed.extend(self.seal_compartment_if_nonempty(PackCompartment::Core)?);
-        sealed.extend(self.seal_compartment_if_nonempty(PackCompartment::ExternalChannel)?);
+        let sealed = self.seal_compartment_if_nonempty(PackCompartment::Core)?;
 
         let dev_id = self.local_device.device_id();
         let (last_seq, last_event_blake3) = self

@@ -50,6 +50,14 @@ pub trait MaterializedStore {
     ) -> Result<()>;
     fn device_chain_head(&self, device_id: DeviceId) -> Result<Option<(u64, ArtifactId)>>;
     fn list_device_events(&self, device_id: DeviceId) -> Result<Vec<SpineEvent>>;
+    /// 某台设备序号不小于 `first_seq` 的事件，按序号升序。
+    fn list_device_events_from(
+        &self,
+        device_id: DeviceId,
+        first_seq: u64,
+    ) -> Result<Vec<SpineEvent>>;
+    /// 全部设备写过的事件里最晚的时间戳。
+    fn latest_hlc(&self) -> Result<Option<HlcTimestamp>>;
     fn list_all_events(&self) -> Result<Vec<(SpineEvent, PackCompartment)>>;
     /// 事件总数 + 最近 `limit` 条事件头：`COUNT(*)` + `ORDER BY seq DESC LIMIT n`，
     /// 绝不把整段历史 payload 载入内存（桌面端每次 hydrate 都会调用）。
@@ -239,7 +247,6 @@ fn sql_err(err: rusqlite::Error) -> GleanItError {
 fn parse_compartment(s: &str) -> Result<PackCompartment> {
     match s {
         "core" => Ok(PackCompartment::Core),
-        "external_channel" => Ok(PackCompartment::ExternalChannel),
         other => Err(GleanItError::StorageError {
             detail: format!("未知 PackCompartment 标签: {other}"),
         }),
@@ -730,16 +737,35 @@ impl MaterializedStore for RusqliteWalStore {
     }
 
     fn list_device_events(&self, device_id: DeviceId) -> Result<Vec<SpineEvent>> {
+        self.list_device_events_from(device_id, 0)
+    }
+
+    fn latest_hlc(&self) -> Result<Option<HlcTimestamp>> {
+        // 定宽十六进制的字典序就是时间戳的先后。
+        self.conn
+            .query_row("SELECT MAX(hlc_hex) FROM spine_events;", [], |row| {
+                row.get::<_, Option<String>>(0)
+            })
+            .map_err(sql_err)?
+            .map(|hex| HlcTimestamp::from_hex(&hex))
+            .transpose()
+    }
+
+    fn list_device_events_from(
+        &self,
+        device_id: DeviceId,
+        first_seq: u64,
+    ) -> Result<Vec<SpineEvent>> {
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT device_id, seq, agent_id, epoch, hlc_hex, prev_blake3, payload_blake3,
                         event_blake3, sig_hex, payload_utf8, compartment
-                 FROM spine_events WHERE device_id = ?1 ORDER BY seq ASC;",
+                 FROM spine_events WHERE device_id = ?1 AND seq >= ?2 ORDER BY seq ASC;",
             )
             .map_err(sql_err)?;
         let mut rows = stmt
-            .query(params![device_id.to_string()])
+            .query(params![device_id.to_string(), u64_to_i64(first_seq)])
             .map_err(sql_err)?;
         let mut out = Vec::new();
         while let Some(row) = rows.next().map_err(sql_err)? {

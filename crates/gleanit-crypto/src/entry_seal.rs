@@ -9,7 +9,7 @@ use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
 use gleanit_types::{GleanItError, Result};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{hex_decode, hex_decode_fixed, hex_encode};
 
@@ -17,8 +17,10 @@ use crate::{hex_decode, hex_decode_fixed, hex_encode};
 const ENTRY_SEAL_DOMAIN: &[u8] = b"quetzalcoatl/v2/sea-entry-seal\0";
 const NONCE_LEN: usize = 24;
 
-/// 一个条目的钥匙。离开作用域时清零。
-pub struct EntryKey([u8; 32]);
+/// 一个条目的钥匙。通常只有一把；两台设备在互不相见时各自写下同一编号的条目，
+/// 就各有一把，合流时取并集，双方写的都还读得出来。销毁时一起销毁。
+#[derive(Clone, PartialEq, Eq)]
+pub struct EntryKey(Vec<[u8; 32]>);
 
 impl EntryKey {
     /// 生成一把新的随机钥匙。
@@ -26,16 +28,43 @@ impl EntryKey {
     pub fn generate() -> Self {
         let mut bytes = [0u8; 32];
         OsRng.fill_bytes(&mut bytes);
-        Self(bytes)
+        Self(vec![bytes])
     }
 
     pub fn from_hex(hex_str: &str) -> Result<Self> {
-        Ok(Self(hex_decode_fixed::<32>("entry_key", hex_str)?))
+        Self::from_bytes(&Zeroizing::new(hex_decode("entry_key", hex_str)?))
     }
 
     #[must_use]
     pub fn to_hex(&self) -> String {
-        hex_encode(&self.0)
+        hex_encode(&self.to_bytes())
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let (keys, rest) = bytes.as_chunks::<32>();
+        if keys.is_empty() || !rest.is_empty() {
+            return Err(GleanItError::IntegrityViolation {
+                detail: String::from("条目钥匙长度不对"),
+            });
+        }
+        let mut key = Self(keys.to_vec());
+        key.0.sort_unstable();
+        key.0.dedup();
+        Ok(key)
+    }
+
+    #[must_use]
+    pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(self.0.concat())
+    }
+
+    /// 并入另一台设备手里的钥匙；多出了新的一把时返回 `true`。
+    pub fn merge(&mut self, other: &Self) -> bool {
+        let before = self.0.len();
+        self.0.extend_from_slice(&other.0);
+        self.0.sort_unstable();
+        self.0.dedup();
+        self.0.len() > before
     }
 }
 
@@ -63,7 +92,7 @@ fn seal_aad(entry_id: &str) -> Vec<u8> {
 pub fn seal_entry(key: &EntryKey, entry_id: &str, plaintext: &[u8]) -> Result<SealedEntry> {
     let mut nonce = [0u8; NONCE_LEN];
     OsRng.fill_bytes(&mut nonce);
-    let cipher = XChaCha20Poly1305::new((&key.0).into());
+    let cipher = XChaCha20Poly1305::new((&key.0[0]).into());
     let ciphertext = cipher
         .encrypt(
             XNonce::from_slice(&nonce),
@@ -85,16 +114,20 @@ pub fn seal_entry(key: &EntryKey, entry_id: &str, plaintext: &[u8]) -> Result<Se
 pub fn open_entry(key: &EntryKey, entry_id: &str, sealed: &SealedEntry) -> Result<Vec<u8>> {
     let nonce = hex_decode_fixed::<NONCE_LEN>("entry_seal_nonce", &sealed.nonce_hex)?;
     let ciphertext = hex_decode("entry_seal_ciphertext", &sealed.ciphertext_hex)?;
-    let cipher = XChaCha20Poly1305::new((&key.0).into());
-    cipher
-        .decrypt(
-            XNonce::from_slice(&nonce),
-            Payload {
-                msg: &ciphertext,
-                aad: &seal_aad(entry_id),
-            },
-        )
-        .map_err(|_| GleanItError::IntegrityViolation {
+    key.0
+        .iter()
+        .find_map(|key| {
+            XChaCha20Poly1305::new(key.into())
+                .decrypt(
+                    XNonce::from_slice(&nonce),
+                    Payload {
+                        msg: &ciphertext,
+                        aad: &seal_aad(entry_id),
+                    },
+                )
+                .ok()
+        })
+        .ok_or_else(|| GleanItError::IntegrityViolation {
             detail: String::from("条目密文无法解开（钥匙不符或内容被改动）"),
         })
 }

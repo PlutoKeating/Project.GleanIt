@@ -215,7 +215,6 @@ fn frozen_spec_vectors_are_complete_and_valid() -> TestResult {
     )?)?;
     assert_eq!(spine["schema_version"], 1);
     assert_eq!(spine["constants"]["zstd_max_window_log"], 20);
-    assert_eq!(spine["constants"]["max_future_clock_drift_ms"], 300_000);
     let bucket_len = spine["packfile"]["padded_bucket_len"]
         .as_u64()
         .ok_or("缺少 padded_bucket_len")?;
@@ -225,7 +224,7 @@ fn frozen_spec_vectors_are_complete_and_valid() -> TestResult {
 }
 
 #[test]
-fn hlc_timestamp_big_endian_roundtrip_monotonic_tick_and_drift_guard() -> TestResult {
+fn hlc_timestamp_big_endian_roundtrip_monotonic_tick_and_remote_order() -> TestResult {
     let t1 = HlcTimestamp::from_parts(1_795_400_000_000, 0, 0x0102_0304);
     assert_eq!(t1.wall_ms(), 1_795_400_000_000);
     assert_eq!(t1.logical(), 0);
@@ -263,49 +262,12 @@ fn hlc_timestamp_big_endian_roundtrip_monotonic_tick_and_drift_guard() -> TestRe
     assert_eq!(t4.wall_ms(), 1_795_400_000_005);
     assert_eq!(t4.logical(), 0);
 
-    // 边界内远端时钟（恰好 +5m = 300_000ms）允许合入
+    // 别的设备钟快多少都收下，之后本机写的仍排在它后面。
     let local_now: u64 = 1_795_400_000_000;
-    let remote_at_limit = HlcTimestamp::from_parts(
-        local_now + HlcTimestamp::MAX_FUTURE_DRIFT_MS,
-        7,
-        0xaaaa_bbbb,
-    );
-    let merged = t4.observe_remote(remote_at_limit, local_now, 0x0102_0304)?;
-    assert!(merged > remote_at_limit || merged.wall_ms() == remote_at_limit.wall_ms());
-    assert_eq!(merged.logical(), 8);
-
-    // 超出 +5m 容忍窗口（+5m + 1ms，以及 spec/vectors/spine_pack_aad.json 中的 +10m 投毒向量）必须硬拒收
-    let remote_over_limit = HlcTimestamp::from_parts(
-        local_now + HlcTimestamp::MAX_FUTURE_DRIFT_MS + 1,
-        0,
-        0xdead_beef,
-    );
-    let err = t4
-        .observe_remote(remote_over_limit, local_now, 0x0102_0304)
-        .err()
-        .ok_or("超出 +5m 的远端 HLC 必须被拒绝")?;
-    assert_eq!(err.code(), ErrorCode::ClockDriftExceeded);
-
-    let root = repo_root()?;
-    let spine_vec: serde_json::Value = serde_json::from_str(&fs::read_to_string(
-        root.join("spec/vectors/spine_pack_aad.json"),
-    )?)?;
-    let poison_case = &spine_vec["negative_cases"][2];
-    let poison_hlc_hex = poison_case["remote_hlc_u128_hex"]
-        .as_str()
-        .ok_or("缺少 remote_hlc_u128_hex")?;
-    let poison_local_ms = poison_case["local_trusted_wall_ms"]
-        .as_u64()
-        .ok_or("缺少 local_trusted_wall_ms")?;
-    let poison_hlc = HlcTimestamp::from_hex(poison_hlc_hex)?;
-    let poison_err = t1
-        .observe_remote(poison_hlc, poison_local_ms, 0x0102_0304)
-        .err()
-        .ok_or("+10m 向量必须触发 ClockDriftExceeded")?;
-    assert_eq!(
-        poison_err.code().as_str(),
-        poison_case["expected_error_code"].as_str().unwrap_or("")
-    );
+    let ahead = HlcTimestamp::from_parts(local_now + 86_400_000, 7, 0xaaaa_bbbb);
+    let merged = t4.observe_remote(ahead, local_now, 0x0102_0304)?;
+    assert!(merged > ahead);
+    assert_eq!((merged.wall_ms(), merged.logical()), (ahead.wall_ms(), 8));
 
     Ok(())
 }

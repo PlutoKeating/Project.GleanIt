@@ -208,7 +208,7 @@ impl PeerEngine {
                 let name = gleanit_ewave::journal::entry_key_blob_name(layer, &id);
                 if let Some(key) = spine.store().get_private_blob(&name)? {
                     let key = zeroize::Zeroizing::new(key);
-                    gleanit_crypto::hex_decode_fixed::<32>("entry key", key.trim())?;
+                    gleanit_crypto::EntryKey::from_hex(key.trim())?;
                 } else {
                     missing += 1;
                 }

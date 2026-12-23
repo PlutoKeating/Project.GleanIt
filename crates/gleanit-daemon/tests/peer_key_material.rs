@@ -1205,8 +1205,8 @@ fn invalid_length_and_wrong_sealing_recipient_are_atomic() -> TestResult {
 }
 
 #[test]
-fn unknown_name_conflict_and_sqlite_failure_never_install_half_page() -> TestResult {
-    use gleanit_crypto::{hex_encode, seal_for_device};
+fn unknown_name_and_sqlite_failure_never_install_half_page() -> TestResult {
+    use gleanit_crypto::seal_for_device;
     use gleanit_fabric::peer_keys::KeyItem;
     let mut f = fixture()?;
     put(&mut f.a, "a")?;
@@ -1238,16 +1238,6 @@ fn unknown_name_conflict_and_sqlite_failure_never_install_half_page() -> TestRes
                 .is_none()
         );
     }
-    f.b.store_mut()
-        .put_private_blob("sea.entry-key/memory/b", &hex_encode(&[99; 32]))?;
-    assert!(apply_page(&mut f.b, &f.material, &f.scope, &page).is_err());
-    assert!(
-        f.b.store()
-            .get_private_blob("sea.entry-key/memory/a")?
-            .is_none()
-    );
-    f.b.store_mut()
-        .delete_private_blob("sea.entry-key/memory/b")?;
     let connection = rusqlite::Connection::open(f.dir.join("b.sqlite"))?;
     connection.execute_batch("CREATE TRIGGER fail_key BEFORE INSERT ON private_blobs WHEN NEW.blob_key = 'sea.entry-key/memory/b' BEGIN SELECT RAISE(ABORT, 'synthetic fault'); END;")?;
     assert!(apply_page(&mut f.b, &f.material, &f.scope, &page).is_err());
@@ -1261,6 +1251,36 @@ fn unknown_name_conflict_and_sqlite_failure_never_install_half_page() -> TestRes
         apply_page(&mut f.b, &f.material, &f.scope, &page)?.installed,
         2
     );
+    Ok(())
+}
+
+/// 两台设备在互不相见时各写了同一编号的条目：合流后两边各持两把钥匙，读到同一份。
+#[test]
+fn the_same_entry_written_apart_is_readable_on_both_after_meeting() -> TestResult {
+    let mut f = fixture()?;
+    put(&mut f.a, "name")?;
+    put(&mut f.b, "name")?;
+    exchange_events(&mut f.a, &mut f.b)?;
+    exchange_events(&mut f.b, &mut f.a)?;
+    let name = "sea.entry-key/memory/name";
+    let page = PageBuilder::default().build(
+        &f.a,
+        &f.material,
+        &f.scope,
+        &request(&f, KeyKind::EntryKeys),
+        None,
+    )?;
+    let first = apply_page(&mut f.b, &f.material, &f.scope, &page)?;
+    assert_eq!((first.installed, first.missing), (1, 0));
+    let again = apply_page(&mut f.b, &f.material, &f.scope, &page)?;
+    assert_eq!((again.installed, again.needs_replay), (0, false));
+    let mut ours = EntryKey::from_hex(&f.a.store().get_private_blob(name)?.ok_or("a")?)?;
+    let both = EntryKey::from_hex(&f.b.store().get_private_blob(name)?.ok_or("b")?)?;
+    assert_eq!(both.to_bytes().len(), 64);
+    assert!(ours.merge(&both));
+    f.a.store_mut().put_private_blob(name, &ours.to_hex())?;
+    readable(&f.a)?;
+    readable(&f.b)?;
     Ok(())
 }
 

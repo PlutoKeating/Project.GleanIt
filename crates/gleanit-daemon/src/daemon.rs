@@ -785,11 +785,7 @@ fn open_sovereign_spine(
     };
 
     let store = RusqliteWalStore::open(&sqlite_path)?;
-    let initial_hlc = store
-        .list_device_events(persisted.device_id)?
-        .last()
-        .map(|ev| ev.header.hlc)
-        .unwrap_or_else(|| HlcTimestamp::from_parts(now_ms, 0, persisted.device_id.hlc_node_tag()));
+    let initial_hlc = HlcTimestamp::from_parts(now_ms, 0, persisted.device_id.hlc_node_tag());
 
     let spine = SpineEngine::new(persisted.agent_id, device, ring, initial_hlc, store)?;
     Ok((spine, root_key))

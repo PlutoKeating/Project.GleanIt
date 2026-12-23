@@ -245,7 +245,7 @@ impl PreparedPairRoot {
         verify_ed25519_signature(
             &sender.ed25519_pubkey,
             &local_root_signing_bytes(&signed.payload)?,
-            &hex_decode_fixed::<64>("local signature", &signed.signature)?,
+            &gleanit_crypto::hex_decode_fixed::<64>("local signature", &signed.signature)?,
         )?;
         let payload = signed.payload;
         if payload.version != 1

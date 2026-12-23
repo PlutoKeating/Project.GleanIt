@@ -15,7 +15,7 @@ pub use root::{ApprovedPair, PreparedPairRoot, open_pair_root, prepare_pair_root
 pub use send::PageBuilder;
 
 use gleanit_crypto::{
-    DevicePublicRecord, EpochKey, EpochKeyRing, hex_decode_fixed,
+    DevicePublicRecord, EntryKey, EpochKey, EpochKeyRing,
     roster::{Checkpoint, RosterEntry, VerifiedRosterPrefix, verify_prefix},
 };
 use gleanit_fabric::peer_keys::KeyScope;
@@ -151,16 +151,13 @@ fn invalid(detail: &str) -> GleanItError {
 fn sha(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
-fn entry_key<S: MaterializedStore>(
-    spine: &SpineEngine<S>,
-    name: &str,
-) -> Result<Option<Zeroizing<[u8; 32]>>> {
+fn entry_key<S: MaterializedStore>(spine: &SpineEngine<S>, name: &str) -> Result<Option<EntryKey>> {
     spine
         .store()
         .get_private_blob(name)?
         .map(|raw| {
             let raw = Zeroizing::new(raw);
-            hex_decode_fixed::<32>("entry key", raw.trim()).map(Zeroizing::new)
+            EntryKey::from_hex(raw.trim())
         })
         .transpose()
 }

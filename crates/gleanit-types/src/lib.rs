@@ -63,7 +63,6 @@ fn decode_hex_fixed<const N: usize>(kind: &'static str, input: &str) -> Result<[
 pub enum ErrorCode {
     InvalidId,
     IntegrityViolation,
-    ClockDriftExceeded,
     HlcCounterOverflow,
     EpochOverflow,
     DeliveryRefused,
@@ -84,7 +83,6 @@ impl ErrorCode {
         match self {
             Self::InvalidId => "INVALID_ID",
             Self::IntegrityViolation => "INTEGRITY_VIOLATION",
-            Self::ClockDriftExceeded => "CLOCK_DRIFT_EXCEEDED",
             Self::HlcCounterOverflow => "HLC_COUNTER_OVERFLOW",
             Self::EpochOverflow => "EPOCH_OVERFLOW",
             Self::DeliveryRefused => "DELIVERY_REFUSED",
@@ -115,15 +113,6 @@ pub enum GleanItError {
 
     #[error("密码学完整性或审计链校验失败: {detail}")]
     IntegrityViolation { detail: String },
-
-    #[error(
-        "远端 HLC 物理时钟超出容忍漂移上限 (remote={remote_wall_ms}ms, local={local_wall_ms}ms, max_drift={max_drift_ms}ms)"
-    )]
-    ClockDriftExceeded {
-        remote_wall_ms: u64,
-        local_wall_ms: u64,
-        max_drift_ms: u64,
-    },
 
     #[error("HLC 单毫秒逻辑计数器溢出")]
     HlcCounterOverflow,
@@ -175,7 +164,6 @@ impl GleanItError {
         match self {
             Self::InvalidId { .. } => ErrorCode::InvalidId,
             Self::IntegrityViolation { .. } => ErrorCode::IntegrityViolation,
-            Self::ClockDriftExceeded { .. } => ErrorCode::ClockDriftExceeded,
             Self::HlcCounterOverflow => ErrorCode::HlcCounterOverflow,
             Self::EpochOverflow => ErrorCode::EpochOverflow,
             Self::DeliveryRefused { .. } => ErrorCode::DeliveryRefused,
@@ -209,9 +197,7 @@ impl GleanItError {
             | Self::SandboxViolation { detail }
             | Self::SerializationError { detail }
             | Self::StorageError { detail } => Some(detail),
-            Self::ClockDriftExceeded { .. } | Self::HlcCounterOverflow | Self::EpochOverflow => {
-                None
-            }
+            Self::HlcCounterOverflow | Self::EpochOverflow => None,
         }
     }
 }
@@ -476,9 +462,6 @@ impl HlcTimestamp {
     /// 全零时间戳常量。
     pub const ZERO: Self = Self(0);
 
-    /// 远端未来时钟最大允许正偏置：`+5 分钟`（`300_000 ms`，防未来时钟投毒推高本机 HLC）。
-    pub const MAX_FUTURE_DRIFT_MS: u64 = 5 * 60 * 1_000;
-
     /// 由 `(wall_ms, logical, node_tag)` 三元组组装 128-bit HLC。
     #[must_use]
     pub const fn from_parts(wall_ms: u64, logical: u32, node_tag: u32) -> Self {
@@ -534,20 +517,6 @@ impl HlcTimestamp {
         Ok(Self::from_be_bytes(bytes))
     }
 
-    /// 校验远端 HLC 是否超出本机可信时间 `+5m` 容忍窗口（防坑规范 #10）。
-    pub fn validate_drift(self, local_trusted_wall_ms: u64) -> Result<()> {
-        let max_allowed = local_trusted_wall_ms.saturating_add(Self::MAX_FUTURE_DRIFT_MS);
-        let remote_wall_ms = self.wall_ms();
-        if remote_wall_ms > max_allowed {
-            return Err(GleanItError::ClockDriftExceeded {
-                remote_wall_ms,
-                local_wall_ms: local_trusted_wall_ms,
-                max_drift_ms: Self::MAX_FUTURE_DRIFT_MS,
-            });
-        }
-        Ok(())
-    }
-
     /// 本机事件单调推进：即使物理时钟停滞或回拨，结果仍严格大于 `self`。
     pub fn tick(self, local_wall_ms: u64, node_tag: u32) -> Result<Self> {
         let prev_wall = self.wall_ms();
@@ -562,40 +531,10 @@ impl HlcTimestamp {
         }
     }
 
-    /// 观测并合入远端事件时间戳：
-    /// 1. 先执行 `+5m` 未来时钟投毒校验，超限立即返回 `ClockDriftExceeded` 且绝不污染本机状态；
-    /// 2. 通过校验后按 HLC 规则产生严格领先于 `self` 与 `remote` 的新本机时间戳。
-    pub fn observe_remote(
-        self,
-        remote: Self,
-        local_trusted_wall_ms: u64,
-        local_node_tag: u32,
-    ) -> Result<Self> {
-        remote.validate_drift(local_trusted_wall_ms)?;
-
-        let self_wall = self.wall_ms();
-        let remote_wall = remote.wall_ms();
-        let next_wall = self_wall.max(remote_wall).max(local_trusted_wall_ms);
-
-        let next_logical = if next_wall == self_wall && next_wall == remote_wall {
-            self.logical()
-                .max(remote.logical())
-                .checked_add(1)
-                .ok_or(GleanItError::HlcCounterOverflow)?
-        } else if next_wall == self_wall {
-            self.logical()
-                .checked_add(1)
-                .ok_or(GleanItError::HlcCounterOverflow)?
-        } else if next_wall == remote_wall {
-            remote
-                .logical()
-                .checked_add(1)
-                .ok_or(GleanItError::HlcCounterOverflow)?
-        } else {
-            0
-        };
-
-        Ok(Self::from_parts(next_wall, next_logical, local_node_tag))
+    /// 观测到别的设备写下的事件：之后本机写的一定排在它后面。
+    /// 对方的钟快慢不影响收下与否，钟只用来排先后。
+    pub fn observe_remote(self, remote: Self, local_wall_ms: u64, node_tag: u32) -> Result<Self> {
+        self.max(remote).tick(local_wall_ms, node_tag)
     }
 }
 

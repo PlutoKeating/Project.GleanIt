@@ -71,8 +71,8 @@ Ed25519 对该摘要的签名；`payload` 是内联 JSON 值（不是字符串�
 ```
 
 - 排序按无符号 128-bit 全序，先比墙钟、再比逻辑计数、最后比节点标签。
-- 接收远端事件时，若 `hlc.wall_ms > 本地可信时间 + 300_000 ms`，直接隔离拒收并记录
-  `CLOCK_DRIFT_EXCEEDED`，**绝不**推高本机 HLC。
+- 接收别的设备写下的事件时，本机 HLC 推进到它之后。对方的钟快慢不影响是否收下：时钟只用来
+  排先后，能不能收下由签名、名册与哈希链决定。
 - 单毫秒逻辑计数溢出返回 `HLC_COUNTER_OVERFLOW`，不得回绕。
 
 ## 4. Packfile 与 AAD
@@ -190,8 +190,7 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
 3. **非法父序**：`parent_seq` 不存在返回 `400 INVALID_ID`。
 4. **身份绑定**：`author_agent` / `author_device` 必须等于认证主体，否则
    `403 PERMISSION_DENIED`。
-5. **隔离（quarantine）语义**：脊柱未来时钟事件直接拒收（`CLOCK_DRIFT_EXCEEDED`）；
-   语义水位线冲突返回 `WATERMARK_CONFLICT` 并要求重读，绝不静默覆盖；被逐成员移除后，
+5. **隔离（quarantine）语义**：语义水位线冲突返回 `WATERMARK_CONFLICT` 并要求重读，绝不静默覆盖；被逐成员移除后，
    `StewardGrant` 立即吊销，剩余成员轮换 `EpochKey[e+1]`（在端上完成，不经云端仲裁）。
 6. **Welcome 交接**：`glit group invite` 输出 Join 交接包（邀请 ID、admission 序号/真头、
    candidate/keypackage 摘要、发起端设备公钥与少量直连地址），`glit group join --handoff` 读入；
@@ -309,7 +308,6 @@ CLI `glit sayit pull [--home DIR]` 调用同一 master IPC SayItPull，要求目
 | --- | --- |
 | `INVALID_ID` | 标识符格式/版本非法 |
 | `INTEGRITY_VIOLATION` | 密码学完整性或审计链校验失败 |
-| `CLOCK_DRIFT_EXCEEDED` | HLC 超前超过 5 分钟，事件隔离拒收 |
 | `HLC_COUNTER_OVERFLOW` | 单毫秒逻辑计数溢出 |
 | `EPOCH_OVERFLOW` | 纪元编号溢出 |
 | `STALE_LEASE_EPOCH` | 租约纪元过期（`provided < current`） |
