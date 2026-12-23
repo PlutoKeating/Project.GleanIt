@@ -1,28 +1,24 @@
 {
   "_note": "发行声明（release-kit 规范 §3，平台、文件名与包身份见 release-kit.json）：version 等于 Cargo.toml 的 workspace 版本，versionCode 为 主×10000+次×100+修订（scripts/releases/check.mjs 核对）；包的大小与摘要只在封存批次里。",
   "linuxx64": {
-    "version": "4.0.0",
-    "versionCode": 40000,
+    "version": "4.1.0",
+    "versionCode": 40100,
     "minSupportedCode": 20304,
     "date": "2026-12-24",
     "notes": [
-      "他自己写名字、自述和底线；网页和桌面端只看。",
-      "平常聊天也能带出相关的往事。",
-      "设备之间只同步新增的部分；两边各自改过他是谁时，停下来等你们商量。",
-      "群组、聊天通道和领域包已移除。"
+      "DeepSeek Harness 接得完整了：不再需要 pnpm，有斜杠命令，在里面聊的事也会被回想和沉淀（需要 dsh 0.3）。",
+      "本机没有 Claude Code 时，回想改借 DeepSeek Harness。"
     ],
     "minGlibc": "2.36"
   },
   "linuxarm64": {
-    "version": "4.0.0",
-    "versionCode": 40000,
+    "version": "4.1.0",
+    "versionCode": 40100,
     "minSupportedCode": 20304,
     "date": "2026-12-24",
     "notes": [
-      "他自己写名字、自述和底线；网页和桌面端只看。",
-      "平常聊天也能带出相关的往事。",
-      "设备之间只同步新增的部分；两边各自改过他是谁时，停下来等你们商量。",
-      "群组、聊天通道和领域包已移除。"
+      "DeepSeek Harness 接得完整了：不再需要 pnpm，有斜杠命令，在里面聊的事也会被回想和沉淀（需要 dsh 0.3）。",
+      "本机没有 Claude Code 时，回想改借 DeepSeek Harness。"
     ],
     "minGlibc": "2.36"
   }
