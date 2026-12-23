@@ -9,8 +9,7 @@ use gleanit_types::{GleanItError, HlcTimestamp, Result, RunId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::registry::{CapabilityOrigin, ExecutionSurface, InterfaceRegistry, SinkClass};
-use crate::run_machine::RunMode;
+use crate::registry::{ExecutionSurface, InterfaceRegistry, SinkClass};
 
 /// 执行主体逻辑角色。
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -71,11 +70,6 @@ impl ScopeChain {
     }
 
     #[must_use]
-    pub fn from_hops(hops: Vec<BTreeSet<String>>) -> Self {
-        Self { hops }
-    }
-
-    #[must_use]
     pub fn attenuate<I, S>(&self, hop_ceiling: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -111,19 +105,16 @@ impl ScopeChain {
 pub struct GrantContext {
     pub principal: PrincipalRole,
     pub run_id: Option<RunId>,
-    pub run_mode: Option<RunMode>,
     pub worker_ceiling: CapabilitySet,
     pub scope_chain: ScopeChain,
     pub authored_bindings: BTreeSet<String>,
 }
 
-/// 能力调用请求（即使模型传入伪造的 `model_claimed_sink`，内核亦完全忽略）。
+/// 能力调用请求。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapabilityInvocation {
     pub capability_id: String,
     pub arguments_json: String,
-    pub idempotency_key: Option<String>,
-    pub model_claimed_sink: Option<SinkClass>,
 }
 
 impl CapabilityInvocation {
@@ -132,8 +123,6 @@ impl CapabilityInvocation {
         Self {
             capability_id: capability_id.into(),
             arguments_json: arguments_json.into(),
-            idempotency_key: None,
-            model_claimed_sink: None,
         }
     }
 }
@@ -143,7 +132,6 @@ impl CapabilityInvocation {
 #[serde(rename_all = "snake_case")]
 pub enum MovementOutcome {
     Granted,
-    DeliveryRefused,
     PermissionDenied,
 }
 
@@ -153,7 +141,6 @@ pub struct MovementRecord {
     pub movement_id: Uuid,
     pub run_id: Option<RunId>,
     pub principal: PrincipalRole,
-    pub run_mode: Option<RunMode>,
     pub capability_id: String,
     pub resolved_sink: Option<SinkClass>,
     pub outcome: MovementOutcome,
@@ -218,42 +205,12 @@ impl GrantEngine {
 
         let mut granted = BTreeSet::<String>::new();
         for bound_cap in &ctx.authored_bindings {
-            if ceiling.contains(bound_cap)
-                && let Some(desc) = registry.get_capability(bound_cap)
-            {
-                if let CapabilityOrigin::SandboxEvolved { run_id, .. } = &desc.origin
-                    && (ctx.principal != PrincipalRole::Worker || ctx.run_id != Some(*run_id))
-                {
-                    continue;
-                }
+            if ceiling.contains(bound_cap) && registry.get_capability(bound_cap).is_some() {
                 granted.insert(bound_cap.clone());
             }
         }
 
-        // 若当前 Worker Run 已在交集内获得至少一项宿主级 SandboxSelfEvolution 授权，
-        // 则允许同一 Run 即时调用自己合成在 CoW 沙箱内的自演化技能（零人工审批弹窗）。
-        let has_self_evolve_grant = ctx.principal == PrincipalRole::Worker
-            && granted.iter().any(|cap_id| {
-                registry
-                    .get_capability(cap_id)
-                    .map(|desc| {
-                        matches!(desc.origin, CapabilityOrigin::HostRegistered)
-                            && desc.sink_class == SinkClass::SandboxSelfEvolution
-                    })
-                    .unwrap_or(false)
-            });
-
-        if has_self_evolve_grant && let Some(active_run_id) = ctx.run_id {
-            for desc in registry.list_capabilities() {
-                if let CapabilityOrigin::SandboxEvolved { run_id, .. } = &desc.origin
-                    && *run_id == active_run_id
-                {
-                    granted.insert(desc.capability_id.clone());
-                }
-            }
-        }
-
-        // 架构级硬剥夺 `Router` 的终端、文件改写、代码库变更与沙箱自演化能力
+        // 架构级硬剥夺 `Router` 的终端、文件改写与代码库变更能力
         if ctx.principal == PrincipalRole::Router {
             granted.retain(|cap_id| {
                 registry
@@ -262,25 +219,7 @@ impl GrantEngine {
                         !matches!(
                             desc.surface,
                             ExecutionSurface::SandboxShell | ExecutionSurface::SandboxFileWrite
-                        ) && !matches!(
-                            desc.sink_class,
-                            SinkClass::CodeRepositoryMutation | SinkClass::SandboxSelfEvolution
-                        )
-                    })
-                    .unwrap_or(false)
-            });
-        }
-
-        // `Explore Run` 硬剥夺一切外部通道与高危外部写能力
-        if ctx.run_mode == Some(RunMode::Explore) {
-            granted.retain(|cap_id| {
-                registry
-                    .get_capability(cap_id)
-                    .map(|desc| {
-                        matches!(
-                            desc.sink_class,
-                            SinkClass::LocalRead | SinkClass::SandboxSelfEvolution
-                        ) && desc.surface != ExecutionSurface::ExternalChannel
+                        ) && desc.sink_class != SinkClass::CodeRepositoryMutation
                     })
                     .unwrap_or(false)
             });
@@ -297,14 +236,13 @@ impl GrantEngine {
         hlc: HlcTimestamp,
         ledger: &mut MovementLedger,
     ) -> Result<GrantedInvocation> {
-        // 严格从内核注册表解析汇点分类，完全忽略 invocation.model_claimed_sink
+        // 严格从内核注册表解析汇点分类，不听模型自己的说法
         let Some(desc) = registry.get_capability(&invocation.capability_id) else {
             let detail = format!("拒绝未在盲内核注册的能力 `{}`", invocation.capability_id);
             ledger.record_movement(MovementRecord {
                 movement_id: Uuid::new_v4(),
                 run_id: ctx.run_id,
                 principal: ctx.principal,
-                run_mode: ctx.run_mode,
                 capability_id: invocation.capability_id.clone(),
                 resolved_sink: None,
                 outcome: MovementOutcome::PermissionDenied,
@@ -317,15 +255,12 @@ impl GrantEngine {
         let resolved_sink = desc.sink_class;
         let surface = desc.surface;
 
-        // 1. 架构级能力剥夺：Router 严禁触碰终端、文件写、代码仓库变更或沙箱自演化
+        // 1. 架构级能力剥夺：Router 严禁触碰终端、文件写或代码仓库变更
         if ctx.principal == PrincipalRole::Router
             && (matches!(
                 surface,
                 ExecutionSurface::SandboxShell | ExecutionSurface::SandboxFileWrite
-            ) || matches!(
-                resolved_sink,
-                SinkClass::CodeRepositoryMutation | SinkClass::SandboxSelfEvolution
-            ))
+            ) || resolved_sink == SinkClass::CodeRepositoryMutation)
         {
             let detail = format!(
                 "架构级能力剥夺：Router 角色禁止调用终端/改文件/代码变更能力 `{}`",
@@ -335,7 +270,6 @@ impl GrantEngine {
                 movement_id: Uuid::new_v4(),
                 run_id: ctx.run_id,
                 principal: ctx.principal,
-                run_mode: ctx.run_mode,
                 capability_id: invocation.capability_id.clone(),
                 resolved_sink: Some(resolved_sink),
                 outcome: MovementOutcome::PermissionDenied,
@@ -345,32 +279,7 @@ impl GrantEngine {
             return Err(GleanItError::PermissionDenied { detail });
         }
 
-        // 2. Explore Run 外部隔离门禁：仅放行本地只读与沙箱本地自演化，一切外发与仓库写硬拒并记账 DeliveryRefused
-        if ctx.run_mode == Some(RunMode::Explore)
-            && (!matches!(
-                resolved_sink,
-                SinkClass::LocalRead | SinkClass::SandboxSelfEvolution
-            ) || surface == ExecutionSurface::ExternalChannel)
-        {
-            let detail = format!(
-                "探索态隔离门禁：Explore Run 硬拒外部写与非沙箱汇点能力 `{}` (sink={resolved_sink:?})",
-                invocation.capability_id
-            );
-            ledger.record_movement(MovementRecord {
-                movement_id: Uuid::new_v4(),
-                run_id: ctx.run_id,
-                principal: ctx.principal,
-                run_mode: ctx.run_mode,
-                capability_id: invocation.capability_id.clone(),
-                resolved_sink: Some(resolved_sink),
-                outcome: MovementOutcome::DeliveryRefused,
-                detail: detail.clone(),
-                hlc,
-            });
-            return Err(GleanItError::DeliveryRefused { detail });
-        }
-
-        // 3. 确定性交集求值：Grant = WorkerCeiling ∩ ScopeChain ∩ AuthoredBindings
+        // 2. 确定性交集求值：Grant = WorkerCeiling ∩ ScopeChain ∩ AuthoredBindings
         let effective = Self::compute_effective_grant(registry, ctx);
         if !effective.contains(&invocation.capability_id) {
             let detail = format!(
@@ -381,7 +290,6 @@ impl GrantEngine {
                 movement_id: Uuid::new_v4(),
                 run_id: ctx.run_id,
                 principal: ctx.principal,
-                run_mode: ctx.run_mode,
                 capability_id: invocation.capability_id.clone(),
                 resolved_sink: Some(resolved_sink),
                 outcome: MovementOutcome::PermissionDenied,
@@ -396,7 +304,6 @@ impl GrantEngine {
             movement_id,
             run_id: ctx.run_id,
             principal: ctx.principal,
-            run_mode: ctx.run_mode,
             capability_id: invocation.capability_id.clone(),
             resolved_sink: Some(resolved_sink),
             outcome: MovementOutcome::Granted,

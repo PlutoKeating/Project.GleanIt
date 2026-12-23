@@ -892,11 +892,6 @@ impl FabricNode {
         self.device_id
     }
 
-    /// 记下某台设备的直达地址（局域网发现、虚拟网、会合结果或手动登记）。
-    pub fn register_peer_addr(&self, addr: EndpointAddr) {
-        self.endpoint.add_peer_addr(&addr);
-    }
-
     /// 断开已不被任何协议认可的设备的对等连接。
     fn disconnect_unpermitted(&self) {
         for id in self.endpoint.connected_peers() {

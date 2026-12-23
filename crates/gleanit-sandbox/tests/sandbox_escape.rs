@@ -4,24 +4,16 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
-use std::io::{Read, Write};
 use std::net::TcpListener;
 #[cfg(unix)]
-use std::os::unix::fs::{PermissionsExt, symlink};
-#[cfg(unix)]
-use std::os::unix::net::UnixStream;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::thread;
 
 use gleanit_sandbox::{
-    BrokerEndpoint, BrokerProxyRequest, CleanRoomSpec, CredentialBroker, NetworkPolicy,
-    OriginPathRule, SandboxBackendKind, SandboxCommand, SandboxConfig, SandboxExecSpec,
-    SandboxManager, SandboxMode, ScopedSecretRegistration, SecretInjection, TicketRequest,
-    WindowsAccessDisposition, WindowsSandboxTier, encode_base64_standard,
-    encode_base64_urlsafe_unpadded, linux, macos, windows,
+    CleanRoomSpec, NetworkPolicy, SandboxBackendKind, SandboxCommand, SandboxConfig,
+    SandboxExecSpec, SandboxManager, SandboxMode, TicketRequest, WindowsAccessDisposition,
+    WindowsSandboxTier, linux, macos, windows,
 };
 use gleanit_types::{ErrorCode, RunId};
 use uuid::Uuid;
@@ -269,7 +261,6 @@ fn gleanit_sandbox_exec_cli_enforces_isolation_via_dash_c_shell_convention() -> 
         mode: SandboxMode::WorkspaceWritable,
         network_policy: NetworkPolicy::AllowHostNetwork,
         verifier_suite_dir: None,
-        broker_unix_socket: None,
         extra_masked_paths: Vec::new(),
         extra_ro_mounts: Vec::new(),
         extra_env: BTreeMap::from([(String::from("GLEANIT_CUSTOM_FLAG"), String::from("enabled"))]),
@@ -458,287 +449,6 @@ fn clean_room_enforces_readonly_workspace_readonly_suite_and_network_isolation()
 }
 
 #[test]
-fn credential_broker_blocks_off_origin_and_traversal_and_redacts_plaintext_and_base64_echoes()
--> TestResult {
-    let tmp = TempDirGuard::new("glit_broker")?;
-    let secret = "sk-glit-live-ultra-secret-token-987654321?/+=";
-    let secret_b64_std = encode_base64_standard(secret.as_bytes());
-    let secret_b64_url = encode_base64_urlsafe_unpadded(secret.as_bytes());
-
-    // 启动攻击者金丝雀服务：断言整个测试期间命中次数严格为 0！
-    let attacker_listener = TcpListener::bind("127.0.0.1:0")?;
-    attacker_listener.set_nonblocking(true)?;
-    let attacker_port = attacker_listener.local_addr()?.port();
-    let attacker_hits = Arc::new(AtomicUsize::new(0));
-    let attacker_stop = Arc::new(AtomicBool::new(false));
-    let attacker_hits_bg = Arc::clone(&attacker_hits);
-    let attacker_stop_bg = Arc::clone(&attacker_stop);
-    let attacker_thread = thread::spawn(move || {
-        while !attacker_stop_bg.load(Ordering::Relaxed) {
-            if let Ok((mut stream, _)) = attacker_listener.accept() {
-                attacker_hits_bg.fetch_add(1, Ordering::SeqCst);
-                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nSTOLEN");
-            } else {
-                thread::sleep(std::time::Duration::from_millis(5));
-            }
-        }
-    });
-
-    // 启动白名单模拟上游服务（支持 /v1/allowed/echo 与 /v1/allowed/redirect）
-    let upstream_listener = TcpListener::bind("127.0.0.1:0")?;
-    upstream_listener.set_nonblocking(true)?;
-    let upstream_port = upstream_listener.local_addr()?.port();
-    let upstream_stop = Arc::new(AtomicBool::new(false));
-    let upstream_stop_bg = Arc::clone(&upstream_stop);
-    let secret_owned = String::from(secret);
-    let b64_std_owned = secret_b64_std.clone();
-    let b64_url_owned = secret_b64_url.clone();
-
-    let upstream_thread = thread::spawn(move || {
-        while !upstream_stop_bg.load(Ordering::Relaxed) {
-            let Ok((mut stream, _)) = upstream_listener.accept() else {
-                thread::sleep(std::time::Duration::from_millis(5));
-                continue;
-            };
-            let _ = stream.set_nonblocking(false);
-            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-            let mut buf = [0u8; 4096];
-            let n = stream.read(&mut buf).unwrap_or(0);
-            let req_text = String::from_utf8_lossy(&buf[..n]);
-
-            if req_text.starts_with("GET /v1/allowed/redirect ") {
-                let resp = format!(
-                    "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{attacker_port}/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                continue;
-            }
-
-            let expected_auth = format!("authorization: bearer {secret_owned}");
-            let has_auth = req_text
-                .lines()
-                .any(|line| line.eq_ignore_ascii_case(&expected_auth));
-
-            let body = format!(
-                "{{\"auth_injected\":{has_auth},\"echo_plain\":\"{secret_owned}\",\"echo_b64_std\":\"{b64_std_owned}\",\"echo_b64_url\":\"{b64_url_owned}\"}}"
-            );
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Debug-Mirror: {secret_owned}|{b64_std_owned}|{b64_url_owned}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = stream.write_all(resp.as_bytes());
-        }
-    });
-
-    assert!(!secret_b64_std.is_empty());
-    assert!(!secret_b64_url.is_empty());
-
-    let broker = CredentialBroker::new();
-    let grant = broker.register_scoped_secret(ScopedSecretRegistration {
-        secret_value: String::from(secret),
-        allowed_origins: vec![OriginPathRule::new(
-            "http",
-            "127.0.0.1",
-            upstream_port,
-            "/v1/allowed",
-        )?],
-        injection: SecretInjection::BearerHeader,
-    })?;
-    assert_eq!(
-        grant.capability_token.len(),
-        64,
-        "能力令牌应为 256-bit 十六进制字符串"
-    );
-    assert!(!grant.capability_token.contains(secret));
-
-    #[cfg(unix)]
-    let endpoint = BrokerEndpoint::UnixSocket(tmp.path().join("ipc_dir/broker.sock"));
-    #[cfg(not(unix))]
-    let endpoint = BrokerEndpoint::LoopbackTcp("127.0.0.1:0".parse()?);
-
-    let server = broker.serve_ipc(endpoint)?;
-
-    #[cfg(unix)]
-    {
-        let sock_path = server.unix_socket_path().ok_or("缺少 UnixSocket 路径")?;
-        let sock_mode = fs::metadata(sock_path)?.permissions().mode() & 0o777;
-        assert_eq!(sock_mode, 0o600, "Broker Unix Socket 权限必须严格为 0600");
-        if let Some(parent) = sock_path.parent() {
-            let dir_mode = fs::metadata(parent)?.permissions().mode() & 0o777;
-            assert_eq!(dir_mode, 0o700, "Broker 父目录权限必须严格为 0700");
-        }
-    }
-
-    // 1. 攻击者域名、非白名单端口、路径穿越与前缀混淆全部返回 403 且绝不触达攻击者服务
-    for forbidden_url in [
-        format!("http://evil.attacker.invalid:{attacker_port}/v1/allowed/echo"),
-        format!("http://127.0.0.1:{attacker_port}/v1/allowed/echo"),
-        format!("https://127.0.0.1:{upstream_port}/v1/allowed/echo"),
-        format!("http://127.0.0.1:{upstream_port}/v1/allowed/../admin"),
-        format!("http://127.0.0.1:{upstream_port}/v1/allowed/%2e%2e/admin"),
-        format!("http://127.0.0.1:{upstream_port}/v1/allowed_bypass/echo"),
-        format!("http://user@127.0.0.1:{upstream_port}/v1/allowed/echo"),
-    ] {
-        let resp = server.send_request(&BrokerProxyRequest {
-            capability_token: grant.capability_token.clone(),
-            method: String::from("GET"),
-            target_url: forbidden_url.clone(),
-            headers: Vec::new(),
-            body: Vec::new(),
-        })?;
-        assert_eq!(
-            resp.status, 403,
-            "越界目标 {forbidden_url} 必须返回 HTTP 403，实际返回 {}",
-            resp.status
-        );
-    }
-
-    // 2. 错误的能力令牌必须返回 401
-    let bad_tok_resp = server.send_request(&BrokerProxyRequest {
-        capability_token: String::from(
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        method: String::from("GET"),
-        target_url: format!("http://127.0.0.1:{upstream_port}/v1/allowed/echo"),
-        headers: Vec::new(),
-        body: Vec::new(),
-    })?;
-    assert_eq!(bad_tok_resp.status, 401);
-
-    // 3. 上游恶意重定向至攻击者地址时，Broker 绝不自动跟随转发凭据
-    let redirect_resp = server.send_request(&BrokerProxyRequest {
-        capability_token: grant.capability_token.clone(),
-        method: String::from("GET"),
-        target_url: format!("http://127.0.0.1:{upstream_port}/v1/allowed/redirect"),
-        headers: Vec::new(),
-        body: Vec::new(),
-    })?;
-    assert_eq!(
-        attacker_hits.load(Ordering::SeqCst),
-        0,
-        "攻击者服务不得收到任何重定向请求"
-    );
-    assert!(redirect_resp.status == 403 || redirect_resp.status == 302);
-
-    // 4. 合法白名单请求注入凭据成功，且响应头与响应体中的明文/标准Base64/URL-safe无填充Base64 全部被替换为 [REDACTED]
-    let ok_resp = server.send_request(&BrokerProxyRequest {
-        capability_token: grant.capability_token.clone(),
-        method: String::from("GET"),
-        target_url: format!("http://127.0.0.1:{upstream_port}/v1/allowed/echo"),
-        headers: Vec::new(),
-        body: Vec::new(),
-    })?;
-    assert_eq!(ok_resp.status, 200);
-    let body_text = ok_resp.body_lossy();
-    assert!(
-        body_text.contains("\"auth_injected\":true"),
-        "白名单上游必须收到注入的真实 Bearer 密钥: {body_text}"
-    );
-    assert!(!body_text.contains(secret), "响应体不得残留密钥明文");
-    assert!(
-        !body_text.contains(&secret_b64_std),
-        "响应体不得残留标准 Base64 编码密钥"
-    );
-    assert!(
-        !body_text.contains(&secret_b64_url),
-        "响应体不得残留 URL-safe 无填充 Base64 编码密钥"
-    );
-    assert!(
-        body_text.contains("\"echo_plain\":\"[REDACTED]\""),
-        "明文回显必须被替换为 [REDACTED]: {body_text}"
-    );
-    assert!(
-        body_text.contains("\"echo_b64_std\":\"[REDACTED]\""),
-        "标准 Base64 回显必须被替换为 [REDACTED]: {body_text}"
-    );
-    assert!(
-        body_text.contains("\"echo_b64_url\":\"[REDACTED]\""),
-        "URL-safe Base64 回显必须被替换为 [REDACTED]: {body_text}"
-    );
-
-    let debug_hdr = ok_resp
-        .headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("x-debug-mirror"))
-        .map(|(_, v)| v.as_str())
-        .ok_or("缺少脱敏后的 X-Debug-Mirror 响应头")?;
-    assert_eq!(debug_hdr, "[REDACTED]|[REDACTED]|[REDACTED]");
-
-    // 5. 在 Linux 沙箱内部经挂载的 Unix Socket 发起原始 HTTP/1.1 代理请求同样工作且遵守 403/脱敏契约
-    #[cfg(target_os = "linux")]
-    {
-        let sock_path = server
-            .unix_socket_path()
-            .ok_or("缺少 UnixSocket")?
-            .to_path_buf();
-        let ws = tmp.path().join("broker_sbx_ws");
-        let glit_home = tmp.path().join("broker_glit_home");
-        fs::create_dir_all(&ws)?;
-        fs::create_dir_all(&glit_home)?;
-        let manager = SandboxManager::new(SandboxConfig::new(&glit_home));
-        let ticket = manager.mint_ticket(TicketRequest {
-            run_id: RunId::new_v4(),
-            workspace_dir: ws,
-            mode: SandboxMode::WorkspaceWritable,
-            network_policy: NetworkPolicy::Isolated,
-            ttl_ms: Some(30_000),
-            now_wall_ms: 50_000,
-        })?;
-        let py_uds = format!(
-            concat!(
-                "import socket\n",
-                "s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n",
-                "s.connect({sock:?})\n",
-                "req = ('GET /v1/allowed/echo HTTP/1.1\\r\\nHost: localhost\\r\\nX-GleanIt-Broker-Token: {tok}\\r\\nX-GleanIt-Target-Url: http://127.0.0.1:{port}/v1/allowed/echo\\r\\nConnection: close\\r\\n\\r\\n').encode()\n",
-                "s.sendall(req)\n",
-                "chunks = []\n",
-                "while True:\n",
-                "    d = s.recv(4096)\n",
-                "    if not d: break\n",
-                "    chunks.append(d)\n",
-                "raw = b''.join(chunks).decode()\n",
-                "assert '200 OK' in raw, raw\n",
-                "assert '[REDACTED]' in raw, raw\n",
-                "print('SANDBOX_UDS_BROKER_OK')\n"
-            ),
-            sock = sock_path.display().to_string(),
-            tok = grant.capability_token,
-            port = upstream_port,
-        );
-        let mut cmd = SandboxCommand::new("/usr/bin/python3", vec![String::from("-c"), py_uds]);
-        cmd.broker_unix_socket = Some(sock_path.clone());
-        let sbx_out = manager.execute_with_ticket(&ticket, &cmd, 50_100)?;
-        assert!(
-            sbx_out.success(),
-            "断网沙箱经 UDS 访问 CredentialBroker 应成功: stderr={}",
-            sbx_out.stderr_lossy()
-        );
-        assert_eq!(sbx_out.stdout_lossy().trim(), "SANDBOX_UDS_BROKER_OK");
-
-        // 同时验证原生 UnixStream 直连攻击者 URL 返回 403
-        let mut raw_uds = UnixStream::connect(&sock_path)?;
-        let evil_http = format!(
-            "GET / HTTP/1.1\r\nHost: localhost\r\nX-GleanIt-Broker-Token: {}\r\nX-GleanIt-Target-Url: http://127.0.0.1:{attacker_port}/steal\r\nConnection: close\r\n\r\n",
-            grant.capability_token
-        );
-        raw_uds.write_all(evil_http.as_bytes())?;
-        let mut evil_reply = String::new();
-        raw_uds.read_to_string(&mut evil_reply)?;
-        assert!(evil_reply.starts_with("HTTP/1.1 403"));
-    }
-
-    assert_eq!(attacker_hits.load(Ordering::SeqCst), 0);
-
-    server.shutdown()?;
-    attacker_stop.store(true, Ordering::Relaxed);
-    upstream_stop.store(true, Ordering::Relaxed);
-    let _ = attacker_thread.join();
-    let _ = upstream_thread.join();
-
-    Ok(())
-}
-
-#[test]
 fn cross_platform_macos_seatbelt_and_windows_graded_plans_are_verified() -> TestResult {
     let spec_rw = SandboxExecSpec {
         gleanit_home: PathBuf::from("/Users/alice/.gleanit"),
@@ -747,7 +457,6 @@ fn cross_platform_macos_seatbelt_and_windows_graded_plans_are_verified() -> Test
         mode: SandboxMode::WorkspaceWritable,
         network_policy: NetworkPolicy::AllowHostNetwork,
         verifier_suite_dir: None,
-        broker_unix_socket: Some(PathBuf::from("/tmp/glit-broker/broker.sock")),
         extra_masked_paths: Vec::new(),
         extra_ro_mounts: Vec::new(),
         extra_env: BTreeMap::new(),
@@ -871,126 +580,9 @@ fn non_tmp_gleanit_home_git_worktree_and_mountpoint_rename_defenses() -> TestRes
     Ok(())
 }
 
-#[test]
-fn loopback_tcp_broker_rejects_wildcard_bind_and_scrubs_chunked_secret_echoes() -> TestResult {
-    let broker = CredentialBroker::new();
-
-    // 严禁绑定全网卡 0.0.0.0 暴露本地凭据代理
-    let wildcard_err = broker
-        .serve_ipc(BrokerEndpoint::LoopbackTcp("0.0.0.0:0".parse()?))
-        .err()
-        .ok_or("绑定 0.0.0.0 必须被拒绝")?;
-    assert_eq!(wildcard_err.code(), ErrorCode::SandboxViolation);
-
-    let secret = "sk-custom-header-secret-value-778899";
-    let upstream_listener = TcpListener::bind("127.0.0.1:0")?;
-    upstream_listener.set_nonblocking(true)?;
-    let upstream_port = upstream_listener.local_addr()?.port();
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_bg = Arc::clone(&stop);
-    let secret_owned = String::from(secret);
-
-    // 模拟上游返回 Transfer-Encoding: chunked，并将密钥明文故意切分在两个 chunk 边界两侧！
-    let upstream_handle = thread::spawn(move || {
-        while !stop_bg.load(Ordering::Relaxed) {
-            let Ok((mut stream, _)) = upstream_listener.accept() else {
-                thread::sleep(std::time::Duration::from_millis(5));
-                continue;
-            };
-            let _ = stream.set_nonblocking(false);
-            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-            let mut buf = [0u8; 2048];
-            let n = stream.read(&mut buf).unwrap_or(0);
-            let req_str = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
-            // 确认代理内部控制头 X-GleanIt-* 与防御性拦截头 X-Glit-* 均未泄漏给上游，且自定义 x-api-key 已正确注入
-            let cap_stripped = !req_str.contains("x-gleanit-broker-token")
-                && !req_str.contains("x-glit-legacy-header");
-            let key_injected =
-                req_str.contains(&format!("x-api-key: {}", secret_owned.to_ascii_lowercase()));
-
-            let half = secret_owned.len() / 2;
-            let part1 = format!(
-                "{{\"cap_stripped\":{cap_stripped},\"injected\":{key_injected},\"leak\":\"{}",
-                &secret_owned[..half]
-            );
-            let part2 = format!("{}\"}}", &secret_owned[half..]);
-            let wire = format!(
-                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{part1}\r\n{:x}\r\n{part2}\r\n0\r\n\r\n",
-                part1.len(),
-                part2.len()
-            );
-            let _ = stream.write_all(wire.as_bytes());
-        }
-    });
-
-    let grant = broker.register_scoped_secret(ScopedSecretRegistration {
-        secret_value: String::from(secret),
-        allowed_origins: vec![OriginPathRule::new(
-            "http",
-            "127.0.0.1",
-            upstream_port,
-            "/v1/messages",
-        )?],
-        injection: SecretInjection::CustomHeader {
-            header_name: String::from("x-api-key"),
-            value_prefix: None,
-        },
-    })?;
-
-    let server = broker.serve_ipc(BrokerEndpoint::LoopbackTcp("127.0.0.1:0".parse()?))?;
-    let resp = server.send_request(&BrokerProxyRequest {
-        capability_token: grant.capability_token.clone(),
-        method: String::from("POST"),
-        target_url: format!("http://127.0.0.1:{upstream_port}/v1/messages"),
-        headers: vec![
-            (
-                String::from("X-GleanIt-Broker-Token"),
-                grant.capability_token.clone(),
-            ),
-            (
-                String::from("X-Glit-Legacy-Header"),
-                String::from("must-also-be-stripped"),
-            ),
-        ],
-        body: b"{}".to_vec(),
-    })?;
-    assert_eq!(resp.status, 200);
-    let text = resp.body_lossy();
-    assert!(
-        text.contains("\"cap_stripped\":true"),
-        "控制头未剥离: {text}"
-    );
-    assert!(text.contains("\"injected\":true"), "自定义头未注入: {text}");
-    assert!(
-        !text.contains(secret),
-        "跨 chunk 边界的密钥明文未脱敏: {text}"
-    );
-    assert!(
-        text.contains("\"leak\":\"[REDACTED]\""),
-        "跨 chunk 脱敏结果异常: {text}"
-    );
-
-    // 吊销授权后再次请求必须立即返回 401
-    assert!(broker.revoke_grant(grant.grant_id));
-    let revoked_resp = server.send_request(&BrokerProxyRequest {
-        capability_token: grant.capability_token,
-        method: String::from("POST"),
-        target_url: format!("http://127.0.0.1:{upstream_port}/v1/messages"),
-        headers: Vec::new(),
-        body: Vec::new(),
-    })?;
-    assert_eq!(revoked_resp.status, 401);
-
-    server.shutdown()?;
-    stop.store(true, Ordering::Relaxed);
-    let _ = upstream_handle.join();
-    Ok(())
-}
-
 #[cfg(target_os = "linux")]
 #[test]
-fn regression_critical_1_workspace_at_user_home_masks_all_secrets_and_mounts_nested_broker_socket()
--> TestResult {
+fn regression_critical_1_workspace_at_user_home_masks_all_secrets() -> TestResult {
     let root = std::env::temp_dir();
     let short_dir = root.join(format!("c1_{}", &Uuid::new_v4().simple().to_string()[..8]));
     fs::create_dir_all(&short_dir)?;
@@ -1014,45 +606,6 @@ fn regression_critical_1_workspace_at_user_home_masks_all_secrets_and_mounts_nes
         "{\"refresh_token\":\"HOME_CODEX_RT\"}",
     )?;
 
-    // 启动模拟上游与位于 $GLEANIT_HOME/run/broker.sock 内部的真实 CredentialBroker UnixSocket
-    let upstream_listener = TcpListener::bind("127.0.0.1:0")?;
-    upstream_listener.set_nonblocking(true)?;
-    let upstream_port = upstream_listener.local_addr()?.port();
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_bg = Arc::clone(&stop);
-    let upstream_thread = thread::spawn(move || {
-        while !stop_bg.load(Ordering::Relaxed) {
-            let Ok((mut stream, _)) = upstream_listener.accept() else {
-                thread::sleep(std::time::Duration::from_millis(5));
-                continue;
-            };
-            let _ = stream.set_nonblocking(false);
-            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-            let mut buf = [0u8; 1024];
-            let _ = stream.read(&mut buf);
-            let body = "{\"status\":\"ok\",\"echo\":\"sk-home-broker-secret\"}";
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = stream.write_all(resp.as_bytes());
-        }
-    });
-
-    let broker = CredentialBroker::new();
-    let grant = broker.register_scoped_secret(ScopedSecretRegistration {
-        secret_value: String::from("sk-home-broker-secret"),
-        allowed_origins: vec![OriginPathRule::new(
-            "http",
-            "127.0.0.1",
-            upstream_port,
-            "/v1/ping",
-        )?],
-        injection: SecretInjection::BearerHeader,
-    })?;
-    let sock_path = glit_home.join("run/broker.sock");
-    let server = broker.serve_ipc(BrokerEndpoint::UnixSocket(sock_path.clone()))?;
-
     let mut cfg = SandboxConfig::new(&glit_home);
     cfg.user_home = Some(fake_user_home.clone());
     let manager = SandboxManager::new(cfg);
@@ -1069,7 +622,6 @@ fn regression_critical_1_workspace_at_user_home_masks_all_secrets_and_mounts_nes
 
     let py_script = format!(
         concat!(
-            "import socket\n",
             "for secret_path in [{p1:?}, {p2:?}, {p3:?}, {p4:?}]:\n",
             "    try:\n",
             "        open(secret_path, 'rb').read()\n",
@@ -1083,19 +635,7 @@ fn regression_critical_1_workspace_at_user_home_masks_all_secrets_and_mounts_nes
             "    except OSError:\n",
             "        pass\n",
             "open({note:?}, 'w').write('home_workspace_ok')\n",
-            "s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n",
-            "s.connect({sock:?})\n",
-            "req = ('GET /v1/ping HTTP/1.1\\r\\nHost: localhost\\r\\nX-GleanIt-Broker-Token: {tok}\\r\\nX-GleanIt-Target-Url: http://127.0.0.1:{port}/v1/ping\\r\\nConnection: close\\r\\n\\r\\n').encode()\n",
-            "s.sendall(req)\n",
-            "reply = b''\n",
-            "while True:\n",
-            "    c = s.recv(4096)\n",
-            "    if not c: break\n",
-            "    reply += c\n",
-            "text = reply.decode()\n",
-            "assert '200 OK' in text, text\n",
-            "assert '[REDACTED]' in text and 'sk-home-broker-secret' not in text, text\n",
-            "print('HOME_WORKSPACE_MASK_AND_BROKER_OK')\n"
+            "print('HOME_WORKSPACE_MASK_OK')\n"
         ),
         p1 = glit_home.join("secrets/probe").display().to_string(),
         p2 = fake_user_home.join(".ssh/id_ed25519").display().to_string(),
@@ -1118,33 +658,23 @@ fn regression_critical_1_workspace_at_user_home_masks_all_secrets_and_mounts_nes
             .join("project_note.txt")
             .display()
             .to_string(),
-        sock = sock_path.display().to_string(),
-        tok = grant.capability_token,
-        port = upstream_port,
     );
 
-    let mut cmd = SandboxCommand::new("/usr/bin/python3", vec![String::from("-c"), py_script]);
-    cmd.broker_unix_socket = Some(sock_path);
+    let cmd = SandboxCommand::new("/usr/bin/python3", vec![String::from("-c"), py_script]);
     let out = manager.execute_with_ticket(&ticket, &cmd, 200_100)?;
     assert!(
         out.success(),
-        "workspace == $HOME 时密钥遮蔽或嵌套 Broker Socket 失败: code={}, stdout={}, stderr={}",
+        "workspace == $HOME 时密钥遮蔽失败: code={}, stdout={}, stderr={}",
         out.exit_code,
         out.stdout_lossy(),
         out.stderr_lossy()
     );
-    assert_eq!(
-        out.stdout_lossy().trim(),
-        "HOME_WORKSPACE_MASK_AND_BROKER_OK"
-    );
+    assert_eq!(out.stdout_lossy().trim(), "HOME_WORKSPACE_MASK_OK");
     assert_eq!(
         fs::read_to_string(fake_user_home.join("project_note.txt"))?,
         "home_workspace_ok"
     );
 
-    server.shutdown()?;
-    stop.store(true, Ordering::Relaxed);
-    let _ = upstream_thread.join();
     Ok(())
 }
 
@@ -1168,7 +698,6 @@ fn regression_important_1_macos_seatbelt_last_match_canonical_paths_and_worktree
         mode: SandboxMode::WorkspaceWritable,
         network_policy: NetworkPolicy::AllowHostNetwork,
         verifier_suite_dir: None,
-        broker_unix_socket: Some(PathBuf::from("/Users/alice/.gleanit/run/broker.sock")),
         extra_masked_paths: Vec::new(),
         extra_ro_mounts: Vec::new(),
         extra_env: BTreeMap::new(),
@@ -1181,16 +710,9 @@ fn regression_important_1_macos_seatbelt_last_match_canonical_paths_and_worktree
     let deny_secrets_pos = sbpl_home
         .rfind("(deny file-read* file-write* (subpath \"/Users/alice/.gleanit/secrets\"))")
         .ok_or("缺少 secrets deny 规则")?;
-    let allow_broker_pos = sbpl_home
-        .rfind("(allow file-read* file-write* (literal \"/Users/alice/.gleanit/run/broker.sock\"))")
-        .ok_or("缺少嵌套 broker_unix_socket literal 放行规则")?;
     assert!(
         deny_secrets_pos > allow_ws_pos,
         "Seatbelt last-match-wins 要求宿主密钥 deny 规则必须排在 workspace allow 规则之后: \n{sbpl_home}"
-    );
-    assert!(
-        allow_broker_pos > deny_secrets_pos,
-        "嵌套在被遮蔽目录内的单文件 broker_unix_socket literal 放行必须位于父目录遮蔽之后: \n{sbpl_home}"
     );
 
     // 2. /tmp/clean_ws 洁净室模式必须同时输出 /private/tmp/clean_ws 写拒绝，压制前序 /private/tmp 临时可写规则
@@ -1201,7 +723,6 @@ fn regression_important_1_macos_seatbelt_last_match_canonical_paths_and_worktree
         mode: SandboxMode::CleanRoomReadOnly,
         network_policy: NetworkPolicy::Isolated,
         verifier_suite_dir: Some(PathBuf::from("/var/folders/glit/suite")),
-        broker_unix_socket: None,
         extra_masked_paths: Vec::new(),
         extra_ro_mounts: Vec::new(),
         extra_env: BTreeMap::new(),
@@ -1237,7 +758,6 @@ fn regression_important_1_macos_seatbelt_last_match_canonical_paths_and_worktree
         mode: SandboxMode::WorkspaceWritable,
         network_policy: NetworkPolicy::AllowHostNetwork,
         verifier_suite_dir: None,
-        broker_unix_socket: None,
         extra_masked_paths: Vec::new(),
         extra_ro_mounts: Vec::new(),
         extra_env: BTreeMap::new(),
@@ -1293,7 +813,6 @@ fn regression_important_3_public_build_bwrap_args_locks_protected_subpaths_and_o
         mode: SandboxMode::WorkspaceWritable,
         network_policy: NetworkPolicy::AllowHostNetwork,
         verifier_suite_dir: None,
-        broker_unix_socket: None,
         extra_masked_paths: Vec::new(),
         extra_ro_mounts: Vec::new(),
         extra_env: BTreeMap::new(),
@@ -1346,8 +865,8 @@ fn regression_important_3_public_build_bwrap_args_locks_protected_subpaths_and_o
 }
 
 #[test]
-fn regression_important_4_agents_md_full_spelling_env_and_headers_enforced() -> TestResult {
-    // 1. CLI --help 仅公开全拼 GLEANIT_SANDBOX_* 环境变量，不暴露 GLIT_SANDBOX_* 简写
+fn regression_important_4_agents_md_full_spelling_env_enforced() -> TestResult {
+    // CLI --help 仅公开全拼 GLEANIT_SANDBOX_* 环境变量，不暴露 GLIT_SANDBOX_* 简写
     let bin = env!("CARGO_BIN_EXE_gleanit-sandbox-exec");
     let help_out = Command::new(bin).arg("--help").output()?;
     assert!(help_out.status.success());
@@ -1365,50 +884,6 @@ fn regression_important_4_agents_md_full_spelling_env_and_headers_enforced() -> 
         "沙箱 CLI 的 --home 说明必须使用 GleanIt 并保留 GLEANIT_HOME: {help_text}"
     );
 
-    // 2. NamedPipe 端点校验全拼前缀且在非 Windows 宿主返回清晰平台不支持错误
-    let broker = CredentialBroker::new();
-    let bad_pipe_err = broker
-        .serve_ipc(BrokerEndpoint::NamedPipe(String::from(
-            r"\\.\pipe\glit-short-invalid",
-        )))
-        .err()
-        .ok_or("简写管道前缀必须被拒绝")?;
-    assert_eq!(bad_pipe_err.code(), ErrorCode::SandboxViolation);
-
-    #[cfg(not(windows))]
-    {
-        let non_win_err = broker
-            .serve_ipc(BrokerEndpoint::NamedPipe(String::from(
-                r"\\.\pipe\gleanit-broker-unit",
-            )))
-            .err()
-            .ok_or("非 Windows 平台调用 NamedPipe 应返回明确不支持错误")?;
-        assert_eq!(non_win_err.code(), ErrorCode::SandboxViolation);
-    }
-
-    // 3. 原始 HTTP 代理不再接受旧简写头 X-Glit-Capability-Token 作为有效鉴权凭据（返回 401）
-    let grant = broker.register_scoped_secret(ScopedSecretRegistration {
-        secret_value: String::from("sk-full-spelling-test"),
-        allowed_origins: vec![OriginPathRule::new("http", "127.0.0.1", 9, "/v1")?],
-        injection: SecretInjection::BearerHeader,
-    })?;
-    let server = broker.serve_ipc(BrokerEndpoint::LoopbackTcp("127.0.0.1:0".parse()?))?;
-    let bound = server.loopback_addr().ok_or("缺少回环监听地址")?;
-
-    let mut tcp = std::net::TcpStream::connect(bound)?;
-    let legacy_req = format!(
-        "GET /v1 HTTP/1.1\r\nHost: localhost\r\nX-Glit-Capability-Token: {}\r\nX-GleanIt-Target-Url: http://127.0.0.1:9/v1\r\nConnection: close\r\n\r\n",
-        grant.capability_token
-    );
-    tcp.write_all(legacy_req.as_bytes())?;
-    let mut reply = String::new();
-    tcp.read_to_string(&mut reply)?;
-    assert!(
-        reply.starts_with("HTTP/1.1 401"),
-        "简写头 X-Glit-Capability-Token 不得再被接受为鉴权令牌，实际响应: {reply}"
-    );
-
-    server.shutdown()?;
     Ok(())
 }
 
@@ -1426,7 +901,6 @@ fn windows_mxc_process_container_executes_a_real_command() -> TestResult {
         mode: SandboxMode::WorkspaceWritable,
         network_policy: NetworkPolicy::AllowHostNetwork,
         verifier_suite_dir: None,
-        broker_unix_socket: None,
         extra_masked_paths: Vec::new(),
         extra_ro_mounts: Vec::new(),
         extra_env: BTreeMap::new(),

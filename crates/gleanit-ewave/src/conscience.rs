@@ -32,19 +32,6 @@ impl Authority {
     }
 
     #[must_use]
-    pub const fn is_absolute_tier(self) -> bool {
-        matches!(self, Self::Root | Self::Operator | Self::SelfCore)
-    }
-
-    #[must_use]
-    pub const fn is_bounded_tier(self) -> bool {
-        matches!(
-            self,
-            Self::Relation | Self::SelfSoft | Self::UserPref | Self::Memory
-        )
-    }
-
-    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Root => "ROOT",

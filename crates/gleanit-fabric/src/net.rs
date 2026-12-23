@@ -198,11 +198,6 @@ impl Connection {
         self.inner.remote_addr()
     }
 
-    /// 进程内区分会话用的标识，只作内存里的查找键。
-    pub fn stable_id(&self) -> usize {
-        self.inner.session_id()
-    }
-
     pub fn close(&self, code: VarInt, reason: &[u8]) {
         self.inner.close(&encode_close(code, reason));
     }
@@ -406,12 +401,6 @@ impl Endpoint {
             }
         }
         addr
-    }
-
-    pub fn add_external_addr(&self, addr: SocketAddr) {
-        if let Ok(mut external) = self.0.external.write() {
-            external.insert(addr);
-        }
     }
 
     /// 记下某台设备的直达地址，之后按公钥拨号时使用。

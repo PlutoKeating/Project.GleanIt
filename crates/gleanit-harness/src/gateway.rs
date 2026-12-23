@@ -19,7 +19,6 @@ use std::time::Duration;
 
 use gleanit_crypto::hex_encode;
 use gleanit_ewave::AssembledContext;
-use gleanit_sandbox::{UpstreamRequest, UpstreamResponse, UpstreamTransport};
 use gleanit_types::{GleanItError, Result, RunId};
 use rand_core::{OsRng, RngCore};
 use rustls::pki_types::{CertificateDer, ServerName};
@@ -30,6 +29,31 @@ use serde_json::value::RawValue;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::drivers::opencode::OpenCodeDriver;
+
+/// 经校验并注入真实凭据后的上游出站请求。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpstreamRequest {
+    pub method: String,
+    pub scheme: String,
+    pub host: String,
+    pub port: u16,
+    pub path_and_query: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// 上游原始响应。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpstreamResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// 可插拔上游 HTTP/HTTPS 传输层抽象（默认使用不自动跟随重定向的原生 TCP HTTP/1.1 传输）。
+pub trait UpstreamTransport: Send + Sync {
+    fn roundtrip(&self, request: &UpstreamRequest) -> Result<UpstreamResponse>;
+}
 
 const MAX_GATEWAY_HEADER_BYTES: usize = 64 * 1024;
 const MAX_GATEWAY_BODY_BYTES: usize = 16 * 1024 * 1024;

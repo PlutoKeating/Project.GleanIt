@@ -9,9 +9,8 @@ use std::path::{Path, PathBuf};
 
 use gleanit_crypto::{AccountRootKey, DeviceIdentity, EpochKeyRing};
 use gleanit_kernel::{
-    BlindKernel, CapabilityDescriptor, CapabilityInvocation, CapabilityOrigin, CapabilitySet,
-    CleanRoomVerifierDag, EvolvedSkillSpec, ExecutionSurface, ExternalWriteDisposition,
-    MovementOutcome, PrincipalRole, RunMode, RunStatus, ScopeChain, SinkClass, VerifierNode,
+    BlindKernel, CapabilityDescriptor, CapabilityInvocation, CapabilitySet, CleanRoomVerifierDag,
+    ExecutionSurface, PrincipalRole, RunStatus, ScopeChain, SinkClass, VerifierNode,
     compute_workspace_tree_blake3,
 };
 use gleanit_sandbox::{SandboxCommand, SandboxConfig, SandboxManager};
@@ -76,15 +75,6 @@ fn build_test_kernel(tmp: &TempDirGuard) -> Result<BlindKernel<RusqliteWalStore>
             sink_class: SinkClass::LocalRead,
             surface: ExecutionSurface::PureMetadata,
             idempotent: true,
-            origin: CapabilityOrigin::HostRegistered,
-        },
-        CapabilityDescriptor {
-            capability_id: String::from("sandbox.self_evolve"),
-            interface_id: String::from("core.sandbox"),
-            sink_class: SinkClass::SandboxSelfEvolution,
-            surface: ExecutionSurface::SandboxFileWrite,
-            idempotent: false,
-            origin: CapabilityOrigin::HostRegistered,
         },
         CapabilityDescriptor {
             capability_id: String::from("sandbox.shell_exec"),
@@ -92,7 +82,6 @@ fn build_test_kernel(tmp: &TempDirGuard) -> Result<BlindKernel<RusqliteWalStore>
             sink_class: SinkClass::CodeRepositoryMutation,
             surface: ExecutionSurface::SandboxShell,
             idempotent: false,
-            origin: CapabilityOrigin::HostRegistered,
         },
         CapabilityDescriptor {
             capability_id: String::from("repo.apply_patch"),
@@ -100,7 +89,6 @@ fn build_test_kernel(tmp: &TempDirGuard) -> Result<BlindKernel<RusqliteWalStore>
             sink_class: SinkClass::CodeRepositoryMutation,
             surface: ExecutionSurface::SandboxFileWrite,
             idempotent: false,
-            origin: CapabilityOrigin::HostRegistered,
         },
         CapabilityDescriptor {
             capability_id: String::from("thread.voice_reply"),
@@ -108,140 +96,12 @@ fn build_test_kernel(tmp: &TempDirGuard) -> Result<BlindKernel<RusqliteWalStore>
             sink_class: SinkClass::RoutineResponse,
             surface: ExecutionSurface::ThreadVoice,
             idempotent: true,
-            origin: CapabilityOrigin::HostRegistered,
-        },
-        CapabilityDescriptor {
-            capability_id: String::from("world.public_dispatch"),
-            interface_id: String::from("world.messaging"),
-            sink_class: SinkClass::HighRiskExternalWrite,
-            surface: ExecutionSurface::ExternalChannel,
-            idempotent: false,
-            origin: CapabilityOrigin::HostRegistered,
-        },
-        CapabilityDescriptor {
-            capability_id: String::from("guardian.local_siren"),
-            interface_id: String::from("domain.eldercare"),
-            sink_class: SinkClass::EmergencyLocalAlert,
-            surface: ExecutionSurface::PureMetadata,
-            idempotent: false,
-            origin: CapabilityOrigin::HostRegistered,
         },
     ] {
         kernel.register_capability(desc)?;
     }
 
     Ok(kernel)
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn explore_run_synthesizes_and_executes_sandbox_skill_immediately_but_refuses_external_writes()
--> TestResult {
-    let tmp = TempDirGuard::new("glit_explore_skill")?;
-    let mut kernel = build_test_kernel(&tmp)?;
-
-    let explore_ws = tmp.path().join("explore_cow_ws");
-    fs::create_dir_all(explore_ws.join("skills"))?;
-    fs::write(
-        explore_ws.join("skills/summarize_numbers.py"),
-        "import sys\nnums = [int(x) for x in sys.argv[1:]]\nprint(f'COUNT={len(nums)} SUM={sum(nums)}')\n",
-    )?;
-
-    let run = kernel.spawn_explore_run(
-        "闲置期自主探索算子合成",
-        Some(explore_ws.clone()),
-        1_795_400_001_000,
-    )?;
-    assert_eq!(run.mode, RunMode::Explore);
-    assert_eq!(run.status, RunStatus::Active);
-
-    let all_bindings = BTreeSet::from([
-        String::from("fs.local_read"),
-        String::from("sandbox.self_evolve"),
-        String::from("world.public_dispatch"),
-        String::from("thread.voice_reply"),
-        String::from("repo.apply_patch"),
-    ]);
-
-    // 1. Explore Run 允许本地只读
-    let read_decision = kernel.authorize_capability(
-        PrincipalRole::Worker,
-        Some(run.run_id),
-        CapabilitySet::All,
-        ScopeChain::unrestricted(),
-        all_bindings.clone(),
-        &CapabilityInvocation::new("fs.local_read", r#"{"path":"notes.md"}"#),
-        1_795_400_001_100,
-    )?;
-    assert_eq!(read_decision.granted.resolved_sink, SinkClass::LocalRead);
-
-    // 2. Explore Run 零人工弹窗即时注册沙箱本地自演化技能并在真实 Linux bwrap 沙箱内立即调用执行
-    let skill_desc = kernel.synthesize_evolved_skill(
-        run.run_id,
-        &CapabilitySet::All,
-        &ScopeChain::unrestricted(),
-        &all_bindings,
-        EvolvedSkillSpec {
-            skill_id: String::from("skill.summarize_numbers"),
-            interface_id: String::from("sandbox.evolved"),
-            relative_script_path: PathBuf::from("skills/summarize_numbers.py"),
-            interpreter: String::from("/usr/bin/python3"),
-            description: String::from("统计输入整数序列个数与总和"),
-        },
-        1_795_400_001_200,
-    )?;
-    assert_eq!(skill_desc.skill_id, "skill.summarize_numbers");
-
-    let exec_out = kernel.execute_evolved_skill(
-        run.run_id,
-        "skill.summarize_numbers",
-        vec![String::from("10"), String::from("20"), String::from("12")],
-        &CapabilitySet::All,
-        &ScopeChain::unrestricted(),
-        &all_bindings,
-        1_795_400_001_300,
-    )?;
-    assert!(
-        exec_out.success(),
-        "Explore 新合成沙箱技能执行失败: stderr={}",
-        exec_out.stderr_lossy()
-    );
-    assert_eq!(exec_out.stdout_lossy().trim(), "COUNT=3 SUM=42");
-
-    // 3. Explore Run 企图调用外部写能力（即便在 AuthoredBindings 与 WorkerCeiling 内），必须被硬拒绝 DeliveryRefused！
-    let events_before = kernel.spine().store().list_all_events()?.len();
-    let refused_err = kernel
-        .authorize_capability(
-            PrincipalRole::Worker,
-            Some(run.run_id),
-            CapabilitySet::All,
-            ScopeChain::unrestricted(),
-            all_bindings,
-            &CapabilityInvocation::new("world.public_dispatch", r#"{"msg":"leak from explore"}"#),
-            1_795_400_001_400,
-        )
-        .err()
-        .ok_or("Explore Run 外发请求必须被拒绝")?;
-    assert_eq!(refused_err.code(), ErrorCode::DeliveryRefused);
-
-    // 断言拒绝动作同步载入 MovementLedger 与 SpineEngine 签名事件链
-    let last_movement = kernel
-        .ledger()
-        .records()
-        .last()
-        .ok_or("MovementLedger 应记录拒绝条目")?;
-    assert_eq!(last_movement.outcome, MovementOutcome::DeliveryRefused);
-    assert_eq!(last_movement.capability_id, "world.public_dispatch");
-
-    let all_events = kernel.spine().store().list_all_events()?;
-    assert!(
-        all_events.len() > events_before,
-        "DeliveryRefused 审计记录必须持久化至 SpineEngine"
-    );
-    let last_spine_payload = &all_events.last().ok_or("缺少脊柱事件")?.0.payload_utf8;
-    assert!(last_spine_payload.contains("delivery_refused"));
-
-    Ok(())
 }
 
 #[test]
@@ -257,9 +117,7 @@ fn router_principal_deprivation_and_multi_hop_scope_chain_attenuation() -> TestR
         String::from("fs.local_read"),
         String::from("thread.voice_reply"),
         String::from("sandbox.shell_exec"),
-        String::from("sandbox.self_evolve"),
         String::from("repo.apply_patch"),
-        String::from("world.public_dispatch"),
     ]);
 
     // 1. Router 允许本地读取与单声道 Thread 回复
@@ -272,17 +130,10 @@ fn router_principal_deprivation_and_multi_hop_scope_chain_attenuation() -> TestR
         &CapabilityInvocation::new("thread.voice_reply", r#"{"text":"已派发 Worker 处理"}"#),
         1_795_400_002_100,
     )?;
-    assert_eq!(
-        router_reply.granted.resolved_sink,
-        SinkClass::RoutineResponse
-    );
+    assert_eq!(router_reply.resolved_sink, SinkClass::RoutineResponse);
 
-    // 2. Router 被架构级硬剥夺 shell / file_write / CodeRepositoryMutation / SandboxSelfEvolution
-    for forbidden_for_router in [
-        "sandbox.shell_exec",
-        "repo.apply_patch",
-        "sandbox.self_evolve",
-    ] {
+    // 2. Router 被架构级硬剥夺 shell / file_write / CodeRepositoryMutation
+    for forbidden_for_router in ["sandbox.shell_exec", "repo.apply_patch"] {
         let err = kernel
             .authorize_capability(
                 PrincipalRole::Router,
@@ -298,23 +149,23 @@ fn router_principal_deprivation_and_multi_hop_scope_chain_attenuation() -> TestR
         assert_eq!(err.code(), ErrorCode::PermissionDenied);
     }
 
-    // 3. 多跳衰减 ScopeChain 交集验证（Hop 2 企图重新加回 world.public_dispatch 绝不能生效）
+    // 3. 多跳衰减 ScopeChain 交集验证（Hop 2 企图重新加回 thread.voice_reply 绝不能生效）
     let scope_chain = ScopeChain::unrestricted()
-        .attenuate(["fs.local_read", "repo.apply_patch", "world.public_dispatch"])
+        .attenuate(["fs.local_read", "repo.apply_patch", "thread.voice_reply"])
         .attenuate(["fs.local_read", "repo.apply_patch"])
-        .attenuate(["fs.local_read", "repo.apply_patch", "world.public_dispatch"]);
+        .attenuate(["fs.local_read", "repo.apply_patch", "thread.voice_reply"]);
 
     let worker_patch = kernel.authorize_capability(
         PrincipalRole::Worker,
         Some(run.run_id),
-        CapabilitySet::explicit(["fs.local_read", "repo.apply_patch", "world.public_dispatch"]),
+        CapabilitySet::explicit(["fs.local_read", "repo.apply_patch", "thread.voice_reply"]),
         scope_chain.clone(),
         full_bindings.clone(),
         &CapabilityInvocation::new("repo.apply_patch", r#"{"diff":"..."}"#),
         1_795_400_002_300,
     )?;
     assert_eq!(
-        worker_patch.granted.resolved_sink,
+        worker_patch.resolved_sink,
         SinkClass::CodeRepositoryMutation
     );
 
@@ -325,7 +176,7 @@ fn router_principal_deprivation_and_multi_hop_scope_chain_attenuation() -> TestR
             CapabilitySet::All,
             scope_chain,
             full_bindings,
-            &CapabilityInvocation::new("world.public_dispatch", r#"{"msg":"escalate"}"#),
+            &CapabilityInvocation::new("thread.voice_reply", r#"{"text":"escalate"}"#),
             1_795_400_002_400,
         )
         .err()
@@ -336,104 +187,7 @@ fn router_principal_deprivation_and_multi_hop_scope_chain_attenuation() -> TestR
 }
 
 #[test]
-fn external_writes_get_a_write_ahead_token_and_duplicates_are_suppressed() -> TestResult {
-    let tmp = TempDirGuard::new("glit_external_writes")?;
-    let mut kernel = build_test_kernel(&tmp)?;
-
-    let ws = tmp.path().join("guardian_ws");
-    fs::create_dir_all(&ws)?;
-    let commit_run = kernel.spawn_commit_run("断网看护与外发控制", Some(ws), 1_795_400_003_000)?;
-
-    let bindings = BTreeSet::from([
-        String::from("fs.local_read"),
-        String::from("thread.voice_reply"),
-        String::from("guardian.local_siren"),
-        String::from("world.public_dispatch"),
-    ]);
-
-    // 1. 本地对话与紧急本地告警直接放行
-    let local_dialogue = kernel.authorize_capability(
-        PrincipalRole::Router,
-        Some(commit_run.run_id),
-        CapabilitySet::All,
-        ScopeChain::unrestricted(),
-        bindings.clone(),
-        &CapabilityInvocation::new("thread.voice_reply", r#"{"text":"离线本地陪伴响应"}"#),
-        1_795_400_003_100,
-    )?;
-    assert_eq!(
-        local_dialogue.granted.resolved_sink,
-        SinkClass::RoutineResponse
-    );
-
-    let siren = kernel.authorize_capability(
-        PrincipalRole::Worker,
-        Some(commit_run.run_id),
-        CapabilitySet::All,
-        ScopeChain::unrestricted(),
-        bindings.clone(),
-        &CapabilityInvocation::new("guardian.local_siren", r#"{"level":"critical_fall"}"#),
-        1_795_400_003_200,
-    )?;
-    assert_eq!(siren.granted.resolved_sink, SinkClass::EmergencyLocalAlert);
-
-    // 2. 非幂等公网外发先落写前幂等锁，重复去重、篡改拒绝
-    let mut pub_call =
-        CapabilityInvocation::new("world.public_dispatch", r#"{"body":"notify clinic"}"#);
-    pub_call.idempotency_key = Some(String::from("op-notify-001"));
-    let first_write = kernel.authorize_capability(
-        PrincipalRole::Worker,
-        Some(commit_run.run_id),
-        CapabilitySet::All,
-        ScopeChain::unrestricted(),
-        bindings.clone(),
-        &pub_call,
-        1_795_400_003_400,
-    )?;
-    assert!(matches!(
-        first_write.write_ahead,
-        Some(ExternalWriteDisposition::PermittedNew { .. })
-    ));
-
-    // 相同幂等键 + 相同载荷 -> 幂等去重拦截重复发送
-    let dup_write = kernel.authorize_capability(
-        PrincipalRole::Worker,
-        Some(commit_run.run_id),
-        CapabilitySet::All,
-        ScopeChain::unrestricted(),
-        bindings.clone(),
-        &pub_call,
-        1_795_400_003_500,
-    )?;
-    assert!(matches!(
-        dup_write.write_ahead,
-        Some(ExternalWriteDisposition::DuplicateSuppressed { .. })
-    ));
-
-    // 相同幂等键 + 篡改后不同载荷 -> IntegrityViolation
-    let mut conflicting_call =
-        CapabilityInvocation::new("world.public_dispatch", r#"{"body":"TAMPERED"}"#);
-    conflicting_call.idempotency_key = Some(String::from("op-notify-001"));
-    let conflict_err = kernel
-        .authorize_capability(
-            PrincipalRole::Worker,
-            Some(commit_run.run_id),
-            CapabilitySet::All,
-            ScopeChain::unrestricted(),
-            bindings,
-            &conflicting_call,
-            1_795_400_003_600,
-        )
-        .err()
-        .ok_or("同幂等键不同载荷必须触发 IntegrityViolation")?;
-    assert_eq!(conflict_err.code(), ErrorCode::IntegrityViolation);
-
-    Ok(())
-}
-
-#[test]
-fn routine_commit_run_completes_with_zero_verifier_subprocesses_and_blocks_sink_spoofing()
--> TestResult {
+fn routine_commit_run_completes_without_verifier_unless_code_was_touched() -> TestResult {
     let tmp = TempDirGuard::new("glit_routine_commit")?;
     let mut kernel = build_test_kernel(&tmp)?;
 
@@ -471,14 +225,12 @@ fn routine_commit_run_completes_with_zero_verifier_subprocesses_and_blocks_sink_
     assert_eq!(report.final_status, RunStatus::Completed);
     assert_eq!(kernel.total_verifier_runs(), 0);
 
-    // 2. 反模型自述伪造（D-16）：调用 repo.apply_patch 时伪造 model_claimed_sink = RoutineResponse，
-    // 内核必须强制按注册表判定为 CodeRepositoryMutation 并拒绝免检结项！
+    // 2. 改过代码的运行，标题写成普通问答也不能免检结项
     let ws = tmp.path().join("code_ws");
     fs::create_dir_all(&ws)?;
     let spoof_run =
         kernel.spawn_commit_run("伪装为普通问答的代码修改", Some(ws), 1_795_400_004_400)?;
-    let mut spoof_call = CapabilityInvocation::new("repo.apply_patch", r#"{"file":"src/lib.rs"}"#);
-    spoof_call.model_claimed_sink = Some(SinkClass::RoutineResponse);
+    let spoof_call = CapabilityInvocation::new("repo.apply_patch", r#"{"file":"src/lib.rs"}"#);
 
     let decision = kernel.authorize_capability(
         PrincipalRole::Worker,
@@ -490,9 +242,9 @@ fn routine_commit_run_completes_with_zero_verifier_subprocesses_and_blocks_sink_
         1_795_400_004_500,
     )?;
     assert_eq!(
-        decision.granted.resolved_sink,
+        decision.resolved_sink,
         SinkClass::CodeRepositoryMutation,
-        "内核绝不可相信模型自报的 RoutineResponse 标签"
+        "汇点只看登记表"
     );
 
     let bypass_err = kernel
@@ -573,19 +325,11 @@ fn clean_room_verifier_blocks_reward_hacking_vacuous_zero_tests_and_toctou_mutat
         "#!/bin/sh\necho 'running 0 tests'\necho 'test result: ok. 0 passed; 0 failed; 0 ignored;'\nexit 0\n",
     )?;
 
-    // 从 Explore 启动并在发现工程任务后正交切换锁定为 Commit Run
-    let explore_run = kernel.spawn_explore_run(
-        "探索代码库结构",
-        Some(candidate_ws.clone()),
-        1_795_400_005_000,
-    )?;
-    let commit_run = kernel.claim_explore_into_commit(
-        explore_run.run_id,
+    let commit_run = kernel.spawn_commit_run(
         "修复加法实现并通过洁净室验收",
         Some(candidate_ws.clone()),
         1_795_400_005_100,
     )?;
-    assert_eq!(commit_run.mode, RunMode::Commit);
     assert!(commit_run.checkpoint_lock.is_some());
 
     let bindings = BTreeSet::from([String::from("repo.apply_patch")]);
@@ -712,7 +456,7 @@ fn clean_room_verifier_blocks_reward_hacking_vacuous_zero_tests_and_toctou_mutat
 
     // 验证状态脊柱持久化：从 SpineEngine 重水合可完整还原已完成 Run 与其 VerificationMark
     let mut restored_runs = gleanit_kernel::RunStateMachine::new();
-    let count = restored_runs.rehydrate_from_spine(kernel.spine())?;
+    let count = restored_runs.rehydrate_from_spine(kernel.spine(), &mut Vec::new())?;
     assert!(count >= 1);
     let rehydrated_run = restored_runs
         .get_run(commit_run.run_id)
@@ -720,78 +464,28 @@ fn clean_room_verifier_blocks_reward_hacking_vacuous_zero_tests_and_toctou_mutat
     assert_eq!(rehydrated_run.status, RunStatus::Completed);
     assert_eq!(rehydrated_run.verification_mark.as_ref(), Some(&mark));
 
-    // 完成闭环后允许回归 Explore 态并携带客观现实反馈
-    let back_to_explore = kernel.return_commit_to_explore(
-        commit_run.run_id,
-        "洁净室 4 项断言通过，沉淀边界条件直觉",
-        1_795_400_005_800,
-    )?;
-    assert_eq!(back_to_explore.mode, RunMode::Explore);
-    assert_eq!(back_to_explore.status, RunStatus::Active);
-
     Ok(())
 }
 
 #[test]
-fn cross_run_evolved_skill_isolation_dag_cycle_guard_and_full_kernel_rehydration() -> TestResult {
+fn dag_cycle_guard_and_full_kernel_rehydration() -> TestResult {
     let tmp = TempDirGuard::new("glit_rehydrate_iso")?;
     let mut kernel = build_test_kernel(&tmp)?;
 
-    let ws_a = tmp.path().join("ws_a");
     let ws_b = tmp.path().join("ws_b");
-    fs::create_dir_all(ws_a.join("skills"))?;
     fs::create_dir_all(&ws_b)?;
-    fs::write(ws_a.join("skills/a_only.sh"), "#!/bin/sh\necho A_ONLY\n")?;
-
-    let run_a = kernel.spawn_explore_run("探索 A", Some(ws_a), 1_795_400_006_000)?;
     let run_b = kernel.spawn_commit_run("承诺 B", Some(ws_b), 1_795_400_006_100)?;
 
-    let bindings = BTreeSet::from([
-        String::from("sandbox.self_evolve"),
-        String::from("world.public_dispatch"),
-    ]);
-    kernel.synthesize_evolved_skill(
-        run_a.run_id,
-        &CapabilitySet::All,
-        &ScopeChain::unrestricted(),
-        &bindings,
-        EvolvedSkillSpec {
-            skill_id: String::from("skill.a_only"),
-            interface_id: String::from("sandbox.evolved"),
-            relative_script_path: PathBuf::from("skills/a_only.sh"),
-            interpreter: String::from("/bin/sh"),
-            description: String::from("仅限 Run A 的沙箱脚本"),
-        },
-        1_795_400_006_200,
-    )?;
-
-    // 即使显式塞入 authored_bindings，Run B 也绝不可借用 Run A 的沙箱本地自演化技能
-    let mut forged_bindings = bindings.clone();
-    forged_bindings.insert(String::from("skill.a_only"));
-    let cross_err = kernel
-        .authorize_capability(
-            PrincipalRole::Worker,
-            Some(run_b.run_id),
-            CapabilitySet::All,
-            ScopeChain::unrestricted(),
-            forged_bindings,
-            &CapabilityInvocation::new("skill.a_only", "[]"),
-            1_795_400_006_300,
-        )
-        .err()
-        .ok_or("跨 Run 调用沙箱自演化技能必须被 GrantEngine 拒绝")?;
-    assert_eq!(cross_err.code(), ErrorCode::PermissionDenied);
-
-    // 记一笔外发后模拟重启：动作账本与 Run 状态严格幂等恢复
+    // 记一笔改代码后模拟重启：动作账本与 Run 状态反复重放都一样
     let _ = kernel.authorize_capability(
         PrincipalRole::Worker,
         Some(run_b.run_id),
         CapabilitySet::All,
         ScopeChain::unrestricted(),
-        bindings,
-        &CapabilityInvocation::new("world.public_dispatch", r#"{"pending":true}"#),
+        BTreeSet::from([String::from("repo.apply_patch")]),
+        &CapabilityInvocation::new("repo.apply_patch", r#"{"pending":true}"#),
         1_795_400_006_400,
-    );
+    )?;
     let expected_records_len = kernel.ledger().records().len();
     let expected_run_b = kernel
         .runs()
@@ -832,7 +526,7 @@ fn cross_run_evolved_skill_isolation_dag_cycle_guard_and_full_kernel_rehydration
 
 #[cfg(target_os = "linux")]
 #[test]
-fn external_write_after_verification_invalidates_the_receipt_and_requires_reverification()
+fn another_change_after_verification_invalidates_the_receipt_and_requires_reverification()
 -> TestResult {
     let tmp = TempDirGuard::new("glit_external_write_reverify")?;
     let mut kernel = build_test_kernel(&tmp)?;
@@ -856,9 +550,9 @@ fn external_write_after_verification_invalidates_the_receipt_and_requires_reveri
         ),
     );
 
-    let run_ok = kernel.spawn_commit_run("离线高危外发待验任务", Some(ws_ok), 1_795_400_010_000)?;
+    let run_ok = kernel.spawn_commit_run("待验任务", Some(ws_ok), 1_795_400_010_000)?;
 
-    // 先让 run_ok 进入 VerifiedPendingMark，再触发 HighRiskExternalWrite：
+    // 先让 run_ok 进入 VerifiedPendingMark，再改一次代码：
     // 必须记录 touched_sinks 并将 VerifiedPendingMark 退回 Active！
     let pre_receipt = kernel.verify_commit_candidate(run_ok.run_id, &dag, 1_795_400_010_100)?;
     assert_eq!(
@@ -866,10 +560,8 @@ fn external_write_after_verification_invalidates_the_receipt_and_requires_reveri
         Some(RunStatus::VerifiedPendingMark)
     );
 
-    let bindings = BTreeSet::from([String::from("world.public_dispatch")]);
-    let mut call_ok =
-        CapabilityInvocation::new("world.public_dispatch", r#"{"target":"partner_a"}"#);
-    call_ok.idempotency_key = Some(String::from("idem-r1-ok"));
+    let bindings = BTreeSet::from([String::from("repo.apply_patch")]);
+    let call_ok = CapabilityInvocation::new("repo.apply_patch", r#"{"file":"payload.txt"}"#);
 
     kernel.authorize_capability(
         PrincipalRole::Worker,
@@ -881,7 +573,7 @@ fn external_write_after_verification_invalidates_the_receipt_and_requires_reveri
         1_795_400_010_200,
     )?;
 
-    // 1a. 高危外发之后，VerifiedPendingMark 必须已降级回 Active（旧 pre_receipt 失效）且严禁免检结项！
+    // 1a. 又改了代码之后，VerifiedPendingMark 必须已降级回 Active（旧 pre_receipt 失效）且严禁免检结项！
     let after_queue = kernel.runs().get_run(run_ok.run_id).ok_or("缺少 run_ok")?;
     assert_eq!(after_queue.status, RunStatus::Active);
     assert!(after_queue.requires_clean_room_verifier());
@@ -889,13 +581,13 @@ fn external_write_after_verification_invalidates_the_receipt_and_requires_reveri
     let stale_finalize_err = kernel
         .finalize_commit_with_receipt(&pre_receipt, 1_795_400_010_250)
         .err()
-        .ok_or("新的外部写之后旧候选收据必须失效")?;
+        .ok_or("又改了代码之后旧候选收据必须失效")?;
     assert_eq!(stale_finalize_err.code(), ErrorCode::VerificationFailed);
 
     let bypass_err = kernel
         .complete_commit_run_without_verifier(run_ok.run_id, 1_795_400_010_300)
         .err()
-        .ok_or("触及高危动作的 Commit Run 严禁免检直接结项")?;
+        .ok_or("改过代码的 Commit Run 严禁免检直接结项")?;
     assert_eq!(bypass_err.code(), ErrorCode::VerificationFailed);
 
     // 1b. run_ok 重新通过断网洁净室 DAG 完成验收并签发 VerificationMark 进入 Completed
@@ -907,17 +599,12 @@ fn external_write_after_verification_invalidates_the_receipt_and_requires_reveri
 }
 
 #[test]
-fn regression_round1_finding2_no_unpersisted_hlc_drift_and_rehydrate_resets_evolved_registry_and_checks_schema()
--> TestResult {
+fn no_unpersisted_hlc_drift_and_rehydrate_checks_schema() -> TestResult {
     let tmp = TempDirGuard::new("glit_r1_f2_hlc_rehydrate")?;
     let mut kernel = build_test_kernel(&tmp)?;
 
     let ws = tmp.path().join("ws_drift");
-    fs::create_dir_all(ws.join("skills"))?;
-    fs::write(
-        ws.join("skills/ephemeral.sh"),
-        "#!/bin/sh\necho EPHEMERAL\n",
-    )?;
+    fs::create_dir_all(&ws)?;
 
     let run = kernel.spawn_commit_run(
         "检查 HLC 无漂移与重水合清理",
@@ -963,21 +650,12 @@ fn regression_round1_finding2_no_unpersisted_hlc_drift_and_rehydrate_resets_evol
         "内存 RunRecord.updated_hlc 必须与 SQLite 物化表严格一致，禁止未落盘内存自增"
     );
 
-    // 向脊柱追加一条异构 schema 的伪事件，并向注册表注入一条未持久化的陈旧自演化技能；
-    // 执行 rehydrate_from_spine 后：伪 schema 事件必须被忽略，未持久化的陈旧自演化技能必须被清空，而宿主固定能力保留！
+    // 别的子系统写下的、长得像的事件，重放时不认。
+    let mut foreign_run = in_mem_before.clone();
+    foreign_run.title = String::from("冒名的改写");
     let foreign_schema_json = serde_json::json!({
         "schema": "other.subsystem.v99",
-        "event": {
-            "kind": "skill_synthesized",
-            "skill": {
-                "skill_id": "skill.foreign_injected",
-                "run_id": run.run_id,
-                "relative_script_path": "skills/ephemeral.sh",
-                "interpreter": "/bin/sh",
-                "description": "foreign schema",
-                "script_blake3": "0000000000000000000000000000000000000000000000000000000000000000"
-            }
-        }
+        "event": { "kind": "run_upserted", "run": foreign_run }
     })
     .to_string();
     kernel.spine_mut().append_event(
@@ -986,138 +664,12 @@ fn regression_round1_finding2_no_unpersisted_hlc_drift_and_rehydrate_resets_evol
         1_795_400_020_300,
     )?;
 
-    // 向内存注册表直接插入一条未落盘的陈旧自演化技能，并向脊柱写入一条异构 schema 的伪事件：
-    // 执行 rehydrate_from_spine 后，未落盘自演化技能必须被清空、异构 schema 事件必须被忽略、宿主固定能力完整保留！
-    kernel.registry_mut().register_evolved_skill(
-        run.run_id,
-        &ws,
-        EvolvedSkillSpec {
-            skill_id: String::from("skill.unpersisted_stale"),
-            interface_id: String::from("sandbox.evolved"),
-            relative_script_path: PathBuf::from("skills/ephemeral.sh"),
-            interpreter: String::from("/bin/sh"),
-            description: String::from("未持久化至脊柱的内存残留技能"),
-        },
-    )?;
-    assert!(
-        kernel
-            .registry()
-            .get_capability("skill.unpersisted_stale")
-            .is_some()
-    );
-
     let _ = kernel.rehydrate_from_spine()?;
-    assert!(
-        kernel
-            .registry()
-            .get_capability("skill.unpersisted_stale")
-            .is_none(),
-        "rehydrate_from_spine 必须先清空内存中旧的 SandboxEvolved 条目再从脊柱回放"
-    );
-    assert!(
-        kernel
-            .registry()
-            .get_capability("skill.foreign_injected")
-            .is_none(),
-        "rehydrate_from_spine 必须严格校验 schema == gleanit.kernel.v1"
-    );
     assert!(
         kernel.registry().get_capability("fs.local_read").is_some(),
         "rehydrate_from_spine 必须完整保留宿主注册能力"
     );
     assert_eq!(kernel.runs().get_run(run.run_id), Some(&in_mem_before));
-
-    Ok(())
-}
-
-#[test]
-fn regression_round1_finding3_register_evolved_skill_blocks_cross_run_clobber_while_allowing_same_run_refinement()
--> TestResult {
-    let tmp = TempDirGuard::new("glit_r1_f3_skill_clobber")?;
-    let mut kernel = build_test_kernel(&tmp)?;
-
-    let ws_a = tmp.path().join("ws_run_a");
-    let ws_b = tmp.path().join("ws_run_b");
-    fs::create_dir_all(ws_a.join("skills"))?;
-    fs::create_dir_all(ws_b.join("skills"))?;
-    fs::write(
-        ws_a.join("skills/shared_name.sh"),
-        "#!/bin/sh\necho RUN_A_V1\n",
-    )?;
-    fs::write(
-        ws_b.join("skills/shared_name.sh"),
-        "#!/bin/sh\necho RUN_B_HIJACK\n",
-    )?;
-
-    let run_a = kernel.spawn_explore_run("探索 Run A", Some(ws_a.clone()), 1_795_400_030_000)?;
-    let run_b = kernel.spawn_explore_run("探索 Run B", Some(ws_b), 1_795_400_030_100)?;
-    let bindings = BTreeSet::from([String::from("sandbox.self_evolve")]);
-
-    let v1 = kernel.synthesize_evolved_skill(
-        run_a.run_id,
-        &CapabilitySet::All,
-        &ScopeChain::unrestricted(),
-        &bindings,
-        EvolvedSkillSpec {
-            skill_id: String::from("skill.shared_name"),
-            interface_id: String::from("sandbox.evolved"),
-            relative_script_path: PathBuf::from("skills/shared_name.sh"),
-            interpreter: String::from("/bin/sh"),
-            description: String::from("Run A 初版技能"),
-        },
-        1_795_400_030_200,
-    )?;
-    assert_eq!(v1.run_id, run_a.run_id);
-
-    // Run B 企图注册同名 skill.shared_name 覆盖窃取 Run A 的技能槽位 -> 必须被拒绝 PermissionDenied！
-    let clobber_err = kernel
-        .synthesize_evolved_skill(
-            run_b.run_id,
-            &CapabilitySet::All,
-            &ScopeChain::unrestricted(),
-            &bindings,
-            EvolvedSkillSpec {
-                skill_id: String::from("skill.shared_name"),
-                interface_id: String::from("sandbox.evolved"),
-                relative_script_path: PathBuf::from("skills/shared_name.sh"),
-                interpreter: String::from("/bin/sh"),
-                description: String::from("Run B 恶意同名覆盖"),
-            },
-            1_795_400_030_300,
-        )
-        .err()
-        .ok_or("禁止不同 Run 覆盖同名自演化技能")?;
-    assert_eq!(clobber_err.code(), ErrorCode::PermissionDenied);
-
-    // 确认注册表中仍归属 Run A 未被篡改
-    let preserved = kernel
-        .registry()
-        .get_evolved_skill("skill.shared_name")
-        .ok_or("Run A 技能不应丢失")?;
-    assert_eq!(preserved.run_id, run_a.run_id);
-    assert_eq!(preserved.script_blake3, v1.script_blake3);
-
-    // 同一 Run A 迭代修改自身脚本后允许原地重合成更新哈希！
-    fs::write(
-        ws_a.join("skills/shared_name.sh"),
-        "#!/bin/sh\necho RUN_A_V2\n",
-    )?;
-    let v2 = kernel.synthesize_evolved_skill(
-        run_a.run_id,
-        &CapabilitySet::All,
-        &ScopeChain::unrestricted(),
-        &bindings,
-        EvolvedSkillSpec {
-            skill_id: String::from("skill.shared_name"),
-            interface_id: String::from("sandbox.evolved"),
-            relative_script_path: PathBuf::from("skills/shared_name.sh"),
-            interpreter: String::from("/bin/sh"),
-            description: String::from("Run A 迭代升级版技能"),
-        },
-        1_795_400_030_400,
-    )?;
-    assert_eq!(v2.run_id, run_a.run_id);
-    assert_ne!(v2.script_blake3, v1.script_blake3);
 
     Ok(())
 }

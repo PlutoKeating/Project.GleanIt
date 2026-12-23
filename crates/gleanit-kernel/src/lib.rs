@@ -3,8 +3,7 @@
 
 //! `gleanit-kernel` — 盲微内核。
 //!
-//! 严格收敛于状态脊柱、权限隔离、事件路由与客观校验四项原语，对上层具体模型供应商、
-//! 外部通讯通道与业务工具实现保持完全盲视。
+//! 只管状态脊柱、权限、运行记录与客观校验，不认识具体的模型供应商和业务工具。
 
 mod commit_run;
 pub mod grant;
@@ -18,12 +17,11 @@ pub use grant::{
 };
 pub use registry::{
     ArtifactEntry, ArtifactEntryKind, ArtifactManifest, ArtifactRef, CapabilityDescriptor,
-    CapabilityOrigin, EvolvedSkillDescriptor, EvolvedSkillSpec, ExecutionSurface,
-    InterfaceRegistry, SinkClass, compute_workspace_tree_blake3, compute_workspace_tree_manifest,
+    ExecutionSurface, InterfaceRegistry, SinkClass, compute_workspace_tree_blake3,
+    compute_workspace_tree_manifest,
 };
 pub use run_machine::{
-    CheckpointLock, CommitCompletionReport, ExternalWriteDisposition, RunMode, RunRecord,
-    RunStateMachine, RunStatus, WriteAheadIdempotencyToken,
+    CheckpointLock, CommitCompletionReport, RunRecord, RunStateMachine, RunStatus,
 };
 pub use verifier::{
     CleanRoomVerifierDag, CleanRoomVerifierEngine, ParsedTestCounts, VerificationMark,
@@ -34,22 +32,11 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use gleanit_crypto::PackCompartment;
-use gleanit_sandbox::{
-    NetworkPolicy, SandboxCommand, SandboxExecutionOutput, SandboxManager, SandboxMode,
-    TicketRequest,
-};
+use gleanit_sandbox::SandboxManager;
 use gleanit_spine::{MaterializedStore, SpineEngine};
 use gleanit_types::{GleanItError, HlcTimestamp, Result, RunId};
 
-use crate::registry::validate_and_hash_evolved_skill_script;
-use crate::run_machine::{KERNEL_SPINE_SCHEMA, KernelSpineEnvelope, KernelSpinePayload};
-
-/// 能力调用与写前幂等综合核准结果。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KernelDispatchDecision {
-    pub granted: GrantedInvocation,
-    pub write_ahead: Option<ExternalWriteDisposition>,
-}
+use crate::run_machine::{KernelSpineEnvelope, KernelSpinePayload};
 
 /// 统一盲微内核门面。
 pub struct BlindKernel<S: MaterializedStore> {
@@ -93,10 +80,6 @@ impl<S: MaterializedStore> BlindKernel<S> {
     #[must_use]
     pub const fn registry(&self) -> &InterfaceRegistry {
         &self.registry
-    }
-
-    pub fn registry_mut(&mut self) -> &mut InterfaceRegistry {
-        &mut self.registry
     }
 
     #[must_use]
@@ -146,19 +129,6 @@ impl<S: MaterializedStore> BlindKernel<S> {
         Ok(updated)
     }
 
-    fn lock_spine_checkpoint_for_run(
-        &mut self,
-        run_id: RunId,
-        workspace_dir: Option<&PathBuf>,
-        local_wall_ms: u64,
-    ) -> Result<CheckpointLock> {
-        let ws_blake3 = match workspace_dir {
-            Some(ws) => Some(compute_workspace_tree_blake3(ws)?),
-            None => None,
-        };
-        self.lock_spine_checkpoint_with_hash(run_id, ws_blake3, local_wall_ms)
-    }
-
     fn lock_spine_checkpoint_with_hash(
         &mut self,
         run_id: RunId,
@@ -184,32 +154,6 @@ impl<S: MaterializedStore> BlindKernel<S> {
         self.registry.register_host_capability(descriptor)
     }
 
-    /// 启动自由探索态 `Explore Run`（允许本地只读与沙箱本地技能自演化，硬拒一切外部写）。
-    pub fn spawn_explore_run(
-        &mut self,
-        title: impl Into<String>,
-        workspace_dir: Option<PathBuf>,
-        local_wall_ms: u64,
-    ) -> Result<RunRecord> {
-        if let Some(ws) = &workspace_dir {
-            let _ = compute_workspace_tree_blake3(ws)?;
-        }
-        let run_id = RunId::new_v4();
-        let initial = RunRecord {
-            run_id,
-            mode: RunMode::Explore,
-            status: RunStatus::Active,
-            title: title.into(),
-            workspace_dir,
-            checkpoint_lock: None,
-            touched_sinks: BTreeSet::new(),
-            evolved_skills: Vec::new(),
-            verification_mark: None,
-            updated_hlc: self.spine.local_hlc(),
-        };
-        self.persist_run_record(initial, local_wall_ms)
-    }
-
     /// 启动任务承诺态 `Commit Run` 并立即在状态脊柱上锁定 `Checkpoint`。
     pub fn spawn_commit_run(
         &mut self,
@@ -220,237 +164,7 @@ impl<S: MaterializedStore> BlindKernel<S> {
         self.ensure_commit_run(RunId::new_v4(), title, workspace_dir, local_wall_ms)
     }
 
-    /// 正交状态切换：`Explore -> Commit`（认领现实机会或委托后立即锁定 `Checkpoint`）。
-    pub fn claim_explore_into_commit(
-        &mut self,
-        run_id: RunId,
-        commit_title: impl Into<String>,
-        workspace_dir: Option<PathBuf>,
-        local_wall_ms: u64,
-    ) -> Result<RunRecord> {
-        let existing =
-            self.runs.get_run(run_id).cloned().ok_or_else(|| {
-                GleanItError::invalid_id("RunId", format!("未知的 Run `{run_id}`"))
-            })?;
-        if existing.mode != RunMode::Explore || existing.status != RunStatus::Active {
-            return Err(GleanItError::PermissionDenied {
-                detail: format!(
-                    "仅活跃 Explore Run 可认领转入 Commit 态 (current mode={:?}, status={:?})",
-                    existing.mode, existing.status
-                ),
-            });
-        }
-
-        let effective_ws = workspace_dir.or(existing.workspace_dir);
-        let cp_lock =
-            self.lock_spine_checkpoint_for_run(run_id, effective_ws.as_ref(), local_wall_ms)?;
-
-        let transitioned = RunRecord {
-            run_id,
-            mode: RunMode::Commit,
-            status: RunStatus::Active,
-            title: commit_title.into(),
-            workspace_dir: effective_ws,
-            checkpoint_lock: Some(cp_lock),
-            touched_sinks: existing.touched_sinks,
-            evolved_skills: existing.evolved_skills,
-            verification_mark: None,
-            updated_hlc: self.spine.local_hlc(),
-        };
-        self.persist_run_record(transitioned, local_wall_ms)
-    }
-
-    /// 正交状态切换：`Commit -> Explore`（必须已完成客观校验闭环，严禁半途逃逸）。
-    pub fn return_commit_to_explore(
-        &mut self,
-        run_id: RunId,
-        feedback_summary: impl Into<String>,
-        local_wall_ms: u64,
-    ) -> Result<RunRecord> {
-        let existing =
-            self.runs.get_run(run_id).cloned().ok_or_else(|| {
-                GleanItError::invalid_id("RunId", format!("未知的 Run `{run_id}`"))
-            })?;
-        if existing.mode != RunMode::Commit || existing.status != RunStatus::Completed {
-            return Err(GleanItError::VerificationFailed {
-                detail: format!("Commit Run `{run_id}` 尚未通过验收结项，禁止提前回归 Explore 态"),
-            });
-        }
-        if existing.requires_clean_room_verifier() && existing.verification_mark.is_none() {
-            return Err(GleanItError::VerificationFailed {
-                detail: String::from(
-                    "高危/代码变更 Commit Run 缺少 VerificationMark，禁止回归 Explore",
-                ),
-            });
-        }
-
-        let next_record = RunRecord {
-            run_id,
-            mode: RunMode::Explore,
-            status: RunStatus::Active,
-            title: feedback_summary.into(),
-            workspace_dir: existing.workspace_dir,
-            checkpoint_lock: None,
-            touched_sinks: BTreeSet::new(),
-            evolved_skills: existing.evolved_skills,
-            verification_mark: existing.verification_mark,
-            updated_hlc: self.spine.local_hlc(),
-        };
-        self.persist_run_record(next_record, local_wall_ms)
-    }
-
-    /// 在 CoW 沙箱工作区内零人工弹窗即时注册新合成的自演化技能（`Explore` 与 `Commit` 均支持）。
-    pub fn synthesize_evolved_skill(
-        &mut self,
-        run_id: RunId,
-        worker_ceiling: &CapabilitySet,
-        scope_chain: &ScopeChain,
-        authored_bindings: &BTreeSet<String>,
-        spec: EvolvedSkillSpec,
-        local_wall_ms: u64,
-    ) -> Result<EvolvedSkillDescriptor> {
-        let run =
-            self.runs.get_run(run_id).cloned().ok_or_else(|| {
-                GleanItError::invalid_id("RunId", format!("未知的 Run `{run_id}`"))
-            })?;
-        if run.status != RunStatus::Active {
-            return Err(GleanItError::PermissionDenied {
-                detail: format!("非活跃状态的 Run `{run_id}` 无法注册自演化技能"),
-            });
-        }
-        let ws = run
-            .workspace_dir
-            .clone()
-            .ok_or_else(|| GleanItError::SandboxViolation {
-                detail: format!("Run `{run_id}` 未绑定沙箱工作区目录，无法注册本地技能"),
-            })?;
-
-        // 确定性求值该 Worker Run 是否拥有至少一项宿主注册的 SandboxSelfEvolution 授权
-        let self_evolve_cap_id = self
-            .registry
-            .list_capabilities()
-            .into_iter()
-            .find(|c| {
-                matches!(c.origin, CapabilityOrigin::HostRegistered)
-                    && c.sink_class == SinkClass::SandboxSelfEvolution
-                    && authored_bindings.contains(&c.capability_id)
-            })
-            .map(|c| c.capability_id.clone())
-            .ok_or_else(|| GleanItError::PermissionDenied {
-                detail: String::from("当前绑定集合未授予 SandboxSelfEvolution 自演化权限"),
-            })?;
-
-        let _ = self.authorize_capability(
-            PrincipalRole::Worker,
-            Some(run_id),
-            worker_ceiling.clone(),
-            scope_chain.clone(),
-            authored_bindings.clone(),
-            &CapabilityInvocation::new(
-                self_evolve_cap_id,
-                format!(r#"{{"synthesize_skill":"{}"}}"#, spec.skill_id),
-            ),
-            local_wall_ms,
-        )?;
-
-        let descriptor = self.registry.register_evolved_skill(run_id, &ws, spec)?;
-        let _ = self.append_kernel_payload(
-            KernelSpinePayload::SkillSynthesized {
-                skill: descriptor.clone(),
-            },
-            local_wall_ms,
-        )?;
-
-        if let Some(mut updated_run) = self.runs.get_run(run_id).cloned() {
-            if !updated_run.evolved_skills.contains(&descriptor.skill_id) {
-                updated_run.evolved_skills.push(descriptor.skill_id.clone());
-            }
-            let _ = self.persist_run_record(updated_run, local_wall_ms)?;
-        }
-
-        Ok(descriptor)
-    }
-
-    /// 在真实无容器 OS 沙箱中执行当前 `Run` 新合成的本地自演化技能（强制断网隔离防旁路外泄）。
-    #[allow(clippy::too_many_arguments)]
-    pub fn execute_evolved_skill(
-        &mut self,
-        run_id: RunId,
-        skill_id: &str,
-        args: Vec<String>,
-        worker_ceiling: &CapabilitySet,
-        scope_chain: &ScopeChain,
-        authored_bindings: &BTreeSet<String>,
-        local_wall_ms: u64,
-    ) -> Result<SandboxExecutionOutput> {
-        let run =
-            self.runs.get_run(run_id).cloned().ok_or_else(|| {
-                GleanItError::invalid_id("RunId", format!("未知的 Run `{run_id}`"))
-            })?;
-        if run.status != RunStatus::Active {
-            return Err(GleanItError::PermissionDenied {
-                detail: format!("非活跃状态的 Run `{run_id}` 无法执行自演化技能"),
-            });
-        }
-        let ws = run
-            .workspace_dir
-            .ok_or_else(|| GleanItError::SandboxViolation {
-                detail: format!("Run `{run_id}` 未绑定沙箱工作区目录"),
-            })?;
-
-        let args_json = serde_json::to_string(&args).unwrap_or_else(|_| String::from("[]"));
-        let _ = self.authorize_capability(
-            PrincipalRole::Worker,
-            Some(run_id),
-            worker_ceiling.clone(),
-            scope_chain.clone(),
-            authored_bindings.clone(),
-            &CapabilityInvocation::new(skill_id, args_json),
-            local_wall_ms,
-        )?;
-
-        let skill = self
-            .registry
-            .get_evolved_skill(skill_id)
-            .cloned()
-            .ok_or_else(|| GleanItError::PermissionDenied {
-                detail: format!("未找到已注册的自演化技能 `{skill_id}`"),
-            })?;
-        if skill.run_id != run_id {
-            return Err(GleanItError::PermissionDenied {
-                detail: format!("禁止跨 Run 调用他人的沙箱本地自演化技能 `{skill_id}`"),
-            });
-        }
-
-        let (script_full_path, actual_blake3) =
-            validate_and_hash_evolved_skill_script(&ws, &skill.relative_script_path)?;
-        if actual_blake3 != skill.script_blake3 {
-            return Err(GleanItError::IntegrityViolation {
-                detail: format!(
-                    "自演化技能脚本 `{skill_id}` 内容哈希与注册快照不符，请重新合成注册"
-                ),
-            });
-        }
-
-        let ticket = self.sandbox.mint_ticket(TicketRequest {
-            run_id,
-            workspace_dir: ws,
-            mode: SandboxMode::WorkspaceWritable,
-            network_policy: NetworkPolicy::Isolated,
-            ttl_ms: Some(30_000),
-            now_wall_ms: local_wall_ms,
-        })?;
-
-        let mut cmd_args = Vec::with_capacity(1 + args.len());
-        cmd_args.push(script_full_path.to_string_lossy().into_owned());
-        cmd_args.extend(args);
-        let cmd = SandboxCommand::new(skill.interpreter, cmd_args);
-
-        self.sandbox
-            .execute_with_ticket(&ticket, &cmd, local_wall_ms)
-    }
-
-    /// 每次能力调用到达时在模型外确定性重算 `Grant`、记录动作账本并执行外部写前幂等锁定。
+    /// 每次能力调用到达时在模型外确定性重算 `Grant` 并记录动作账本。
     #[allow(clippy::too_many_arguments)]
     pub fn authorize_capability(
         &mut self,
@@ -461,24 +175,18 @@ impl<S: MaterializedStore> BlindKernel<S> {
         authored_bindings: BTreeSet<String>,
         invocation: &CapabilityInvocation,
         local_wall_ms: u64,
-    ) -> Result<KernelDispatchDecision> {
-        let run_mode = match run_id {
-            Some(rid) => {
-                let rec = self.runs.get_run(rid).ok_or_else(|| {
-                    GleanItError::invalid_id("RunId", format!("未知的 Run `{rid}`"))
-                })?;
-                if rec.status != RunStatus::Active && rec.status != RunStatus::VerifiedPendingMark {
-                    return Err(GleanItError::PermissionDenied {
-                        detail: format!(
-                            "Run `{rid}` 已处于终态 {:?}，禁止继续执行能力",
-                            rec.status
-                        ),
-                    });
-                }
-                Some(rec.mode)
+    ) -> Result<GrantedInvocation> {
+        if let Some(rid) = run_id {
+            let rec = self
+                .runs
+                .get_run(rid)
+                .ok_or_else(|| GleanItError::invalid_id("RunId", format!("未知的 Run `{rid}`")))?;
+            if rec.status != RunStatus::Active && rec.status != RunStatus::VerifiedPendingMark {
+                return Err(GleanItError::PermissionDenied {
+                    detail: format!("Run `{rid}` 已处于终态 {:?}，禁止继续执行能力", rec.status),
+                });
             }
-            None => None,
-        };
+        }
 
         let eval_hlc = self.spine.local_hlc().tick(
             local_wall_ms,
@@ -488,7 +196,6 @@ impl<S: MaterializedStore> BlindKernel<S> {
         let ctx = GrantContext {
             principal,
             run_id,
-            run_mode,
             worker_ceiling,
             scope_chain,
             authored_bindings,
@@ -512,42 +219,12 @@ impl<S: MaterializedStore> BlindKernel<S> {
         }
         let granted = eval_res?;
 
-        // 外部高危写或外发通道动作：强制执行写前幂等令牌预写落盘
-        let mut write_ahead: Option<ExternalWriteDisposition> = None;
-        if let Some(rid) = run_id
-            && (granted.resolved_sink == SinkClass::HighRiskExternalWrite
-                || granted.surface == ExecutionSurface::ExternalChannel)
-        {
-            let idem_key = invocation.idempotency_key.clone().unwrap_or_else(|| {
-                format!("auto:{}:{}", granted.capability_id, granted.movement_id)
-            });
-            let disposition = self.runs.check_or_issue_write_ahead_token(
-                rid,
-                &granted.capability_id,
-                &idem_key,
-                &invocation.arguments_json,
-                self.spine.local_hlc(),
-            )?;
-            if let ExternalWriteDisposition::PermittedNew { ref token } = disposition {
-                let _ = self.append_kernel_payload(
-                    KernelSpinePayload::WriteAheadTokenIssued {
-                        token: token.clone(),
-                    },
-                    local_wall_ms,
-                )?;
-            }
-            write_ahead = Some(disposition);
-        }
-
         // 将内核权威判定的 SinkClass 记入对应 Run 的触达汇点集合（未发生状态变更时绝不在内存单独篡改 updated_hlc）
         if let Some(rid) = run_id {
             self.record_run_touched_sink(rid, granted.resolved_sink, local_wall_ms)?;
         }
 
-        Ok(KernelDispatchDecision {
-            granted,
-            write_ahead,
-        })
+        Ok(granted)
     }
 
     fn record_run_touched_sink(
@@ -570,7 +247,7 @@ impl<S: MaterializedStore> BlindKernel<S> {
         Ok(())
     }
 
-    /// 日常对话 / 生活陪伴 / 普通伴学 `Commit Run` 免检结项（0 次洁净室子进程开销；若曾触及高危/代码汇点则硬拦截）。
+    /// 没改过代码的 `Commit Run` 免检结项；改过代码的必须走洁净室。
     pub fn complete_commit_run_without_verifier(
         &mut self,
         run_id: RunId,
@@ -580,11 +257,6 @@ impl<S: MaterializedStore> BlindKernel<S> {
             self.runs.get_run(run_id).cloned().ok_or_else(|| {
                 GleanItError::invalid_id("RunId", format!("未知的 Run `{run_id}`"))
             })?;
-        if run.mode != RunMode::Commit {
-            return Err(GleanItError::VerificationFailed {
-                detail: format!("Run `{run_id}` 非 Commit 模式，无法执行 Commit 结项"),
-            });
-        }
         if run.requires_clean_room_verifier() {
             return Err(GleanItError::VerificationFailed {
                 detail: format!(
@@ -615,11 +287,6 @@ impl<S: MaterializedStore> BlindKernel<S> {
             self.runs.get_run(run_id).cloned().ok_or_else(|| {
                 GleanItError::invalid_id("RunId", format!("未知的 Run `{run_id}`"))
             })?;
-        if run.mode != RunMode::Commit {
-            return Err(GleanItError::VerificationFailed {
-                detail: format!("Run `{run_id}` 非 Commit 模式，无法执行洁净室校验"),
-            });
-        }
         if run.status == RunStatus::Completed || run.status == RunStatus::Aborted {
             return Err(GleanItError::VerificationFailed {
                 detail: format!("Run `{run_id}` 已处于终态 {:?}", run.status),
@@ -650,11 +317,6 @@ impl<S: MaterializedStore> BlindKernel<S> {
         let mut run = self.runs.get_run(receipt.run_id).cloned().ok_or_else(|| {
             GleanItError::invalid_id("RunId", format!("未知的 Run `{}`", receipt.run_id))
         })?;
-        if run.mode != RunMode::Commit {
-            return Err(GleanItError::VerificationFailed {
-                detail: String::from("仅 Commit Run 可签发 VerificationMark 结项"),
-            });
-        }
         if run.status != RunStatus::VerifiedPendingMark {
             return Err(GleanItError::VerificationFailed {
                 detail: format!(
@@ -718,30 +380,17 @@ impl<S: MaterializedStore> BlindKernel<S> {
         }
     }
 
-    /// 从状态脊柱确定性重水合 `Run`、动作账本、写前幂等令牌与自演化技能记录。
+    /// 从状态脊柱重放出 `Run` 与动作账本，全部事件只读一遍。
     pub fn rehydrate_from_spine(&mut self) -> Result<usize> {
+        let mut movements = Vec::new();
+        let applied = self
+            .runs
+            .rehydrate_from_spine(&self.spine, &mut movements)?;
         self.ledger.clear_for_rehydrate();
-        self.registry.clear_evolved_skills_for_rehydrate();
-        let all_events = self.spine.store().list_all_events()?;
-        for (ev, _) in all_events {
-            let Ok(env) = serde_json::from_str::<KernelSpineEnvelope>(&ev.payload_utf8) else {
-                continue;
-            };
-            if env.schema != KERNEL_SPINE_SCHEMA {
-                continue;
-            }
-            match env.event {
-                KernelSpinePayload::SkillSynthesized { skill } => {
-                    self.registry.restore_evolved_skill(skill);
-                }
-                KernelSpinePayload::MovementLogged { movement } => {
-                    self.ledger.record_movement(movement);
-                }
-                KernelSpinePayload::RunUpserted { .. }
-                | KernelSpinePayload::WriteAheadTokenIssued { .. } => {}
-            }
+        for movement in movements {
+            self.ledger.record_movement(movement);
         }
-        self.runs.rehydrate_from_spine(&self.spine)
+        Ok(applied)
     }
 
     /// 中止未结项的 `Run`（状态持久化为 `Aborted`）。

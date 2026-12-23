@@ -1,19 +1,12 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
-//! `gleanit-sandbox` — 桌面无容器 OS 沙箱、一次性执行票据、洁净室只读 `Verifier` 环境与零凭据代理。
+//! `gleanit-sandbox` — 桌面无容器 OS 沙箱、一次性执行票据、洁净室只读 `Verifier` 环境。
 
-pub mod broker;
 pub mod linux;
 pub mod macos;
 pub mod windows;
 
-pub use broker::{
-    BrokerEndpoint, BrokerProxyRequest, BrokerProxyResponse, BrokerServerHandle, CredentialBroker,
-    OriginPathRule, ScopedSecretGrant, ScopedSecretRegistration, SecretInjection, StdHttpTransport,
-    UpstreamRequest, UpstreamResponse, UpstreamTransport, encode_base64_standard,
-    encode_base64_urlsafe_unpadded,
-};
 pub use windows::{
     WindowsAccessDisposition, WindowsAclEntry, WindowsSandboxPlan, WindowsSandboxTier,
 };
@@ -168,7 +161,6 @@ pub struct SandboxCommand {
     pub current_dir: Option<PathBuf>,
     pub extra_env: BTreeMap<String, String>,
     pub allowlisted_host_env: Vec<String>,
-    pub broker_unix_socket: Option<PathBuf>,
     pub extra_ro_mounts: Vec<PathBuf>,
 }
 
@@ -181,7 +173,6 @@ impl SandboxCommand {
             current_dir: None,
             extra_env: BTreeMap::new(),
             allowlisted_host_env: Vec::new(),
-            broker_unix_socket: None,
             extra_ro_mounts: Vec::new(),
         }
     }
@@ -247,7 +238,6 @@ pub struct SandboxExecSpec {
     pub mode: SandboxMode,
     pub network_policy: NetworkPolicy,
     pub verifier_suite_dir: Option<PathBuf>,
-    pub broker_unix_socket: Option<PathBuf>,
     pub extra_masked_paths: Vec<PathBuf>,
     pub extra_ro_mounts: Vec<PathBuf>,
     pub extra_env: BTreeMap<String, String>,
@@ -778,11 +768,6 @@ impl SandboxManager {
         }
     }
 
-    /// 使用环境变量默认配置探测宿主沙箱。
-    pub fn probe_host() -> Result<SandboxProbeReport> {
-        Self::new(SandboxConfig::from_env()).probe()
-    }
-
     /// 签发绑定 `RunId`、工作区、读写模式、网络策略与 TTL 的一次性密码学执行票据。
     pub fn mint_ticket(&self, req: TicketRequest) -> Result<ExecutionTicket> {
         if req.workspace_dir.as_os_str().is_empty() {
@@ -924,7 +909,6 @@ impl SandboxManager {
             mode: ticket.mode,
             network_policy: ticket.network_policy,
             verifier_suite_dir: None,
-            broker_unix_socket: command.broker_unix_socket.clone(),
             extra_masked_paths: self.config.extra_masked_paths.clone(),
             extra_ro_mounts: command.extra_ro_mounts.clone(),
             extra_env: BTreeMap::new(),
@@ -943,7 +927,6 @@ impl SandboxManager {
             mode: SandboxMode::CleanRoomReadOnly,
             network_policy: NetworkPolicy::Isolated,
             verifier_suite_dir: Some(spec.verifier_suite_dir.clone()),
-            broker_unix_socket: None,
             extra_masked_paths: self.config.extra_masked_paths.clone(),
             extra_ro_mounts: spec.command.extra_ro_mounts.clone(),
             extra_env: BTreeMap::from([(
@@ -991,7 +974,6 @@ mod tests {
             mode: SandboxMode::WorkspaceWritable,
             network_policy: NetworkPolicy::Isolated,
             verifier_suite_dir: None,
-            broker_unix_socket: None,
             extra_masked_paths: Vec::new(),
             extra_ro_mounts: Vec::new(),
             extra_env: BTreeMap::new(),

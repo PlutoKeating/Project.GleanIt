@@ -12,10 +12,7 @@ mod json;
 mod transport;
 pub use dto::*;
 
-use crate::{
-    ControlPlaneConfig,
-    account::{AccountMetadata, AccountTokens},
-};
+use crate::{ControlPlaneConfig, account::AccountMetadata};
 use std::{fmt, time::SystemTime};
 
 pub type MetadataResult<T> = Result<T, MetadataError>;
@@ -74,9 +71,6 @@ impl<'a> AccountAccess<'a> {
             metadata,
             token: access_token,
         }
-    }
-    pub fn from_tokens(tokens: &'a AccountTokens) -> Self {
-        Self::from_verified(tokens.metadata(), tokens.access_token())
     }
     pub fn authority_digest(&self) -> [u8; 32] {
         self.metadata.authority

@@ -113,7 +113,6 @@ fn canonicalize_with_existing(path: &Path) -> Option<PathBuf> {
 /// 1. 先声明基础只读与 `/tmp` (`/private/tmp`) 临时写放行；
 /// 2. 再声明工作区可写与受保护子路径（单文件 `literal` / 目录 `subpath`）写拒绝，或洁净室只读拒绝；
 /// 3. **最后**输出所有宿主私密路径 `(deny file-read* file-write* ...)`，确保即使 `workspace_dir == $HOME` 或位于 `/tmp` 下也绝不被前序 `allow` 重新打开；
-/// 4. 若显式挂载了单文件 `broker_unix_socket`，在末尾以精确 `(literal ...)` 放行该单套接字节点。
 pub fn generate_seatbelt_profile(spec: &SandboxExecSpec) -> Result<String> {
     let default_targets = compute_protected_workspace_ro_targets(spec);
     generate_seatbelt_profile_with_targets(spec, &default_targets)
@@ -195,21 +194,6 @@ fn generate_seatbelt_profile_with_targets(
         }
     }
 
-    // 5. 若显式指定了 CredentialBroker 单文件 UnixSocket（即使嵌套在被遮蔽目录内），仅精确放行该 literal 节点
-    if let Some(sock) = &spec.broker_unix_socket {
-        for sock_var in expand_macos_path_variants(sock) {
-            let escaped_sock = escape_sbpl_path(&sock_var, "broker_unix_socket")?;
-            let _ = writeln!(
-                sbpl,
-                "(allow file-read* file-write* (literal \"{escaped_sock}\"))"
-            );
-            let _ = writeln!(
-                sbpl,
-                "(allow network-outbound (literal \"{escaped_sock}\"))"
-            );
-        }
-    }
-
     Ok(sbpl)
 }
 
@@ -227,13 +211,7 @@ fn build_seatbelt_invocation_with_targets(
     command: &SandboxCommand,
     protected_targets: &[(PathBuf, bool)],
 ) -> Result<(PathBuf, Vec<String>, String)> {
-    let mut merged = spec.clone();
-    if command.broker_unix_socket.is_some() {
-        merged
-            .broker_unix_socket
-            .clone_from(&command.broker_unix_socket);
-    }
-    let sbpl = generate_seatbelt_profile_with_targets(&merged, protected_targets)?;
+    let sbpl = generate_seatbelt_profile_with_targets(spec, protected_targets)?;
     let mut args = Vec::with_capacity(4 + command.args.len());
     args.push(String::from("-p"));
     args.push(sbpl.clone());

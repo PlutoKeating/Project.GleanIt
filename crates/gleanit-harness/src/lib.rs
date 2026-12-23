@@ -24,7 +24,8 @@ pub use drivers::{
 pub use gateway::{
     ExtractedOAuthCredentials, GatewayConfig, GatewayServerHandle, GatewaySessionConfig,
     GatewaySessionGrant, GatewayUpstreamEndpoints, HttpsUpstreamTransport, LoopbackGateway,
-    StrippedOAuthStubBundle, count_anthropic_cache_controls, gemini_cli_env, host_oauth_available,
+    StrippedOAuthStubBundle, UpstreamRequest, UpstreamResponse, UpstreamTransport,
+    count_anthropic_cache_controls, gemini_cli_env, host_oauth_available,
     prepare_stripped_oauth_stubs,
 };
 pub use mcp_bridge::{
@@ -32,9 +33,6 @@ pub use mcp_bridge::{
 };
 pub use platform::{DEFAULT_SHELL, default_shell};
 
-use std::sync::Arc;
-
-use gleanit_sandbox::UpstreamTransport;
 use gleanit_types::Result;
 
 /// 桌面通用双模 Harness 宿主门面（整合 `<10ms` 嗅探器、回环 LLM 网关与驱动池）。
@@ -50,15 +48,6 @@ impl HarnessHost {
             discovery_config,
             gateway,
         }
-    }
-
-    pub fn with_default_transport(
-        discovery_config: DiscoveryConfig,
-        endpoints: GatewayUpstreamEndpoints,
-        transport: Arc<dyn UpstreamTransport>,
-    ) -> Self {
-        let gateway = LoopbackGateway::new(GatewayConfig { endpoints }, transport);
-        Self::new(discovery_config, gateway)
     }
 
     #[must_use]

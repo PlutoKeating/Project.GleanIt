@@ -1,6 +1,6 @@
 [package]
 name = "gleanit-sandbox"
-description = "GleanIt V2 桌面无容器 OS 沙箱、gleanit-sandbox-exec 包装器与零凭据代理（Credential Broker）"
+description = "GleanIt V2 桌面无容器 OS 沙箱、gleanit-sandbox-exec 包装器"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

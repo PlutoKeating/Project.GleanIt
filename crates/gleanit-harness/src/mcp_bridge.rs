@@ -4,11 +4,9 @@
 //! 会话级本地 MCP JSON-RPC 桥接（盲内核能力门禁、`Router` 终端/改文件硬剥夺与写入前防穿越校验）。
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::hint::black_box;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
@@ -17,10 +15,9 @@ use std::time::Duration;
 use gleanit_crypto::hex_encode;
 use gleanit_ewave::{ActivateOptions, Conscience, NodeKind, SerpentineGraph, TemporalFilter};
 use gleanit_kernel::{
-    BlindKernel, CapabilityInvocation, CapabilitySet, EvolvedSkillSpec, GrantContext, GrantEngine,
-    PrincipalRole, ScopeChain, compute_workspace_tree_manifest,
+    BlindKernel, CapabilityInvocation, CapabilitySet, GrantContext, GrantEngine, PrincipalRole,
+    ScopeChain, compute_workspace_tree_manifest,
 };
-use gleanit_sandbox::PROTECTED_WORKSPACE_SUBPATHS;
 use gleanit_spine::MaterializedStore;
 use gleanit_types::{GleanItError, Result, RunId};
 use rand_core::{OsRng, RngCore};
@@ -73,15 +70,9 @@ impl McpBridgeSession {
         &self,
         kernel: &BlindKernel<S>,
     ) -> Vec<McpToolDescriptor> {
-        let run_mode = self
-            .run_id
-            .and_then(|rid| kernel.runs().get_run(rid))
-            .map(|r| r.mode);
-
         let ctx = GrantContext {
             principal: self.principal,
             run_id: self.run_id,
-            run_mode,
             worker_ceiling: self.worker_ceiling.clone(),
             scope_chain: self.scope_chain.clone(),
             authored_bindings: self.authored_bindings.clone(),
@@ -173,21 +164,15 @@ impl McpBridgeSession {
                     &CapabilityInvocation::new(tool_name, args_json),
                     now_wall_ms,
                 ) {
-                    Ok(decision) => {
+                    Ok(granted) => {
                         match execute_gated_mcp_tool(
-                            self,
-                            kernel,
-                            conscience,
-                            graph,
-                            tool_name,
-                            &arguments,
-                            now_wall_ms,
+                            self, kernel, conscience, graph, tool_name, &arguments,
                         ) {
                             Ok(payload) => serde_json::json!({
                                 "jsonrpc": "2.0",
                                 "id": id,
                                 "result": {
-                                    "movement_id": decision.granted.movement_id,
+                                    "movement_id": granted.movement_id,
                                     "content": [
                                         {
                                             "type": "text",
@@ -234,149 +219,6 @@ fn jsonrpc_error(id: &serde_json::Value, rpc_code: i32, err: &GleanItError) -> s
     })
 }
 
-/// 在任何宿主文件系统创建目录或写入脚本前，严格校验相对路径不越界、不含符号链接且不触碰受保护子路径。
-fn validate_and_write_safe_skill_script(
-    workspace_dir: &Path,
-    raw_rel_path: &str,
-    script_body: Option<&str>,
-) -> Result<PathBuf> {
-    if raw_rel_path.is_empty()
-        || raw_rel_path.starts_with('/')
-        || raw_rel_path.contains('\\')
-        || raw_rel_path.contains('\0')
-    {
-        return Err(GleanItError::SandboxViolation {
-            detail: format!("自演化技能路径必须为干净的相对路径: `{raw_rel_path}`"),
-        });
-    }
-
-    let rel = Path::new(raw_rel_path);
-    if rel.is_absolute() {
-        return Err(GleanItError::SandboxViolation {
-            detail: format!("拒绝绝对路径自演化技能脚本: `{raw_rel_path}`"),
-        });
-    }
-
-    let mut normal_segments = Vec::<String>::new();
-    for comp in rel.components() {
-        match comp {
-            Component::Normal(seg) => {
-                let s = seg.to_str().ok_or_else(|| GleanItError::SandboxViolation {
-                    detail: String::from("自演化技能路径包含非 UTF-8 组件"),
-                })?;
-                if s.is_empty() || s.contains('\0') {
-                    return Err(GleanItError::SandboxViolation {
-                        detail: String::from("自演化技能路径包含空组件或 NUL 字节"),
-                    });
-                }
-                normal_segments.push(String::from(s));
-            }
-            Component::CurDir
-            | Component::ParentDir
-            | Component::RootDir
-            | Component::Prefix(_) => {
-                return Err(GleanItError::SandboxViolation {
-                    detail: format!("拒绝包含目录穿越的自演化技能路径: `{raw_rel_path}`"),
-                });
-            }
-        }
-    }
-
-    if normal_segments.is_empty() {
-        return Err(GleanItError::SandboxViolation {
-            detail: String::from("自演化技能路径不能为空"),
-        });
-    }
-
-    let normalized_rel = normal_segments.join("/");
-    if normalized_rel == ".git" || normalized_rel.starts_with(".git/") {
-        return Err(GleanItError::SandboxViolation {
-            detail: format!("禁止向 .git 目录写入自演化技能脚本: `{normalized_rel}`"),
-        });
-    }
-    for protected in PROTECTED_WORKSPACE_SUBPATHS {
-        if normalized_rel == *protected || normalized_rel.starts_with(&format!("{protected}/")) {
-            return Err(GleanItError::SandboxViolation {
-                detail: format!("禁止向受保护配置/钩子路径写入自演化技能脚本: `{normalized_rel}`"),
-            });
-        }
-    }
-
-    let ws_meta =
-        fs::symlink_metadata(workspace_dir).map_err(|e| GleanItError::SandboxViolation {
-            detail: format!("工作区根目录不可访问 ({}): {e}", workspace_dir.display()),
-        })?;
-    if ws_meta.file_type().is_symlink() || !ws_meta.is_dir() {
-        return Err(GleanItError::SandboxViolation {
-            detail: format!(
-                "工作区根目录必须为真实目录且非符号链接: {}",
-                workspace_dir.display()
-            ),
-        });
-    }
-
-    // 预检所有已存在的路径组件（若任何组件是符号链接或类型不符，在落盘前立即阻断！）
-    let mut probe = workspace_dir.to_path_buf();
-    for (idx, seg) in normal_segments.iter().enumerate() {
-        probe.push(seg);
-        let is_last = idx + 1 == normal_segments.len();
-        if let Ok(meta) = fs::symlink_metadata(&probe) {
-            if meta.file_type().is_symlink() {
-                return Err(GleanItError::SandboxViolation {
-                    detail: format!("拒绝穿越工作区内符号链接组件写入脚本: {}", probe.display()),
-                });
-            }
-            if is_last && !meta.is_file() {
-                return Err(GleanItError::SandboxViolation {
-                    detail: format!("目标技能脚本已存在但不是普通文件: {}", probe.display()),
-                });
-            }
-            if !is_last && !meta.is_dir() {
-                return Err(GleanItError::SandboxViolation {
-                    detail: format!("中间路径已存在但不是普通目录: {}", probe.display()),
-                });
-            }
-        }
-    }
-
-    if let Some(body) = script_body {
-        let mut cursor = workspace_dir.to_path_buf();
-        for (idx, seg) in normal_segments.iter().enumerate() {
-            cursor.push(seg);
-            let is_last = idx + 1 == normal_segments.len();
-            if !is_last {
-                match fs::symlink_metadata(&cursor) {
-                    Ok(meta) => {
-                        if meta.file_type().is_symlink() || !meta.is_dir() {
-                            return Err(GleanItError::SandboxViolation {
-                                detail: format!("检测到并发符号链接替换: {}", cursor.display()),
-                            });
-                        }
-                    }
-                    Err(_) => {
-                        fs::create_dir(&cursor).map_err(|e| GleanItError::StorageError {
-                            detail: format!("创建自演化技能子目录失败 ({}): {e}", cursor.display()),
-                        })?;
-                    }
-                }
-            } else {
-                if let Ok(meta) = fs::symlink_metadata(&cursor)
-                    && (meta.file_type().is_symlink() || !meta.is_file())
-                {
-                    return Err(GleanItError::SandboxViolation {
-                        detail: format!("拒绝覆盖符号链接目标: {}", cursor.display()),
-                    });
-                }
-                fs::write(&cursor, body).map_err(|e| GleanItError::StorageError {
-                    detail: format!("写入自演化技能脚本失败 ({}): {e}", cursor.display()),
-                })?;
-            }
-        }
-    }
-
-    Ok(PathBuf::from(normalized_rel))
-}
-
 fn execute_gated_mcp_tool<S: MaterializedStore>(
     session: &McpBridgeSession,
     kernel: &mut BlindKernel<S>,
@@ -384,7 +226,6 @@ fn execute_gated_mcp_tool<S: MaterializedStore>(
     graph: &SerpentineGraph,
     tool_name: &str,
     arguments: &serde_json::Value,
-    now_wall_ms: u64,
 ) -> Result<String> {
     match tool_name {
         "ewave.recall" => {
@@ -435,63 +276,6 @@ fn execute_gated_mcp_tool<S: MaterializedStore>(
             }
             Ok(lines.join("\n"))
         }
-        "skill.synthesize" => {
-            let rid = session
-                .run_id
-                .ok_or_else(|| GleanItError::PermissionDenied {
-                    detail: String::from("skill.synthesize 必须绑定活跃 Worker RunId"),
-                })?;
-            let skill_id = arguments
-                .get("skill_id")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("skill.evolved");
-            let rel_path_raw = arguments
-                .get("relative_script_path")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("skills/evolved.sh");
-            let interpreter = arguments
-                .get("interpreter")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_else(|| crate::platform::default_shell().0);
-            let description = arguments
-                .get("description")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("sandbox evolved skill");
-            let script_body_opt = arguments
-                .get("script_body")
-                .and_then(serde_json::Value::as_str);
-
-            let ws = kernel
-                .runs()
-                .get_run(rid)
-                .and_then(|r| r.workspace_dir.clone())
-                .ok_or_else(|| GleanItError::SandboxViolation {
-                    detail: format!("Run `{rid}` 未绑定沙箱工作区目录"),
-                })?;
-
-            // 先执行严格防穿越、防受保护子路径、防符号链接校验，通过后才允许在沙箱工作区内写入普通文件！
-            let clean_rel_path =
-                validate_and_write_safe_skill_script(&ws, rel_path_raw, script_body_opt)?;
-
-            let desc = kernel.synthesize_evolved_skill(
-                rid,
-                &session.worker_ceiling,
-                &session.scope_chain,
-                &session.authored_bindings,
-                EvolvedSkillSpec {
-                    skill_id: String::from(skill_id),
-                    interface_id: String::from("sandbox.evolved"),
-                    relative_script_path: clean_rel_path,
-                    interpreter: String::from(interpreter),
-                    description: String::from(description),
-                },
-                now_wall_ms,
-            )?;
-            Ok(format!(
-                "synthesized skill {} (blake3={})",
-                desc.skill_id, desc.script_blake3
-            ))
-        }
         "task.artifact" => {
             if let Some(rid) = session.run_id
                 && let Some(ws) = kernel
@@ -517,7 +301,6 @@ fn describe_tool(cap_id: &str) -> String {
         "ewave.recall" => {
             String::from("Recall bounded eWave memories and serpentine graph regions")
         }
-        "skill.synthesize" => String::from("Synthesize an evolved local skill inside CoW sandbox"),
         "task.artifact" => String::from("Inspect content-addressed workspace artifact manifest"),
         other => format!("Blind-kernel gated capability: {other}"),
     }
@@ -531,17 +314,6 @@ fn schema_for_tool(cap_id: &str) -> serde_json::Value {
                 "query": { "type": "string" },
                 "ids": { "type": "array", "items": { "type": "string" } }
             }
-        }),
-        "skill.synthesize" => serde_json::json!({
-            "type": "object",
-            "properties": {
-                "skill_id": { "type": "string" },
-                "relative_script_path": { "type": "string" },
-                "interpreter": { "type": "string" },
-                "description": { "type": "string" },
-                "script_body": { "type": "string" }
-            },
-            "required": ["skill_id", "relative_script_path"]
         }),
         _ => serde_json::json!({ "type": "object" }),
     }

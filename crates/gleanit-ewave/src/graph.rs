@@ -1377,11 +1377,6 @@ impl SerpentineGraph {
         self.options.emb_dim
     }
 
-    #[must_use]
-    pub const fn is_embedder_online(&self) -> bool {
-        self.embedder_online
-    }
-
     pub fn set_embedder_online(&mut self, online: bool) {
         self.embedder_online = online;
     }
@@ -3294,58 +3289,6 @@ impl SerpentineGraph {
             }
         }
         self.induce_subgraph(&keep, Some(slice_ids.join("+")))
-    }
-
-    /// 提取以 `root_id` 为根的不完整子树（对齐 SayIt 分项目导出）。
-    pub fn extract_subtree(
-        &self,
-        subtree_root_id: &str,
-        slice_id: Option<&str>,
-        include_cross_links: bool,
-    ) -> Result<Self> {
-        let target = self.nodes.get(subtree_root_id).ok_or_else(|| {
-            GleanItError::invalid_id("NodeId", format!("未知子树根 {subtree_root_id}"))
-        })?;
-        if target.id == self.root_id {
-            return match slice_id {
-                Some(sid) => self.slice_view(&[String::from(sid)], include_cross_links),
-                None => Self::from_snapshot(self.to_snapshot()),
-            };
-        }
-        let mut keep = BTreeSet::new();
-        keep.insert(self.root_id.clone());
-        keep.insert(target.id.clone());
-        for anc in self.path(&target.id)? {
-            keep.insert(anc.id);
-        }
-        for desc in self.descendants(&target.id) {
-            if slice_id.is_none_or(|s| desc.slice_id() == s) {
-                keep.insert(desc.id.clone());
-                for anc in self.path(&desc.id)? {
-                    keep.insert(anc.id);
-                }
-            }
-        }
-        if include_cross_links {
-            let current: Vec<NodeId> = keep.iter().cloned().collect();
-            for id in current {
-                if let Some(node) = self.nodes.get(&id)
-                    && node.kind != NodeKind::Root
-                {
-                    for lid in &node.links {
-                        if let Some(other) = self.nodes.get(lid)
-                            && other.is_valid()
-                        {
-                            keep.insert(other.id.clone());
-                            for anc in self.path(&other.id)? {
-                                keep.insert(anc.id);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        self.induce_subgraph(&keep, Some(String::from(target.display_name())))
     }
 
     /// 压缩多个时间切片空间 `{α_t}` 为单一时间不变空间 `α_T`（合并跨切片同名或近质心分支）。

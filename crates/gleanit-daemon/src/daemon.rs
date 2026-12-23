@@ -31,8 +31,8 @@ use gleanit_harness::{
     prepare_stripped_oauth_stubs, serve_mcp_http_loopback,
 };
 use gleanit_kernel::{
-    BlindKernel, CapabilityDescriptor, CapabilityInvocation, CapabilityOrigin, CapabilitySet,
-    CleanRoomVerifierDag, ExecutionSurface, PrincipalRole, ScopeChain, SinkClass, VerificationMark,
+    BlindKernel, CapabilityDescriptor, CapabilityInvocation, CapabilitySet, CleanRoomVerifierDag,
+    ExecutionSurface, PrincipalRole, ScopeChain, SinkClass, VerificationMark,
 };
 use gleanit_sandbox::{
     NetworkPolicy, SandboxConfig, SandboxExecSpec, SandboxManager, SandboxMode, TicketRequest,
@@ -1223,12 +1223,6 @@ fn register_standard_capabilities(kernel: &mut BlindKernel<RusqliteWalStore>) ->
             ExecutionSurface::SandboxFileWrite,
             false,
         ),
-        (
-            "skill.synthesize",
-            SinkClass::SandboxSelfEvolution,
-            ExecutionSurface::PureMetadata,
-            false,
-        ),
     ] {
         kernel.register_capability(CapabilityDescriptor {
             capability_id: String::from(cap_id),
@@ -1236,7 +1230,6 @@ fn register_standard_capabilities(kernel: &mut BlindKernel<RusqliteWalStore>) ->
             sink_class: sink,
             surface,
             idempotent,
-            origin: CapabilityOrigin::HostRegistered,
         })?;
     }
     Ok(())
@@ -1251,8 +1244,6 @@ fn default_authored_bindings() -> BTreeSet<String> {
         String::from("shell"),
         String::from("edit"),
         String::from("code.mutate"),
-        String::from("skill.synthesize"),
-        String::from("external.send"),
     ])
 }
 
@@ -1760,7 +1751,6 @@ impl SharedDaemonCore {
             mode: SandboxMode::WorkspaceWritable,
             network_policy: NetworkPolicy::AllowHostNetwork,
             verifier_suite_dir: None,
-            broker_unix_socket: None,
             extra_masked_paths: Vec::new(),
             extra_ro_mounts: Vec::new(),
             extra_env: BTreeMap::new(),

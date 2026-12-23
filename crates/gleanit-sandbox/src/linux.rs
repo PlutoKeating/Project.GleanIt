@@ -393,33 +393,12 @@ fn build_bwrap_args_with_ro_locks(
         }
     }
 
-    // 5. 若配置了 CredentialBroker UnixSocket（即使嵌套在 $GLEANIT_HOME/run/broker.sock 内部），
-    // 在已挂载的空 tmpfs 内创建父目录并以 --ro-bind 暴露单文件套接字，随后将父 tmpfs 整体锁为只读
-    if let Some(sock_path) = command
-        .broker_unix_socket
-        .as_ref()
-        .or(spec.broker_unix_socket.as_ref())
-    {
-        let sock_str = path_to_arg(sock_path, "broker_unix_socket")?;
-        let inside_masked_tmpfs = mounted_tmpfs_dirs.iter().any(|d| sock_path.starts_with(d));
-        let under_unmounted_tmp = sock_path.starts_with("/tmp/")
-            && !is_already_mounted_under_tmp(sock_path, spec, command);
-        if (inside_masked_tmpfs || under_unmounted_tmp)
-            && let Some(parent) = sock_path.parent()
-            && parent != Path::new("/tmp")
-        {
-            let parent_str = path_to_arg(parent, "broker_unix_socket_parent")?;
-            args.extend([String::from("--dir"), parent_str]);
-        }
-        args.extend([String::from("--ro-bind"), sock_str.clone(), sock_str]);
-    }
-
-    // 6. 将全部遮蔽 tmpfs 挂载点重挂载为严格只读
+    // 5. 将全部遮蔽 tmpfs 挂载点重挂载为严格只读
     for m_str in remount_ro_targets {
         args.extend([String::from("--remount-ro"), m_str]);
     }
 
-    // 7. 设置工作目录与净化后的环境变量
+    // 6. 设置工作目录与净化后的环境变量
     let cwd = command.current_dir.as_ref().unwrap_or(&spec.workspace_dir);
     let cwd_str = path_to_arg(cwd, "current_dir")?;
     args.extend([String::from("--chdir"), cwd_str]);

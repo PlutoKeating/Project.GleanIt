@@ -219,10 +219,6 @@ impl ConscienceArbiter {
         &self.pending_cloud_queue
     }
 
-    pub fn drain_pending_cloud_proposals(&mut self) -> Vec<Proposal> {
-        std::mem::take(&mut self.pending_cloud_queue)
-    }
-
     /// 按 `architecture-v1.md` §6.3 精确定义计算最大两两独立 Episode 簇数：
     /// 属于不同 `ThreadId`，不含相同 `S4` 指令源，且满足（`peer` 不同 || `channel` 不同 || 起始时间差 `>= min_gap_hours`）。
     #[must_use]

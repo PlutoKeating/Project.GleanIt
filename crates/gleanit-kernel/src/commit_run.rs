@@ -32,12 +32,9 @@ impl<S: MaterializedStore> BlindKernel<S> {
         // This reuses the existing signed-spine rehydrator on a temporary view.
         // A conflicting request cannot mutate the live cache or materialized rows.
         let mut committed = RunStateMachine::new();
-        committed.rehydrate_from_spine(&self.spine)?;
+        committed.rehydrate_from_spine(&self.spine, &mut Vec::new())?;
         if let Some(run) = committed.get_run(run_id).cloned() {
-            if run.mode != RunMode::Commit
-                || run.title != title
-                || run.workspace_dir != workspace_dir
-            {
+            if run.title != title || run.workspace_dir != workspace_dir {
                 return Err(conflict());
             }
             let row = run.to_materialized()?;
@@ -125,13 +122,11 @@ impl<S: MaterializedStore> BlindKernel<S> {
         };
         let initial = RunRecord {
             run_id,
-            mode: RunMode::Commit,
             status: RunStatus::Active,
             title: intent.title,
             workspace_dir: intent.workspace_dir,
             checkpoint_lock: Some(checkpoint_lock),
             touched_sinks: BTreeSet::new(),
-            evolved_skills: Vec::new(),
             verification_mark: None,
             updated_hlc: cp_lock_hlc_fallback(&self.spine),
         };

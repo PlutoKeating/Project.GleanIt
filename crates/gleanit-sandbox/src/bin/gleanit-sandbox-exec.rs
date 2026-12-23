@@ -28,7 +28,6 @@ Options:
   --clean-room                Mount workspace strictly read-only and isolate network
   --verifier-suite <dir>      Mount kernel-locked verifier suite directory read-only
   --isolated-net              Isolate network namespace
-  --broker-socket <path>      Bind-mount CredentialBroker Unix socket into sandbox
   -c, -lc <command>           Execute command string via /bin/sh -c (or cmd.exe /c on Windows)
   -V, --version               Print version
   -h, --help                  Print help
@@ -89,7 +88,6 @@ fn parse_cli(raw_args: Vec<String>) -> Result<CliOutcome> {
     let mut clean_room = false;
     let mut isolated_net = false;
     let mut verifier_suite: Option<PathBuf> = None;
-    let mut broker_socket: Option<PathBuf> = None;
     let mut shell_cmd: Option<String> = None;
     let mut direct_argv: Vec<String> = Vec::new();
 
@@ -141,15 +139,6 @@ fn parse_cli(raw_args: Vec<String>) -> Result<CliOutcome> {
                         detail: String::from("--verifier-suite 缺少目录参数"),
                     })?;
                 verifier_suite = Some(PathBuf::from(val));
-            }
-            "--broker-socket" => {
-                idx += 1;
-                let val = raw_args
-                    .get(idx)
-                    .ok_or_else(|| GleanItError::SandboxViolation {
-                        detail: String::from("--broker-socket 缺少路径参数"),
-                    })?;
-                broker_socket = Some(PathBuf::from(val));
             }
             "-c" | "-lc" => {
                 idx += 1;
@@ -215,7 +204,6 @@ fn parse_cli(raw_args: Vec<String>) -> Result<CliOutcome> {
                 mode: SandboxMode::WorkspaceWritable,
                 network_policy: NetworkPolicy::AllowHostNetwork,
                 verifier_suite_dir: None,
-                broker_unix_socket: None,
                 extra_masked_paths: Vec::new(),
                 extra_ro_mounts: Vec::new(),
                 extra_env: BTreeMap::new(),
@@ -238,9 +226,6 @@ fn parse_cli(raw_args: Vec<String>) -> Result<CliOutcome> {
     }
     if verifier_suite.is_some() {
         spec.verifier_suite_dir = verifier_suite;
-    }
-    if broker_socket.is_some() {
-        spec.broker_unix_socket = broker_socket;
     }
 
     Ok(CliOutcome::Execute(Box::new((spec, command))))

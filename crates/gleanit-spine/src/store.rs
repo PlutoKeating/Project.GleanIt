@@ -14,7 +14,6 @@ use crate::ledger::{SpineCheckpoint, SpineEvent, SpineEventHeader};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MaterializedRun {
     pub run_id: RunId,
-    pub mode: String,
     pub status: String,
     pub title: String,
     pub detail: String,
@@ -326,7 +325,6 @@ impl RusqliteWalStore {
 
             CREATE TABLE IF NOT EXISTS runs (
                 run_id TEXT PRIMARY KEY,
-                mode TEXT NOT NULL,
                 status TEXT NOT NULL,
                 title TEXT NOT NULL,
                 detail TEXT NOT NULL,
@@ -1097,17 +1095,15 @@ impl MaterializedStore for RusqliteWalStore {
     fn upsert_run(&mut self, run: &MaterializedRun) -> Result<()> {
         self.conn
             .execute(
-                "INSERT INTO runs (run_id, mode, status, title, detail, updated_hlc_hex)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                "INSERT INTO runs (run_id, status, title, detail, updated_hlc_hex)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(run_id) DO UPDATE SET
-                    mode = excluded.mode,
                     status = excluded.status,
                     title = excluded.title,
                     detail = excluded.detail,
                     updated_hlc_hex = excluded.updated_hlc_hex;",
                 params![
                     run.run_id.to_string(),
-                    &run.mode,
                     &run.status,
                     &run.title,
                     &run.detail,
@@ -1122,7 +1118,7 @@ impl MaterializedStore for RusqliteWalStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT run_id, mode, status, title, detail, updated_hlc_hex
+                "SELECT run_id, status, title, detail, updated_hlc_hex
                  FROM runs ORDER BY run_id ASC;",
             )
             .map_err(sql_err)?;
@@ -1134,16 +1130,14 @@ impl MaterializedStore for RusqliteWalStore {
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
                     r.get::<_, String>(4)?,
-                    r.get::<_, String>(5)?,
                 ))
             })
             .map_err(sql_err)?;
         let mut out = Vec::new();
         for item in rows {
-            let (rid, mode, status, title, detail, hlc_hex) = item.map_err(sql_err)?;
+            let (rid, status, title, detail, hlc_hex) = item.map_err(sql_err)?;
             out.push(MaterializedRun {
                 run_id: RunId::from_str(&rid)?,
-                mode,
                 status,
                 title,
                 detail,

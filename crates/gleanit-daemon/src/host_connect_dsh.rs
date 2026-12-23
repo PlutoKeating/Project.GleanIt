@@ -40,12 +40,6 @@ impl DshTarget {
         self.glit_home.join("hosts").join(HOST_DSH)
     }
 
-    /// 旧版本留下的插件入口，仅用于迁移清理。
-    #[must_use]
-    pub fn legacy_plugin_path(&self) -> PathBuf {
-        self.host_dir().join("plugin").join("index.ts")
-    }
-
     fn legacy_patch_path(&self) -> PathBuf {
         self.dsh_home.join("cordis.patch.yml")
     }

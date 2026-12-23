@@ -259,14 +259,6 @@ impl SourceState {
         self.deleted_sources
             .contains(&(namespace.into(), object.into()))
     }
-    pub fn entries_for(&self, namespace: &str, object: &str) -> Vec<EntryRef> {
-        self.owners
-            .iter()
-            .filter(|(_, owner)| owner.0 == namespace && owner.1 == object)
-            .map(|(entry, _)| entry.clone())
-            .collect()
-    }
-
     /// 检查所有冲突后才返回幂等命中，不能让第一个重复掩盖后面的冲突。
     pub(super) fn duplicate(&self, batch: &SourceBatch) -> Result<Option<CommittedAppend>> {
         batch.validate()?;

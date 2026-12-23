@@ -307,7 +307,6 @@ fn auto_pack_500_wal_fts5_and_zip_roundtrip() -> TestResult {
     let hlc_now = engine.local_hlc();
     engine.store_mut().upsert_run(&MaterializedRun {
         run_id,
-        mode: String::from("commit"),
         status: String::from("verified"),
         title: String::from("Task 1.2 校验"),
         detail: String::from("通过全部测试向量"),

@@ -28,13 +28,11 @@ use gleanit_harness::{
     discover_coding_agents, gemini_cli_env, host_oauth_available, matches_agent_version_signature,
     prepare_stripped_oauth_stubs,
 };
+use gleanit_harness::{UpstreamRequest, UpstreamResponse, UpstreamTransport};
 use gleanit_kernel::{
-    BlindKernel, CapabilityDescriptor, CapabilityOrigin, ExecutionSurface, MovementOutcome,
-    PrincipalRole, SinkClass,
+    BlindKernel, CapabilityDescriptor, ExecutionSurface, MovementOutcome, PrincipalRole, SinkClass,
 };
-use gleanit_sandbox::{
-    SandboxConfig, SandboxManager, UpstreamRequest, UpstreamResponse, UpstreamTransport,
-};
+use gleanit_sandbox::{SandboxConfig, SandboxManager};
 use gleanit_spine::{RusqliteWalStore, SpineEngine};
 use gleanit_types::{AgentId, DeviceId, HlcTimestamp, Result as GlitResult, RunId};
 use uuid::Uuid;
@@ -1075,11 +1073,6 @@ fn mcp_bridge_and_isolated_git_worktree_enforce_blind_kernel_router_deprivation(
             SinkClass::CodeRepositoryMutation,
             ExecutionSurface::SandboxFileWrite,
         ),
-        (
-            "skill.synthesize",
-            SinkClass::SandboxSelfEvolution,
-            ExecutionSurface::PureMetadata,
-        ),
     ] {
         kernel.register_capability(CapabilityDescriptor {
             capability_id: String::from(cap_id),
@@ -1087,7 +1080,6 @@ fn mcp_bridge_and_isolated_git_worktree_enforce_blind_kernel_router_deprivation(
             sink_class: sink,
             surface,
             idempotent: matches!(sink, SinkClass::LocalRead),
-            origin: CapabilityOrigin::HostRegistered,
         })?;
     }
 
@@ -1096,12 +1088,11 @@ fn mcp_bridge_and_isolated_git_worktree_enforce_blind_kernel_router_deprivation(
         String::from("task.artifact"),
         String::from("shell"),
         String::from("edit"),
-        String::from("skill.synthesize"),
     ]);
 
     let (conscience, graph) = build_sample_conscience_and_graph()?;
 
-    // 1. Router 会话：shell / edit / skill.synthesize 被盲内核架构级硬剥夺
+    // 1. Router 会话：shell / edit 被盲内核架构级硬剥夺
     let router_mcp = McpBridgeSession::router_default(all_bindings.clone());
     let list_resp_raw = router_mcp
         .handle_jsonrpc(
@@ -1123,7 +1114,6 @@ fn mcp_bridge_and_isolated_git_worktree_enforce_blind_kernel_router_deprivation(
     assert!(router_tools.contains(&"task.artifact"));
     assert!(!router_tools.contains(&"shell"));
     assert!(!router_tools.contains(&"edit"));
-    assert!(!router_tools.contains(&"skill.synthesize"));
 
     // Router 强行调用 shell -> 被盲内核拒绝并记入 MovementLedger
     let deny_resp_raw = router_mcp
@@ -1265,108 +1255,6 @@ fn mcp_bridge_and_isolated_git_worktree_enforce_blind_kernel_router_deprivation(
         !wt_path.exists(),
         "cleanup 后临时 Git worktree 目录必须被清理"
     );
-    Ok(())
-}
-
-#[test]
-fn regression_r1_finding2_mcp_skill_synthesize_validates_rel_path_before_any_host_write()
--> TestResult {
-    let tmp = TempDirGuard::new("glit_r1_mcp_path_traversal")?;
-    let glit_home = tmp.path().join("glit_home");
-    let ws = tmp.path().join("worker_ws");
-    let outside_dir = tmp.path().join("outside_target");
-    fs::create_dir_all(&ws)?;
-    fs::create_dir_all(&outside_dir)?;
-
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside_dir, ws.join("symlink_escape"))?;
-
-    let store = RusqliteWalStore::open(&glit_home.join("spine/spine.sqlite"))?;
-    let agent_id = AgentId::new_v4();
-    let dev = DeviceIdentity::generate(DeviceId::new_v4())?;
-    let root_key = AccountRootKey::from_bytes([0x31; 32]);
-    let ring = EpochKeyRing::new_genesis(agent_id, &root_key, dev.public_record())?;
-    let spine = SpineEngine::new(
-        agent_id,
-        dev,
-        ring,
-        HlcTimestamp::from_parts(1_795_400_100_000, 0, 1),
-        store,
-    )?;
-    let sandbox = SandboxManager::new(SandboxConfig::new(&glit_home));
-    let mut kernel = BlindKernel::new(spine, sandbox);
-    kernel.register_capability(CapabilityDescriptor {
-        capability_id: String::from("skill.synthesize"),
-        interface_id: String::from("core"),
-        sink_class: SinkClass::SandboxSelfEvolution,
-        surface: ExecutionSurface::PureMetadata,
-        idempotent: false,
-        origin: CapabilityOrigin::HostRegistered,
-    })?;
-
-    let run = kernel.spawn_explore_run("mcp-r1-f2", Some(ws.clone()), 1_795_400_100_000)?;
-    let bindings = BTreeSet::from([String::from("skill.synthesize")]);
-    let worker_mcp = McpBridgeSession::worker_for_run(run.run_id, bindings);
-    let (conscience, graph) = build_sample_conscience_and_graph()?;
-
-    for (idx, bad_rel) in [
-        "../outside_target/pwn_parent.sh",
-        ".git/hooks/pre-commit",
-        ".opencode/plugins/hijack.ts",
-        ".claude/settings.json",
-        ".codex/config.toml",
-        "symlink_escape/pwn_via_symlink.sh",
-    ]
-    .iter()
-    .enumerate()
-    {
-        let req = serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": idx + 1,
-            "method": "tools/call",
-            "params": {
-                "name": "skill.synthesize",
-                "arguments": {
-                    "skill_id": format!("skill.bad_{idx}"),
-                    "relative_script_path": bad_rel,
-                    "interpreter": "/bin/sh",
-                    "description": "exploit attempt",
-                    "script_body": "#!/bin/sh\necho PWNED\n"
-                }
-            }
-        });
-        let raw_resp = worker_mcp
-            .handle_jsonrpc(
-                &mut kernel,
-                &conscience,
-                &graph,
-                &req.to_string(),
-                1_795_400_100_100 + (idx as u64),
-            )?
-            .ok_or("tools/call 应返回响应")?;
-        let parsed: serde_json::Value = serde_json::from_str(&raw_resp)?;
-        assert!(
-            parsed.get("error").is_some(),
-            "越界或受保护路径 `{bad_rel}` 必须报错拒绝"
-        );
-    }
-
-    assert!(
-        !outside_dir.join("pwn_parent.sh").exists(),
-        "严禁在校验前通过 ../ 向工作区外部写入任何文件"
-    );
-    assert!(
-        !outside_dir.join("pwn_via_symlink.sh").exists(),
-        "严禁跟随工作区内符号链接目录写入外部文件"
-    );
-    assert!(
-        !ws.join(".git/hooks/pre-commit").exists(),
-        "严禁在校验前创建或写入 .git/hooks/pre-commit"
-    );
-    assert!(!ws.join(".opencode/plugins/hijack.ts").exists());
-    assert!(!ws.join(".claude/settings.json").exists());
-    assert!(!ws.join(".codex/config.toml").exists());
-
     Ok(())
 }
 
