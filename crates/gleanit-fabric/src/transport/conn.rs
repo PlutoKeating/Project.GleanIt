@@ -99,6 +99,14 @@ type Handle = (
     watch::Receiver<Option<String>>,
 );
 
+/// 一条连接的编号。同一对设备会反复重连，只凭公钥分不清是哪一条：
+/// 旧连接的句柄与流往往在新连接建好之后才释放，它们的命令只能落在旧连接上。
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ConnId {
+    peer: [u8; 32],
+    serial: u64,
+}
+
 enum Msg {
     Data(Vec<u8>),
     Fin,
@@ -144,22 +152,22 @@ enum Cmd {
         reply: oneshot::Sender<io::Result<Connection>>,
     },
     Open {
-        conn: [u8; 32],
+        conn: ConnId,
         label: String,
         reply: Opened,
     },
     Write {
-        conn: [u8; 32],
+        conn: ConnId,
         chan: ChannelId,
         msg: Vec<u8>,
         reply: oneshot::Sender<io::Result<()>>,
     },
     CloseChan {
-        conn: [u8; 32],
+        conn: ConnId,
         chan: ChannelId,
     },
     CloseConn {
-        conn: [u8; 32],
+        conn: ConnId,
         reason: String,
     },
 }
@@ -286,6 +294,7 @@ impl Transport {
                 probes: HashMap::new(),
                 rounds: HashMap::new(),
                 next_round: 0,
+                next_serial: 0,
             }
             .run(),
         );
@@ -500,16 +509,27 @@ fn fingerprint_of(provider: &Arc<CryptoProvider>, cert: &DtlsCert) -> io::Result
 pub struct Connection(Arc<ConnInner>);
 
 struct ConnInner {
-    id: [u8; 32],
+    id: ConnId,
     tx: mpsc::UnboundedSender<Cmd>,
     incoming: tokio::sync::Mutex<mpsc::UnboundedReceiver<Accepted>>,
     closed: watch::Receiver<Option<String>>,
     remote: SocketAddr,
     local_fingerprint: [u8; 32],
     remote_fingerprint: [u8; 32],
+    admitting: tokio::sync::Mutex<()>,
 }
 
 impl Connection {
+    /// 两个句柄是否指向同一条连接。
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// 身份确认轮流做：几个调用者同时拿到这条连接时，后来的等前一个的结果。
+    pub(super) async fn admitting(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.0.admitting.lock().await
+    }
+
     /// 打开一条流。`label` 是协议标识，对端在接受时读到同一个值。
     pub async fn open_bi(&self, label: &str) -> io::Result<(SendStream, RecvStream)> {
         let (reply, rx) = oneshot::channel();
@@ -540,7 +560,7 @@ impl Connection {
 
     /// 建连参数里声明的对端设备公钥。握手本身不证明对端持有它，见模块说明。
     pub fn peer(&self) -> [u8; 32] {
-        self.0.id
+        self.0.id.peer
     }
 
     /// 握手两端实际使用的证书指纹：`(本端, 对端)`。上层据此做连接内的身份确认。
@@ -584,7 +604,7 @@ impl Drop for ConnInner {
 
 /// 两个半流共享；都释放后关闭底层数据通道。
 struct ChanGuard {
-    conn: [u8; 32],
+    conn: ConnId,
     chan: ChannelId,
     tx: mpsc::UnboundedSender<Cmd>,
 }
@@ -741,6 +761,7 @@ struct Chan {
 }
 
 struct Peer {
+    serial: u64,
     rtc: Rtc,
     deadline: Instant,
     /// 连通前的截止时刻与等待者；连通后为 `None`。被动建连时没有等待者。
@@ -797,9 +818,17 @@ struct Driver {
     probes: HashMap<TransactionId, (SocketAddr, u64)>,
     rounds: HashMap<u64, Round>,
     next_round: u64,
+    next_serial: u64,
 }
 
 impl Driver {
+    /// 编号所指的那一条连接；它已被同一对端的新连接取代时为 `None`。
+    fn live(&mut self, conn: ConnId) -> Option<&mut Peer> {
+        self.peers
+            .get_mut(&conn.peer)
+            .filter(|peer| peer.serial == conn.serial)
+    }
+
     async fn run(mut self) {
         let mut buf = vec![0u8; 2048];
         loop {
@@ -856,7 +885,7 @@ impl Driver {
 
     fn stream(
         &self,
-        conn: [u8; 32],
+        conn: ConnId,
         chan: ChannelId,
     ) -> (SendStream, RecvStream, mpsc::UnboundedSender<Msg>) {
         let (inbound, rx) = mpsc::unbounded_channel();
@@ -972,13 +1001,17 @@ impl Driver {
             return;
         };
         let conn = Connection(Arc::new(ConnInner {
-            id,
+            id: ConnId {
+                peer: id,
+                serial: peer.serial,
+            },
             tx: self.tx.clone(),
             incoming: tokio::sync::Mutex::new(incoming),
             closed,
             remote: peer.remote.unwrap_or(self.local),
             local_fingerprint: self.fingerprint,
             remote_fingerprint,
+            admitting: tokio::sync::Mutex::new(()),
         }));
         // 没有任何一方收下句柄时，`conn` 在这里释放并触发关闭。
         let mut taken = false;
@@ -1019,7 +1052,10 @@ impl Driver {
                 self.drop_peer(id, reason.as_deref().unwrap_or("closed by peer"));
             }
             Event::ChannelOpen(chan, label) => {
-                let (send, recv, inbound) = self.stream(id, chan);
+                let Some(serial) = self.peers.get(&id).map(|peer| peer.serial) else {
+                    return;
+                };
+                let (send, recv, inbound) = self.stream(ConnId { peer: id, serial }, chan);
                 let Some(peer) = self.peers.get_mut(&id) else {
                     return;
                 };
@@ -1267,9 +1303,12 @@ impl Driver {
         let handshake_pending = link.pairing.controlling;
         let (incoming, incoming_rx) = mpsc::unbounded_channel();
         let (closed, closed_rx) = watch::channel(None);
+        let serial = self.next_serial;
+        self.next_serial += 1;
         self.peers.insert(
             link.pairing.peer,
             Peer {
+                serial,
                 rtc,
                 deadline: now,
                 dialing: Some((now + timeout, waiter.into_iter().collect())),
@@ -1383,7 +1422,7 @@ impl Driver {
                     }
                 }
             }
-            Cmd::Open { conn, label, reply } => match self.peers.get_mut(&conn) {
+            Cmd::Open { conn, label, reply } => match self.live(conn) {
                 Some(peer) => {
                     let chan = peer.rtc.direct_api().create_data_channel(ChannelConfig {
                         label,
@@ -1400,14 +1439,14 @@ impl Driver {
                 chan,
                 msg,
                 reply,
-            } => match self.peers.get_mut(&conn) {
+            } => match self.live(conn) {
                 Some(peer) => peer.writes.push_back((chan, msg, reply)),
                 None => {
                     let _ = reply.send(Err(lost("connection closed")));
                 }
             },
             Cmd::CloseChan { conn, chan } => {
-                let Some(peer) = self.peers.get_mut(&conn) else {
+                let Some(peer) = self.live(conn) else {
                     return;
                 };
                 match peer.chans.get_mut(&chan) {
@@ -1424,7 +1463,11 @@ impl Driver {
                     None => {}
                 }
             }
-            Cmd::CloseConn { conn, reason } => self.close_conn(conn, &reason),
+            Cmd::CloseConn { conn, reason } => {
+                if self.live(conn).is_some() {
+                    self.close_conn(conn.peer, &reason);
+                }
+            }
         }
     }
 
@@ -1701,6 +1744,32 @@ mod tests {
         // 一个句柄释放不影响另一个。
         drop(first);
         assert!(second.open_bi("still-open").await.is_ok());
+        Ok(())
+    }
+
+    /// 旧连接的句柄与流在重连之后才释放：新连接不受牵连。
+    #[tokio::test]
+    async fn late_release_of_an_old_connection_leaves_the_new_one_alone() -> io::Result<()> {
+        let (a, b, old, old_b) = pair().await?;
+        let old_stream = old.open_bi("old").await?;
+        old_b.close("restart");
+        old.closed().await;
+        old_b.closed().await;
+        let (new, new_b) = tokio::join!(
+            a.connect(link(A, B, &b), WAIT),
+            b.connect(link(B, A, &a), WAIT)
+        );
+        let (new, new_b) = (new?, new_b?);
+        assert!(!new.same(&old));
+        let (mut send, _recv) = new.open_bi("new").await?;
+        drop(old_stream);
+        drop((old, old_b));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!((new.close_reason(), new_b.close_reason()), (None, None));
+        send.write_all(b"x").await?;
+        send.finish().await?;
+        let (_, _send, mut recv) = new_b.accept_bi().await?;
+        assert_eq!(recv.read_to_end(4).await?, b"x".to_vec());
         Ok(())
     }
 

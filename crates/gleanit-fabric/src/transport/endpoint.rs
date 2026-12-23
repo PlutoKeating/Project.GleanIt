@@ -513,11 +513,19 @@ impl Endpoint {
                     .unwrap_or_default(),
                 remote_candidates: addrs.to_vec(),
             };
-            match self.0.transport.connect(link, timeout).await {
-                Ok(conn) => {
-                    // 同一条对等连接可能同时被两个调用者拿到；`admit` 对重复的句柄是幂等的。
-                    self.admit(conn).await?;
-                }
+            // 建连与身份确认在端点自己的运行时里做完，不随调用者的等待一起取消：
+            // 对端可能正用着同一条连接，调用者等不及就丢掉它会把对端也断开。
+            let endpoint = self.clone();
+            let dialed = self.0.runtime.spawn(async move {
+                let conn = endpoint.0.transport.connect(link, timeout).await?;
+                // 同一条对等连接可能同时被两个调用者拿到；`admit` 对重复的句柄是幂等的。
+                endpoint.admit(conn).await
+            });
+            match dialed
+                .await
+                .unwrap_or_else(|_| Err(closed_error("endpoint stopped")))
+            {
+                Ok(()) => {}
                 // 对等连接已连通但身份确认还在进行（或刚被对端发起）：等它登记或结束。
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => waiting.await,
                 Err(e) => return Err(e),
@@ -528,9 +536,10 @@ impl Endpoint {
     /// 确认对端身份，登记对等连接并开始分发它的入站流。
     async fn admit(&self, conn: Connection) -> io::Result<()> {
         let peer = conn.peer();
+        let _turn = conn.admitting().await;
         if lock(&self.0.peers)
             .get(&peer)
-            .is_some_and(|l| l.conn.fingerprints() == conn.fingerprints())
+            .is_some_and(|l| l.conn.same(&conn))
         {
             return Ok(());
         }
@@ -539,7 +548,7 @@ impl Endpoint {
         if result.is_ok() {
             lock(&self.0.peers).insert(peer, PeerLink::new(conn.clone()));
             let inner = Arc::downgrade(&self.0);
-            self.0.runtime.spawn(Self::demux(inner, conn));
+            self.0.runtime.spawn(Self::demux(inner, conn.clone()));
         }
         self.0.changed.notify_waiters();
         result
@@ -558,9 +567,7 @@ impl Endpoint {
                     .close_reason()
                     .unwrap_or_else(|| String::from("peer disconnected"));
                 let mut peers = lock(&inner.peers);
-                if peers
-                    .get(&peer)
-                    .is_some_and(|l| l.conn.fingerprints() == conn.fingerprints())
+                if peers.get(&peer).is_some_and(|l| l.conn.same(&conn))
                     && let Some(link) = peers.remove(&peer)
                 {
                     for session in link.sessions.values() {
@@ -577,7 +584,7 @@ impl Endpoint {
                     let mut peers = lock(&inner.peers);
                     peers
                         .get(&peer)
-                        .is_some_and(|l| l.conn.fingerprints() == conn.fingerprints())
+                        .is_some_and(|l| l.conn.same(&conn))
                         .then(|| peers.remove(&peer))
                         .flatten()
                 };
