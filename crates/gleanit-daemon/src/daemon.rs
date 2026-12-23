@@ -14,11 +14,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-mod ingress_admission;
-pub(crate) use ingress_admission::{AdmissionPhase, IngressTarget};
-
-use gleanit_channels::ChannelHealth;
-use gleanit_crypto::PackCompartment;
 use gleanit_crypto::{
     AccountRootKey, DeviceIdentity, EpochKey, EpochKeyRing, hex_decode_fixed, hex_encode,
 };
@@ -32,8 +27,8 @@ use gleanit_harness::{
     DiscoveryConfig, GatewayConfig, GatewayServerHandle, GatewaySessionConfig,
     GatewayUpstreamEndpoints, HarnessDriver, HarnessHost, HarnessLaunchContext,
     HttpsUpstreamTransport, LoopbackGateway, McpBridgeSession, OpenCodeDriver, PiDriver,
-    SandboxLaunchBinding, WorktreeManager, discover_coding_agents, ensure_secure_private_dir,
-    host_oauth_available, prepare_stripped_oauth_stubs, serve_mcp_http_loopback,
+    SandboxLaunchBinding, WorktreeManager, ensure_secure_private_dir, host_oauth_available,
+    prepare_stripped_oauth_stubs, serve_mcp_http_loopback,
 };
 use gleanit_kernel::{
     BlindKernel, CapabilityDescriptor, CapabilityInvocation, CapabilityOrigin, CapabilitySet,
@@ -50,7 +45,6 @@ use gleanit_spine::{
 use gleanit_types::{AgentId, DeviceId, Epoch, GleanItError, HlcTimestamp, Result, RunId};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::fabric::FabricStatus;
 use crate::local_ipc::{
@@ -206,10 +200,6 @@ pub struct DaemonStatus {
     pub sleep_phase: SleepPhase,
     /// 可选 fabric 段落（默认关闭时 `enabled=false, lease="disabled"`）。
     pub fabric: FabricStatus,
-    /// 当前已加入并构造 `openmls` 引擎的群房间数量。
-    pub group_rooms: usize,
-    /// 七大通道族的显式 opt-in 健康状态（默认全部关闭）。
-    pub channels: Vec<ChannelHealth>,
 }
 
 /// 委派一次受管运行：把一件要做完的事交给本机宿主（Coding Agent）在隔离 worktree 里完成，
@@ -1357,12 +1347,6 @@ fn register_standard_capabilities(kernel: &mut BlindKernel<RusqliteWalStore>) ->
             ExecutionSurface::PureMetadata,
             false,
         ),
-        (
-            "external.send",
-            SinkClass::HighRiskExternalWrite,
-            ExecutionSurface::ExternalChannel,
-            false,
-        ),
     ] {
         kernel.register_capability(CapabilityDescriptor {
             capability_id: String::from(cap_id),
@@ -1419,17 +1403,11 @@ fn is_executable_regular_file(path: &Path) -> bool {
 }
 
 pub(crate) struct DaemonMutableState {
-    /// Fences ingress after an actual atomic-append unknown outcome until reopen.
-    ingress_recovery_required: bool,
     pub(crate) kernel: BlindKernel<RusqliteWalStore>,
     pub(crate) conscience: Conscience,
     pub(crate) graph: SerpentineGraph,
     pub(crate) arbiter: ConscienceArbiter,
     pub(crate) persisted: PersistedSovereignState,
-    pub(crate) group: crate::group::GroupRoomRuntime,
-    pub(crate) channels: crate::channels::ChannelRuntime,
-    /// 领域包运行时：默认 `personal-companion`，切换留痕并持久化。
-    pub(crate) domains: crate::domains::DomainRuntime,
 }
 
 impl DaemonMutableState {
@@ -1617,79 +1595,7 @@ impl SharedDaemonCore {
     pub(crate) fn set_account_direct(&self, direct: Arc<crate::fabric::RegistryDirect>) {
         let _ = self.direct.set(direct);
     }
-    pub(crate) fn group_room_ids(&self) -> Result<Vec<String>> {
-        let guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-            detail: String::from("daemon lock poisoned"),
-        })?;
-        Ok(guard
-            .group
-            .summaries()
-            .into_iter()
-            .map(|summary| summary.room_id)
-            .collect())
-    }
 
-    pub(crate) fn group_sync_plan(&self, room: &str) -> Result<Option<crate::group::SyncPlan>> {
-        let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-            detail: String::from("daemon lock poisoned"),
-        })?;
-        guard.group.sync_plan(room)
-    }
-
-    pub(crate) fn apply_group_prepared(&self, prepared: crate::group::PreparedSync) -> Result<()> {
-        let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-            detail: String::from("daemon lock poisoned"),
-        })?;
-        let DaemonMutableState {
-            ref mut group,
-            ref mut kernel,
-            ..
-        } = *guard;
-        group.apply_sync(prepared, kernel.spine_mut().store_mut())?;
-        Ok(())
-    }
-
-    pub(crate) fn group_owner_plan(
-        &self,
-        room: &str,
-    ) -> Result<Option<crate::group::OwnerCommitPlan>> {
-        let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-            detail: String::from("daemon lock poisoned"),
-        })?;
-        let DaemonMutableState {
-            ref mut group,
-            ref mut kernel,
-            ..
-        } = *guard;
-        group.plan_owner_commit(room, kernel.spine_mut().store_mut())
-    }
-
-    pub(crate) fn finish_group_owner_commit(
-        &self,
-        plan: crate::group::OwnerCommitPlan,
-        published: Result<Option<crate::group::AppliedSend>>,
-    ) -> Result<()> {
-        let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-            detail: String::from("daemon lock poisoned"),
-        })?;
-        let DaemonMutableState {
-            ref mut group,
-            ref mut kernel,
-            ..
-        } = *guard;
-        group.finish_owner_commit(plan, published, kernel.spine_mut().store_mut())
-    }
-
-    pub(crate) fn attach_group_backend(
-        &self,
-        backend: Option<Arc<crate::group_backend::GroupBackend>>,
-    ) -> Result<()> {
-        let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-            detail: String::from("daemon lock poisoned"),
-        })?;
-        guard.group.attach_backend(backend);
-        Ok(())
-    }
     pub(crate) fn account_enrollment(
         &self,
         access: &gleanit_fabric::metadata::AccountAccess<'_>,
@@ -1742,21 +1648,6 @@ impl SharedDaemonCore {
         )
         .map(Some)
         .map_err(|_| crate::network_account::error("enrollment integrity"))
-    }
-    /// 三段式群同步：短锁取计划 → 零锁拉取 → 短锁应用，再以同样形状完成群主提案提交。
-    /// Hub 网络 I/O 绝不在 `self.state` 锁内发生（保持 status/chat 亚秒响应）。
-    fn sync_group_room_phased(&self, room_id: &str) -> Result<crate::group::GroupRoomSummary> {
-        // The Account actor owns the runtime that bound the DirectIp node. Direct
-        // peer fetch must run there; this call is the single sync entry point.
-        if let Some(account) = self.account.get() {
-            account.call(crate::network_account::Command::GroupSync {
-                room: Some(room_id.to_owned()),
-            })?;
-        }
-        let guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-            detail: String::from("群状态锁中毒"),
-        })?;
-        guard.group.summary(room_id)
     }
 
     /// 账号作用域的 Registry DirectIp 节点与元数据租约视图。
@@ -1893,14 +1784,6 @@ impl SharedDaemonCore {
         self: &Arc<Self>,
         req: DelegateRunRequest,
     ) -> Result<DelegateRunResponse> {
-        self.execute_delegate_run(req, None)
-    }
-
-    fn execute_delegate_run(
-        self: &Arc<Self>,
-        req: DelegateRunRequest,
-        ingress: Option<(&str, RunId)>,
-    ) -> Result<DelegateRunResponse> {
         let now_ms = now_unix_ms();
         let bindings = default_authored_bindings();
 
@@ -1956,7 +1839,7 @@ impl SharedDaemonCore {
         let scratch_base = sandbox_scratch_root(self.runtime_info.agent_id);
         ensure_secure_private_dir(&scratch_base, Some(&self.config.gleanit_home))?;
         let wt_root = scratch_base.join("worktrees");
-        let worktree_seed_id = ingress.map_or_else(RunId::new_v4, |(_, id)| id);
+        let worktree_seed_id = RunId::new_v4();
         let wt_lease = WorktreeManager::create_detached(&target_repo, &wt_root, worktree_seed_id)?;
         let wt_dir = wt_lease.worktree_dir().to_path_buf();
 
@@ -1974,33 +1857,9 @@ impl SharedDaemonCore {
                 now_ms,
             )?;
             let title = format!("worker-code: {}", req.task);
-            let run = match ingress {
-                Some((_, id)) => {
-                    guard
-                        .kernel
-                        .ensure_commit_run(id, title, Some(wt_dir.clone()), now_ms)?
-                }
-                None => guard
-                    .kernel
-                    .spawn_commit_run(title, Some(wt_dir.clone()), now_ms)?,
-            };
-            if ingress.is_some() {
-                if run.status != gleanit_kernel::RunStatus::Active {
-                    return Err(GleanItError::PermissionDenied {
-                        detail: "ingress run is already terminal".into(),
-                    });
-                }
-                if run
-                    .checkpoint_lock
-                    .as_ref()
-                    .and_then(|cp| cp.workspace_tree_blake3)
-                    != Some(gleanit_kernel::compute_workspace_tree_blake3(&wt_dir)?)
-                {
-                    return Err(GleanItError::IntegrityViolation {
-                        detail: "ingress run workspace changed before dispatch".into(),
-                    });
-                }
-            }
+            let run = guard
+                .kernel
+                .spawn_commit_run(title, Some(wt_dir.clone()), now_ms)?;
             let _ = guard.kernel.authorize_capability(
                 PrincipalRole::Worker,
                 Some(run.run_id),
@@ -2145,9 +2004,6 @@ impl SharedDaemonCore {
             mcp_endpoint_url: Some(mcp_server.endpoint_url().to_owned()),
         };
 
-        if let Some((business_id, id)) = ingress {
-            self.ingress_dispatch_started(business_id, id)?;
-        }
         let worker_outcome_res = if self.config.worker_binary_override.is_some() {
             AcpJsonRpcDriver::new(selected_kind).execute_turn(&launch_ctx, &req.task)
         } else {
@@ -2272,8 +2128,7 @@ impl SharedDaemonCore {
                     status.network.as_ref().map(|network| network.state.clone())
                 });
                 let account_state = account_status.as_ref().map(|status| status.state.clone());
-                let (witness_epoch, lease_holder) = self.channel_lease_anchor();
-                let Ok(mut guard) = self.state.lock() else {
+                let Ok(guard) = self.state.lock() else {
                     return (
                         IpcResponse::Error {
                             code: String::from("STORAGE_ERROR"),
@@ -2289,12 +2144,6 @@ impl SharedDaemonCore {
                     .list_all_events()
                     .map(|v| v.len())
                     .unwrap_or(0);
-                let _ = guard.channels.reconcile_lease_for_local(
-                    witness_epoch,
-                    &lease_holder,
-                    &self.runtime_info.device_id.to_string(),
-                );
-                let channel_health = guard.channels.health();
                 let status = DaemonStatus {
                     pid: self.runtime_info.pid,
                     agent_id: guard.kernel.spine().agent_id(),
@@ -2330,8 +2179,6 @@ impl SharedDaemonCore {
                         }
                         status
                     },
-                    group_rooms: guard.group.room_count(),
-                    channels: channel_health,
                 };
                 (IpcResponse::Status(Box::new(status)), false)
             }
@@ -2657,432 +2504,6 @@ impl SharedDaemonCore {
                 }
                 fabric_disabled_response()
             }
-            IpcRequest::GroupCreate {
-                room_id,
-                secrecy_level,
-            } => {
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                let DaemonMutableState {
-                    ref mut group,
-                    ref mut kernel,
-                    ..
-                } = *guard;
-                match group.create(&room_id, secrecy_level, kernel.spine_mut().store_mut()) {
-                    Ok(summary) => (IpcResponse::GroupRoom(summary), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::GroupInviteKeyPackage { room_id } => {
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                match guard.group.invite_key_package(&room_id) {
-                    Ok(outcome) => (IpcResponse::GroupInvite(outcome), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::GroupAddMember {
-                room_id,
-                key_package_b64,
-                agent_id,
-                as_steward,
-            } => {
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                let DaemonMutableState {
-                    ref mut group,
-                    ref mut kernel,
-                    ..
-                } = *guard;
-                match group.add_member(
-                    &room_id,
-                    &key_package_b64,
-                    agent_id,
-                    as_steward,
-                    kernel.spine_mut().store_mut(),
-                ) {
-                    Ok(outcome) => (IpcResponse::GroupInvite(outcome), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::GroupJoin {
-                room_id,
-                handoff_b64,
-            } => {
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                let DaemonMutableState {
-                    ref mut group,
-                    ref mut kernel,
-                    ..
-                } = *guard;
-                match group.join(&room_id, &handoff_b64, kernel.spine_mut().store_mut()) {
-                    Ok(summary) => (IpcResponse::GroupRoom(summary), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::GroupLeave { room_id } => {
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                let DaemonMutableState {
-                    ref mut group,
-                    ref mut kernel,
-                    ..
-                } = *guard;
-                match group.leave(&room_id, kernel.spine_mut().store_mut()) {
-                    Ok(outcome) => (IpcResponse::GroupLeave(outcome), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::GroupSync { room_id } => match self.sync_group_room_phased(&room_id) {
-                Ok(summary) => (IpcResponse::GroupRoom(summary), false),
-                Err(err) => ipc_error_response(err),
-            },
-            IpcRequest::GroupConsume { room_id } => {
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                match guard.group.consume_semantic_watermark(&room_id) {
-                    Ok(summary) => (IpcResponse::GroupRoom(summary), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::GroupRead {
-                room_id,
-                ciphertext_b64,
-                delivered_seq,
-                peek,
-            } => {
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                let DaemonMutableState {
-                    ref mut group,
-                    ref mut kernel,
-                    ..
-                } = *guard;
-                match group.decrypt_room_message(
-                    &room_id,
-                    &ciphertext_b64,
-                    delivered_seq,
-                    !peek,
-                    kernel.spine_mut().store_mut(),
-                ) {
-                    Ok(text) => (IpcResponse::GroupPlaintext { text }, false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::GroupHistory {
-                room_id,
-                after,
-                limit,
-            } => {
-                // 短锁取计划 → 零锁拉取：Hub 网络 I/O 绝不在内核状态锁内。
-                let plan = {
-                    let Ok(mut guard) = self.state.lock() else {
-                        return ipc_lock_error();
-                    };
-                    match guard.group.history_plan(&room_id) {
-                        Ok(plan) => plan,
-                        Err(err) => return ipc_error_response(err),
-                    }
-                };
-                let Some(plan) = plan else {
-                    return (IpcResponse::GroupHistory(Vec::new()), false);
-                };
-                match crate::group::GroupRoomRuntime::fetch_history(&plan, after, limit) {
-                    Ok(rows) => (IpcResponse::GroupHistory(rows), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::GroupQuarantine {
-                room_id,
-                server_seq,
-                reason,
-            } => {
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                let DaemonMutableState {
-                    ref mut group,
-                    ref mut kernel,
-                    ..
-                } = *guard;
-                let outcome = group.quarantine_commit(
-                    &room_id,
-                    server_seq,
-                    &reason,
-                    kernel.spine_mut().store_mut(),
-                );
-                if outcome.is_ok() {
-                    // 签名脊柱审计：与私有块同源内容，进入单写者事件链。
-                    let payload = serde_json::json!({
-                        "kind": "group_quarantine",
-                        "room_id": room_id,
-                        "server_seq": server_seq,
-                        "reason": reason,
-                    })
-                    .to_string();
-                    let _ = kernel.spine_mut().append_event(
-                        PackCompartment::Core,
-                        &payload,
-                        now_unix_ms(),
-                    );
-                }
-                match outcome {
-                    Ok(summary) => (IpcResponse::GroupRoom(summary), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::GroupList => {
-                let Ok(guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                (IpcResponse::GroupRooms(guard.group.summaries()), false)
-            }
-            IpcRequest::GroupMembers { room_id } => {
-                let Ok(guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                match guard.group.members(&room_id) {
-                    Ok(members) => (IpcResponse::GroupMembers(members), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::GroupSend {
-                room_id,
-                text,
-                mentions,
-                sender_kind,
-                human_typing_active,
-                kind,
-                parent_seq,
-            } => {
-                let sender_kind = match sender_kind {
-                    crate::local_ipc::GroupSenderWire::Owner => {
-                        gleanit_group::floor_control::SenderKind::OwnerHuman
-                    }
-                    crate::local_ipc::GroupSenderWire::OtherHuman => {
-                        gleanit_group::floor_control::SenderKind::OtherHuman
-                    }
-                    crate::local_ipc::GroupSenderWire::PeerAgent => {
-                        gleanit_group::floor_control::SenderKind::PeerAgent
-                    }
-                };
-                // 阶段 1：短持锁完成纯本地准备。
-                let prepared = {
-                    let Ok(mut guard) = self.state.lock() else {
-                        return ipc_lock_error();
-                    };
-                    match guard.group.prepare_send(
-                        &room_id,
-                        &text,
-                        mentions,
-                        sender_kind,
-                        0,
-                        human_typing_active,
-                        &kind,
-                        parent_seq,
-                    ) {
-                        Ok(prepared) => prepared,
-                        Err(err) => return ipc_error_response(err),
-                    }
-                };
-                // 阶段 2：释放全局状态锁做网络 I/O，Hub 黑洞时不得阻塞 status/chat。
-                let pushed = crate::group::submit_prepared(&prepared);
-                let applied = pushed.as_ref().ok().and_then(|value| value.clone());
-                // 阶段 3：短持锁应用结果并持久化。
-                let finished = {
-                    let Ok(mut guard) = self.state.lock() else {
-                        return ipc_lock_error();
-                    };
-                    let DaemonMutableState {
-                        ref mut group,
-                        ref mut kernel,
-                        ..
-                    } = *guard;
-                    group.finish_send(prepared, applied, kernel.spine_mut().store_mut())
-                };
-                if matches!(&pushed, Err(GleanItError::WatermarkConflict { .. })) {
-                    // 冲突后立即重读：三段式同步（短锁计划 → 零锁拉取 → 短锁应用），
-                    // 绝不把 Hub 网络 I/O 塞进内核状态锁。
-                    let _ = self.sync_group_room_phased(&room_id);
-                }
-                match pushed {
-                    Err(err) => ipc_error_response(err),
-                    Ok(_) => match finished {
-                        Ok(outcome) => (IpcResponse::GroupSend(outcome), false),
-                        Err(err) => ipc_error_response(err),
-                    },
-                }
-            }
-            IpcRequest::GroupRevokeSteward {
-                room_id,
-                mls_identity,
-            } => {
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                let DaemonMutableState {
-                    ref mut group,
-                    ref mut kernel,
-                    ..
-                } = *guard;
-                match group.revoke_steward(
-                    &room_id,
-                    mls_identity.as_bytes(),
-                    kernel.spine_mut().store_mut(),
-                ) {
-                    Ok(outcome) => (IpcResponse::GroupRevokeSteward(outcome), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::ChannelList => {
-                let (witness_epoch, lease_holder) = self.channel_lease_anchor();
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_error_response(GleanItError::StorageError {
-                        detail: String::from("daemon lock poisoned"),
-                    });
-                };
-                let _ = guard.channels.reconcile_lease_for_local(
-                    witness_epoch,
-                    &lease_holder,
-                    &self.runtime_info.device_id.to_string(),
-                );
-                (IpcResponse::Channels(guard.channels.health()), false)
-            }
-            IpcRequest::ChannelEnable { channel } => {
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_error_response(GleanItError::StorageError {
-                        detail: String::from("daemon lock poisoned"),
-                    });
-                };
-                match guard.channels.enable(&channel) {
-                    Ok(health) => (IpcResponse::ChannelUpdate(health), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::ChannelDisable { channel } => {
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_error_response(GleanItError::StorageError {
-                        detail: String::from("daemon lock poisoned"),
-                    });
-                };
-                match guard.channels.disable(&channel) {
-                    Ok(health) => (IpcResponse::ChannelUpdate(health), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::ChannelDeliver {
-                channel,
-                destination,
-                text,
-            } => {
-                let now_ms = now_unix_ms();
-                let (witness_epoch, lease_holder) = self.channel_lease_anchor();
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_error_response(GleanItError::StorageError {
-                        detail: String::from("daemon lock poisoned"),
-                    });
-                };
-                if !guard.channels.is_enabled(&channel) {
-                    return ipc_error_response(GleanItError::invalid_id(
-                        "ChannelId",
-                        format!("通道 {channel} 未启用"),
-                    ));
-                }
-                if matches!(guard.kernel.lease_posture(), LeasePosture::PartitionLocal) {
-                    // 两态围栏：非幂等公网外发只入 Outbox，绝不在无见证纪元下发出。
-                    let idempotency_key = format!("channel-send:{}", Uuid::new_v4());
-                    let mut invocation = CapabilityInvocation::new(
-                        "external.send",
-                        serde_json::json!({
-                            "channel": channel,
-                            "destination": destination,
-                            "text": text,
-                            "idempotency_key": idempotency_key,
-                        })
-                        .to_string(),
-                    );
-                    invocation.idempotency_key = Some(idempotency_key);
-                    let _ = guard.kernel.authorize_capability(
-                        PrincipalRole::Worker,
-                        None,
-                        CapabilitySet::All,
-                        ScopeChain::unrestricted(),
-                        default_authored_bindings(),
-                        &invocation,
-                        now_ms,
-                    );
-                    if !lease_holder.trim().is_empty()
-                        && lease_holder != self.runtime_info.device_id.to_string()
-                    {
-                        return ipc_error_response(GleanItError::PermissionDenied {
-                            detail: format!(
-                                "通道 {channel} 外发已暂存 Outbox，但当前 Router holder 为 {lease_holder}，本机无有状态通道发送权"
-                            ),
-                        });
-                    }
-                    return ipc_error_response(GleanItError::PartitionRestricted {
-                        detail: format!(
-                            "通道 {channel} 外发已暂存 Outbox：当前处于断网分区本地租约，重获 witness_epoch 后将自动对账投递"
-                        ),
-                    });
-                }
-                let _ = guard.channels.reconcile_lease_for_local(
-                    witness_epoch,
-                    &lease_holder,
-                    &self.runtime_info.device_id.to_string(),
-                );
-                if let Err(err) = guard.channels.authorize_send(&channel) {
-                    return ipc_error_response(err);
-                }
-                let destination = destination.unwrap_or_default();
-                match guard.channels.deliver(&channel, &destination, &text) {
-                    Ok(report) => (IpcResponse::ChannelDelivery(report), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::DomainList => {
-                let Ok(guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                (
-                    IpcResponse::DomainPacks {
-                        packs: guard.domains.list(),
-                        repair_report: guard.domains.repair_report().map(String::from),
-                    },
-                    false,
-                )
-            }
-            IpcRequest::DomainShow { id } => {
-                let Ok(guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                match guard.domains.show(&id) {
-                    Ok(view) => (IpcResponse::DomainPack(Box::new(view)), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::DomainUse { id } => {
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                let DaemonMutableState {
-                    ref mut domains,
-                    ref mut kernel,
-                    ..
-                } = *guard;
-                match domains.use_pack(&id, now_unix_ms(), "glit domain use", kernel.spine_mut()) {
-                    Ok(outcome) => (IpcResponse::DomainActivated(Box::new(outcome)), false),
-                    Err(err) => ipc_error_response(err),
-                }
-            }
             IpcRequest::Shutdown => {
                 if let Ok(mut guard) = self.state.lock() {
                     let _ = guard
@@ -3112,16 +2533,6 @@ fn ipc_error_response(err: GleanItError) -> (IpcResponse, bool) {
         IpcResponse::Error {
             code: String::from(err.code().as_str()),
             detail: err.to_string(),
-        },
-        false,
-    )
-}
-
-fn ipc_lock_error() -> (IpcResponse, bool) {
-    (
-        IpcResponse::Error {
-            code: String::from("STORAGE_ERROR"),
-            detail: String::from("daemon lock poisoned"),
         },
         false,
     )
@@ -3607,15 +3018,6 @@ impl GleanItDaemon {
         let arbiter = ConscienceArbiter::new(Epoch::new(1));
         let core_holder: Arc<Mutex<Option<Arc<SharedDaemonCore>>>> = Arc::new(Mutex::new(None));
 
-        // 群房间运行时：每加入一个群即构造独立 openmls 引擎 + ANP-P9 门禁 + 水位线屏障。
-        let mut group_runtime = crate::group::GroupRoomRuntime::new(
-            config.gleanit_home.clone(),
-            persisted.agent_id,
-            persisted.device_id,
-            persisted.ed25519_seed_hex.clone(),
-        );
-        group_runtime.restore(kernel.spine().store())?;
-
         struct DeferredHandler {
             slot: Arc<Mutex<Option<Arc<SharedDaemonCore>>>>,
         }
@@ -3653,13 +3055,6 @@ impl GleanItDaemon {
             ..placeholder_info
         };
 
-        let glit_home = config.gleanit_home.clone();
-        let channel_runtime = crate::channels::ChannelRuntime::load(&config.gleanit_home)?;
-        let domain_runtime =
-            crate::domains::DomainRuntime::load_or_init(&glit_home, agent_id, kernel.spine_mut())?;
-        if let Some(report) = domain_runtime.repair_report() {
-            eprintln!("gleanitd: 领域包审计已按脊柱签名事件重建: {report}");
-        }
         let registry_view = Some(registry.clone());
         let shared_core = Arc::new(SharedDaemonCore {
             config,
@@ -3668,15 +3063,11 @@ impl GleanItDaemon {
             harness_host,
             gateway_base_url,
             state: Mutex::new(DaemonMutableState {
-                ingress_recovery_required: false,
                 kernel,
                 conscience,
                 graph,
                 arbiter,
                 persisted,
-                group: group_runtime,
-                channels: channel_runtime,
-                domains: domain_runtime,
             }),
             host_sessions: crate::host_sessions::HostSessionRegistry::default(),
             approvals: crate::approvals::ApprovalQueue::default(),
@@ -3855,11 +3246,6 @@ pub fn import_v1_offline_or_via_ipc(
     )?;
     save_graph_snapshot(glit_home, &mut persisted, &graph)?;
     Ok((report, false))
-}
-
-#[allow(dead_code)]
-fn _discovery_reexport_guard() {
-    let _ = discover_coding_agents;
 }
 
 #[cfg(test)]

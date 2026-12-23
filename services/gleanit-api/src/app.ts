@@ -18,8 +18,6 @@ import { createReleases } from "@plutokeating/release-kit/server";
 import releaseConfig from "../../../release-kit.json";
 import { registryRoute } from "./registry";
 import { onboardingRoute } from './onboarding';
-import { ingressRoute } from './ingress';
-import { groupsRoute } from './groups';
 
 const releases = createReleases(parseConfig(releaseConfig));
 
@@ -138,12 +136,6 @@ export function makeApp(env: Env): Hono<AppEnv> {
     app.get("/api/agents/:agent/roster", requireAuth, requireScope("gleanit.devices.read"), registryRoute);
     app.post("/api/agents/:agent/roster", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
     app.post("/api/agents/:agent/lease", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
-    app.get('/api/agents/:agent/ingress/:source', requireAuth, requireScope('gleanit.devices.read'), ingressRoute);
-    app.post('/api/agents/:agent/ingress/:source', requireAuth, requireScope('gleanit.devices.write'), ingressRoute);
-    for (const resource of ['key', 'members', 'intents', 'candidates', 'presence', 'invitations/:invitation'])
-      app.get(`/api/agents/:agent/groups/:room/${resource}`, requireAuth, requireScope('gleanit.devices.read'), groupsRoute);
-    for (const resource of ['intents', 'candidates', 'presence'])
-      app.post(`/api/agents/:agent/groups/:room/${resource}`, requireAuth, requireScope('gleanit.devices.write'), groupsRoute);
     app.post("/api/agents/:agent/discovery", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
     app.post("/api/agents/:agent/rendezvous", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
     app.get("/api/devices", requireAuth, requireScope("gleanit.devices.read"), accountMetadataRoute);

@@ -1,7 +1,5 @@
 use super::operation::{Operation, Phase};
 use super::*;
-#[path = "ingress.rs"]
-pub(super) mod ingress;
 #[path = "node.rs"]
 pub(super) mod node;
 #[path = "pairing.rs"]
@@ -55,7 +53,6 @@ struct Actor {
     status: Arc<Mutex<Status>>,
     network: Option<node::Network>,
     pair_installed: std::collections::BTreeMap<String, Checkpoint>,
-    ingress: std::collections::BTreeMap<String, ingress::SourceSlot>,
 }
 pub(crate) fn start(
     core: &Arc<SharedDaemonCore>,
@@ -97,7 +94,6 @@ pub(crate) fn start(
         error: None,
         network: None,
         pair: None,
-        ingress: Vec::new(),
     }));
     let actor = Actor {
         home,
@@ -115,10 +111,8 @@ pub(crate) fn start(
         status: status.clone(),
         network: None,
         pair_installed: Default::default(),
-        ingress: Default::default(),
     };
     actor.refresh_pair_view()?;
-    actor.refresh_ingress_view()?;
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Request>(8);
     let (cancel, mut cancellations) = tokio::sync::mpsc::channel::<Request>(8);
     let (stop, stopped) = tokio::sync::oneshot::channel();
@@ -145,12 +139,6 @@ pub(crate) fn start(
                         _ = interval.tick() => {
                             actor.expire();
                             if let Err(e) = actor.refresh_pair_view() { actor.failed(&e); }
-                            if let Err(e) = actor.drain_ingress_business() { actor.failed(&e); }
-                            if actor.session.is_some()
-                                && let Err(e) = actor.sync_groups(None).await
-                            {
-                                eprintln!("gleanitd group sync: {e}");
-                            }
                             if actor.session.is_some() && actor.attempt.is_none() && actor.operation.status().is_none() {
                                 match perform(&mut actor, Command::Refresh, &mut cancellations).await {
                                     Outcome::Done(Err(e)) => actor.failed(&e),
@@ -180,7 +168,6 @@ pub(crate) fn start(
             // on this same thread. No detached account tasks survive shutdown.
             tokio::select! { _ = stopped => {}, _ = work => {} }
             actor.view.clear();
-            if let Err(e) = actor.reset_ingress().await { eprintln!("gleanitd ingress shutdown: {e}"); }
             if let Some(mut network) = actor.network.take() && let Err(e) = network.stop().await { eprintln!("gleanitd peer shutdown: {e}"); }
         });
     }).map_err(|_| error("thread unavailable"))?;
@@ -314,52 +301,11 @@ impl Actor {
             self.attempt = None;
         }
     }
-    async fn sync_groups(&mut self, only: Option<&str>) -> Result<()> {
-        let core = self.core.upgrade().ok_or_else(|| error("stopped"))?;
-        let rooms = core.group_room_ids()?;
-        for room in rooms {
-            if only.is_some_and(|wanted| wanted != room) {
-                continue;
-            }
-            let Some(plan) = core.group_sync_plan(&room)? else {
-                continue;
-            };
-            if let Ok(addr) = plan.backend.context.node.node.endpoint_addr() {
-                let candidates: Vec<String> = addr.ip_addrs().map(ToString::to_string).collect();
-                let _ = plan.backend.publish_presence(&room, candidates).await;
-            }
-            let _ = plan.backend.presence(&room).await;
-            let fetched = match plan.backend.fetch(&plan.plan).await {
-                Ok(fetched) => fetched,
-                Err(error) => {
-                    eprintln!("gleanitd group sync {room}: {error}");
-                    continue;
-                }
-            };
-            let prepared = crate::group::PreparedSync {
-                room_id: plan.room_id.clone(),
-                commits: fetched.commits,
-                head_group_seq: fetched.head.seq,
-                after_seq: fetched.after_seq,
-                backend: plan.backend.clone(),
-                waiting: fetched.waiting,
-            };
-            core.apply_group_prepared(prepared)?;
-            if let Some(owner) = core.group_owner_plan(&room)? {
-                let published =
-                    crate::group::GroupRoomRuntime::publish_owner_commit_async(&owner).await;
-                core.finish_group_owner_commit(owner, published)?;
-            }
-        }
-        Ok(())
-    }
 
     async fn command(&mut self, command: Command) -> Result<Reply> {
         self.expire();
         match command {
             Command::Pair(command) => return Box::pin(self.pair_command(command)).await,
-            Command::Ingress(command) => return Box::pin(self.ingress_command(command)).await,
-            Command::GroupSync { room } => Box::pin(self.sync_groups(room.as_deref())).await?,
             Command::Status => {}
             Command::Begin { deployment, port } => {
                 if self.attempt.is_some() {
@@ -497,14 +443,6 @@ impl Actor {
     }
 
     async fn reconcile(&mut self, passphrase: Option<&str>, mutation: bool) -> Result<()> {
-        let result = Box::pin(self.reconcile_inner(passphrase, mutation)).await;
-        if result.is_err() {
-            self.reset_ingress().await?;
-        }
-        result
-    }
-
-    async fn reconcile_inner(&mut self, passphrase: Option<&str>, mutation: bool) -> Result<()> {
         // Durable local cleanup/replay is not contingent on any account request,
         // remote page or lease. The reviewed engine repeats it between peer turns.
         self.core
@@ -717,7 +655,6 @@ impl Actor {
             self.network = Some(network);
             refreshed?;
             self.restore_offer(&snapshot).await?;
-            self.install_ingress(&access).await?;
             let session = self.session.clone().ok_or_else(|| error("auth_required"))?;
             let access = session.access().await.map_err(session_error)?;
             registry.update_access(access.metadata(), access.access_token())?;
@@ -728,22 +665,16 @@ impl Actor {
             {
                 Ok(grant) => {
                     self.view.set(grant.clone(), start);
-                    self.refresh_ingress(&access, &snapshot, &grant, start)
-                        .await?;
                 }
                 Err(GleanItError::CredentialRejected { .. }) => {
-                    self.stop_ingress().await?;
                     let _ = session
                         .refresh_rejected(access.generation())
                         .await
                         .map_err(session_error)?;
                 }
-                Err(_) => {
-                    self.stop_ingress().await?;
-                } // actual lease refusal fences source I/O
+                Err(_) => {} // actual lease refusal fences source I/O
             }
         } else {
-            self.reset_ingress().await?;
             if let Some(mut network) = self.network.take() {
                 network.stop().await?;
             }

@@ -8,12 +8,8 @@
 //! require the full independently read fingerprint with `verify_confirmation`.
 
 mod dto;
-pub mod groups;
-pub mod ingress;
 mod json;
 mod transport;
-#[path = "metadata/ingress/wire.rs"]
-mod wire;
 pub use dto::*;
 
 use crate::{

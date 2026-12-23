@@ -17,20 +17,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use gleanit_group::floor_control::Mention;
 use gleanit_harness::DiscoveryReport;
 use gleanit_spine::V1ImportReport;
-use gleanit_types::{AgentId, GleanItError, Result};
+use gleanit_types::{GleanItError, Result};
 use serde::{Deserialize, Serialize};
-
-use gleanit_channels::{ChannelHealth, DeliveryReport};
 
 use crate::daemon::{DaemonRuntimeInfo, DaemonStatus, DelegateRunRequest, DelegateRunResponse};
 use crate::fabric::FabricNodesReport;
-use crate::group::{
-    GroupInviteOutcome, GroupLeaveOutcome, GroupMemberView, GroupRevokeOutcome, GroupRoomSummary,
-    GroupSendOutcome,
-};
 use crate::host_sessions::HostStatusLineView;
 use crate::web_console::WebConsole;
 
@@ -226,121 +219,7 @@ pub enum IpcRequest {
     },
     /// `glit nodes`：列出 fabric 对等节点、路径类型与当前 Router 租约持有者。
     FabricNodes,
-    /// `glit group create`：创建零知识群房间并构造本地 openmls 引擎。
-    GroupCreate {
-        room_id: String,
-        secrecy_level: u8,
-    },
-    /// `glit group invite --room <id>`：打印本成员一次性 KeyPackage 交接包。
-    GroupInviteKeyPackage {
-        room_id: String,
-    },
-    /// `glit group invite --room <id> --key-package <b64>`：消费远端 KeyPackage，
-    /// 返回只含邀请元数据与直连提示的 Join 交接包（Welcome 留待 DirectIp 取回）。
-    GroupAddMember {
-        room_id: String,
-        key_package_b64: String,
-        agent_id: AgentId,
-        as_steward: bool,
-    },
-    /// `glit group join --room <id> --handoff <b64>`。交接包只含邀请元数据、摘要与
-    /// 发起端直连地址；Welcome/ratchet 由本机经受限 DirectIp 向发起端取回。
-    GroupJoin {
-        room_id: String,
-        handoff_b64: String,
-    },
-    /// `glit group leave --room <id>`。
-    GroupLeave {
-        room_id: String,
-    },
-    /// `glit group sync --room <id>`：重读至 Hub 真头并应用 MLS 消息。
-    GroupSync {
-        room_id: String,
-    },
-    /// `glit group consume --room <id>`：显式消费未读语义行（约束/点名追问/打断）。
-    GroupConsume {
-        room_id: String,
-    },
-    /// `glit group read --room <id> --ciphertext <b64> [--peek]`：解密一条群应用消息。
-    GroupRead {
-        room_id: String,
-        ciphertext_b64: String,
-        /// 该密文在 Hub 群日志中的 server_seq（消费只推进到该行）。
-        #[serde(default)]
-        delivered_seq: Option<u64>,
-        /// 只读不消费语义水位线（默认读取即消费）。
-        #[serde(default)]
-        peek: bool,
-    },
-    /// `glit group history --room <id> --after <seq> --limit <n>`：取回历史密文行。
-    GroupHistory {
-        room_id: String,
-        after: u64,
-        limit: u32,
-    },
-    /// `glit group quarantine --room <id> --seq <n> --reason <text>`：群主审计隔离坏提交。
-    GroupQuarantine {
-        room_id: String,
-        server_seq: u64,
-        reason: String,
-    },
-    /// `glit group list`。
-    GroupList,
-    /// `glit group members --room <id>`。
-    GroupMembers {
-        room_id: String,
-    },
-    /// `glit channel list` / `glit channel status`：列出通道健康状态。
-    ChannelList,
-    /// `glit channel enable --name <channel>`：显式 opt-in 单通道。
-    ChannelEnable {
-        channel: String,
-    },
-    /// `glit channel disable --name <channel>`：显式停用并关闭长连接。
-    ChannelDisable {
-        channel: String,
-    },
-    /// `glit channel send <channel> --text <...> [--to <dest>]`：商品化出站发送。
-    ChannelDeliver {
-        channel: String,
-        destination: Option<String>,
-        text: String,
-    },
-    /// `glit domain list`：列出已装载的五大首发领域包与当前活动包。
-    DomainList,
-    /// `glit domain show <id>`：查看领域包种子良知、客观校验规则与监护人安全信封。
-    DomainShow {
-        id: String,
-    },
-    /// `glit domain use <id>`：切换本 Agent 活动领域包（写入切换审计）。
-    DomainUse {
-        id: String,
-    },
-    /// `glit group send --room <id> --text <...>`。
-    GroupSend {
-        room_id: String,
-        text: String,
-        mentions: Vec<Mention>,
-        sender_kind: GroupSenderWire,
-        human_typing_active: bool,
-        kind: String,
-        parent_seq: u64,
-    },
-    /// `glit group revoke-steward --room <id> --identity <mls-identity>`。
-    GroupRevokeSteward {
-        room_id: String,
-        mls_identity: String,
-    },
     Shutdown,
-}
-
-/// 群发言者类型线格式（避免 CLI 传裸字符串）。
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GroupSenderWire {
-    Owner,
-    OtherHuman,
-    PeerAgent,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -395,35 +274,6 @@ pub enum IpcResponse {
     },
     ImportV1(V1ImportReport),
     FabricNodes(Box<FabricNodesReport>),
-    GroupRooms(Vec<GroupRoomSummary>),
-    GroupRoom(GroupRoomSummary),
-    GroupInvite(GroupInviteOutcome),
-    GroupMembers(Vec<GroupMemberView>),
-    GroupLeave(GroupLeaveOutcome),
-    GroupSend(GroupSendOutcome),
-    GroupRevokeSteward(GroupRevokeOutcome),
-    /// 解密后的群应用消息明文。
-    GroupPlaintext {
-        text: String,
-    },
-    /// 群历史行（密文与元数据）。
-    GroupHistory(Vec<crate::group::GroupHistoryRow>),
-    /// 通道健康行（默认全部关闭）。
-    Channels(Vec<ChannelHealth>),
-    /// 单通道启用/停用后的最新健康行。
-    ChannelUpdate(ChannelHealth),
-    /// 单次通道出站投递回执。
-    ChannelDelivery(DeliveryReport),
-    /// 已装载领域包摘要列表（含当前活动标记与可能的审计修复说明）。
-    DomainPacks {
-        packs: Vec<crate::domains::DomainPackSummary>,
-        #[serde(default)]
-        repair_report: Option<String>,
-    },
-    /// 领域包完整视图（良知种子 + 校验规则 + 监护人信封）。
-    DomainPack(Box<crate::domains::DomainPackView>),
-    /// 领域包切换裁决回执（真实切换带审计，重复切换为幂等空操作）。
-    DomainActivated(Box<gleanit_domains::PackSwitchOutcome>),
     Error {
         code: String,
         detail: String,

@@ -5,12 +5,8 @@
 
 pub mod account_session;
 pub mod approvals;
-pub mod channels;
 pub mod daemon;
-pub mod domains;
 pub mod fabric;
-pub mod group;
-pub mod group_backend;
 pub mod host_connect;
 pub mod host_connect_codex;
 pub mod host_connect_dsh;
@@ -18,7 +14,6 @@ pub mod host_connect_opencode;
 pub mod host_hook;
 pub mod host_mcp;
 pub mod host_sessions;
-pub mod ingress_runtime;
 pub mod jellit_behavior;
 pub mod local_ipc;
 pub mod network_account;
@@ -39,18 +34,12 @@ mod transcript;
 pub mod version_gate;
 pub mod web_console;
 
-pub use channels::{ChannelRuntime, LocalIntentSpool};
 pub use daemon::{
     DaemonConfig, DaemonHandle, DaemonRuntimeInfo, DaemonStatus, DelegateRunRequest,
     DelegateRunResponse, GleanItDaemon, export_offline_or_via_ipc, import_v1_offline_or_via_ipc,
     resolve_gleanit_home, resolve_web_console_dir, restore_offline,
 };
-pub use domains::{DomainPackSummary, DomainPackView, DomainRuntime};
 pub use fabric::{FabricNodesReport, FabricPeerRow, FabricStatus};
-pub use group::{
-    GroupInviteOutcome, GroupLeaveOutcome, GroupMemberView, GroupRevokeOutcome, GroupRoomRuntime,
-    GroupRoomSummary, GroupSendOutcome, base64_decode, base64_encode,
-};
 pub use local_ipc::{IpcClient, IpcRequest, IpcResponse, validate_loopback_host_and_origin};
 pub use platform_crypto::{decrypt_json_envelope, decrypt_wecom};
 pub use sea_governance::DirectiveDraft;

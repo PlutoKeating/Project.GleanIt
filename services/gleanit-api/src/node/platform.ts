@@ -84,15 +84,9 @@ export async function openNodePlatform(home: string) {
       try { return await fn(); } finally { refreshTimer(); }
     });
     const db = new SqliteDb(connection, schedule);
-    // Already inside the global SQL queue: never enqueue another account/room task.
-    const group = (request: Request): Promise<Response> => {
-      const [, kind, authority, room] = new URL(request.url).pathname.split('/');
-      if (kind !== 'group') return Promise.resolve(new Response(null, { status: 403 }));
-      return new Registry({ exclusive: fn => fn({ db: SqliteDb.exclusive(connection), storage: new SqliteStorage(connection, `group:${authority}:${room}`) }) }).fetch(request);
-    };
     const runtime = (owner: string): RegistryRuntime => ({
       exclusive: (fn, durableSteps = false) => schedule(() => {
-        const run = () => fn({ db: SqliteDb.exclusive(connection), storage: new SqliteStorage(connection, owner), group });
+        const run = () => fn({ db: SqliteDb.exclusive(connection), storage: new SqliteStorage(connection, owner) });
         return durableSteps ? run() : atomic(connection, run);
       }),
     });

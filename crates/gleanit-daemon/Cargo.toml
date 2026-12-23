@@ -34,12 +34,9 @@ aes.workspace = true
 base64.workspace = true
 blake3.workspace = true
 hkdf.workspace = true
-gleanit-channels.workspace = true
 gleanit-crypto.workspace = true
-gleanit-domains.workspace = true
 gleanit-ewave.workspace = true
 gleanit-fabric = { workspace = true, features = ["direct-objects"] }
-gleanit-group.workspace = true
 gleanit-harness.workspace = true
 gleanit-install.workspace = true
 gleanit-kernel.workspace = true

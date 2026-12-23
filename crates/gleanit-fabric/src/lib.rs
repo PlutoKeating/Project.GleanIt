@@ -7,8 +7,6 @@
 pub mod account;
 pub mod control_plane;
 pub mod endpoint;
-pub mod group_peer;
-pub mod ingress_peer;
 pub mod jellit;
 pub mod lan;
 pub mod lease_router;

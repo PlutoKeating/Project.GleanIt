@@ -21,5 +21,4 @@ serde_json = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-gleanit-domains = { workspace = true }
 ed25519-dalek = { workspace = true }

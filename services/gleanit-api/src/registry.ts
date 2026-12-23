@@ -8,13 +8,11 @@ import { checkSignature, fields, hex, uint, uuid, emptyHead, index, transition, 
 import { enroll, pairings } from './onboarding';
 import { beginDeletion, DELETE_INTENT, resumeDeletion } from './deletion';
 import { accountMetadata } from './account-metadata';
-import { ingress, sealIngress, type IngressLease } from './ingress';
-import { groupsAccount, groupRoom } from './groups';
 
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const error = (detail: string, status: number) => json({ detail }, status);
-type Lease = IngressLease;
+interface Lease { device_id: string; witness_epoch: number; expires_at: number }
 
 export async function registryRoute(c: Context<AppEnv>) {
   const agent = c.req.param("agent");
@@ -54,7 +52,6 @@ export class Registry {
     const { db, storage: store } = scope;
     const url = new URL(req.url);
     const [, owner, agent, action, pairing] = url.pathname.split("/");
-    if (owner === 'group') return groupRoom(req, scope);
     if (!hex(owner, 32)) return error("invalid registry address", 400);
     // Must be INSIDE the same serialization gate as purge, including after eviction.
     if (!db) return error("deletion state unavailable", 503);
@@ -82,9 +79,7 @@ export class Registry {
     const head = (await store.get<Head>(headKey)) ?? emptyHead(pin.root_key);
     if (!hex(head.commitment, 32)) return error('invalid roster state', 409);
     if (head.root !== pin.root_key) return error("root mismatch", 409);
-    if (action === 'groups') return hex(A, 32) ? groupsAccount(req, scope, owner, agent, head, A) : error('invalid authority', 400);
     if (action === 'pairings') return hex(A, 32) && pairing ? pairings(req, scope, owner, agent, pairing, A, head) : error('invalid authority', 400);
-    if (action === 'ingress') return hex(A, 32) && pairing ? ingress(req, store, owner, agent, pairing, A, head.tip) : error('invalid authority', 400);
     if (req.method === "GET" && action === "roster") {
       const after = Number(url.searchParams.get("after") ?? 0);
       const log = prefix + "log:";
@@ -143,10 +138,8 @@ export class Registry {
       return error("stale proof", 409);
     if (lease && lease.expires_at > now && (lease.device_id !== device_id || expires_at < lease.expires_at))
       return error("lease held", 409);
-    const continuing = lease && lease.device_id === device_id && lease.expires_at > now;
-    const next: Lease = { device_id, witness_epoch: expected_witness + 1, expires_at, run_id: continuing ? lease.run_id : expected_witness + 1 };
-    // A single durable boundary seals old ACK authority and all inherited floors.
-    await store.put({ [leaseKey]: next, ...(continuing ? {} : await sealIngress(store, agent)) });
+    const next: Lease = { device_id, witness_epoch: expected_witness + 1, expires_at };
+    await store.put({ [leaseKey]: next });
     return json({ device_id, witness_epoch: next.witness_epoch, expires_at, tip, witness_at: now, freshness: "witness_local_only" });
   }
 }

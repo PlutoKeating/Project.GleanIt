@@ -1,10 +1,6 @@
 //! Account controller: one owned thread, persistent current-thread Runtime/LocalSet.
 //! No HTTP future runs under the daemon state lock. Public status is a short snapshot.
 mod controller;
-pub(crate) use controller::ingress::StoredSource;
-pub use controller::ingress::{
-    IngressCommand, IngressResultView, SourceInput, SourceTransport, SourceView,
-};
 pub use controller::node::{NetworkStatus, PeerView};
 pub use controller::pairing::{Invitation, PairCommand, PairStatus};
 pub mod login;
@@ -69,10 +65,6 @@ pub enum Command {
     },
     Refresh,
     Pair(PairCommand),
-    Ingress(IngressCommand),
-    GroupSync {
-        room: Option<String>,
-    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
@@ -88,8 +80,6 @@ pub struct Status {
     pub network: Option<Box<NetworkStatus>>,
     #[serde(default)]
     pub pair: Option<Box<PairStatus>>,
-    #[serde(default)]
-    pub ingress: Vec<SourceView>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
@@ -105,8 +95,6 @@ pub enum Reply {
     Stale,
     Cancelled,
     Pair(Box<PairStatus>),
-    Ingress(Vec<SourceView>),
-    IngressResult(Option<IngressResultView>),
 }
 macro_rules! redacted {
     ($($t:ty),+) => {$(impl fmt::Debug for $t {
@@ -154,13 +142,6 @@ impl Controller {
                     .pair
                     .unwrap_or_else(|| Box::new(PairStatus::idle())),
             ));
-        }
-        if let Command::Ingress(IngressCommand::Status { name }) = &command {
-            let mut sources = self.status()?.ingress;
-            if let Some(name) = name {
-                sources.retain(|source| &source.name == name);
-            }
-            return Ok(Reply::Ingress(sources));
         }
         let (response, rx) = mpsc::sync_channel(1);
         let sender = if matches!(command, Command::Cancel { .. }) {
