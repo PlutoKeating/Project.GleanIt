@@ -2,7 +2,7 @@ use super::{KEYS_ALPN, MAX_PAGE_BYTES, denied, wire::*};
 use crate::net::{Connection, ConnectionError, Endpoint, EndpointAddr, WeakConnectionHandle};
 use crate::registry_witness::VerifiedPeers;
 use gleanit_crypto::roster::{Checkpoint, RosterEntry, VerifiedRosterPrefix, verify_prefix};
-use gleanit_crypto::{DeviceIdentity, DevicePublicRecord, hex_encode, open_for_device};
+use gleanit_crypto::{DeviceIdentity, DevicePublicRecord, EntryKey, hex_encode, open_for_device};
 use gleanit_types::{AgentId, DeviceId, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -678,7 +678,10 @@ impl KeyService {
                         &item.name,
                         &item.sealed.clone().into(),
                     )?);
-                    if bytes.len() != 32 {
+                    // 根钥匙只有一把；条目钥匙在两台设备各写过同一条之后会有几把。
+                    if page.kind == KeyKind::EntryKeys {
+                        EntryKey::from_bytes(&bytes)?;
+                    } else if bytes.len() != 32 {
                         return Err(denied("secret must contain 32 bytes"));
                     }
                 }
