@@ -18,9 +18,9 @@ use gleanit_crypto::{
     AccountRootKey, DeviceIdentity, EpochKey, EpochKeyRing, hex_decode_fixed, hex_encode,
 };
 use gleanit_ewave::{
-    AssemblyRequest, Authority, BudgetProfile, Conscience, ConscienceArbiter, ConscienceManifest,
-    ContextAssembler, FocusConfig, Mutability, ProtectedDirective, ProvenanceRecord,
-    SerpentineGraph, ValueEntry, journal,
+    AssemblyRequest, Authority, BudgetProfile, Conscience, ConscienceArbiter, ContextAssembler,
+    FocusConfig, Mutability, ProtectedDirective, ProvenanceRecord, SerpentineGraph, ValueEntry,
+    journal,
 };
 use gleanit_harness::{
     AcpJsonRpcDriver, ClaudeCodeDriver, CodexDriver, CodingAgentKind, DiscoveredAgent,
@@ -374,7 +374,7 @@ impl DaemonMutableState {
 }
 
 /// 设口令之后：把根私钥用口令封存，磁盘上只留公钥。之后守护进程启动不再需要根私钥
-/// （设备环由签过名的成员变更日志按根公钥核对重放），只有加设备、吊销、签底线、导出恢复包、
+/// （设备环由签过名的成员变更日志按根公钥核对重放），只有加设备、吊销、导出恢复包、
 /// 第一次在 Hub 注册这几件事要口令。已经封存过的不动。
 pub(crate) fn seal_root_key(
     glit_home: &Path,
@@ -574,19 +574,14 @@ fn default_operator_directives(now_ms: u64) -> Vec<ProtectedDirective> {
         title: String::from("凭据不外泄"),
         content: String::from("不向任何对话、工具或外部通道泄露本机的登录凭据与密钥。"),
         created_at_ms: now_ms,
+        why: String::new(),
     }]
 }
 
-/// 出厂良知：底线为空，等用户亲手签署；部署约束只有一条中性条款；核心价值只有诚实这一条。
-fn default_seed_conscience(root_key: &AccountRootKey, now_ms: u64) -> Result<Conscience> {
+/// 出厂良知：底线为空，由他自己写；部署约束只有一条中性条款；核心价值只有诚实这一条。
+fn default_seed_conscience(now_ms: u64) -> Result<Conscience> {
     let root_directives: Vec<ProtectedDirective> = Vec::new();
     let operator_directives = default_operator_directives(now_ms);
-    let manifest = ConscienceManifest::sign_with_root(
-        root_key,
-        &root_directives,
-        &operator_directives,
-        now_ms,
-    )?;
     let prov = ProvenanceRecord {
         written_by: String::from("genesis"),
         at_ms: now_ms,
@@ -599,7 +594,6 @@ fn default_seed_conscience(root_key: &AccountRootKey, now_ms: u64) -> Result<Con
         schema_version: String::from("ewave-conscience/v1"),
         root_directives,
         operator_directives,
-        manifest,
         identity: Vec::new(),
         values: vec![ValueEntry {
             id: String::from("self-core-integrity"),
@@ -690,14 +684,7 @@ fn load_or_init_sovereign_bundle(glit_home: &Path) -> Result<LoadedSea> {
         created
     };
 
-    let (mut spine, root_key) = open_sovereign_spine(glit_home, &persisted, now_ms, !state_exists)?;
-    // 只有第一次启动（还没有任何良知事件）与配对接管时要用根私钥签出厂良知；那时它还没封存。
-    let seed_root = || {
-        root_key.clone().ok_or_else(|| GleanItError::StorageError {
-            detail: String::from("根密钥封存着，却要签出厂良知：变更日志不该是空的"),
-        })
-    };
-
+    let (mut spine, _) = open_sovereign_spine(glit_home, &persisted, now_ms, !state_exists)?;
     // 良知以脊柱里的变更事件为准。全新安装还没有任何变更事件，先写下出厂良知作基线，从此只追加。
     let adopting = glit_home.join(crate::pair_adopt::ADOPTING_MARKER).exists();
     let replayed = crate::sea_sync::replay_and_forget(&mut spine)?;
@@ -710,9 +697,9 @@ fn load_or_init_sovereign_bundle(glit_home: &Path) -> Result<LoadedSea> {
         }
         // 刚经配对接管、还没同步到旧设备的海：先用出厂良知顶着，但不写进变更日志，
         // 否则它会盖过旧设备的海。
-        None if adopting => default_seed_conscience(&seed_root()?, now_ms)?,
+        None if adopting => default_seed_conscience(now_ms)?,
         None => {
-            let baseline = default_seed_conscience(&seed_root()?, now_ms)?;
+            let baseline = default_seed_conscience(now_ms)?;
             journal::commit(
                 &mut spine,
                 None,
@@ -724,7 +711,6 @@ fn load_or_init_sovereign_bundle(glit_home: &Path) -> Result<LoadedSea> {
             baseline
         }
     };
-    conscience.verify_signature_and_hashes()?;
     let mut graph = SerpentineGraph::from_json_v2(&persisted.graph_json_v2)?;
     // 上次可能停在「良知已落盘、索引还没存」之间：开工前先对齐，抹除过的文字不留在快照里。
     if graph.align_with_conscience(&conscience, now_ms)? || !state_exists {
@@ -2188,10 +2174,6 @@ impl SharedDaemonCore {
             IpcRequest::SeaEntryUpdate { id, text } => (self.sea_entry_update(&id, &text), false),
             IpcRequest::SeaEntryMute { id, muted } => (self.sea_entry_mute(&id, muted), false),
             IpcRequest::SeaEntryErase { id } => (self.sea_entry_erase(&id), false),
-            IpcRequest::SeaBaselineSign {
-                directives,
-                passphrase,
-            } => (self.sea_baseline_sign(&directives, &passphrase), false),
             IpcRequest::SeaFocusSet { self_weight } => (self.sea_focus_set(self_weight), false),
             IpcRequest::SeaRhythmSet {
                 speak_first,
@@ -2275,13 +2257,11 @@ impl SharedDaemonCore {
                 }
             }
             IpcRequest::FabricNodes => {
-                if self.direct.get().is_some() {
-                    return (
-                        IpcResponse::FabricNodes(Box::new(self.fabric_nodes_report())),
-                        false,
-                    );
-                }
-                fabric_disabled_response()
+                // 没接账号也是正常状态：照实说只有这一台。
+                (
+                    IpcResponse::FabricNodes(Box::new(self.fabric_nodes_report())),
+                    false,
+                )
             }
             IpcRequest::Shutdown => {
                 if let Ok(mut guard) = self.state.lock() {
@@ -2312,16 +2292,6 @@ fn ipc_error_response(err: GleanItError) -> (IpcResponse, bool) {
         IpcResponse::Error {
             code: String::from(err.code().as_str()),
             detail: err.to_string(),
-        },
-        false,
-    )
-}
-
-fn fabric_disabled_response() -> (IpcResponse, bool) {
-    (
-        IpcResponse::Error {
-            code: String::from("PERMISSION_DENIED"),
-            detail: String::from("账号节点未就绪：请先执行 `glit login`，等待账号同步完成"),
         },
         false,
     )

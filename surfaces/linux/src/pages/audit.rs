@@ -36,7 +36,6 @@ pub fn kind_label(kind: &str) -> &str {
         "entry_erase" => "抹除",
         "entry_expired" => "过期",
         "core_change" => "核心变化",
-        "baseline_sign" => "签署底线",
         "focus_set" => "调节",
         "device_added" => "加入设备",
         "device_revoke" => "吊销设备",
@@ -212,7 +211,7 @@ impl AuditPage {
                     tone: Tone::Quiet,
                     word: "还没有",
                     title: "还没有任何写入",
-                    body: "他记下一件事、你改了一条、底线被签署、设备被吊销——每一次写入都会在这里留下一行：谁，在什么时候，写了什么。",
+                    body: "他记下一件事、你改了一条、他改了自己的底线、设备被吊销——每一次写入都会在这里留下一行：谁，在什么时候，写了什么。",
                     steps: &[
                         Step {
                             title: "他写下的",

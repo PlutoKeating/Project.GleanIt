@@ -3,7 +3,7 @@
 
 //! 管理页验收测试：Linux 纯原生桌面端的 ELF 动态链接合规，以及「只看和签」的管理页——
 //! 九页都能从真实守护进程读出、没有给他发一句话的输入框、守护进程不在线时整页保留上一次的内容、
-//! 写动作（改、不主动提、抹除、签署、迎合）真的落到守护进程、token 与样式层不漂移。
+//! 写动作（改、不主动提、抹除、迎合）真的落到守护进程、token 与样式层不漂移。
 //! GTK 必须跑在进程主线程里，所以每个需要窗口的用例都由父测试以 `xvfb` 子进程驱动。
 //!
 //! ## 为什么必须断言 `libadwaita-1` 是**动态**链接（LGPL-2.1 合规说明）
@@ -34,8 +34,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gleanit_daemon::sea_governance::{
-    Baseline, BaselineSigned, Device, DeviceSummary, DevicesView, HostCheck, HostView, HostsView,
-    HubSummary, SeaUser,
+    Baseline, Device, DeviceSummary, DevicesView, HostCheck, HostView, HostsView, HubSummary,
+    SeaUser,
 };
 use gleanit_daemon::{DaemonConfig, GleanItDaemon, IpcClient, IpcRequest, IpcResponse};
 use gleanit_desktop::app::{self, DesktopOptions};
@@ -1601,60 +1601,6 @@ fn probe_write(out: &Path) -> serde_json::Value {
             .into(),
     );
 
-    // 底线页：写一条、设口令、签署。
-    shell.navigate(PageKey::Baseline);
-    let baseline = shell.page(PageKey::Baseline).expect("底线页").root();
-    wait_for_any(&baseline, ready_markers(PageKey::Baseline), 6_000);
-    app::pump_events(200);
-    steps.insert(
-        "clause_add".into(),
-        click_named(&baseline, "clause-add").into(),
-    );
-    app::pump_events(200);
-    steps.insert(
-        "clause_title".into(),
-        set_editable(&baseline, "clause-title", "不替我对外发出任何东西").into(),
-    );
-    steps.insert(
-        "clause_text".into(),
-        set_text_view(
-            &baseline,
-            "clause-text",
-            "没有我点头，他不能替我发邮件、发消息或付款。",
-        )
-        .into(),
-    );
-    steps.insert(
-        "clause_done".into(),
-        click_named(&baseline, "clause-done").into(),
-    );
-    app::pump_events(200);
-    // 两遍口令不一样：签不了，并说明原因。
-    set_editable(&baseline, "sign-passphrase", "synthetic-pass-1234");
-    set_editable(&baseline, "sign-passphrase-repeat", "synthetic-pass-9999");
-    click_named(&baseline, "sign-button");
-    app::pump_events(200);
-    steps.insert(
-        "mismatch_refused".into(),
-        visible_text(&baseline).contains("两遍口令不一样").into(),
-    );
-    set_editable(&baseline, "sign-passphrase", "synthetic-pass-1234");
-    set_editable(&baseline, "sign-passphrase-repeat", "synthetic-pass-1234");
-    steps.insert(
-        "sign_clicked".into(),
-        click_named(&baseline, "sign-button").into(),
-    );
-    // 第一次签署要设口令并用它封存根私钥（两次 Argon2id），慢机器上要多等一会儿。
-    app::pump_until(20_000, || visible_text(&baseline).contains("起生效"));
-    steps.insert(
-        "signed_state".into(),
-        visible_text(&baseline).contains("起生效").into(),
-    );
-    if let Some(dir) = shots_dir() {
-        let _ = fs::create_dir_all(&dir);
-        let _ = screenshot(&window, &dir.join("write-baseline-signed.png"));
-    }
-
     // 我们页：把迎合滑杆拖到 60。
     shell.navigate(PageKey::Us);
     let us = shell.page(PageKey::Us).expect("我们页").root();
@@ -1842,6 +1788,7 @@ fn contract_devices(revoked: bool) -> DevicesView {
         });
     }
     DevicesView {
+        needs_passphrase: true,
         this_device: DeviceSummary {
             id: this.id,
             name: this.name,
@@ -1862,7 +1809,6 @@ struct ContractRequests {
     empty: AtomicUsize,
     unreachable: AtomicUsize,
     baseline_read: AtomicUsize,
-    baseline_sign: AtomicUsize,
     devices_read: AtomicUsize,
     device_revoke: AtomicUsize,
     hosts: AtomicUsize,
@@ -1874,8 +1820,7 @@ impl ContractRequests {
             && self.read_failure.load(Ordering::Acquire) >= 1
             && self.empty.load(Ordering::Acquire) >= 1
             && self.unreachable.load(Ordering::Acquire) >= 1
-            && self.baseline_read.load(Ordering::Acquire) >= 2
-            && self.baseline_sign.load(Ordering::Acquire) >= 1
+            && self.baseline_read.load(Ordering::Acquire) >= 1
             && self.devices_read.load(Ordering::Acquire) >= 1
             && self.device_revoke.load(Ordering::Acquire) >= 2
             && self.hosts.load(Ordering::Acquire) >= 1
@@ -1901,12 +1846,10 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     let settings = gtk::Settings::default().expect("GTK settings available for design evidence");
     settings.set_gtk_enable_animations(false);
     let home = gleanit_daemon::resolve_gleanit_home(None);
-    let baseline_signed = Arc::new(AtomicBool::new(false));
     let revoked = Arc::new(AtomicBool::new(false));
     let revoke_attempts = Arc::new(AtomicUsize::new(0));
     let requests = Arc::new(ContractRequests::default());
     let server = scripted_ipc(&home, {
-        let baseline_signed = baseline_signed.clone();
         let revoked = revoked.clone();
         let revoke_attempts = revoke_attempts.clone();
         let requests = requests.clone();
@@ -1939,17 +1882,8 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
             IpcRequest::SeaBaseline => {
                 requests.baseline_read.fetch_add(1, Ordering::AcqRel);
                 Some(IpcResponse::SeaBaseline(Baseline {
-                    signed: baseline_signed.load(Ordering::Acquire),
-                    signed_at_ms: baseline_signed.load(Ordering::Acquire).then_some(2),
                     directives: Vec::new(),
                     deployment: Vec::new(),
-                }))
-            }
-            IpcRequest::SeaBaselineSign { .. } => {
-                requests.baseline_sign.fetch_add(1, Ordering::AcqRel);
-                baseline_signed.store(true, Ordering::Release);
-                Some(IpcResponse::SeaBaselineSign(BaselineSigned {
-                    signed_at_ms: 2,
                 }))
             }
             IpcRequest::SeaDevices => {
@@ -2079,29 +2013,6 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     shell.navigate(PageKey::Baseline);
     let baseline = shell.page(PageKey::Baseline).expect("底线页").root();
     let baseline_empty = wait_for_any(&baseline, &["situation-baseline-empty"], 4_000);
-    let clause_add = click_named(&baseline, "clause-add");
-    app::pump_events(100);
-    let title_set = set_editable(&baseline, "clause-title", "合成底线");
-    let text_set = set_text_view(
-        &baseline,
-        "clause-text",
-        "这是一条用于 GTK 契约探针的底线。",
-    );
-    let clause_done = click_named(&baseline, "clause-done");
-    app::pump_events(100);
-    let pass_set = set_editable(&baseline, "sign-passphrase", "synthetic-passphrase");
-    let repeat_set = set_editable(&baseline, "sign-passphrase-repeat", "synthetic-passphrase");
-    let sign_clicked = click_named(&baseline, "sign-button");
-    let baseline_signed_ui = app::pump_until(5_000, || visible_text(&baseline).contains("起生效"));
-    let baseline_signed = baseline_empty
-        && clause_add
-        && title_set
-        && text_set
-        && clause_done
-        && pass_set
-        && repeat_set
-        && sign_clicked
-        && baseline_signed_ui;
 
     shell.navigate(PageKey::Devices);
     let revoke_clicked = click_named(&devices, "device-revoke");
@@ -2172,7 +2083,6 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
         "empty_state": mounted_empty_state && baseline_empty,
         "write_failure": write_failure,
         "disabled_write": mounted_disabled_write && write_control_restored,
-        "baseline_signed": baseline_signed,
         "device_revoke_failed": device_revoke_failed,
         "device_revoke_succeeded": device_revoke_succeeded,
         "host_status": host_status,
@@ -2372,10 +2282,6 @@ fn assert_governance_read(report: &serde_json::Value, narrow: bool) {
         overview.contains("等你的事") && overview.contains("同步") && overview.contains("工具"),
         "{overview}"
     );
-    assert!(
-        overview.contains("底线待签署"),
-        "没签底线时总览里这一格是琥珀的待签署: {overview}"
-    );
     let me = page_text(report, "self");
     assert!(
         me.contains("核心价值") || me.contains("他还没有长出自己的样子"),
@@ -2391,7 +2297,7 @@ fn assert_governance_read(report: &serde_json::Value, narrow: bool) {
         "{memories}"
     );
     let baseline = page_text(report, "baseline");
-    assert!(baseline.contains("待签署"), "{baseline}");
+    assert!(baseline.contains("他还没有立下底线"), "{baseline}");
     let hosts = page_text(report, "hosts");
     assert!(
         hosts.contains("重新体检") || hosts.contains("还没有接上任何编程工具"),
@@ -2559,13 +2465,6 @@ fn every_write_in_the_governance_surface_reaches_the_daemon() {
         "erase_clicked",
         "erase_confirmed",
         "erase_notice",
-        "clause_add",
-        "clause_title",
-        "clause_text",
-        "clause_done",
-        "mismatch_refused",
-        "sign_clicked",
-        "signed_state",
         "scale_present",
         "focus_notice",
     ] {
@@ -2608,14 +2507,6 @@ fn every_write_in_the_governance_surface_reaches_the_daemon() {
         limit: None,
     });
     assert!(muted["data"]["total"].as_u64().unwrap_or(0) >= 1, "{muted}");
-    // 签署：一条你的底线，已生效。
-    let baseline = value(&IpcRequest::SeaBaseline);
-    assert_eq!(baseline["data"]["signed"], true, "{baseline}");
-    assert_eq!(
-        baseline["data"]["directives"].as_array().map(Vec::len),
-        Some(1),
-        "{baseline}"
-    );
     // 迎合：拖到 60 之后，「我们」的权重不是默认值。
     let us = value(&IpcRequest::SeaUs);
     let us_weight = us["data"]["focus"]["us_weight"].as_f64().unwrap_or(-1.0);
@@ -2802,7 +2693,6 @@ fn required_governance_states_render_and_fail_closed_in_both_themes() {
             "empty_state",
             "write_failure",
             "disabled_write",
-            "baseline_signed",
             "device_revoke_failed",
             "device_revoke_succeeded",
             "host_status",

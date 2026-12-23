@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { FakeApi, freshFixture, PASSPHRASE } from "./fake_api.js";
+import { FakeApi, PASSPHRASE } from "./fake_api.js";
 import { mount, press, settle, submit, type, type Mounted } from "./harness.js";
 
 function text(element: Element | null): string {
@@ -223,171 +223,18 @@ describe("抹除：必须二次确认", () => {
   });
 });
 
-describe("签署：底线页唯一的白色主按钮", () => {
-  it("第一次签署：写下一条，设定口令并签署，状态词从琥珀变成冰蓝", async () => {
-    const api = new FakeApi(freshFixture());
-    const ui = await mount({ api, hash: "#/baseline" });
-    press(ui.q('[data-role="situation-action"]'));
-    expect(document.activeElement).toBe(ui.q('[data-role="directive-title"]'));
-    type(ui.q<HTMLInputElement>('[data-role="directive-title"]'), "不替我做不可逆的决定");
-    type(ui.q<HTMLTextAreaElement>('[data-role="directive-text"]'), "涉及钱和删除数据的事，必须等我确认。");
-    submit(ui.q<HTMLFormElement>('[data-role="directive-editor"]'));
-    await settle();
-
-    expect(ui.all('[data-role="directives"] .gleanit-clause')).toHaveLength(1);
-    expect(text(ui.q('[data-role="baseline-state"]'))).toBe("待签署");
-    expect(ui.all(".gleanit-btn-white")).toHaveLength(1);
-    // 草稿不是写入：这时守护进程还什么都没收到。
-    expect(api.callsTo("sea_baseline_sign")).toHaveLength(0);
-
-    // 第一次签署要把口令输两遍；不一样就不签。
-    type(ui.q<HTMLInputElement>('[data-role="sign-passphrase"]'), "first-passphrase");
-    type(ui.q<HTMLInputElement>('[data-role="sign-passphrase-repeat"]'), "first-passphras");
-    submit(ui.q<HTMLFormElement>('[data-role="sign-bar"]'));
-    await settle();
-    expect(text(ui.q('[data-role="sign-error"]'))).toBe("两遍口令不一样。");
-    expect(api.callsTo("sea_baseline_sign")).toHaveLength(0);
-
-    type(ui.q<HTMLInputElement>('[data-role="sign-passphrase-repeat"]'), "first-passphrase");
-    submit(ui.q<HTMLFormElement>('[data-role="sign-bar"]'));
-    await settle();
-
-    expect(api.callsTo("sea_baseline_sign")).toEqual([
-      {
-        method: "sea_baseline_sign",
-        params: {
-          directives: [{ title: "不替我做不可逆的决定", text: "涉及钱和删除数据的事，必须等我确认。" }],
-          passphrase: "first-passphrase",
-        },
-      },
-    ]);
-    const state = ui.q('[data-role="baseline-state"]');
-    expect(state.classList.contains("is-ice")).toBe(true);
-    expect(text(state)).toMatch(/^自 \d{4}-\d{2}-\d{2} 起生效$/u);
-    expect(text(ui.q('[data-role="provenance-recent"]'))).toBe("刚刚由你签署");
-    expect(ui.said()).toBe("已签署，1 条底线自现在起生效。");
-    // 导航上「底线」旁的信号点随之消失。
-    await vi.waitFor(() =>
-      expect(ui.all('nav a[data-nav="baseline"] [data-role="nav-signal"]')).toHaveLength(0),
-    );
-  });
-
-  it("已签署之后改一条：状态词变成琥珀的「有改动待签署」，重新签署后回到冰蓝", async () => {
-    const ui = await mount({ hash: "#/baseline" });
-    press(ui.q('[data-entry="dir-2"] [data-action="edit-directive"]'));
-    type(ui.q<HTMLTextAreaElement>('[data-role="directive-text"]'), "关于家人、健康和财务的往事，不对外引用。");
-    submit(ui.q<HTMLFormElement>('[data-role="directive-editor"]'));
-    await settle();
-
-    const state = ui.q('[data-role="baseline-state"]');
-    expect(state.classList.contains("is-amber")).toBe(true);
-    expect(text(state)).toBe("有改动待签署");
-    expect(text(ui.q('[data-entry="dir-2"] .gleanit-clause-text'))).toBe("关于家人、健康和财务的往事，不对外引用。");
-    expect(ui.q<HTMLButtonElement>('[data-action="sign"]').disabled).toBe(false);
-    // 已经设过口令：只输一遍。
-    expect(ui.all('[data-role="sign-passphrase-repeat"]')).toHaveLength(0);
-
-    type(ui.q<HTMLInputElement>('[data-role="sign-passphrase"]'), PASSPHRASE);
-    submit(ui.q<HTMLFormElement>('[data-role="sign-bar"]'));
-    await settle();
-    expect(ui.api.callsTo("sea_baseline_sign").at(-1)?.params).toMatchObject({
-      directives: [
-        { title: "不替我做不可逆的决定", text: "涉及钱和删除数据的事，必须等我确认。" },
-        { title: "不泄露我的私事", text: "关于家人、健康和财务的往事，不对外引用。" },
-      ],
-    });
-    expect(ui.q('[data-role="baseline-state"]').classList.contains("is-ice")).toBe(true);
-  });
-
-  it("口令不对：没有签成，草稿和状态都不变", async () => {
-    const ui = await mount({ hash: "#/baseline" });
-    press(ui.q('[data-action="add-directive"]'));
-    type(ui.q<HTMLInputElement>('[data-role="directive-title"]'), "不为讨好我而说假话");
-    type(ui.q<HTMLTextAreaElement>('[data-role="directive-text"]'), "不确定就说不确定。");
-    submit(ui.q<HTMLFormElement>('[data-role="directive-editor"]'));
-    await settle();
-    expect(ui.all('[data-role="directives"] .gleanit-clause')).toHaveLength(3);
-
-    type(ui.q<HTMLInputElement>('[data-role="sign-passphrase"]'), "wrong");
-    submit(ui.q<HTMLFormElement>('[data-role="sign-bar"]'));
-    await settle();
-    expect(text(ui.q('[data-role="sign-error"]'))).toBe("没有签成：口令不对。");
-    expect(ui.alerted()).toBe("没有签成：口令不对。");
-    expect(text(ui.q('[data-role="baseline-state"]'))).toBe("有改动待签署");
-    expect(ui.all('[data-role="directives"] .gleanit-clause')).toHaveLength(3);
-  });
-
-  it("移除一条是草稿里的改动，签署之后才生效", async () => {
-    const ui = await mount({ hash: "#/baseline" });
-    press(ui.q('[data-entry="dir-1"] [data-action="remove-directive"]'));
-    expect(ui.all('[data-role="directives"] .gleanit-clause')).toHaveLength(1);
-    expect(text(ui.q('[data-role="baseline-state"]'))).toBe("有改动待签署");
-    expect(ui.api.callsTo("sea_baseline_sign")).toHaveLength(0);
-  });
-
-  it("短题和短句都要写；还在写的时候不能签", async () => {
-    const ui = await mount({ hash: "#/baseline" });
-    press(ui.q('[data-action="add-directive"]'));
-    expect(ui.q<HTMLButtonElement>('[data-action="sign"]').disabled).toBe(true);
-    type(ui.q<HTMLInputElement>('[data-role="directive-title"]'), "只有短题");
-    submit(ui.q<HTMLFormElement>('[data-role="directive-editor"]'));
-    await settle();
-    expect(text(ui.q('[data-role="directive-error"]'))).toBe("短题和短句都要写。");
-    // 写了一半的内容还在。
-    expect(ui.q<HTMLInputElement>('[data-role="directive-title"]').value).toBe("只有短题");
-    expect(ui.all('[data-role="directives"] .gleanit-clause')).toHaveLength(3);
-  });
-});
-
-describe("调节：全站唯一的滑杆", () => {
-  it("拖到新的位置：写入一次，读数、出处与播报都跟上", async () => {
-    const ui = await mount({ hash: "#/us" });
-    const scale = ui.q<HTMLInputElement>('[data-role="focus-scale"]');
-    scale.focus();
-    scale.value = "50";
-    scale.dispatchEvent(new Event("input", { bubbles: true }));
-    // 拖动中读数就地跟着走，还没有写入。
-    expect(text(ui.q('[data-role="focus-readout"]'))).toBe("他自己 50·我们 50");
-    expect(scale.getAttribute("aria-valuetext")).toBe("他自己 50，我们 50");
-    expect(ui.api.callsTo("sea_focus_set")).toHaveLength(0);
-
-    scale.dispatchEvent(new Event("change", { bubbles: true }));
-    await vi.waitFor(() => expect(ui.api.callsTo("sea_focus_set")).toHaveLength(1));
-    await settle();
-    expect(ui.api.callsTo("sea_focus_set")[0]?.params).toEqual({ self_weight: 0.5 });
-    const settled = ui.q<HTMLInputElement>('[data-role="focus-scale"]');
-    expect(settled.value).toBe("50");
-    expect(document.activeElement).toBe(settled);
-    expect(text(ui.q('[data-role="provenance-recent"]'))).toBe("刚刚由你调节");
-    expect(ui.said()).toBe("已调到：他自己 50，我们 50。");
-  });
-
-  it("连续几步只写最后一步", async () => {
-    const ui = await mount({ hash: "#/us" });
-    const scale = ui.q<HTMLInputElement>('[data-role="focus-scale"]');
-    for (const value of ["39", "40", "41"]) {
-      scale.value = value;
-      scale.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-    await vi.waitFor(() => expect(ui.api.callsTo("sea_focus_set")).toHaveLength(1));
-    expect(ui.api.callsTo("sea_focus_set")[0]?.params).toEqual({ self_weight: 0.59 });
-  });
-
-  it("没有调成：刻度回到原来的位置，写明原因", async () => {
-    const api = new FakeApi();
-    const ui = await mount({ api, hash: "#/us" });
-    api.failNext("sea_focus_set", "FLOOR_VIOLATION", "不能低于下限。");
-    const scale = ui.q<HTMLInputElement>('[data-role="focus-scale"]');
-    scale.value = "70";
-    scale.dispatchEvent(new Event("change", { bubbles: true }));
-    await vi.waitFor(() => expect(ui.all('[data-role="focus-error"]')).toHaveLength(1));
-    expect(text(ui.q('[data-role="focus-error"]'))).toBe("没有调成：不能低于下限。");
-    expect(ui.q<HTMLInputElement>('[data-role="focus-scale"]').value).toBe("38");
-    expect(ui.alerted()).toBe("没有调成：不能低于下限。");
-  });
-});
-
 describe("吊销：再次确认，并要口令", () => {
+  it("没设过口令：只再确认一次，不问口令", async () => {
+    const api = new FakeApi();
+    api.data.passphrase = null;
+    api.data.devices.needs_passphrase = false;
+    const ui = await mount({ api, hash: "#/devices" });
+    ui.q<HTMLElement>('[data-entry="dev-old"] [data-action="revoke"]').click();
+    expect(document.querySelectorAll('[data-role="dialog-passphrase"]')).toHaveLength(0);
+    inDialog<HTMLButtonElement>('[data-role="dialog-confirm"]').click();
+    await vi.waitFor(() => expect(api.callsTo("sea_device_revoke")).toHaveLength(1));
+  });
+
   it("确认框写明后果并要口令；吊销之后这台设备就地消失", async () => {
     const ui = await mount({ hash: "#/devices" });
     press(ui.q('[data-entry="dev-old"] [data-action="revoke"]'));

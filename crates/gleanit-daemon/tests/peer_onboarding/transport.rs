@@ -450,7 +450,6 @@ async fn registry_sync_scenario(bounded: bool) -> TestResult {
     )?;
     {
         use gleanit_ewave::journal::{SEA_CHANGE_KIND, SeaChangeEvent, SeaDelta};
-        let manifest = gleanit_ewave::ConscienceManifest::sign_with_root(&root, &[], &[], 100)?;
         let baseline = SeaChangeEvent {
             core_from: None,
             kind: SEA_CHANGE_KIND.into(),
@@ -458,10 +457,10 @@ async fn registry_sync_scenario(bounded: bool) -> TestResult {
             actor: "system".into(),
             at_ms: 100,
             summary: "synthetic baseline".into(),
-            deltas: vec![SeaDelta::DirectivesSigned {
+            deltas: vec![SeaDelta::DirectivesSet {
                 root: vec![],
                 operator: vec![],
-                manifest,
+                manifest: Default::default(),
             }],
         };
         a.append_event(
@@ -934,7 +933,6 @@ async fn mesh_case(size: usize) -> TestResult {
     *registry.body.lock().map_err(|_| "body")? = serde_json::json!({"height":scope.checkpoint.height,"tip":scope.checkpoint.tip,"entries":entries,"freshness":"global_latest_unknown"});
     {
         use gleanit_ewave::journal::{SEA_CHANGE_KIND, SeaChangeEvent, SeaDelta};
-        let manifest = gleanit_ewave::ConscienceManifest::sign_with_root(&root, &[], &[], 100)?;
         let baseline = SeaChangeEvent {
             core_from: None,
             kind: SEA_CHANGE_KIND.into(),
@@ -942,10 +940,10 @@ async fn mesh_case(size: usize) -> TestResult {
             actor: "system".into(),
             at_ms: 100,
             summary: "synthetic baseline".into(),
-            deltas: vec![SeaDelta::DirectivesSigned {
+            deltas: vec![SeaDelta::DirectivesSet {
                 root: vec![],
                 operator: vec![],
-                manifest,
+                manifest: Default::default(),
             }],
         };
         a.append_event(

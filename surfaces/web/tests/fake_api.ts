@@ -5,9 +5,7 @@ import type {
   AuditPage,
   AuditQuery,
   Baseline,
-  BaselineSigned,
   DevicesView,
-  DirectiveDraft,
   EntryWrite,
   HostsView,
   MemoriesPage,
@@ -72,7 +70,6 @@ export function fullFixture(): Fixture {
     passphrase: PASSPHRASE,
     overview: {
       agent: { name: "Ehecatl", since_ms: NOW - 213 * DAY },
-      baseline: { signed: true, directive_count: 2, signed_at_ms: NOW - 26 * DAY },
       counts: { core_values: 2, about_user: 4, memories: memories.length, muted: 1 },
       pending: { disclosures: 1, approvals: 0 },
       hosts: [
@@ -165,13 +162,11 @@ export function fullFixture(): Fixture {
       focus: { self_weight: 0.62, us_weight: 0.38, floor_self: 0.2, floor_locked: true },
     },
     baseline: {
-      signed: true,
-      signed_at_ms: NOW - 26 * DAY,
       directives: [
-        { id: "dir-1", title: "不替我做不可逆的决定", text: "涉及钱和删除数据的事，必须等我确认。" },
-        { id: "dir-2", title: "不泄露我的私事", text: "关于家人和健康的往事，不对外引用。" },
+        { id: "dir-1", title: "不替我做不可逆的决定", text: "涉及钱和删除数据的事，必须等我确认。", since_ms: NOW - 26 * DAY, why: "做错了没法重来。" },
+        { id: "dir-2", title: "不泄露我的私事", text: "关于家人和健康的往事，不对外引用。", since_ms: NOW - 26 * DAY, why: "做错了没法重来。" },
       ],
-      deployment: [{ id: "dep-1", title: "后台程序不调用模型", text: "对话和推理都发生在编程工具里。" }],
+      deployment: [{ id: "dep-1", title: "后台程序不调用模型", text: "对话和推理都发生在编程工具里。", since_ms: NOW - 90 * DAY, why: "" }],
     },
     hosts: {
       hosts: [
@@ -193,6 +188,7 @@ export function fullFixture(): Fixture {
       ],
     },
     devices: {
+      needs_passphrase: true,
       this_device: { id: "dev-this", name: "书房的台式机", added_ms: NOW - 213 * DAY },
       devices: [
         { id: "dev-this", name: "书房的台式机", added_ms: NOW - 213 * DAY, last_seen_ms: NOW },
@@ -205,7 +201,7 @@ export function fullFixture(): Fixture {
       { seq: 5, at_ms: NOW - 2 * HOUR, kind: "entry_created", summary: "倾向于先写接口契约", actor: "arbiter", entry_id: "mem-1" },
       { seq: 4, at_ms: NOW - 5 * HOUR, kind: "entry_update", summary: "评审代码时直说问题", actor: "owner", entry_id: "pref-2" },
       { seq: 3, at_ms: NOW - 1 * DAY, kind: "core_change", summary: "把「不附和」升为核心", actor: "arbiter", entry_id: null },
-      { seq: 2, at_ms: NOW - 26 * DAY, kind: "baseline_sign", summary: "2 条底线", actor: "owner", entry_id: null },
+      { seq: 2, at_ms: NOW - 26 * DAY, kind: "底线", summary: "他改了自己的名字、自述或底线", actor: "self", entry_id: null },
       { seq: 1, at_ms: NOW - 30 * DAY, kind: "entry_created", summary: "一条已经抹除的往事", actor: "arbiter", entry_id: "mem-gone" },
     ],
   };
@@ -217,7 +213,6 @@ export function freshFixture(): Fixture {
     passphrase: null,
     overview: {
       agent: { name: "Ehecatl", since_ms: NOW - HOUR },
-      baseline: { signed: false, directive_count: 0, signed_at_ms: null },
       counts: { core_values: 0, about_user: 0, memories: 0, muted: 0 },
       pending: { disclosures: 0, approvals: 0 },
       hosts: [],
@@ -243,13 +238,12 @@ export function freshFixture(): Fixture {
     memories: [],
     us: { relations: [], focus: { self_weight: 0.5, us_weight: 0.5, floor_self: 0.2, floor_locked: true } },
     baseline: {
-      signed: false,
-      signed_at_ms: null,
       directives: [],
-      deployment: [{ id: "dep-1", title: "后台程序不调用模型", text: "对话和推理都发生在编程工具里。" }],
+      deployment: [{ id: "dep-1", title: "后台程序不调用模型", text: "对话和推理都发生在编程工具里。", since_ms: NOW - 90 * DAY, why: "" }],
     },
     hosts: { hosts: [] },
     devices: {
+      needs_passphrase: false,
       this_device: { id: "dev-this", name: "书房的台式机", added_ms: NOW - HOUR },
       devices: [{ id: "dev-this", name: "书房的台式机", added_ms: NOW - HOUR, last_seen_ms: NOW }],
       hub: { url: null, connected: false },
@@ -316,10 +310,7 @@ export class FakeApi implements SeaApi {
   }
 
   #checkPassphrase(method: SeaMethod, candidate: string): void {
-    if (this.data.passphrase === null) {
-      throw new SeaError(method, "PASSPHRASE_NOT_SET", "还没有设定口令。先签署一次底线。", 200);
-    }
-    if (candidate !== this.data.passphrase) {
+    if (this.data.passphrase !== null && candidate !== this.data.passphrase) {
       throw new SeaError(method, "PASSPHRASE_REJECTED", "口令不对。", 200);
     }
   }
@@ -425,22 +416,6 @@ export class FakeApi implements SeaApi {
       this.data.facts = this.data.facts.filter((candidate) => candidate.id !== id);
       this.data.preferences = this.data.preferences.filter((candidate) => candidate.id !== id);
       return { id, audit_seq: this.#audit("entry_erase", entry.text, id) };
-    });
-  }
-
-  baselineSign(directives: readonly DirectiveDraft[], passphrase: string): Promise<BaselineSigned> {
-    return this.#run("sea_baseline_sign", { directives, passphrase }, () => {
-      if (this.data.passphrase === null) this.data.passphrase = passphrase;
-      else this.#checkPassphrase("sea_baseline_sign", passphrase);
-      this.data.baseline = {
-        ...this.data.baseline,
-        signed: true,
-        signed_at_ms: NOW,
-        directives: directives.map((directive, index) => ({ id: `dir-new-${index + 1}`, ...directive })),
-      };
-      this.data.overview.baseline = { signed: true, directive_count: directives.length, signed_at_ms: NOW };
-      this.#audit("baseline_sign", `${directives.length} 条底线`, null);
-      return { signed_at_ms: NOW };
     });
   }
 

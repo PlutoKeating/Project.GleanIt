@@ -61,7 +61,8 @@ fn history_action(action: &str) -> &str {
 #[must_use]
 pub fn actor_label(actor: &str) -> &str {
     match actor {
-        "owner" => "你",
+        "self" => "他自己",
+        "owner" | "owner_evidence" => "你",
         "arbiter" => "自动判断",
         "import" => "导入",
         "system" => "系统",

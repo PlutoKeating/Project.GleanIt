@@ -11,7 +11,6 @@ export interface OverviewHost {
 
 export interface SeaOverview {
   agent: { name: string; since_ms: number };
-  baseline: { signed: boolean; directive_count: number; signed_at_ms: number | null };
   counts: { core_values: number; about_user: number; memories: number; muted: number };
   pending: { disclosures: number; approvals: number };
   hosts: OverviewHost[];
@@ -150,16 +149,12 @@ export interface Directive {
   id: string;
   title: string;
   text: string;
-}
-
-export interface DirectiveDraft {
-  title: string;
-  text: string;
+  since_ms: number;
+  /** 他为什么立下这一条；自带的约束是空的。 */
+  why: string;
 }
 
 export interface Baseline {
-  signed: boolean;
-  signed_at_ms: number | null;
   directives: Directive[];
   deployment: Directive[];
 }
@@ -199,9 +194,11 @@ export interface DevicesView {
   this_device: DeviceSummary;
   devices: Device[];
   hub: { url: string | null; connected: boolean };
+  /** 根密钥用口令锁着：移除设备要输口令。 */
+  needs_passphrase: boolean;
 }
 
-export type AuditActor = "owner" | "owner_evidence" | "arbiter" | "import" | "system";
+export type AuditActor = "self" | "owner" | "owner_evidence" | "arbiter" | "import" | "system";
 
 export interface AuditItem {
   seq: number;
@@ -242,11 +239,7 @@ export interface EntryWrite {
   audit_seq: number;
 }
 
-export interface BaselineSigned {
-  signed_at_ms: number;
-}
-
-/** 十六个方法：十个读、六个写。`params: null` 表示这个方法没有参数，请求体不带 `params`。 */
+/** 十个读，其余是写。`params: null` 表示这个方法没有参数，请求体不带 `params`。 */
 export interface SeaMethods {
   sea_overview: { params: null; result: SeaOverview };
   sea_self: { params: null; result: SeaSelf };
@@ -261,10 +254,6 @@ export interface SeaMethods {
   sea_entry_update: { params: { id: string; text: string }; result: EntryWrite };
   sea_entry_mute: { params: { id: string; muted: boolean }; result: EntryWrite };
   sea_entry_erase: { params: { id: string }; result: EntryWrite };
-  sea_baseline_sign: {
-    params: { directives: DirectiveDraft[]; passphrase: string };
-    result: BaselineSigned;
-  };
   sea_focus_set: { params: { self_weight: number }; result: SeaUs };
   sea_rhythm_set: {
     params: { speak_first: boolean; quiet_hours: number[] | null };
@@ -292,7 +281,6 @@ export const SEA_WRITE_METHODS = [
   "sea_entry_update",
   "sea_entry_mute",
   "sea_entry_erase",
-  "sea_baseline_sign",
   "sea_focus_set",
   "sea_rhythm_set",
   "sea_device_revoke",

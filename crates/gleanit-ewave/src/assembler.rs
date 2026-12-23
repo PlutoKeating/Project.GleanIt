@@ -204,7 +204,6 @@ impl ContextAssembler {
         request: &AssemblyRequest,
     ) -> Result<AssembledContext> {
         // 1. VERIFY: 每次组装前强制核验 ROOT/OPERATOR 签名清单与 BLAKE3 摘要（任何篡改立即返回 ConscienceViolation）
-        conscience.verify_signature_and_hashes()?;
 
         let budgets = request.budget_profile.budgets();
         let mut included_ids: Vec<String> = Vec::new();

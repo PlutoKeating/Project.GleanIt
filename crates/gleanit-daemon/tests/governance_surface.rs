@@ -49,12 +49,11 @@ fn the_governance_surface_can_look_and_sign_but_never_talk() -> TestResult {
     let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
     common::seed_sea(&client)?;
 
-    // 总览：名字、底线未签、计数。
+    // 总览：名字、计数。
     let overview = call(&client, &IpcRequest::SeaOverview)?;
     assert_eq!(overview["kind"], "sea_overview");
     let data = &overview["data"];
     assert_eq!(data["agent"]["name"], "青羽");
-    assert_eq!(data["baseline"]["signed"], false);
     assert!(
         data["counts"]["memories"].as_u64().unwrap_or(0) >= 5,
         "{data}"
@@ -156,26 +155,13 @@ fn the_governance_surface_can_look_and_sign_but_never_talk() -> TestResult {
     call(&client, &IpcRequest::SeaEntryErase { id: new_id.clone() })?;
     assert!(call_err(&client, &IpcRequest::SeaMemory { id: new_id.clone() })?.contains("没有找到"));
 
-    // 签底线：第一次签即设口令；口令太短不行；之后口令不对签不了。
-    let sign = |passphrase: &str| IpcRequest::SeaBaselineSign {
-        directives: vec![gleanit_daemon::DirectiveDraft {
-            title: String::from("不替我做不可撤回的决定"),
-            text: String::from("删除、付款、对外发送之前，先问我。"),
-        }],
-        passphrase: String::from(passphrase),
-    };
-    assert!(call_err(&client, &sign("short"))?.contains("口令至少"));
-    let signed = call(&client, &sign("湖边第三棵柳树下面"))?;
-    assert!(signed["data"]["signed_at_ms"].as_u64().unwrap_or(0) > 0);
+    // 底线由他自己写：这里只看，没有替他写的入口。
     let baseline = call(&client, &IpcRequest::SeaBaseline)?;
-    assert_eq!(baseline["data"]["signed"], true);
+    assert_eq!(baseline["data"]["directives"], serde_json::json!([]));
     assert_eq!(
-        baseline["data"]["directives"][0]["title"],
-        "不替我做不可撤回的决定"
+        baseline["data"]["deployment"][0]["id"],
+        "operator-credentials"
     );
-    assert!(call_err(&client, &sign("湖边第四棵柳树下面"))?.contains("口令不对"));
-    let passphrase_file = fs::read_to_string(home.join("identity/owner_passphrase.json"))?;
-    assert!(!passphrase_file.contains("湖边"), "口令本身不落盘");
 
     // 迎合：不低于下限。
     let us = call(&client, &IpcRequest::SeaFocusSet { self_weight: 0.0 })?;
@@ -217,18 +203,16 @@ fn the_governance_surface_can_look_and_sign_but_never_talk() -> TestResult {
                     .as_str()
                     .unwrap_or_default()
                     .to_owned(),
-                passphrase: String::from("湖边第三棵柳树下面"),
+                passphrase: String::new(),
             }
         )?
         .contains("正在使用"),
     );
 
-    // 重启之后：底线、改动都还在。
+    // 重启之后：改动都还在。
     daemon.shutdown()?;
     let daemon = GleanItDaemon::start(DaemonConfig::new(home.clone()))?;
     let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
-    let baseline = call(&client, &IpcRequest::SeaBaseline)?;
-    assert_eq!(baseline["data"]["signed"], true, "签过的底线重启后仍然有效");
     assert!(call_err(&client, &IpcRequest::SeaMemory { id: new_id })?.contains("没有找到"));
     Ok(())
 }
@@ -324,28 +308,15 @@ fn an_export_carries_him_to_an_empty_home_and_only_the_passphrase_opens_it() -> 
             },
         )?;
         assert_eq!(found["data"]["items"][0]["id"], kept.as_str(), "{found}");
-        // 签底线要用根私钥：口令不对签不了，对了照样签。
-        let wrong = call(
-            &client_again,
-            &IpcRequest::SeaBaselineSign {
-                directives: vec![gleanit_daemon::sea_governance::DirectiveDraft {
-                    title: String::from("不替我花钱"),
-                    text: String::from("没有我点头，不替我付任何钱。"),
-                }],
-                passphrase: String::from("湖边第四棵柳树下面"),
-            },
-        );
-        assert!(wrong.is_err(), "口令不对签不了");
-        call(
-            &client_again,
-            &IpcRequest::SeaBaselineSign {
-                directives: vec![gleanit_daemon::sea_governance::DirectiveDraft {
-                    title: String::from("不替我花钱"),
-                    text: String::from("没有我点头，不替我付任何钱。"),
-                }],
-                passphrase: String::from("湖边第三棵柳树下面"),
-            },
-        )?;
+        // 根密钥上了锁：移除设备要口令，口令不对就停在这一步。
+        let devices = call(&client_again, &IpcRequest::SeaDevices)?;
+        assert_eq!(devices["data"]["needs_passphrase"], true);
+        let revoke = |passphrase: &str| IpcRequest::SeaDeviceRevoke {
+            device_id: String::from("00000000-0000-4000-8000-000000000000"),
+            passphrase: String::from(passphrase),
+        };
+        assert!(call_err(&client_again, &revoke("湖边第四棵柳树下面"))?.contains("口令不对"));
+        assert!(!call_err(&client_again, &revoke("湖边第三棵柳树下面"))?.contains("口令不对"));
     }
 
     // 人读得懂的那一份。

@@ -6,13 +6,9 @@ import { daysTogether, formatAgo, formatDate } from "../ui/format.js";
 import { command, stateWord } from "../ui/marks.js";
 import { BaseView, type ViewContext } from "./base.js";
 
-/** 有几件事在等：他的变化、要拍板的事，以及还没签的底线。 */
+/** 有几件事在等：他的变化，和要拍板的事。 */
 export function pendingCount(overview: SeaOverview): number {
-  return (
-    overview.pending.disclosures +
-    overview.pending.approvals +
-    (overview.baseline.signed ? 0 : 1)
-  );
+  return overview.pending.disclosures + overview.pending.approvals;
 }
 
 function hubHost(url: string): string {
@@ -75,13 +71,6 @@ export class OverviewView extends BaseView<SeaOverview> {
     this.defaultProvenance({
       facts: [
         { term: "相处自", value: formatDate(overview.agent.since_ms) },
-        {
-          term: "底线",
-          value:
-            overview.baseline.signed && overview.baseline.signed_at_ms !== null
-              ? `${overview.baseline.directive_count} 条，自 ${formatDate(overview.baseline.signed_at_ms)} 起生效`
-              : "待签署",
-        },
         { term: "不主动提", value: `${overview.counts.muted} 条` },
       ],
     });
@@ -150,7 +139,7 @@ export class OverviewView extends BaseView<SeaOverview> {
         "等你的事",
         stateWord("neutral", "0 件"),
         h("p", { "data-role": "nothing-pending" }, "没有事在等你。"),
-        h("p", { class: "gleanit-cell-note" }, "他变了、底线要签、有事要你拍板时，会出现在这里。"),
+        h("p", { class: "gleanit-cell-note" }, "他变了、有事要你拍板时，会出现在这里。"),
       );
     }
     const items: Child[] = [];
@@ -160,15 +149,6 @@ export class OverviewView extends BaseView<SeaOverview> {
           "li",
           { class: "gleanit-signal" },
           h("a", { href: hrefFor("self") }, `${overview.pending.disclosures} 处变化等你看`),
-        ),
-      );
-    }
-    if (!overview.baseline.signed) {
-      items.push(
-        h(
-          "li",
-          { class: "gleanit-signal" },
-          h("a", { href: hrefFor("baseline") }, "底线待签署"),
         ),
       );
     }

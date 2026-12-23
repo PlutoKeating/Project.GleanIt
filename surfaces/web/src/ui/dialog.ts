@@ -1,6 +1,6 @@
 // 再次确认：抹除一条、吊销一台设备之前的那一下。
 // 原生 <dialog> 的模态：焦点被圈在里面，Esc 取消，关掉以后焦点回到触发它的按钮。
-// 对话框里没有白色主按钮；一屏唯一的白色按钮留给底线页的「签署」。
+// 对话框里没有白色主按钮。
 import { h, uniqueId, type Child } from "./dom.js";
 import { stateWord } from "./marks.js";
 
@@ -12,7 +12,7 @@ export interface ConfirmRequest {
   quote?: string;
   paragraphs: readonly string[];
   confirmLabel: string;
-  passphrase?: { label: string; hint: string };
+  passphrase?: { label: string; hint: string } | undefined;
   /** 真正的写操作。失败时对话框留在原地并显示原因。 */
   action(input: { passphrase: string }): Promise<void>;
 }

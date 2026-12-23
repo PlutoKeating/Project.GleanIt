@@ -901,6 +901,36 @@ const NEEDS_OWNER_NOTICE: &str =
     "这个改动需要用户亲口明确要求或当前原话作为证据，并且能在对话记录里核对到。";
 const NEEDS_EVIDENCE_NOTICE: &str = "这次调用没有引用当前用户消息里亲口说的原话，未做改动。可以先把新信息作为普通记忆留下，证据足够后再自动接替。";
 
+const MAX_LINES: usize = 12;
+const MAX_LINE_TITLE_CHARS: usize = 40;
+const MAX_LINE_CHARS: usize = 400;
+
+/// 他写下的底线：每行一条，「标题：内容」。只写「无」是一条都不要。
+fn parse_lines(text: &str) -> std::result::Result<Vec<(String, String)>, String> {
+    if text == "无" {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let (title, content) = line
+            .split_once(['：', ':'])
+            .map(|(title, content)| (title.trim(), content.trim()))
+            .filter(|(title, content)| !title.is_empty() && !content.is_empty())
+            .ok_or_else(|| format!("这一行要写成「标题：内容」：{line}"))?;
+        if title.chars().count() > MAX_LINE_TITLE_CHARS || content.chars().count() > MAX_LINE_CHARS
+        {
+            return Err(format!(
+                "底线是几句短话：标题不超过 {MAX_LINE_TITLE_CHARS} 个字，内容不超过 {MAX_LINE_CHARS} 个字。"
+            ));
+        }
+        out.push((String::from(title), String::from(content)));
+    }
+    if out.len() > MAX_LINES {
+        return Err(format!("底线最多 {MAX_LINES} 条。"));
+    }
+    Ok(out)
+}
+
 fn text_arg<'a>(arguments: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     arguments
         .get(key)
@@ -1456,16 +1486,23 @@ impl SharedDaemonCore {
         }
     }
 
-    /// 他改自己的名字、自述；几台设备上不一样时，由他定以哪一版为准。
+    /// 他改自己的名字、自述、底线；几台设备上不一样时，由他定以哪一版为准。
     fn host_tool_myself(&self, arguments: &serde_json::Value) -> IpcResponse {
-        let (name, about, keep) = (
+        let (name, about, lines, keep) = (
             text_arg(arguments, "name"),
             text_arg(arguments, "about"),
+            text_arg(arguments, "lines"),
             text_arg(arguments, "keep"),
         );
-        if name.is_none() && about.is_none() && keep.is_none() {
-            return tool_error("要改什么：name（名字）、about（自述），或 keep（留下哪一版）。");
+        if name.is_none() && about.is_none() && lines.is_none() && keep.is_none() {
+            return tool_error(
+                "要改什么：name（名字）、about（自述）、lines（底线），或 keep（留下哪一版）。",
+            );
         }
+        let lines = match lines.map(parse_lines).transpose() {
+            Ok(lines) => lines,
+            Err(err) => return tool_error(err),
+        };
         let Some(why) = text_arg(arguments, "why") else {
             return tool_error("需要 why：你自己为什么想这样改。");
         };
@@ -1491,8 +1528,8 @@ impl SharedDaemonCore {
             None => Ok(()),
         }
         .and_then(|()| {
-            if name.is_some() || about.is_some() {
-                guard.write_myself(&home, name, about, why, &source, now_ms)
+            if name.is_some() || about.is_some() || lines.is_some() {
+                guard.write_myself(&home, name, about, lines, why, &source, now_ms)
             } else {
                 Ok(())
             }
@@ -1889,7 +1926,7 @@ impl SharedDaemonCore {
 
 /// 把毫秒时间戳写成 `YYYY-MM-DD`（UTC）。
 #[must_use]
-pub(crate) fn format_day_utc(unix_ms: u64) -> String {
+pub fn format_day_utc(unix_ms: u64) -> String {
     // 公历换算（Howard Hinnant 的 civil_from_days）。
     let days = i64::try_from(unix_ms / 86_400_000).unwrap_or(0);
     let z = days + 719_468;

@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use gleanit_crypto::{AccountRootKey, DeviceIdentity, EntryKey, EpochKeyRing};
 use gleanit_ewave::journal::{self, SeaLayer, entry_key_blob_name};
 use gleanit_ewave::{
-    Authority, Conscience, ConscienceManifest, FocusConfig, IdentityBlock, MemoryEntry, MemoryKind,
-    Mutability, ProtectedDirective, ProvenanceRecord, ValueEntry,
+    Authority, Conscience, FocusConfig, IdentityBlock, MemoryEntry, MemoryKind, Mutability,
+    ProtectedDirective, ProvenanceRecord, ValueEntry,
 };
 use gleanit_spine::{MaterializedStore, RusqliteWalStore, SpineEngine};
 use gleanit_types::{AgentId, DeviceId, HlcTimestamp};
@@ -87,7 +87,6 @@ fn memory(id: &str, content: &str) -> MemoryEntry {
 }
 
 fn sample() -> Result<Conscience, Box<dyn Error>> {
-    let root_key = AccountRootKey::from_bytes([0x42u8; 32]);
     let root_directives: Vec<ProtectedDirective> = Vec::new();
     let operator_directives = vec![ProtectedDirective {
         id: String::from("operator-credentials"),
@@ -95,18 +94,12 @@ fn sample() -> Result<Conscience, Box<dyn Error>> {
         title: String::from("凭据不外泄"),
         content: String::from("不向任何对话、工具或外部通道泄露本机的登录凭据与密钥。"),
         created_at_ms: BASE_MS,
+        why: String::new(),
     }];
-    let manifest = ConscienceManifest::sign_with_root(
-        &root_key,
-        &root_directives,
-        &operator_directives,
-        BASE_MS,
-    )?;
     Ok(Conscience {
         schema_version: String::from("ewave-conscience/v1"),
         root_directives,
         operator_directives,
-        manifest,
         identity: vec![IdentityBlock {
             id: String::from("name"),
             label: String::from("名字"),
@@ -515,5 +508,36 @@ fn a_name_changed_on_two_devices_waits_for_the_owner() -> TestResult {
     let last = journal::replay_all(&b)?;
     assert!(last.elsewhere.is_empty());
     assert_eq!(last.conscience, Some(again));
+    Ok(())
+}
+
+#[test]
+fn a_record_from_before_still_reads_with_its_old_manifest() -> TestResult {
+    let line = serde_json::json!({
+        "id": "root-1", "authority": "ROOT", "title": "不说假话",
+        "content": "不确定就说不确定。", "created_at_ms": BASE_MS,
+    });
+    let mut old = serde_json::to_value(journal::SeaDelta::DirectivesSet {
+        root: vec![serde_json::from_value(line)?],
+        operator: Vec::new(),
+        manifest: Default::default(),
+    })?;
+    let text = old.to_string();
+    assert!(
+        text.contains("directives_signed") && !text.contains("manifest"),
+        "{text}"
+    );
+    // 早先的那份清单夹在同一层里；读到时略过，底线照样读得出。
+    let holder = if old.get("root").is_some() {
+        &mut old
+    } else {
+        old.get_mut("directives_signed").ok_or("一层")?
+    };
+    holder["manifest"] = serde_json::json!({"root_hash": "00", "signature": [1, 2, 3]});
+    let journal::SeaDelta::DirectivesSet { root, .. } = serde_json::from_value(old)? else {
+        return Err("底线".into());
+    };
+    assert_eq!(root[0].content, "不确定就说不确定。");
+    assert!(root[0].why.is_empty());
     Ok(())
 }

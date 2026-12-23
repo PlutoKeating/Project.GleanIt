@@ -54,7 +54,6 @@ interface Step {
   reply(api: FakeApi): Promise<unknown>;
 }
 
-const DIRECTIVES = [{ title: "短题", text: "短句" }];
 
 const PLAN: Step[] = [
   { method: "sea_overview", call: (client) => client.overview(), reply: (api) => api.overview() },
@@ -101,12 +100,6 @@ const PLAN: Step[] = [
     reply: (api) => api.entryErase("mem-1"),
   },
   {
-    method: "sea_baseline_sign",
-    params: { directives: DIRECTIVES, passphrase: PASSPHRASE },
-    call: (client) => client.baselineSign(DIRECTIVES, PASSPHRASE),
-    reply: (api) => api.baselineSign(DIRECTIVES, PASSPHRASE),
-  },
-  {
     method: "sea_focus_set",
     params: { self_weight: 0.7 },
     call: (client) => client.focusSet(0.7),
@@ -126,11 +119,11 @@ const PLAN: Step[] = [
   },
 ];
 
-describe("类型化客户端：十七个方法的请求体与答复", () => {
-  it("契约恰好是十个读方法和七个写方法", () => {
+describe("类型化客户端：每个方法的请求体与答复", () => {
+  it("契约恰好是十个读方法和六个写方法", () => {
     expect(SEA_READ_METHODS).toHaveLength(10);
-    expect(SEA_WRITE_METHODS).toHaveLength(7);
-    expect(new Set([...SEA_READ_METHODS, ...SEA_WRITE_METHODS]).size).toBe(17);
+    expect(SEA_WRITE_METHODS).toHaveLength(6);
+    expect(new Set([...SEA_READ_METHODS, ...SEA_WRITE_METHODS]).size).toBe(16);
   });
 
   it("每个方法都发出契约里的 method 与 params，并把 data 解码成类型化的结果", async () => {
@@ -151,7 +144,7 @@ describe("类型化客户端：十七个方法的请求体与答复", () => {
     }
 
     const sent = net.rpc();
-    expect(sent).toHaveLength(17);
+    expect(sent).toHaveLength(16);
     sent.forEach((request, index) => {
       const step = PLAN[index];
       expect(request.method).toBe("POST");

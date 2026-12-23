@@ -13,8 +13,8 @@ use std::path::Path;
 
 use gleanit_ewave::{
     Authority, Conscience, IdentityBlock, MemoryEntry, MemoryKind, ModelRef, ModelRole, Mutability,
-    Proposal, ProposalStatus, ProvenanceRecord, SayItSourceKey, SayItTombstoneKind,
-    SerpentineGraph, SignalKind, SourceDeletionPlan, SourceDependency,
+    Proposal, ProposalStatus, ProtectedDirective, ProvenanceRecord, SayItSourceKey,
+    SayItTombstoneKind, SerpentineGraph, SignalKind, SourceDeletionPlan, SourceDependency,
 };
 use gleanit_types::{GleanItError, Result};
 use uuid::Uuid;
@@ -242,12 +242,15 @@ impl DaemonMutableState {
         self.finish_sea_write(glit_home, before, SEA_ACTOR_OWNER, summary, now_ms)
     }
 
-    /// 他给自己定名字、写自述。没给的那一项不动；空着交上来算没写清楚，不当作清空。
+    /// 他给自己定名字、写自述、立底线。没给的那一项不动；空着交上来算没写清楚，不当作清空。
+    /// 底线是完整的一份，接替原来那份。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn write_myself(
         &mut self,
         glit_home: &Path,
         name: Option<&str>,
         about: Option<&str>,
+        lines: Option<Vec<(String, String)>>,
         why: &str,
         source: &str,
         now_ms: u64,
@@ -283,10 +286,31 @@ impl DaemonMutableState {
                 },
             });
         }
-        if blocks.is_empty() {
-            return Err(invalid("没有给出名字或自述。"));
+        if blocks.is_empty() && lines.is_none() {
+            return Err(invalid("没有给出名字、自述或底线。"));
         }
         let before = self.conscience.clone();
+        if let Some(lines) = lines {
+            let old = std::mem::take(&mut self.conscience.root_directives);
+            self.conscience.root_directives = lines
+                .into_iter()
+                .enumerate()
+                .map(|(index, (title, content))| {
+                    // 原样留下的那几条，还是当初立下的时间和缘由。
+                    let kept = old
+                        .iter()
+                        .find(|line| line.title == title && line.content == content);
+                    ProtectedDirective {
+                        id: format!("root-{}", index + 1),
+                        authority: Authority::Root,
+                        title,
+                        content,
+                        created_at_ms: kept.map_or(now_ms, |line| line.created_at_ms),
+                        why: kept.map_or_else(|| String::from(why), |line| line.why.clone()),
+                    }
+                })
+                .collect();
+        }
         for block in blocks {
             match self
                 .conscience
@@ -302,7 +326,7 @@ impl DaemonMutableState {
             glit_home,
             before,
             SEA_ACTOR_SELF,
-            "他改了自己的名字或自述",
+            "他改了自己的名字、自述或底线",
             now_ms,
         )
         .map(|_| ())

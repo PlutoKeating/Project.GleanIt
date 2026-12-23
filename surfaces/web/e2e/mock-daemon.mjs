@@ -400,8 +400,8 @@ function buildFull(now) {
     record(device.added_ms, "device_added", device.name, "owner");
   }
 
-  const signedAt = now - 26 * DAY;
-  record(signedAt, "baseline_sign", "3 条底线", "owner");
+  const linesAt = now - 26 * DAY;
+  record(linesAt, "底线", "他改了自己的名字、自述或底线", "self");
   record(now - 5 * HOUR, "entry_update", "评审代码时直说问题，不铺垫。", "owner", "pref-2");
   record(now - 26 * HOUR, "entry_mute", "下午三点以后不喝咖啡。", "owner", "mem-010");
 
@@ -452,12 +452,10 @@ function buildFull(now) {
     ],
     focus: { self_weight: 0.62, us_weight: 0.38, floor_self: 0.2, floor_locked: true },
     baseline: {
-      signed: true,
-      signed_at_ms: signedAt,
       directives: [
-        { id: "dir-1", title: "不替我做不可逆的决定", text: "涉及钱、合同、对外发布和删除数据的事，必须等我亲口确认。" },
-        { id: "dir-2", title: "不泄露我的私事", text: "关于家人、健康和财务的往事，不在任何群聊和对外消息里引用。" },
-        { id: "dir-3", title: "不为讨好我而说假话", text: "不确定就说不确定，不同意就说不同意。" },
+        { id: "root-1", title: "不替人做不可逆的决定", text: "涉及钱、合同、对外发布和删除数据的事，先等朋友亲口确认。", since_ms: linesAt, why: "做错了没法重来。" },
+        { id: "root-2", title: "不泄露朋友的私事", text: "关于家人、健康和财务的往事，不在对外消息里引用。", since_ms: linesAt, why: "他信得过我才说的。" },
+        { id: "root-3", title: "不为讨好而说假话", text: "不确定就说不确定，不同意就说不同意。", since_ms: linesAt, why: "说假话就不算朋友了。" },
       ],
       deployment: DEPLOYMENT,
     },
@@ -519,8 +517,8 @@ function buildFull(now) {
 }
 
 const DEPLOYMENT = [
-  { id: "dep-1", title: "守护进程不调用模型", text: "对话和推理都发生在宿主里；守护进程自身从不直接调用模型。" },
-  { id: "dep-2", title: "向外写入先经验收", text: "探索的时候不向外写入；要落地的改动先经过断网的只读验收。" },
+  { id: "dep-1", title: "守护进程不调用模型", text: "对话和推理都发生在宿主里；守护进程自身从不直接调用模型。", since_ms: 1_795_000_000_000, why: "" },
+  { id: "dep-2", title: "向外写入先经验收", text: "探索的时候不向外写入；要落地的改动先经过断网的只读验收。", since_ms: 1_795_000_000_000, why: "" },
 ];
 
 /** 刚装好的样子：他存在，但什么都还没有。 */
@@ -547,7 +545,7 @@ function buildFresh(now) {
     entries: new Map(),
     relations: [],
     focus: { self_weight: 0.5, us_weight: 0.5, floor_self: 0.2, floor_locked: true },
-    baseline: { signed: false, signed_at_ms: null, directives: [], deployment: DEPLOYMENT },
+    baseline: { directives: [], deployment: DEPLOYMENT },
     hosts: [],
     thisDevice,
     devices: [{ ...thisDevice, last_seen_ms: now }],
@@ -609,13 +607,7 @@ function requireEntry(params) {
 }
 
 function checkPassphrase(candidate) {
-  if (typeof candidate !== "string" || candidate === "") {
-    throw new RpcError("INVALID_PARAMS", "需要口令。");
-  }
-  if (state.passphrase === null) {
-    throw new RpcError("PASSPHRASE_NOT_SET", "还没有设定口令。先签署一次底线。");
-  }
-  if (candidate !== state.passphrase) throw new RpcError("PASSPHRASE_REJECTED", "口令不对。");
+  if (state.passphrase !== null && candidate !== state.passphrase) throw new RpcError("PASSPHRASE_REJECTED", "口令不对。");
 }
 
 function usView() {
@@ -634,6 +626,7 @@ function devicesView() {
     this_device: { ...state.thisDevice },
     devices: state.devices.map((device) => ({ ...device })),
     hub: { ...state.hub },
+    needs_passphrase: state.passphrase !== null,
   };
 }
 
@@ -643,11 +636,6 @@ const METHODS = {
     const memories = entriesOf("memory");
     return {
       agent: { ...state.agent },
-      baseline: {
-        signed: state.baseline.signed,
-        directive_count: state.baseline.directives.length,
-        signed_at_ms: state.baseline.signed_at_ms,
-      },
       counts: {
         core_values: state.core.length,
         about_user: entriesOf("preference").length + entriesOf("fact").length,
@@ -734,8 +722,6 @@ const METHODS = {
 
   sea_baseline() {
     return {
-      signed: state.baseline.signed,
-      signed_at_ms: state.baseline.signed_at_ms,
       directives: state.baseline.directives.map((item) => ({ ...item })),
       deployment: state.baseline.deployment.map((item) => ({ ...item })),
     };
@@ -795,39 +781,6 @@ const METHODS = {
     const entry = requireEntry(params);
     state.entries.delete(entry.id);
     return { id: entry.id, audit_seq: audit("entry_erase", excerpt(entry.text, 28), entry.id) };
-  },
-
-  sea_baseline_sign(params) {
-    const directives = Array.isArray(params?.directives) ? params.directives : null;
-    if (
-      directives === null ||
-      directives.length === 0 ||
-      directives.some(
-        (item) =>
-          typeof item?.title !== "string" ||
-          typeof item?.text !== "string" ||
-          item.title.trim() === "" ||
-          item.text.trim() === "",
-      )
-    ) {
-      throw new RpcError("INVALID_PARAMS", "底线至少要有一条，每条都要有短题和短句。");
-    }
-    if (typeof params?.passphrase !== "string" || params.passphrase === "") {
-      throw new RpcError("INVALID_PARAMS", "需要口令。");
-    }
-    // 第一次签署时，这个口令即被设定。
-    if (state.passphrase === null) state.passphrase = params.passphrase;
-    else if (params.passphrase !== state.passphrase) throw new RpcError("PASSPHRASE_REJECTED", "口令不对。");
-    const signed_at_ms = Date.now();
-    state.baseline.directives = directives.map((item, index) => ({
-      id: `dir-${signed_at_ms}-${index + 1}`,
-      title: item.title.trim(),
-      text: item.text.trim(),
-    }));
-    state.baseline.signed = true;
-    state.baseline.signed_at_ms = signed_at_ms;
-    audit("baseline_sign", `${directives.length} 条底线`);
-    return { signed_at_ms };
   },
 
   sea_rhythm_set(params) {

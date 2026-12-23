@@ -22,11 +22,10 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
-use gleanit_crypto::AccountRootKey;
 use gleanit_ewave::{
-    AssemblyRequest, Authority, BudgetProfile, Conscience, ConscienceManifest, ContextAssembler,
-    FocusConfig, GraphOptions, InjectionSurface, MemoryEntry, MemoryKind, Mutability,
-    ObserveOptions, ProtectedDirective, ProvenanceRecord, SerpentineGraph, search_memories,
+    AssemblyRequest, Authority, BudgetProfile, Conscience, ContextAssembler, FocusConfig,
+    GraphOptions, InjectionSurface, MemoryEntry, MemoryKind, Mutability, ObserveOptions,
+    ProtectedDirective, ProvenanceRecord, SerpentineGraph, search_memories,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -284,20 +283,12 @@ fn memory(id: &str, content: &str, index: u64) -> MemoryEntry {
 }
 
 fn build_sea() -> Result<(Conscience, SerpentineGraph), Box<dyn Error>> {
-    let root_key = AccountRootKey::from_bytes([0x51u8; 32]);
     let root_directives: Vec<ProtectedDirective> = Vec::new();
     let operator_directives: Vec<ProtectedDirective> = Vec::new();
-    let manifest = ConscienceManifest::sign_with_root(
-        &root_key,
-        &root_directives,
-        &operator_directives,
-        BASE_MS,
-    )?;
     let mut conscience = Conscience {
         schema_version: String::from("ewave-conscience/v1"),
         root_directives,
         operator_directives,
-        manifest,
         identity: Vec::new(),
         values: Vec::new(),
         relationships: Vec::new(),

@@ -26,11 +26,10 @@ pub use assembler::{
     ContextAssembler, GrantAccessRecord, IncomingPeerMessage, InjectionSurface,
 };
 pub use conscience::{
-    Authority, Conscience, ConscienceManifest, DisclosureNotice, Episode, FocusConfig,
-    FocusShiftOutcome, GrantScope, IdentityBlock, MemoryEntry, MemoryKind, ModelRef, ModelRole,
-    Mutability, MutabilityMode, PeerKind, PersonaGrant, ProtectedDirective, ProvenanceRecord,
-    Relationship, SharedField, SignalKind, SourceDeletionPlan, SourceDependency, ValueEntry,
-    canonicalize_protected_text, compute_directive_blake3,
+    Authority, Conscience, DisclosureNotice, Episode, FocusConfig, FocusShiftOutcome, GrantScope,
+    IdentityBlock, MemoryEntry, MemoryKind, ModelRef, ModelRole, Mutability, MutabilityMode,
+    PeerKind, PersonaGrant, ProtectedDirective, ProvenanceRecord, Relationship, SharedField,
+    SignalKind, SourceDeletionPlan, SourceDependency, ValueEntry,
 };
 pub use graph::{
     ActivateOptions, ActivatedRegion, AddOptions, AttachOptions, BranchOptions, ClusteringFeature,

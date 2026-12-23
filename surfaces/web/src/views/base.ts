@@ -116,7 +116,7 @@ export abstract class BaseView<T> implements View {
   /** 用 `this.data` 画出正文，并更新出处栏。 */
   protected abstract render(): void;
 
-  /** 这一页的状态词（例如底线页的「待签署」）。 */
+  /** 这一页的状态词。 */
   protected setState(node: Node | null): void {
     this.#stateSlot.replaceChildren(...(node ? [node] : []));
   }

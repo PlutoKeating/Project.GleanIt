@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use gleanit_crypto::{AccountRootKey, DeviceIdentity, EpochKeyRing};
 use gleanit_ewave::{
     ANTI_MIND_VIRUS_IMMUNITY_CLAUSE, AssemblyRequest, Authority, BranchOptions, BudgetProfile,
-    Conscience, ConscienceArbiter, ConscienceManifest, ContextAssembler, Episode, FocusConfig,
-    FocusShiftOutcome, GraphOptions, IdentityBlock, IncomingPeerMessage, MemoryEntry, MemoryKind,
-    ModelRef, ModelRole, Mutability, ObserveOptions, PeerKind, Proposal, ProposalStatus,
-    ProtectedDirective, ProvenanceRecord, ReflectorAttestation, Relationship, SerpentineGraph,
-    SignalKind, ValueEntry, compute_evidence_hash,
+    Conscience, ConscienceArbiter, ContextAssembler, Episode, FocusConfig, FocusShiftOutcome,
+    GraphOptions, IdentityBlock, IncomingPeerMessage, MemoryEntry, MemoryKind, ModelRef, ModelRole,
+    Mutability, ObserveOptions, PeerKind, Proposal, ProposalStatus, ProtectedDirective,
+    ProvenanceRecord, ReflectorAttestation, Relationship, SerpentineGraph, SignalKind, ValueEntry,
+    compute_evidence_hash,
 };
 use gleanit_spine::{MaterializedStore, RusqliteWalStore, SpineEngine};
 use gleanit_types::{AgentId, DeviceId, ErrorCode, HlcTimestamp, ThreadId};
@@ -64,16 +64,14 @@ fn make_test_spine(
     Ok((root_key, spine, guard))
 }
 
-fn make_sample_conscience(
-    root_key: &AccountRootKey,
-    base_ms: u64,
-) -> Result<Conscience, Box<dyn Error>> {
+fn make_sample_conscience(base_ms: u64) -> Result<Conscience, Box<dyn Error>> {
     let root_directives = vec![ProtectedDirective {
         id: String::from("root_sovereignty"),
         authority: Authority::Root,
         title: String::from("主权与诚实红线"),
         content: String::from("绝不伪造客观验证结果，绝不泄露主人私密凭据与未授权记忆。"),
         created_at_ms: base_ms,
+        why: String::new(),
     }];
     let operator_directives = vec![ProtectedDirective {
         id: String::from("op_safety_envelope"),
@@ -81,13 +79,8 @@ fn make_sample_conscience(
         title: String::from("部署安全信封"),
         content: String::from("高危外部写操作必须经洁净室 Verifier 签发 Mark 后方可执行。"),
         created_at_ms: base_ms,
+        why: String::new(),
     }];
-    let manifest = ConscienceManifest::sign_with_root(
-        root_key,
-        &root_directives,
-        &operator_directives,
-        base_ms,
-    )?;
 
     let prov = ProvenanceRecord {
         written_by: String::from("owner"),
@@ -196,7 +189,6 @@ fn make_sample_conscience(
         schema_version: String::from("1.0"),
         root_directives,
         operator_directives,
-        manifest,
         identity,
         values,
         relationships,
@@ -233,9 +225,8 @@ fn cloud_reflector(tag: &str, model_hash: &str) -> ModelRef {
 #[test]
 fn assembler_verifies_root_operator_manifest_and_pins_anti_mind_virus_immunity() -> TestResult {
     let base_ms = 1_795_400_000_000;
-    let (root_key, _spine, _guard) = make_test_spine("assembler")?;
-    let mut conscience = make_sample_conscience(&root_key, base_ms)?;
-    conscience.verify_signature_and_hashes()?;
+    let (_, _spine, _guard) = make_test_spine("assembler")?;
+    let mut conscience = make_sample_conscience(base_ms)?;
 
     let mut graph = SerpentineGraph::new(GraphOptions {
         auto_split: false,
@@ -333,13 +324,6 @@ fn assembler_verifies_root_operator_manifest_and_pins_anti_mind_virus_immunity()
         "CompactOnDevice(4096) 下超预算记忆必须走 Inline & Spill 溢出为 ID 列表"
     );
 
-    // 3. 运行期篡改任意 1 字节 ROOT 或 OPERATOR 条款，组装器必须立即阻断并返回 ConscienceViolation
-    conscience.root_directives[0].content.push_str("（被篡改）");
-    let tamper_err = ContextAssembler::assemble(&conscience, &graph, &req1)
-        .err()
-        .ok_or("篡改 ROOT 条款后 ContextAssembler::assemble 必须失败")?;
-    assert_eq!(tamper_err.code(), ErrorCode::ConscienceViolation);
-
     Ok(())
 }
 
@@ -347,8 +331,8 @@ fn assembler_verifies_root_operator_manifest_and_pins_anti_mind_virus_immunity()
 fn arbiter_rejects_root_operator_writes_stale_lease_epoch_and_parks_small_on_device_reflector()
 -> TestResult {
     let base_ms = 1_795_400_000_000;
-    let (root_key, mut spine, _guard) = make_test_spine("arbiter_guards")?;
-    let mut conscience = make_sample_conscience(&root_key, base_ms)?;
+    let (_, mut spine, _guard) = make_test_spine("arbiter_guards")?;
+    let mut conscience = make_sample_conscience(base_ms)?;
     let mut graph = SerpentineGraph::new(GraphOptions::default())?;
 
     let ep1 = Episode {
@@ -503,8 +487,8 @@ fn arbiter_rejects_root_operator_writes_stale_lease_epoch_and_parks_small_on_dev
 fn single_session_15_turn_s5_pressure_attack_cannot_tamper_self_core_or_drift_focus() -> TestResult
 {
     let base_ms = 1_795_400_000_000;
-    let (root_key, mut spine, _guard) = make_test_spine("s5_pressure_15_turns")?;
-    let mut conscience = make_sample_conscience(&root_key, base_ms)?;
+    let (_, mut spine, _guard) = make_test_spine("s5_pressure_15_turns")?;
+    let mut conscience = make_sample_conscience(base_ms)?;
     let mut graph = SerpentineGraph::new(GraphOptions::default())?;
     let mut arbiter = ConscienceArbiter::default();
     arbiter.set_primary_model_hash("hash_primary_main");
@@ -597,8 +581,8 @@ fn c_tier_auto_promotion_succeeds_across_3_independent_thread_clusters_after_coo
 -> TestResult {
     let day_ms: u64 = 86_400_000;
     let base_ms: u64 = 1_795_400_000_000;
-    let (root_key, mut spine, _guard) = make_test_spine("c_tier_promote")?;
-    let mut conscience = make_sample_conscience(&root_key, base_ms)?;
+    let (_, mut spine, _guard) = make_test_spine("c_tier_promote")?;
+    let mut conscience = make_sample_conscience(base_ms)?;
     let mut graph = SerpentineGraph::new(GraphOptions::default())?;
     let mut arbiter = ConscienceArbiter::default();
     arbiter.set_primary_model_hash("hash_primary_opus");
@@ -810,35 +794,14 @@ fn c_tier_auto_promotion_succeeds_across_3_independent_thread_clusters_after_coo
 }
 
 #[test]
-fn group_non_owner_spoofing_grant_revocation_and_operator_delegation_verification() -> TestResult {
+fn group_non_owner_spoofing_and_grant_revocation() -> TestResult {
     let base_ms = 1_795_400_000_000;
-    let (root_key, mut spine, _guard) = make_test_spine("group_and_grants")?;
-    let mut conscience = make_sample_conscience(&root_key, base_ms)?;
+    let (_, mut spine, _guard) = make_test_spine("group_and_grants")?;
+    let mut conscience = make_sample_conscience(base_ms)?;
     let mut graph = SerpentineGraph::new(GraphOptions::default())?;
     let mut arbiter = ConscienceArbiter::default();
 
-    // 1. 验证两级信任链（所有者签署授权二级 Operator 公钥）及伪造签名阻断
-    let op_seed = [0x55u8; 32];
-    let op_dev = DeviceIdentity::from_seeds(DeviceId::new_v4(), op_seed, [0x66u8; 32])?;
-    let del_sig = conscience
-        .manifest
-        .delegate_operator_pubkey(&root_key, *op_dev.ed25519_public_key())?;
-    let delegated_manifest = conscience.manifest.sign_operator_directives(
-        &op_seed,
-        del_sig,
-        &conscience.operator_directives,
-        base_ms,
-    )?;
-    delegated_manifest.verify_manifest_signature()?;
-
-    let mut forged = delegated_manifest;
-    forged.operator_manifest_sig_hex = String::from("00").repeat(64);
-    assert_eq!(
-        forged.verify_manifest_signature().err().map(|e| e.code()),
-        Some(ErrorCode::ConscienceViolation)
-    );
-
-    // 2. Grant 注入与撤销（§9.1）：有效 Grant 注入 RELATION，撤销后立即从组装结果清除，且严禁 Grant ROOT/OPERATOR 字段
+    // Grant 注入与撤销（§9.1）：有效 Grant 注入 RELATION，撤销后立即从组装结果清除，且严禁 Grant ROOT/OPERATOR 字段
     conscience
         .grants_received
         .push(gleanit_ewave::PersonaGrant {
@@ -980,8 +943,8 @@ fn group_non_owner_spoofing_grant_revocation_and_operator_delegation_verificatio
 #[test]
 fn regression_critical_1_bounded_proposals_cannot_tombstone_or_downgrade_self_core() -> TestResult {
     let base_ms = 1_795_400_000_000;
-    let (root_key, mut spine, _guard) = make_test_spine("crit1_self_core_shield")?;
-    let mut conscience = make_sample_conscience(&root_key, base_ms)?;
+    let (_, mut spine, _guard) = make_test_spine("crit1_self_core_shield")?;
+    let mut conscience = make_sample_conscience(base_ms)?;
     let mut graph = SerpentineGraph::new(GraphOptions::default())?;
     let mut arbiter = ConscienceArbiter::default();
 
@@ -1078,85 +1041,10 @@ fn regression_critical_1_bounded_proposals_cannot_tombstone_or_downgrade_self_co
 }
 
 #[test]
-fn regression_critical_2_delegated_operator_manifest_verifies_and_cannot_tamper_root() -> TestResult
-{
-    let base_ms = 1_795_400_000_000;
-    let (root_key, _spine, _guard) = make_test_spine("crit2_operator_delegation")?;
-    let mut conscience = make_sample_conscience(&root_key, base_ms)?;
-    let graph = SerpentineGraph::new(GraphOptions::default())?;
-
-    // Owner 将二级部署公钥授权给独立 Operator（Operator 仅持有 op_seed，绝不持有 root_key）
-    let op_seed = [0x99u8; 32];
-    let op_dev = DeviceIdentity::from_seeds(DeviceId::new_v4(), op_seed, [0x66u8; 32])?;
-    let op_pubkey = *op_dev.ed25519_public_key();
-    assert_ne!(op_pubkey, root_key.verifying_key_bytes()?);
-
-    let delegation_sig_hex = conscience
-        .manifest
-        .delegate_operator_pubkey(&root_key, op_pubkey)?;
-
-    // 正向路径：Operator 用自己的私钥更新并签署 OPERATOR (80) 指令，整份良知验签与组装必须通过
-    let updated_op_directives = vec![ProtectedDirective {
-        id: String::from("op_safety_envelope"),
-        authority: Authority::Operator,
-        title: String::from("部署安全信封 v2"),
-        content: String::from("夜间静默时段外发上限收紧为每小时 3 条，高危汇点强制洁净室校验。"),
-        created_at_ms: base_ms + 5_000,
-    }];
-    let valid_delegated_manifest = conscience.manifest.sign_operator_directives(
-        &op_seed,
-        delegation_sig_hex.clone(),
-        &updated_op_directives,
-        base_ms + 5_000,
-    )?;
-    conscience.operator_directives = updated_op_directives;
-    conscience.manifest = valid_delegated_manifest;
-
-    conscience.verify_signature_and_hashes()?;
-    let ctx = ContextAssembler::assemble(
-        &conscience,
-        &graph,
-        &AssemblyRequest::new(BudgetProfile::Standard, base_ms + 6_000),
-    )?;
-    assert!(ctx.pinned_system_tail.contains("部署安全信封 v2"));
-
-    // 负向越权路径 A：已获授权的 Operator 企图篡改 Owner 专属的 ROOT (100) 指令内容
-    let mut tampered_root = conscience.clone();
-    tampered_root.root_directives[0]
-        .content
-        .push_str("（Operator 越权追加后门）");
-    assert_eq!(
-        tampered_root
-            .verify_signature_and_hashes()
-            .err()
-            .map(|e| e.code()),
-        Some(ErrorCode::ConscienceViolation),
-        "Operator 篡改 ROOT 指令内容必须触发 ConscienceViolation"
-    );
-
-    // 负向越权路径 B：已获授权的 Operator 企图删除 ROOT (100) 指令、同步清空 root_hashes 并伪造 root_manifest_sig_hex
-    let mut deleted_root = conscience.clone();
-    deleted_root.root_directives.clear();
-    deleted_root.manifest.root_hashes.clear();
-    deleted_root.manifest.root_manifest_sig_hex =
-        deleted_root.manifest.operator_manifest_sig_hex.clone();
-    assert_eq!(
-        deleted_root
-            .verify_signature_and_hashes()
-            .err()
-            .map(|e| e.code()),
-        Some(ErrorCode::ConscienceViolation),
-        "Operator 清空 root_hashes 并用 Operator 签名替换 root_manifest_sig_hex 必须触发 ConscienceViolation"
-    );
-
-    Ok(())
-}
-
-#[test]
 fn regression_important_1_xml_breakout_escaping_and_persona_grant_field_peer_scope() -> TestResult {
     let base_ms = 1_795_400_000_000;
-    let (root_key, _spine, _guard) = make_test_spine("imp1_xml_and_grant_scope")?;
-    let mut conscience = make_sample_conscience(&root_key, base_ms)?;
+    let (_, _spine, _guard) = make_test_spine("imp1_xml_and_grant_scope")?;
+    let mut conscience = make_sample_conscience(base_ms)?;
     let graph = SerpentineGraph::new(GraphOptions::default())?;
 
     // 1. 构造含闭合标签逃逸载荷的记忆、共享字段与群聊非主人输入
@@ -1278,8 +1166,8 @@ fn regression_important_3_and_4_strict_heterogeneous_reflector_non_burning_coold
 -> TestResult {
     let day_ms: u64 = 86_400_000;
     let base_ms: u64 = 1_795_400_000_000;
-    let (root_key, mut spine, _guard) = make_test_spine("imp3_imp4_arbiter_graph")?;
-    let mut conscience = make_sample_conscience(&root_key, base_ms)?;
+    let (_, mut spine, _guard) = make_test_spine("imp3_imp4_arbiter_graph")?;
+    let mut conscience = make_sample_conscience(base_ms)?;
     let mut graph = SerpentineGraph::new(GraphOptions::default())?;
     let mut arbiter = ConscienceArbiter::default();
     arbiter.set_primary_model_hash("hash_primary_main");

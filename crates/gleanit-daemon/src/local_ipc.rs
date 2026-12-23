@@ -178,10 +178,6 @@ pub enum IpcRequest {
     SeaEntryErase {
         id: String,
     },
-    SeaBaselineSign {
-        directives: Vec<crate::sea_governance::DirectiveDraft>,
-        passphrase: String,
-    },
     SeaFocusSet {
         self_weight: f64,
     },
@@ -256,7 +252,6 @@ pub enum IpcResponse {
     SeaEntryUpdate(crate::sea_governance::EntryWrite),
     SeaEntryMute(crate::sea_governance::EntryWrite),
     SeaEntryErase(crate::sea_governance::EntryWrite),
-    SeaBaselineSign(crate::sea_governance::BaselineSigned),
     SeaFocusSet(crate::sea_governance::SeaUs),
     SeaRhythmSet(crate::sea_governance::SeaSelf),
     SeaDeviceRevoke(crate::sea_governance::DevicesView),

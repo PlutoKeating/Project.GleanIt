@@ -328,58 +328,18 @@ test.describe("九个视图的主路径", () => {
     expect(stored.audit[0]).toMatchObject({ kind: "entry_erase", actor: "owner" });
   });
 
-  test("底线：已签署是冰蓝；改一条变成琥珀，重新签署后回到冰蓝", async ({ page }) => {
+  test("底线：他自己写的，这里只看；选一条能看到为什么", async ({ page, request }) => {
     await open(page, "baseline");
-    const state = page.locator('[data-role="baseline-state"]');
-    await expect(state).toHaveText(/^自 \d{4}-\d{2}-\d{2} 起生效$/u);
-    await expect(state).toHaveCSS("color", "rgb(144, 151, 245)");
     await expect(page.locator('[data-role="directives"] .gleanit-clause')).toHaveCount(3);
     await expect(page.locator('[data-section="deployment"] .gleanit-cell')).toHaveCount(2);
-    await expect(page.locator('[data-action="sign"]')).toBeDisabled();
+    await expect(page.locator("#main input, #main textarea, #main form")).toHaveCount(0);
+    await page.locator('[data-entry="root-3"] .gleanit-pick').click();
+    await expect(provenance(page)).toContainText("他说：说假话就不算朋友了。");
 
-    await page.locator('[data-entry="dir-3"] [data-action="edit-directive"]').click();
-    await page.locator('[data-role="directive-text"]').fill("不确定就说不确定，不同意就说不同意，并说出理由。");
-    await page.locator('[data-action="finish-directive"]').click();
-    await expect(state).toHaveText("有改动待签署");
-    await expect(state).toHaveCSS("color", "rgb(229, 160, 61)");
-
-    // 口令不对：没有签成。
-    await page.locator('[data-role="sign-passphrase"]').fill("wrong");
-    await page.locator('[data-action="sign"]').click();
-    await expect(page.locator('[data-role="sign-error"]')).toHaveText("没有签成：口令不对。");
-    await expect(state).toHaveText("有改动待签署");
-
-    await page.locator('[data-role="sign-passphrase"]').fill(PASSPHRASE);
-    await page.locator('[data-action="sign"]').click();
-    await expect(state).toHaveText(/^自 \d{4}-\d{2}-\d{2} 起生效$/u);
-    await expect(state).toHaveCSS("color", "rgb(144, 151, 245)");
-    await expect(provenance(page).locator('[data-role="provenance-recent"]')).toHaveText("刚刚由你签署");
-    const stored = await (await page.request.get("/__mock/state")).json();
-    expect(stored.baseline.directives.map((item: { text: string }) => item.text)).toContain(
-      "不确定就说不确定，不同意就说不同意，并说出理由。",
-    );
-  });
-
-  test("底线：从没签过时整页是「待签署」；写下第一条、设定口令并签署", async ({ page, request }) => {
     await reset(request, "fresh");
-    await open(page, "baseline");
-    await expect(page.locator('[data-role="baseline-state"]')).toHaveText("待签署");
-    await expect(page.locator('[data-situation="baseline-empty"]')).toContainText("你还没有写下底线");
-    await expect(page.locator('nav a[data-nav="baseline"] [data-role="nav-signal"]')).toHaveCount(1);
-
-    await page.locator('[data-role="situation-action"]').click();
-    await expect(page.locator('[data-role="directive-title"]')).toBeFocused();
-    await page.locator('[data-role="directive-title"]').fill("不替我做不可逆的决定");
-    await page.locator('[data-role="directive-text"]').fill("涉及钱和删除数据的事，必须等我亲口确认。");
-    await page.locator('[data-action="finish-directive"]').click();
-    await expect(page.locator('[data-role="directives"] .gleanit-clause')).toHaveCount(1);
-
-    await page.locator('[data-role="sign-passphrase"]').fill("a-new-passphrase");
-    await page.locator('[data-role="sign-passphrase-repeat"]').fill("a-new-passphrase");
-    await page.locator('[data-action="sign"]').click();
-    await expect(page.locator('[data-role="baseline-state"]')).toHaveText(/^自 \d{4}-\d{2}-\d{2} 起生效$/u);
+    await page.reload();
+    await expect(page.locator('[data-situation="baseline-empty"]')).toContainText("他还没有立下底线");
     await expect(page.locator('nav a[data-nav="baseline"] [data-role="nav-signal"]')).toHaveCount(0);
-    await expect(page.locator('[data-live="polite"]')).toHaveText("已签署，1 条底线自现在起生效。");
   });
 
   test("编程工具：每个编程工具一行四格；通的冰蓝，不通的琥珀并写明下一步", async ({ page }) => {
@@ -681,7 +641,7 @@ test.describe("状态", () => {
       ["user", "user-empty", "他还没有记下关于你的事"],
       ["us", "commitments-empty", "你们还没有共同的承诺"],
       ["memories", "memories-empty", "他还没有任何往事"],
-      ["baseline", "baseline-empty", "你还没有写下底线"],
+      ["baseline", "baseline-empty", "他还没有立下底线"],
       ["hosts", "hosts-empty", "还没有接上任何编程工具"],
       ["devices", "devices-only-this", "他只在这台设备上"],
       ["audit", "audit-empty", "还没有任何写入"],
@@ -796,19 +756,15 @@ test.describe("状态", () => {
 });
 
 test.describe("产品不变量与设计系统的硬规则", () => {
-  /** 全站仅有的文本输入：往事搜索、改一条时的文本、底线短句、口令。 */
+  /** 全站仅有的文本输入：往事搜索、改一条时的文本、口令。 */
   const ALLOWED = [
     "memory-search",
     "entry-edit-text",
-    "directive-title",
-    "directive-text",
-    "sign-passphrase",
-    "sign-passphrase-repeat",
     "dialog-passphrase",
   ];
 
   for (const scenario of ["full", "fresh"] as const) {
-    test(`全站没有可以「发给他一句话」的输入框，每一屏至多一个白色主按钮（${scenario}）`, async ({
+    test(`全站没有可以「发给他一句话」的输入框，也没有白色主按钮（${scenario}）`, async ({
       page,
       request,
     }) => {
@@ -821,16 +777,14 @@ test.describe("产品不变量与设计系统的硬规则", () => {
           .locator('input:not([type="range"]), textarea, [contenteditable="true"], [role="textbox"]')
           .evaluateAll((elements) => elements.map((element) => element.getAttribute("data-role") ?? ""));
         for (const role of inputs) expect(ALLOWED, `「${label}」里有不该有的输入框`).toContain(role);
-        await expect(page.locator(".gleanit-btn-white"), `「${label}」`).toHaveCount(
-          view === "baseline" && scenario === "full" ? 1 : 0,
-        );
+        await expect(page.locator(".gleanit-btn-white"), `「${label}」`).toHaveCount(0);
         await expect(page.getByRole("button", { name: /发送|发给|说一句|聊/u })).toHaveCount(0);
         await expect(page.locator('[role="log"]')).toHaveCount(0);
       }
     });
   }
 
-  test("把每一种编辑状态都打开，也没有第二个白色按钮，没有别的输入框", async ({ page }) => {
+  test("把每一种编辑状态都打开，也没有白色按钮，没有别的输入框", async ({ page }) => {
     await open(page, "user");
     await page.locator('[data-entry="pref-1"] .gleanit-pick').click();
     await page.locator('[data-entry="pref-1"] [data-action="edit"]').click();
@@ -842,11 +796,6 @@ test.describe("产品不变量与设计系统的硬规则", () => {
     await expect(page.getByRole("dialog")).toBeVisible();
     await expect(page.locator(".gleanit-btn-white")).toHaveCount(0);
     await page.keyboard.press("Escape");
-
-    await go(page, "baseline");
-    await page.locator('[data-action="add-directive"]').click();
-    await expect(page.locator(".gleanit-btn-white")).toHaveCount(1);
-    await expect(page.locator(".gleanit-btn-white")).toHaveText("签署");
 
     await go(page, "devices");
     await page.locator('[data-action="revoke"]').first().click();

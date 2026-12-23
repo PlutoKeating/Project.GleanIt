@@ -5,9 +5,7 @@ import type {
   AuditPage,
   AuditQuery,
   Baseline,
-  BaselineSigned,
   DevicesView,
-  DirectiveDraft,
   EntryWrite,
   HostsView,
   MemoriesPage,
@@ -74,7 +72,6 @@ export interface SeaApi {
   entryUpdate(id: string, text: string): Promise<EntryWrite>;
   entryMute(id: string, muted: boolean): Promise<EntryWrite>;
   entryErase(id: string): Promise<EntryWrite>;
-  baselineSign(directives: readonly DirectiveDraft[], passphrase: string): Promise<BaselineSigned>;
   focusSet(selfWeight: number): Promise<SeaUs>;
   rhythmSet(speakFirst: boolean, quietHours: readonly number[] | null): Promise<SeaSelf>;
   deviceRevoke(deviceId: string, passphrase: string): Promise<DevicesView>;
@@ -169,13 +166,6 @@ export class SeaClient implements SeaApi {
 
   entryErase(id: string): Promise<EntryWrite> {
     return this.call("sea_entry_erase", { id });
-  }
-
-  baselineSign(directives: readonly DirectiveDraft[], passphrase: string): Promise<BaselineSigned> {
-    return this.call("sea_baseline_sign", {
-      directives: directives.map(({ title, text }) => ({ title, text })),
-      passphrase,
-    });
   }
 
   focusSet(selfWeight: number): Promise<SeaUs> {

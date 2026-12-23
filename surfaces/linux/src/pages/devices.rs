@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! 设备：这台设备在最上；其余设备按最近在线排序；吊销是一个需要口令、且再确认一次的动作。
+//! 设备：这台设备在最上；其余设备按最近在线排序；吊销是一个要再确认一次的动作，设过口令时还要输口令。
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -126,10 +126,17 @@ impl DevicesPage {
                     String::from("吊销之后不能撤回。要再用它，得重新配对。"),
                 ],
                 confirm_label: String::from("吊销"),
-                passphrase: Some((
-                    String::from("口令"),
-                    String::from("第一次签署底线时设定的那个口令。"),
-                )),
+                passphrase: self
+                    .data
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|data| data.needs_passphrase)
+                    .then(|| {
+                        (
+                            String::from("口令"),
+                            String::from("你导出备份或配对时设定的那个口令。"),
+                        )
+                    }),
             },
             Rc::new(move |secret, finish: Finish| {
                 let weak = weak.clone();
@@ -157,9 +164,6 @@ impl DevicesPage {
                         Err(error) => {
                             let reason = match error.code() {
                                 Some("PASSPHRASE_MISMATCH") => String::from("口令不对。"),
-                                Some("PASSPHRASE_NOT_SET") => String::from(
-                                    "还没有设过口令：先在底线页签署一次，口令即被设定。",
-                                ),
                                 _ => format!("没有吊销：{}", error.describe()),
                             };
                             finish(Err(reason));

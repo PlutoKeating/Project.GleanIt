@@ -213,7 +213,9 @@ export class DevicesView extends BaseView<DevicesPayload> {
           "吊销之后不能撤回。要再用它，得重新配对。",
         ],
         confirmLabel: "吊销",
-        passphrase: { label: "口令", hint: "第一次签署底线时设定的那个口令。" },
+        passphrase: this.data?.needs_passphrase
+          ? { label: "口令", hint: "你导出备份或配对时设定的那个口令。" }
+          : undefined,
         action: async ({ passphrase }) => {
           this.data = await this.ctx.api.deviceRevoke(device.id, passphrase);
         },

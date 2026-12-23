@@ -12,9 +12,8 @@ use std::path::PathBuf;
 
 use gleanit_crypto::{AccountRootKey, DeviceIdentity, EpochKeyRing};
 use gleanit_ewave::{
-    Authority, Conscience, ConscienceArbiter, ConscienceManifest, Episode, FocusConfig,
-    GraphOptions, ModelRef, ModelRole, Proposal, ProposalStatus, ProtectedDirective,
-    SerpentineGraph, SignalKind,
+    Authority, Conscience, ConscienceArbiter, Episode, FocusConfig, GraphOptions, ModelRef,
+    ModelRole, Proposal, ProposalStatus, ProtectedDirective, SerpentineGraph, SignalKind,
 };
 use gleanit_spine::{RusqliteWalStore, SpineEngine};
 use gleanit_types::{AgentId, DeviceId, HlcTimestamp, ThreadId};
@@ -61,17 +60,10 @@ fn rig(tag: &str) -> Result<Rig, Box<dyn Error>> {
     )?;
     let root_directives: Vec<ProtectedDirective> = Vec::new();
     let operator_directives: Vec<ProtectedDirective> = Vec::new();
-    let manifest = ConscienceManifest::sign_with_root(
-        &root_key,
-        &root_directives,
-        &operator_directives,
-        BASE_MS,
-    )?;
     let conscience = Conscience {
         schema_version: String::from("ewave-conscience/v1"),
         root_directives,
         operator_directives,
-        manifest,
         identity: Vec::new(),
         values: Vec::new(),
         relationships: Vec::new(),

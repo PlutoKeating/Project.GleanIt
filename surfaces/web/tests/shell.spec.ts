@@ -145,17 +145,16 @@ describe("出处栏永不留空", () => {
 });
 
 describe("导航上的信号词：只表示有事在等你", () => {
-  it("他变了、底线没签、没有编程工具、同步落后，各在自己的入口旁", () => {
+  it("他变了、没有编程工具、同步落后，各在自己的入口旁", () => {
     const overview = fullFixture().overview;
     expect(Object.keys(navSignals(overview))).toEqual(["self"]);
     expect(navSignals(overview).self).toEqual({ word: "1 处", text: "1 处变化等你看" });
 
     const fresh = freshFixture().overview;
-    expect(Object.keys(navSignals(fresh)).sort()).toEqual(["baseline", "hosts"]);
+    expect(Object.keys(navSignals(fresh)).sort()).toEqual(["hosts"]);
 
     const behind = { ...overview, sync: { ...overview.sync, state: "behind" as const } };
     expect(navSignals(behind).devices).toEqual({ word: "落后", text: "同步落后" });
-    expect(navSignals(fresh).baseline).toEqual({ word: "待签署", text: "待签署" });
     expect(navSignals(fresh).hosts).toEqual({ word: "未接上", text: "没有接上任何编程工具" });
     expect(navSignals(null)).toEqual({});
   });
@@ -320,14 +319,10 @@ describe("品牌名与兼容标识", () => {
 });
 
 describe("产品不变量", () => {
-  /** 全站仅有的文本输入：往事搜索、改一条时的文本、底线短句、口令。 */
+  /** 全站仅有的文本输入：往事搜索、改一条时的文本、口令。 */
   const ALLOWED_INPUTS = new Set([
     "memory-search",
     "entry-edit-text",
-    "directive-title",
-    "directive-text",
-    "sign-passphrase",
-    "sign-passphrase-repeat",
     "dialog-passphrase",
     "focus-scale",
   ]);
@@ -350,12 +345,11 @@ describe("产品不变量", () => {
     }
   });
 
-  it("每一屏至多一个白色主按钮，而且只在底线页", async () => {
+  it("哪一屏都没有白色主按钮", async () => {
     const ui = await mount();
     for (const view of ALL_VIEWS) {
       await ui.go(hrefFor(view.key));
-      expect(ui.all(".gleanit-btn-white"), view.key).toHaveLength(view.key === "baseline" ? 1 : 0);
-      if (view.key === "baseline") expect(ui.q(".gleanit-btn-white").textContent).toBe("签署");
+      expect(ui.all(".gleanit-btn-white"), view.key).toHaveLength(0);
     }
   });
 

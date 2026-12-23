@@ -2528,30 +2528,6 @@ html[dir="rtl"] .gleanit-rail.is-grid > .gleanit-cell {
   margin-top: var(--gleanit-space-5);
 }
 
-/* ═══ Sign bar: what signing means, and the one white button ═══════════ */
-
-.gleanit-sign-bar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: var(--gleanit-space-5) var(--gleanit-space-7);
-  margin-top: var(--gleanit-space-7);
-  padding: var(--gleanit-space-6) 0;
-  border-top: 1px solid var(--gleanit-line-rail);
-  border-bottom: 1px solid var(--gleanit-line-rail);
-}
-
-.gleanit-sign-bar-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-  gap: var(--gleanit-space-4) var(--gleanit-space-5);
-  margin-top: var(--gleanit-space-4);
-}
-
-.gleanit-sign-bar > .gleanit-field-hint {
-  grid-column: 1 / -1;
-}
-
 /* ═══ Scale: one marker between two ends, and a line it cannot cross ═══ */
 
 .gleanit-scale {
@@ -2821,16 +2797,6 @@ html[dir="rtl"] .gleanit-rail.is-grid > .gleanit-cell {
 
   .gleanit-clause > .gleanit-actions {
     grid-column: 2;
-  }
-
-  .gleanit-sign-bar {
-    grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-    justify-items: start;
-  }
-
-  .gleanit-sign-bar > :first-child {
-    justify-self: stretch;
   }
 }
 

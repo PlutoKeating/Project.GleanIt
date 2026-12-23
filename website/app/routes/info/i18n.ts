@@ -7,11 +7,11 @@ export const messages: Record<(typeof FOOTER_PAGES)[number]["path"], Record<Lang
   "/about": {
     zh: { title: "关于我们", lead: "GleanIt 是 PlutoKeating 个人开发和维护的源码可见项目。它让你的 AI 助手记住偏好和项目背景，换个会话也能接着做事。", sections: [
       { title: "在熟悉的编程工具里使用", text: "你仍在原来的工具里对话。GleanIt 把获准使用的记忆交给编程工具，供它在回应时参考。", href: "/docs/guide/in-host" },
-      { title: "自己检查和签署", text: "在仪表盘上查看记忆、了解变化，并为自己的边界签名。", href: "/docs/guide/governance" },
+      { title: "自己看，自己改", text: "在仪表盘上查看记忆、了解变化，改掉记错的事。", href: "/docs/guide/governance" },
     ], further: `[查看项目源代码](${GITHUB_URL})` },
     en: { title: "About Us", lead: "GleanIt is a source-available personal project created and maintained by PlutoKeating. It helps your AI assistant remember preferences and project context across sessions.", sections: [
       { title: "Keep using your host", text: "Have conversations in the tools you already use. GleanIt supplies the memories your host is allowed to consult when it responds.", href: "/docs/guide/in-host" },
-      { title: "Review and sign", text: "Use the dashboard to inspect memories, see what changed and sign your own boundaries.", href: "/docs/guide/governance" },
+      { title: "Review and correct", text: "Use the dashboard to inspect memories, see what changed and fix what is wrong.", href: "/docs/guide/governance" },
     ], further: `[Browse the project source](${GITHUB_URL})` },
   },
   "/terms": {

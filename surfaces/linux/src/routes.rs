@@ -70,8 +70,8 @@ pub const PAGES: [PageInfo; 9] = [
         key: PageKey::Baseline,
         slug: "baseline",
         label: "底线",
-        lead: "无论如何不许变的几件事。写下并签署之后，它们先于一切送进每一个编程工具。",
-        sentence: "底线只有经你亲手签署才生效。这里写明它是什么时候签下的。",
+        lead: "他无论如何不做的几件事，由他自己写。每次打开编程工具都先带上。",
+        sentence: "选一条，这里会写明他什么时候立下的、为什么。",
     },
     PageInfo {
         key: PageKey::Hosts,

@@ -1,39 +1,33 @@
 import type { Lang } from "~/i18n/core";
 import { Bar, Box, Canvas, Corners, Node, Rule, T, Trace, Wire, ink, line } from "./kit";
 
-/* ── 仪表盘：只有「看」和「签」的线框 ──────────────────────────────── */
+/* ── 仪表盘：线框 ──────────────────────────────── */
 
 type GovernanceLabels = {
   aria: string;
   pages: string[];
   lines: string;
   signed: string;
-  pending: string;
-  sign: string;
-  waiting: string;
+  why: string;
   note: string;
 };
 
 const governance: Record<Lang, GovernanceLabels> = {
   zh: {
-    aria: "线框示意：仪表盘。左侧是九页——总览、他、我、我们、往事、底线、工具、设备、记录。右侧是只读的内容；已签署的底线用冰蓝角标框出，新的一条等你亲手签署。整个界面没有聊天框。",
+    aria: "线框示意：仪表盘。左侧是九页——总览、他、我、我们、往事、底线、工具、设备、记录。右侧是内容；他自己立下的底线用冰蓝角标框出，旁边写着他为什么这么定。整个界面没有聊天框。",
     pages: ["总览", "他", "我", "我们", "往事", "底线", "工具", "设备", "记录"],
     lines: "底线",
-    signed: "已签署",
-    pending: "新的一条",
-    sign: "签署",
-    waiting: "等你亲手签",
-    note: "仪表盘 · 看和签",
+    signed: "他自己写的",
+    why: "为什么",
+    note: "仪表盘",
   },
   en: {
-    aria: "Wireframe: the dashboard. Nine pages on the left: Overview, Agent, Me, Us, Memories, Bottom lines, Hosts, Devices, Records. Read-only content on the right; signed bottom lines are framed with ice corner marks, and a new one waits for you to sign by hand. There is no chat box anywhere.",
+    aria: "Wireframe: the dashboard. Nine pages on the left: Overview, Agent, Me, Us, Memories, Bottom lines, Hosts, Devices, Records. Content on the right; the bottom lines your agent wrote are framed with ice corner marks, with the reason beside them. There is no chat box anywhere.",
     pages: ["Overview", "Agent", "Me", "Us", "Memories", "Bottom lines", "Hosts", "Devices", "Records"],
     lines: "Bottom lines",
-    signed: "signed",
-    pending: "A new one",
-    sign: "Sign",
-    waiting: "waits for your hand",
-    note: "dashboard · look and sign",
+    signed: "in its own words",
+    why: "Why",
+    note: "dashboard",
   },
 };
 
@@ -61,12 +55,9 @@ export function GovernanceWide({ lang }: { lang: Lang }) {
       <Bar x={218} y={168} w={168} o={0.45} />
 
       <Box x={500} y={84} w={236} h={116} />
-      <T x={518} y={110} size={13} fill={ink.white} mono>{t.pending}</T>
-      <Bar x={518} y={128} w={184} o={0.16} />
-      <rect x="518" y="154" width="76" height="26" fill={ink.white} fillOpacity="0.9" />
-      <T x={556} y={172} size={12.5} weight={500} anchor="middle" fill={ink.void}>{t.sign}</T>
-      <Node x={612} y={167} mark="amber" />
-      <T x={624} y={172} size={12.5} fill={ink.amber}>{t.waiting}</T>
+      <T x={518} y={110} size={13} fill={ink.white} mono>{t.why}</T>
+      <Bar x={518} y={128} w={184} o={0.26} />
+      <Bar x={518} y={148} w={132} o={0.26} />
 
       <Rule y={286.5} x1={200} x2={736} />
       <Bar x={200} y={306} w={92} o={0.26} />
@@ -102,12 +93,9 @@ export function GovernanceCompact({ lang }: { lang: Lang }) {
       <Bar x={34} y={218} w={168} o={0.45} />
 
       <Box x={16} y={264} w={328} h={100} />
-      <T x={34} y={290} size={13} fill={ink.white} mono>{t.pending}</T>
-      <Bar x={34} y={306} w={184} o={0.16} />
-      <rect x="34" y="324" width="76" height="26" fill={ink.white} fillOpacity="0.9" />
-      <T x={72} y={342} size={12.5} weight={500} anchor="middle" fill={ink.void}>{t.sign}</T>
-      <Node x={128} y={337} mark="amber" />
-      <T x={140} y={342} size={12.5} fill={ink.amber}>{t.waiting}</T>
+      <T x={34} y={290} size={13} fill={ink.white} mono>{t.why}</T>
+      <Bar x={34} y={308} w={248} o={0.26} />
+      <Bar x={34} y={328} w={184} o={0.26} />
 
       <T x={344} y={392} size={12} anchor="end" fill={ink.subtle} mono>{t.note}</T>
     </Canvas>
@@ -211,20 +199,20 @@ type LevelsLabels = {
 
 const levels: Record<Lang, LevelsLabels> = {
   zh: {
-    aria: "权威等级，自上而下：底线、核心、关系、往事。底线只有你的签名能改；其余三级由独立审查通过后才写回。",
+    aria: "权威等级，自上而下：底线、核心、关系、往事。底线由他自己写，别人改不了；其余三级由独立审查通过后才写回。",
     cols: ["等级", "是什么", "怎么改"],
     rows: [
-      { name: "底线", what: "无论谁说什么都不变的几条", how: "只有你的签名" },
+      { name: "底线", what: "他无论如何不做的几件事", how: "只有他自己能写" },
       { name: "核心", what: "他是谁，看重什么", how: "独立审查后写回" },
       { name: "关系", what: "你们之间", how: "独立审查后写回" },
       { name: "往事", what: "聊过的事，带出处", how: "独立审查后写回" },
     ],
   },
   en: {
-    aria: "Authority levels, top to bottom: bottom lines, core, relationship, memories. Bottom lines change only with your signature; the other three are written back only after independent review.",
+    aria: "Authority levels, top to bottom: bottom lines, core, relationship, memories. Only your agent writes its bottom lines; the other three are written back only after independent review.",
     cols: ["Level", "What it is", "How it changes"],
     rows: [
-      { name: "Bottom lines", what: "the few things that never change", how: "your signature only" },
+      { name: "Bottom lines", what: "what it will never do", how: "only by your agent" },
       { name: "Core", what: "who your agent is, what it values", how: "after independent review" },
       { name: "Relationship", what: "what is between you", how: "after independent review" },
       { name: "Memories", what: "what was said, with sources", how: "after independent review" },

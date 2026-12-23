@@ -94,12 +94,11 @@ fn default_offline_start_preserves_membership_without_creating_network_sessions(
         other => return Err(format!("expected status, got {other:?}").into()),
     }
 
-    // 2. 未配置账号的公开配对与离线节点查询必须明确拒绝。
+    // 2. 未配置账号的公开配对必须明确拒绝。
     for req in [
         IpcRequest::Account(gleanit_daemon::network_account::Command::Pair(
             gleanit_daemon::network_account::PairCommand::Start,
         )),
-        IpcRequest::FabricNodes,
         IpcRequest::Account(gleanit_daemon::network_account::Command::Pair(
             gleanit_daemon::network_account::PairCommand::Resume { passphrase: None },
         )),
@@ -118,6 +117,11 @@ fn default_offline_start_preserves_membership_without_creating_network_sessions(
             other => return Err(format!("expected PERMISSION_DENIED, got {other:?}").into()),
         }
     }
+
+    let IpcResponse::FabricNodes(nodes) = client.call(&IpcRequest::FabricNodes)? else {
+        return Err("设备列表".into());
+    };
+    assert!(!nodes.enabled && nodes.peers.is_empty(), "只有这一台设备");
 
     for method in [
         "fabric_pair_start",
@@ -162,13 +166,8 @@ fn default_offline_start_preserves_membership_without_creating_network_sessions(
     assert_eq!(status_json["fabric"]["enabled"], false);
 
     let nodes = run_glit(&glit_home, &["nodes"])?;
-    assert!(!nodes.success, "fabric 未启用时 glit nodes 必须非零退出");
-    assert!(
-        nodes.stderr.contains("PERMISSION_DENIED"),
-        "glit nodes 必须给出类型化错误: {}",
-        nodes.stderr
-    );
-    assert!(!nodes.stderr.contains("Ack"));
+    assert!(nodes.success, "没接账号也是正常状态: {}", nodes.stderr);
+    assert!(nodes.stdout.contains("只有这一台设备"), "{}", nodes.stdout);
 
     let original_agent = daemon.runtime_info().agent_id;
     daemon.shutdown()?;

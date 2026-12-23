@@ -513,7 +513,6 @@ fn governance_methods_answer_over_plain_http_without_params() -> TestResult {
     assert_eq!(overview.status, 200);
     let body = overview.json()?;
     assert_eq!(body["kind"], "sea_overview", "{body}");
-    assert_eq!(body["data"]["baseline"]["signed"], false);
 
     let memories = http_request(
         daemon.addr,

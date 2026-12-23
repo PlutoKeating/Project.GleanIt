@@ -220,7 +220,7 @@
 ```
 
 - 左栏 `.gleanit-app-nav` 与右栏 `.gleanit-app-aside` 是不透明的 `--gleanit-void`，与透明的 `.gleanit-app-main` 之间只用 1px 分隔线分开。两栏内容各自 sticky。
-- 导航入口沿用 `.gleanit-sidenav` 的链接样式；入口旁的 `.gleanit-nav-signal`（琥珀色等宽短词，如「待签署」「2 处」）只表示「这一页有事在等你」，并带一句读屏文字。
+- 导航入口沿用 `.gleanit-sidenav` 的链接样式；入口旁的 `.gleanit-nav-signal`（琥珀色等宽短词，如「2 处」）只表示「这一页有事在等你」，并带一句读屏文字。
 - `.gleanit-app-status`：导航上方的一行，由琥珀状态词、一句下一步和一个紧凑描边按钮组成。只在后端联系不上时出现。
 - `.gleanit-app-main` 是一个 `container`（名为 `gleanit-main`）：其中的 `.gleanit-rail.is-grid` 按这一栏的宽度换列（四格在 38rem 以下成对，三格在 30rem 以下直接单列，24rem 以下全部单列），而不是按视口。
 - ≤ 900px：导航收成顶部一行，入口横向滚动、不折叠成汉堡菜单；右栏变成正文下方的一段。此时 `.gleanit-app` 上的 `--gleanit-app-layout` 为 `narrow`，脚本读它而不是重述断点。
@@ -285,11 +285,7 @@
 
 ## 条款 `.gleanit-clauses`
 
-一份简短的编号文书：每条是 `.gleanit-clause-no`（等宽两位数）、`.gleanit-clause-title`、`.gleanit-clause-text`，行末是这一条的动作；编辑时这一行换成 `.gleanit-clause-form`。
-
-## 签署条 `.gleanit-sign-bar`
-
-上下各一条 0.10 白线。左侧说明签署意味着什么并放口令字段（`.gleanit-sign-bar-fields`），右侧是这一屏唯一的 `.gleanit-btn-white`。
+一份简短的编号文书：每条是 `.gleanit-clause-no`（等宽两位数）、`.gleanit-clause-title`、`.gleanit-clause-text`。
 
 ## 刻度 `.gleanit-scale`
 

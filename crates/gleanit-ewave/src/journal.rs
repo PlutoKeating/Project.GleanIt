@@ -20,8 +20,7 @@ use source::{EntryRef, integrity, parse_change};
 pub use source::{SourceBatch, SourceState, replay_sources};
 
 use crate::conscience::{
-    Conscience, ConscienceManifest, DisclosureNotice, FocusConfig, IdentityBlock, PersonaGrant,
-    ProtectedDirective,
+    Conscience, DisclosureNotice, FocusConfig, IdentityBlock, PersonaGrant, ProtectedDirective,
 };
 
 /// 变更事件的类别标记。
@@ -78,11 +77,14 @@ pub enum SeaDelta {
         layer: SeaLayer,
         id: String,
     },
-    /// 底线与部署约束连同签名清单一起更换。
-    DirectivesSigned {
+    /// 底线与部署约束整份更换。
+    #[serde(rename = "directives_signed")]
+    DirectivesSet {
         root: Vec<ProtectedDirective>,
         operator: Vec<ProtectedDirective>,
-        manifest: ConscienceManifest,
+        /// 早先的记录带着一份单独的签名清单；记录签过名改不了，读到时略过。
+        #[serde(default, skip_serializing)]
+        manifest: serde::de::IgnoredAny,
     },
     FocusSet {
         focus: FocusConfig,
@@ -264,15 +266,14 @@ fn diff(before: Option<&Conscience>, after: &Conscience) -> Result<Vec<PlainDelt
     let mut deltas = Vec::new();
 
     let directives_changed = before.is_none_or(|b| {
-        b.manifest != after.manifest
-            || b.root_directives != after.root_directives
+        b.root_directives != after.root_directives
             || b.operator_directives != after.operator_directives
     });
     if directives_changed {
-        deltas.push(PlainDelta::Ready(Box::new(SeaDelta::DirectivesSigned {
+        deltas.push(PlainDelta::Ready(Box::new(SeaDelta::DirectivesSet {
             root: after.root_directives.clone(),
             operator: after.operator_directives.clone(),
-            manifest: after.manifest.clone(),
+            manifest: serde::de::IgnoredAny,
         })));
     }
 
@@ -716,11 +717,7 @@ struct CoreHead {
 #[derive(Default)]
 struct Rebuilt {
     schema_version: String,
-    directives: Option<(
-        Vec<ProtectedDirective>,
-        Vec<ProtectedDirective>,
-        ConscienceManifest,
-    )>,
+    directives: Option<(Vec<ProtectedDirective>, Vec<ProtectedDirective>)>,
     /// 已被接替的各版，供晚到的分支接上。
     past: BTreeMap<ArtifactId, Slots>,
     entries: BTreeMap<SeaLayer, Slots>,
@@ -773,11 +770,9 @@ impl Rebuilt {
                 }
             }
             SeaDelta::EntryRemove { layer, id } => self.remove(layer, &id),
-            SeaDelta::DirectivesSigned {
-                root,
-                operator,
-                manifest,
-            } => self.directives = Some((root, operator, manifest)),
+            SeaDelta::DirectivesSet { root, operator, .. } => {
+                self.directives = Some((root, operator));
+            }
             SeaDelta::FocusSet { focus } => self.focus = Some(focus),
             SeaDelta::DisclosuresSet { pending } => self.disclosures = pending,
             SeaDelta::GrantsSet { given, received } => {
@@ -790,7 +785,7 @@ impl Rebuilt {
     }
 
     fn finish(mut self) -> Result<Option<Conscience>> {
-        let Some((root_directives, operator_directives, manifest)) = self.directives else {
+        let Some((root_directives, operator_directives)) = self.directives else {
             return Ok(None);
         };
         let mut entries = |layer| self.entries.remove(&layer).unwrap_or_default();
@@ -798,7 +793,6 @@ impl Rebuilt {
             schema_version: self.schema_version,
             root_directives,
             operator_directives,
-            manifest,
             identity: entries(SeaLayer::Identity).into_vec()?,
             values: entries(SeaLayer::Value).into_vec()?,
             relationships: entries(SeaLayer::Relationship).into_vec()?,

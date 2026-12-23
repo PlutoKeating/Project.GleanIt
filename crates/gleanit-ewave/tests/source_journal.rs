@@ -6,7 +6,7 @@ use gleanit_ewave::journal::source::{
 };
 use gleanit_ewave::journal::{CommitContext, SeaLayer, SourceCommit};
 use gleanit_ewave::{Authority, Episode, MemoryEntry, MemoryKind, Mutability, ProvenanceRecord};
-use gleanit_ewave::{Conscience, ConscienceManifest, FocusConfig};
+use gleanit_ewave::{Conscience, FocusConfig};
 use gleanit_spine::{
     CommittedAppend, MaterializedStore, RusqliteWalStore, SpineEngine, ZipExportOptions,
 };
@@ -42,7 +42,6 @@ fn fixture() -> Result<(Db, SpineEngine<RusqliteWalStore>, Conscience), Box<dyn 
         schema_version: "ewave-conscience/v1".into(),
         root_directives: vec![],
         operator_directives: vec![],
-        manifest: ConscienceManifest::sign_with_root(&root, &[], &[], 100)?,
         identity: vec![],
         values: vec![],
         relationships: vec![],

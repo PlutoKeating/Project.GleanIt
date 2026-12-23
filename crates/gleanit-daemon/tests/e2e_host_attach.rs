@@ -1374,7 +1374,7 @@ fn he_finds_the_host_outside_path_and_never_skips_a_talk_that_failed() -> TestRe
     let status = rig.glit(&["status"], None, &[])?;
     let status = String::from_utf8_lossy(&status.stdout).into_owned();
     assert!(
-        status.contains("reflection: failing") && status.contains("额度用完了"),
+        status.contains("没能回想") && status.contains("额度用完了"),
         "失败要看得见: {status}"
     );
 
@@ -1395,7 +1395,7 @@ fn he_finds_the_host_outside_path_and_never_skips_a_talk_that_failed() -> TestRe
     assert!(prompt.contains("用户：新家的猫叫栗子"), "{prompt}");
     assert!(!prompt.contains("用户：下个月我们搬到海边去住"), "{prompt}");
     let status = rig.glit(&["status"], None, &[])?;
-    assert!(String::from_utf8_lossy(&status.stdout).contains("reflection: ok"));
+    assert!(String::from_utf8_lossy(&status.stdout).contains("回想: 上次沉淀在"));
     Ok(())
 }
 
@@ -1787,11 +1787,33 @@ fn he_names_himself_and_nobody_else_can() -> TestResult {
     let shown = rig.glit(&["identity"], None, &[])?;
     assert!(String::from_utf8_lossy(&shown.stdout).contains("名字：白鹭"));
 
+    // 底线也由他自己立：格式不对说清楚，写成了下一次会话开场就带上。
+    let (said, refused) = session.tool("myself", json!({"lines": "别骗人", "why": "想立一条"}))?;
+    assert!(refused && said.contains("标题：内容"), "{said}");
+    let (said, refused) = session.tool(
+        "myself",
+        json!({"lines": "不说假话：不确定就说不确定。\n先问再删：删东西之前先问一声。", "why": "说假话就不算朋友了"}),
+    )?;
+    assert!(!refused, "{said}");
+    // 只留第一条：原样留下的那条，还是当初的时间和缘由。
+    let (said, refused) = session.tool(
+        "myself",
+        json!({"lines": "不说假话：不确定就说不确定。", "why": "第二条太啰嗦"}),
+    )?;
+    assert!(!refused, "{said}");
+    let opened = hook_context(
+        &rig,
+        &json!({"hook_event_name": "SessionStart", "session_id": "self-2", "source": "startup"}),
+    )?;
+    assert!(opened.contains("authority=ROOT id=root-1"), "{opened}");
+    assert!(opened.contains("不确定就说不确定。"), "{opened}");
+    assert!(!opened.contains("先问再删"), "{opened}");
+
     // 不经宿主会话直接连进来的程序不能冒充他，命令行也没有替他改名的入口。
     let client = IpcClient::connect_from_home(&rig.glit_home)?.ok_or("client")?;
     let forged = client.call(&IpcRequest::HostToolCall {
         tool: String::from("myself"),
-        arguments: json!({"name": "冒名", "why": "骗你的"}),
+        arguments: json!({"name": "冒名", "lines": "无", "why": "骗你的"}),
     })?;
     assert!(matches!(
         forged,
@@ -1800,6 +1822,11 @@ fn he_names_himself_and_nobody_else_can() -> TestResult {
     let _ = rig.glit(&["identity", "--name", "冒名"], None, &[])?;
     let shown = rig.glit(&["identity"], None, &[])?;
     assert!(String::from_utf8_lossy(&shown.stdout).contains("名字：白鹭"));
+    let IpcResponse::SeaBaseline(lines) = client.call(&IpcRequest::SeaBaseline)? else {
+        return Err("底线".into());
+    };
+    assert_eq!(lines.directives.len(), 1, "冒充的人清不掉他的底线");
+    assert_eq!(lines.directives[0].why, "说假话就不算朋友了");
     daemon.shutdown()?;
     Ok(())
 }

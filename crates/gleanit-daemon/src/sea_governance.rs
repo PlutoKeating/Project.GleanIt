@@ -8,9 +8,7 @@ use std::path::Path;
 
 use gleanit_crypto::PassphraseVerifier;
 use gleanit_ewave::journal::{self, SEA_CHANGE_KIND, SeaChangeEvent, SeaLayer};
-use gleanit_ewave::{
-    Authority, Conscience, ConscienceManifest, MemoryEntry, ProtectedDirective, search_memories,
-};
+use gleanit_ewave::{Authority, Conscience, MemoryEntry, ProtectedDirective, search_memories};
 use gleanit_spine::MaterializedStore;
 use gleanit_types::{DeviceId, GleanItError, Result};
 use serde::{Deserialize, Serialize};
@@ -25,9 +23,6 @@ const PASSPHRASE_FILE: &str = "identity/owner_passphrase.json";
 const DEFAULT_PAGE: usize = 50;
 const MAX_PAGE: usize = 200;
 /// 底线最多几条、每条多长：底线是几句短话，不是文档。
-const MAX_DIRECTIVES: usize = 12;
-const MAX_DIRECTIVE_TITLE_CHARS: usize = 40;
-const MAX_DIRECTIVE_TEXT_CHARS: usize = 400;
 
 // ---------------------------------------------------------------- 载荷
 
@@ -35,13 +30,6 @@ const MAX_DIRECTIVE_TEXT_CHARS: usize = 400;
 pub struct AgentSummary {
     pub name: String,
     pub since_ms: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct BaselineSummary {
-    pub signed: bool,
-    pub directive_count: usize,
-    pub signed_at_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -78,7 +66,6 @@ pub struct SyncSummary {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SeaOverview {
     pub agent: AgentSummary,
-    pub baseline: BaselineSummary,
     pub counts: SeaCounts,
     pub pending: PendingCounts,
     pub hosts: Vec<OverviewHost>,
@@ -297,18 +284,13 @@ pub struct Directive {
     pub id: String,
     pub title: String,
     pub text: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DirectiveDraft {
-    pub title: String,
-    pub text: String,
+    pub since_ms: u64,
+    /// 他为什么立下这一条；出厂的部署约束是空的。
+    pub why: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Baseline {
-    pub signed: bool,
-    pub signed_at_ms: Option<u64>,
     pub directives: Vec<Directive>,
     pub deployment: Vec<Directive>,
 }
@@ -362,6 +344,8 @@ pub struct DevicesView {
     pub this_device: DeviceSummary,
     pub devices: Vec<Device>,
     pub hub: HubSummary,
+    /// 根密钥用口令锁着：移除设备要输口令。
+    pub needs_passphrase: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -394,11 +378,6 @@ pub struct EntryWrite {
     pub audit_seq: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BaselineSigned {
-    pub signed_at_ms: u64,
-}
-
 // ---------------------------------------------------------------- 整理
 
 fn error(code: &str, detail: impl Into<String>) -> IpcResponse {
@@ -417,7 +396,6 @@ fn from_error(err: &GleanItError) -> IpcResponse {
 
 /// 口令不对时的专用错误码：界面据此只提示重输口令，而不是当作别的拒绝。
 const PASSPHRASE_MISMATCH: &str = "PASSPHRASE_MISMATCH";
-const PASSPHRASE_NOT_SET: &str = "PASSPHRASE_NOT_SET";
 
 const BUSY: &str = "后台程序此刻正忙，请稍后再试。";
 
@@ -502,16 +480,13 @@ fn directive_view(directive: &ProtectedDirective) -> Directive {
         id: directive.id.clone(),
         title: directive.title.clone(),
         text: directive.content.clone(),
+        since_ms: directive.created_at_ms,
+        why: directive.why.clone(),
     }
 }
 
 fn baseline_of(conscience: &Conscience) -> Baseline {
-    let signed = !conscience.root_directives.is_empty()
-        && conscience.manifest.verify_manifest_signature().is_ok()
-        && conscience.verify_manifest_hashes().is_ok();
     Baseline {
-        signed,
-        signed_at_ms: signed.then_some(conscience.manifest.root_signed_at_ms),
         directives: conscience
             .root_directives
             .iter()
@@ -597,61 +572,6 @@ pub(crate) fn require_owner_passphrase(glit_home: &Path, passphrase: &str) -> Re
     }
 }
 
-/// 核对本人口令。还没有设过口令时，`allow_first` 为真就把这一次的口令设为口令。
-/// 失败时直接给出要回给界面的错误。
-fn check_passphrase(
-    glit_home: &Path,
-    passphrase: &str,
-    allow_first: bool,
-) -> std::result::Result<(), Box<IpcResponse>> {
-    match load_verifier(glit_home) {
-        Some(verifier) => match verifier.verify(passphrase) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(Box::new(error(PASSPHRASE_MISMATCH, "口令不对。"))),
-            Err(err) => Err(Box::new(from_error(&err))),
-        },
-        None if allow_first => PassphraseVerifier::create(passphrase)
-            .and_then(|verifier| save_verifier(glit_home, &verifier))
-            .map_err(|err| Box::new(from_error(&err))),
-        None => Err(Box::new(error(
-            PASSPHRASE_NOT_SET,
-            "还没有设过口令：第一次签署底线时设定它。",
-        ))),
-    }
-}
-
-fn clean_directives(drafts: &[DirectiveDraft]) -> Result<Vec<(String, String)>> {
-    if drafts.len() > MAX_DIRECTIVES {
-        return Err(GleanItError::PermissionDenied {
-            detail: format!("底线最多 {MAX_DIRECTIVES} 条。"),
-        });
-    }
-    let mut out = Vec::new();
-    for draft in drafts {
-        let title = draft.title.trim();
-        let text = draft.text.trim();
-        if title.is_empty() && text.is_empty() {
-            continue;
-        }
-        if title.is_empty() || text.is_empty() {
-            return Err(GleanItError::PermissionDenied {
-                detail: String::from("每一条底线都要有标题和内容。"),
-            });
-        }
-        if title.chars().count() > MAX_DIRECTIVE_TITLE_CHARS
-            || text.chars().count() > MAX_DIRECTIVE_TEXT_CHARS
-        {
-            return Err(GleanItError::PermissionDenied {
-                detail: format!(
-                    "底线是几句短话：标题不超过 {MAX_DIRECTIVE_TITLE_CHARS} 个字，内容不超过 {MAX_DIRECTIVE_TEXT_CHARS} 个字。"
-                ),
-            });
-        }
-        out.push((String::from(title), String::from(text)));
-    }
-    Ok(out)
-}
-
 fn layer_label(layer: SeaLayer) -> &'static str {
     match layer {
         SeaLayer::Identity => "他是谁",
@@ -684,7 +604,7 @@ fn change_kind(change: &SeaChangeEvent) -> String {
             journal::SeaDelta::EntryPut { layer, .. }
             | journal::SeaDelta::EntryPatch { layer, .. }
             | journal::SeaDelta::EntryRemove { layer, .. } => Some(layer_label(*layer)),
-            journal::SeaDelta::DirectivesSigned { .. } => Some("底线"),
+            journal::SeaDelta::DirectivesSet { .. } => Some("底线"),
             journal::SeaDelta::FocusSet { .. } => Some("迎合"),
             _ => None,
         })
@@ -1002,38 +922,6 @@ impl DaemonMutableState {
         self.finish_owner_write(glit_home, before, "本人调整了迎合", now_ms)
             .map(|_| ())
     }
-
-    fn sea_sign_baseline(
-        &mut self,
-        glit_home: &Path,
-        directives: &[(String, String)],
-        passphrase: &str,
-        now_ms: u64,
-    ) -> Result<u64> {
-        let root_key = self.persisted.root_key(Some(passphrase))?;
-        let root_directives: Vec<ProtectedDirective> = directives
-            .iter()
-            .enumerate()
-            .map(|(index, (title, text))| ProtectedDirective {
-                id: format!("root-{}", index + 1),
-                authority: Authority::Root,
-                title: title.clone(),
-                content: text.clone(),
-                created_at_ms: now_ms,
-            })
-            .collect();
-        let manifest = ConscienceManifest::sign_with_root(
-            &root_key,
-            &root_directives,
-            &self.conscience.operator_directives,
-            now_ms,
-        )?;
-        let before = self.conscience.clone();
-        self.conscience.root_directives = root_directives;
-        self.conscience.manifest = manifest;
-        self.finish_owner_write(glit_home, before, "本人签署了底线", now_ms)?;
-        Ok(now_ms)
-    }
 }
 
 // ---------------------------------------------------------------- 分发
@@ -1058,12 +946,16 @@ impl SharedDaemonCore {
                     .iter()
                     .filter(|m| m.invalid_at_ms.is_none())
             };
-            let baseline = baseline_of(conscience);
             let since_ms = conscience
                 .identity
                 .iter()
                 .map(|block| block.provenance.at_ms)
-                .chain(std::iter::once(conscience.manifest.operator_signed_at_ms))
+                .chain(
+                    conscience
+                        .operator_directives
+                        .iter()
+                        .map(|d| d.created_at_ms),
+                )
                 .filter(|at| *at > 0)
                 .min()
                 .unwrap_or(0);
@@ -1071,11 +963,6 @@ impl SharedDaemonCore {
                 agent: AgentSummary {
                     name: agent_name_of(conscience),
                     since_ms,
-                },
-                baseline: BaselineSummary {
-                    signed: baseline.signed,
-                    directive_count: baseline.directives.len(),
-                    signed_at_ms: baseline.signed_at_ms,
                 },
                 counts: SeaCounts {
                     core_values: conscience
@@ -1263,32 +1150,6 @@ impl SharedDaemonCore {
         }
     }
 
-    pub(crate) fn sea_baseline_sign(
-        &self,
-        directives: &[DirectiveDraft],
-        passphrase: &str,
-    ) -> IpcResponse {
-        let home = self.config.gleanit_home.clone();
-        let cleaned = match clean_directives(directives) {
-            Ok(cleaned) => cleaned,
-            Err(err) => return from_error(&err),
-        };
-        if let Err(rejected) = check_passphrase(&home, passphrase, true) {
-            return *rejected;
-        }
-        let now_ms = now_unix_ms();
-        match self.with_state(|state| {
-            let signed = state.sea_sign_baseline(&home, &cleaned, passphrase, now_ms)?;
-            // 口令有了：根私钥从此用它封存。
-            state.seal_root_with(&home, passphrase)?;
-            Ok::<_, GleanItError>(signed)
-        }) {
-            Some(Ok(signed_at_ms)) => IpcResponse::SeaBaselineSign(BaselineSigned { signed_at_ms }),
-            Some(Err(err)) => from_error(&err),
-            None => error("STORAGE_ERROR", BUSY),
-        }
-    }
-
     pub(crate) fn sea_focus_set(&self, self_weight: f64) -> IpcResponse {
         let home = self.config.gleanit_home.clone();
         let now_ms = now_unix_ms();
@@ -1303,9 +1164,16 @@ impl SharedDaemonCore {
     }
 
     pub(crate) fn sea_device_revoke(&self, device_id: &str, passphrase: &str) -> IpcResponse {
-        let home = self.config.gleanit_home.clone();
-        if let Err(rejected) = check_passphrase(&home, passphrase, false) {
-            return *rejected;
+        // 没设过口令时根密钥没有锁，和命令行一样不问。
+        let passphrase = (!passphrase.is_empty()).then_some(passphrase);
+        if self.root_needs_passphrase() {
+            let right = passphrase.is_some_and(|given| {
+                self.with_state(|state| state.persisted.root_key(Some(given)).is_ok())
+                    .unwrap_or(false)
+            });
+            if !right {
+                return error(PASSPHRASE_MISMATCH, "口令不对。");
+            }
         }
         let Ok(device) = device_id.parse::<DeviceId>() else {
             return error("INVALID_ID", "设备编号无效。");
@@ -1322,12 +1190,11 @@ impl SharedDaemonCore {
         if let Err(err) = account.call(crate::network_account::Command::Pair(
             crate::network_account::PairCommand::Revoke {
                 device,
-                passphrase: Some(passphrase.to_string()),
+                passphrase: passphrase.map(String::from),
             },
         )) {
             return from_error(&err);
         }
-        let _ = self.with_state(|state| state.seal_root_with(&home, passphrase));
         IpcResponse::SeaDeviceRevoke(self.sea_devices_view())
     }
 
@@ -1401,6 +1268,16 @@ impl SharedDaemonCore {
         ]
     }
 
+    fn root_needs_passphrase(&self) -> bool {
+        self.with_state(|state| {
+            matches!(
+                state.persisted.root,
+                crate::daemon::RootAtRest::Sealed { .. }
+            )
+        })
+        .unwrap_or(true)
+    }
+
     fn sea_devices_view(&self) -> DevicesView {
         let this_id = self.runtime_info.device_id.to_string();
         let this_device = DeviceSummary {
@@ -1436,6 +1313,7 @@ impl SharedDaemonCore {
                 connected: report.enabled && report.cloud_url.is_some(),
                 url: report.cloud_url,
             },
+            needs_passphrase: self.root_needs_passphrase(),
         }
     }
 }

@@ -11,16 +11,16 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gleanit_daemon::sea_governance::{
-    AuditPage, Baseline, BaselineSigned, DevicesView, EntryWrite, HostsView, MemoriesPage,
-    MemoryDetail, SeaOverview, SeaSelf, SeaUs, SeaUser,
+    AuditPage, Baseline, DevicesView, EntryWrite, HostsView, MemoriesPage, MemoryDetail,
+    SeaOverview, SeaSelf, SeaUs, SeaUser,
 };
-use gleanit_daemon::{DirectiveDraft, IpcClient, IpcRequest, IpcResponse};
+use gleanit_daemon::{IpcClient, IpcRequest, IpcResponse};
 use gtk::{gio, glib};
 use gtk4 as gtk;
 
 /// 读取与写入的时限：管理页是本机调用，超过它就当作联系不上。
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);
-/// 带口令的写（签底线、吊销）要做 Argon2id，第一次签署还要封存根私钥：多给些时间。
+/// 带口令的写（吊销）要做 Argon2id：多给些时间。
 const PASSPHRASE_CALL_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// 一次调用没有成功。
@@ -123,9 +123,7 @@ fn blocking_call(home: &std::path::Path, request: &IpcRequest) -> Result<IpcResp
         )));
     };
     let timeout = match request {
-        IpcRequest::SeaBaselineSign { .. } | IpcRequest::SeaDeviceRevoke { .. } => {
-            PASSPHRASE_CALL_TIMEOUT
-        }
+        IpcRequest::SeaDeviceRevoke { .. } => PASSPHRASE_CALL_TIMEOUT,
         _ => CALL_TIMEOUT,
     };
     match client.with_timeout(timeout).call(request) {
@@ -314,25 +312,6 @@ impl Api {
             IpcRequest::SeaEntryErase { id },
             |r| match r {
                 IpcResponse::SeaEntryErase(v) => Some(v),
-                _ => None,
-            },
-            done,
-        );
-    }
-
-    pub fn baseline_sign(
-        &self,
-        directives: Vec<DirectiveDraft>,
-        passphrase: String,
-        done: impl FnOnce(Result<BaselineSigned, ApiError>) + 'static,
-    ) {
-        self.call(
-            IpcRequest::SeaBaselineSign {
-                directives,
-                passphrase,
-            },
-            |r| match r {
-                IpcResponse::SeaBaselineSign(v) => Some(v),
                 _ => None,
             },
             done,

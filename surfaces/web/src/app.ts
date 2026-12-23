@@ -76,7 +76,6 @@ export function navSignals(overview: SeaOverview | null): Partial<Record<ViewKey
       text: `${overview.pending.disclosures} 处变化等你看`,
     };
   }
-  if (!overview.baseline.signed) signals.baseline = { word: "待签署", text: "待签署" };
   if (!overview.hosts.some((host) => host.connected)) {
     signals.hosts = { word: "未接上", text: "没有接上任何编程工具" };
   }
@@ -266,9 +265,6 @@ export class GovernanceApp {
       entryUpdate: track((id: string, text: string) => api.entryUpdate(id, text)),
       entryMute: track((id: string, muted: boolean) => api.entryMute(id, muted)),
       entryErase: track((id: string) => api.entryErase(id)),
-      baselineSign: track((directives: Parameters<SeaApi["baselineSign"]>[0], passphrase: string) =>
-        api.baselineSign(directives, passphrase),
-      ),
       focusSet: track((selfWeight: number) => api.focusSet(selfWeight)),
       rhythmSet: track((speakFirst: boolean, quietHours: readonly number[] | null) =>
         api.rhythmSet(speakFirst, quietHours),

@@ -258,20 +258,16 @@ pub(crate) fn readable_sea_files(conscience: &Conscience) -> Vec<(String, Vec<u8
 
     let mut baseline = String::from("# 底线\n\n");
     if conscience.root_directives.is_empty() {
-        let _ = writeln!(baseline, "还没有签署。\n");
+        let _ = writeln!(baseline, "他还没有立下底线。\n");
     } else {
-        let _ = writeln!(
-            baseline,
-            "自 {} 起生效，由你亲手签署。\n",
-            day(conscience.manifest.root_signed_at_ms)
-        );
         for (index, directive) in conscience.root_directives.iter().enumerate() {
             let _ = writeln!(
                 baseline,
-                "{}. **{}** {}",
+                "{}. **{}** {}（自 {} 起）",
                 index + 1,
                 directive.title,
-                directive.content
+                directive.content,
+                day(directive.created_at_ms)
             );
         }
         let _ = writeln!(baseline);
@@ -370,7 +366,6 @@ fn restore_into(glit_home: &Path, zip_path: &Path, passphrase: &str) -> Result<R
     let conscience = journal::replay(&spine)?.ok_or_else(|| GleanItError::IntegrityViolation {
         detail: String::from("导出包里没有他的变更记录，无法恢复。"),
     })?;
-    conscience.verify_signature_and_hashes()?;
     let memories = conscience
         .memories
         .iter()

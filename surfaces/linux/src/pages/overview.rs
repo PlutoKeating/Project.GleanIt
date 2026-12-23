@@ -22,9 +22,7 @@ use super::{Frame, frame, goto_link, signal_row, unavailable};
 /// 有几件事在等：他的变化、要拍板的事，以及还没签的底线。
 #[must_use]
 pub fn pending_count(overview: &SeaOverview) -> usize {
-    overview.pending.disclosures
-        + overview.pending.approvals
-        + usize::from(!overview.baseline.signed)
+    overview.pending.disclosures + overview.pending.approvals
 }
 
 pub struct OverviewPage {
@@ -131,11 +129,7 @@ impl OverviewPage {
                 state_word(Tone::Quiet, "0 件"),
                 &[
                     note.upcast(),
-                    text(
-                        "他变了、底线要签、有事要你拍板时，会出现在这里。",
-                        &["gleanit-body"],
-                    )
-                    .upcast(),
+                    text("他变了、有事要你拍板时，会出现在这里。", &["gleanit-body"]).upcast(),
                 ],
             )
             .upcast();
@@ -149,10 +143,6 @@ impl OverviewPage {
             );
             list.append(&row);
             list.append(&goto_link(&self.ctx, "去看他的变化", PageKey::SelfPage));
-        }
-        if !overview.baseline.signed {
-            list.append(&signal_row(Tone::Amber, "底线待签署", None));
-            list.append(&goto_link(&self.ctx, "去签署底线", PageKey::Baseline));
         }
         if overview.pending.approvals > 0 {
             list.append(&signal_row(
@@ -258,17 +248,8 @@ impl OverviewPage {
     fn provenance(&self) -> Provenance {
         let mut content = Provenance::sentence(PageKey::Overview.info().sentence);
         if let Some(overview) = self.data.borrow().as_ref() {
-            let baseline = match (overview.baseline.signed, overview.baseline.signed_at_ms) {
-                (true, Some(at)) => format!(
-                    "{} 条，自 {} 起生效",
-                    overview.baseline.directive_count,
-                    format_date(at)
-                ),
-                _ => String::from("待签署"),
-            };
             content.facts = vec![
                 Fact::new("相处自", format_date(overview.agent.since_ms)),
-                Fact::new("底线", baseline),
                 Fact::new("不主动提", format!("{} 条", overview.counts.muted)),
             ];
         }

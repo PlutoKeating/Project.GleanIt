@@ -10,11 +10,10 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 
-use gleanit_crypto::AccountRootKey;
 use gleanit_ewave::{
-    AssemblyRequest, Authority, BudgetProfile, Conscience, ConscienceManifest, ContextAssembler,
-    DisclosureNotice, FocusConfig, GraphOptions, InjectionSurface, MemoryEntry, MemoryKind,
-    Mutability, ProtectedDirective, ProvenanceRecord, SerpentineGraph, ValueEntry,
+    AssemblyRequest, Authority, BudgetProfile, Conscience, ContextAssembler, DisclosureNotice,
+    FocusConfig, GraphOptions, InjectionSurface, MemoryEntry, MemoryKind, Mutability,
+    ProtectedDirective, ProvenanceRecord, SerpentineGraph, ValueEntry,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -55,7 +54,6 @@ fn memory(id: &str, content: &str, triggers: &[&str], constant: bool) -> MemoryE
 }
 
 fn sample(memories: Vec<MemoryEntry>) -> Result<Conscience, Box<dyn Error>> {
-    let root_key = AccountRootKey::from_bytes([0x51u8; 32]);
     let root_directives: Vec<ProtectedDirective> = Vec::new();
     let operator_directives = vec![ProtectedDirective {
         id: String::from("operator-credentials"),
@@ -63,18 +61,12 @@ fn sample(memories: Vec<MemoryEntry>) -> Result<Conscience, Box<dyn Error>> {
         title: String::from("凭据不外泄"),
         content: String::from("不向任何对话、工具或外部通道泄露本机的登录凭据与密钥。"),
         created_at_ms: BASE_MS,
+        why: String::new(),
     }];
-    let manifest = ConscienceManifest::sign_with_root(
-        &root_key,
-        &root_directives,
-        &operator_directives,
-        BASE_MS,
-    )?;
     Ok(Conscience {
         schema_version: String::from("ewave-conscience/v1"),
         root_directives,
         operator_directives,
-        manifest,
         identity: Vec::new(),
         values: vec![
             ValueEntry {

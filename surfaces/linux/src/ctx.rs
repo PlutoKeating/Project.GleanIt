@@ -135,7 +135,7 @@ impl Ctx {
         }
     }
 
-    /// 总览里的数字变了（抹除、签署、吊销之后）。
+    /// 总览里的数字变了（抹除、吊销之后）。
     pub fn overview_changed(&self) {
         self.emit(CtxEvent::OverviewDirty);
     }

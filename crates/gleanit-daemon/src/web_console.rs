@@ -48,7 +48,6 @@ const WEB_ALLOWED_METHODS: &[&str] = &[
     "sea_entry_update",
     "sea_entry_mute",
     "sea_entry_erase",
-    "sea_baseline_sign",
     "sea_focus_set",
     "sea_rhythm_set",
     "sea_device_revoke",
@@ -471,12 +470,7 @@ mod tests {
 
     #[test]
     fn web_method_allowlist_is_read_only_and_explicit() {
-        for allowed in [
-            "status",
-            "sea_overview",
-            "sea_memories",
-            "sea_baseline_sign",
-        ] {
+        for allowed in ["status", "sea_overview", "sea_memories"] {
             assert!(is_web_method_allowed(allowed), "{allowed} 应在白名单内");
         }
         for denied in [

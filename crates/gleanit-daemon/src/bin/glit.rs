@@ -381,7 +381,7 @@ fn run_open(args: &[String]) -> Result<()> {
     let glit_home = resolve_gleanit_home(home);
     let client =
         IpcClient::connect_from_home(&glit_home)?.ok_or_else(|| GleanItError::StorageError {
-            detail: String::from("gleanitd 尚未启动，请先运行 `glit up`"),
+            detail: String::from("后台程序没在运行，先执行 glit up"),
         })?;
     match client.call(&IpcRequest::Status)? {
         IpcResponse::Status(st) => {
@@ -489,24 +489,12 @@ fn run_status(args: &[String]) -> Result<()> {
                     })?;
                     println!("{s}");
                 } else {
-                    println!(
-                        "online: true\npid: {}\nagent_id: {}\ndevice_id: {}\nepoch: {}\nruns: {}\nverifier_runs: {}\nspine_events: {}",
-                        st.pid,
-                        st.agent_id,
-                        st.device_id,
-                        st.epoch,
-                        st.total_runs,
-                        st.total_verifier_runs,
-                        st.spine_events_count
-                    );
-                    print_fabric_status_text(&st.fabric);
-                    println!("account: {}", account.state);
+                    println!("在运行（进程 {}）", st.pid);
+                    println!("记录: {} 条", st.spine_events_count);
+                    println!("账号: {}", account_words(&account.state));
+                    println!("别的设备: {}", devices_words(&st.fabric));
                     let reflection = gleanit_daemon::reflection::reflection_health(&glit_home);
-                    println!(
-                        "reflection: {} {}",
-                        if reflection.ok { "ok" } else { "failing" },
-                        reflection.detail
-                    );
+                    println!("回想: {}", reflection.detail);
                 }
                 return Ok(());
             }
@@ -520,25 +508,53 @@ fn run_status(args: &[String]) -> Result<()> {
     if json_mode {
         println!("{{\"online\":false}}");
     } else {
-        println!("online: false");
+        println!("没在运行。启动：glit up");
     }
     Ok(())
 }
 
-fn print_fabric_status_text(fabric: &gleanit_daemon::FabricStatus) {
-    if !fabric.enabled {
-        println!("fabric: disabled");
-        return;
+fn account_words(state: &str) -> &str {
+    match state {
+        "auth_required" => "没登录，只在这台设备上",
+        "unavailable" => "连不上，稍后会自己再试",
+        "root_unlock_required" => "等你输口令：glit login",
+        "pairing_required" => "已登录，等着和你的另一台设备配对：glit pair",
+        "adoption_awaiting_pin" => "配对还差最后一步：glit pair status",
+        "login_pending" => "正在等你在浏览器里登录",
+        "registration_required" => "已登录，正在登记这台设备",
+        "registry_active" => "已登录",
+        "not_member" => "已登录，这台设备还没配对：glit pair",
+        "revoked" => "这台设备已经被移除",
+        other => other,
     }
-    println!("fabric: enabled");
-    if let Some(id) = &fabric.endpoint_id_hex {
-        println!("fabric_endpoint_id: {id}");
+}
+
+fn devices_words(fabric: &gleanit_daemon::FabricStatus) -> String {
+    if !fabric.enabled || fabric.peer_count == 0 {
+        return String::from("没有");
     }
-    println!("fabric_peers: {}", fabric.peer_count);
-    println!("fabric_data_sync: {}", fabric.data_sync);
-    if let Some(ms) = fabric.last_direct_sync_ms {
-        println!("fabric_last_direct_sync_ms: {ms}");
+    match fabric.last_direct_sync_ms {
+        Some(ms) => format!(
+            "{} 台，上次同步在 {}",
+            fabric.peer_count,
+            gleanit_daemon::host_sessions::format_day_utc(ms)
+        ),
+        None => format!("{} 台，还没有同步过", fabric.peer_count),
     }
+}
+
+/// 某个子命令自己的那几行说明。
+fn command_usage(name: &str) -> Option<String> {
+    let head = format!("  {name} ");
+    let mut lines = USAGE_TEXT
+        .lines()
+        .skip_while(|line| !line.starts_with(&head));
+    let mut out = format!("{}\n", lines.next()?.trim_start());
+    for line in lines.take_while(|line| line.starts_with("     ")) {
+        out.push_str(line);
+        out.push('\n');
+    }
+    Some(out)
 }
 
 fn parse_flag_value<'a>(args: &'a [String], idx: &mut usize, flag: &str) -> Result<&'a String> {
@@ -550,7 +566,7 @@ fn parse_flag_value<'a>(args: &'a [String], idx: &mut usize, flag: &str) -> Resu
 
 fn require_daemon(glit_home: &Path) -> Result<IpcClient> {
     IpcClient::connect_from_home(glit_home)?.ok_or_else(|| GleanItError::StorageError {
-        detail: String::from("gleanitd 尚未启动，请先运行 `glit up`"),
+        detail: String::from("后台程序没在运行，先执行 glit up"),
     })
 }
 
@@ -879,14 +895,12 @@ fn run_nodes(args: &[String]) -> Result<()> {
                 return Ok(());
             }
             if !report.enabled {
-                println!("fabric: disabled");
+                println!(
+                    "现在只有这一台设备。想在别的设备上也有他：glit login，再 glit pair start"
+                );
                 return Ok(());
             }
-            println!(
-                "fabric: enabled\ncloud: {}\npeers: {}",
-                report.cloud_url.as_deref().unwrap_or("(unknown)"),
-                report.peers.len()
-            );
+            println!("除了这台，还有 {} 台设备", report.peers.len());
             for p in &report.peers {
                 let path = if p.path_detail.is_empty() {
                     p.path_kind.clone()
@@ -1013,7 +1027,7 @@ fn run_delegate(args: &[String]) -> Result<()> {
     let glit_home = resolve_gleanit_home(home);
     let client =
         IpcClient::connect_from_home(&glit_home)?.ok_or_else(|| GleanItError::StorageError {
-            detail: String::from("gleanitd 尚未启动，请先运行 `glit up`"),
+            detail: String::from("后台程序没在运行，先执行 glit up"),
         })?;
 
     let verifier_dag = match (verifier_suite, verifier_cmd) {
@@ -2405,10 +2419,22 @@ fn run_export(args: &[String]) -> Result<()> {
     // 没有终端、也没有用 --passphrase-stdin 时，问不了口令：只导出能读的那一份。
     let can_ask = from_stdin || std::io::IsTerminal::is_terminal(&std::io::stdin());
     let passphrase = if recoverable && can_ask {
-        Some(read_passphrase(
+        let first = !glit_home.join("identity/owner_passphrase.json").exists();
+        let passphrase = read_passphrase(
             from_stdin,
-            "口令（用来锁住恢复包；第一次输入即设定）: ",
-        )?)
+            if first {
+                "给恢复包设一个口令: "
+            } else {
+                "口令: "
+            },
+        )?;
+        // 第一次是在设口令：打错一个字，以后就打不开了。
+        if first && !from_stdin && read_passphrase(false, "再输一遍: ")? != passphrase {
+            return Err(GleanItError::PermissionDenied {
+                detail: String::from("两遍口令不一样，没有导出。"),
+            });
+        }
+        Some(passphrase)
     } else {
         None
     };
@@ -2484,6 +2510,14 @@ fn dispatch_cli(raw_args: Vec<String>) -> Result<()> {
     if let Some(hook) = velopack_hook(&raw_args) {
         return run_velopack_hook(hook);
     }
+    // login 与 pair 有自己更细的说明。
+    if !matches!(subcmd.as_str(), "login" | "pair")
+        && matches!(rest.first().map(String::as_str), Some("--help" | "-h"))
+        && let Some(usage) = command_usage(subcmd)
+    {
+        print!("{usage}");
+        return Ok(());
+    }
     match subcmd.as_str() {
         "-h" | "--help" | "help" => {
             print!("{USAGE_TEXT}");
@@ -2527,7 +2561,13 @@ fn main() -> ExitCode {
     match dispatch_cli(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("glit error [{}]: {err}", err.code());
+            // 这两类错误的正文已经是给人看的一句话，不再套一层分类。
+            let said = match &err {
+                GleanItError::StorageError { detail }
+                | GleanItError::PermissionDenied { detail } => detail.clone(),
+                other => other.to_string(),
+            };
+            eprintln!("{said} [{}]", err.code());
             ExitCode::from(1)
         }
     }
@@ -2536,6 +2576,17 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod user_service_tests {
     use super::*;
+
+    #[test]
+    fn each_command_can_explain_itself() {
+        let connect = command_usage("connect").unwrap_or_default();
+        assert!(
+            connect.contains("--undo") && !connect.contains("doctor"),
+            "{connect}"
+        );
+        assert!(command_usage("nodes").is_some_and(|text| text.lines().count() == 1));
+        assert!(command_usage("nope").is_none());
+    }
 
     #[test]
     fn systemd_unit_is_used_only_for_the_home_it_manages() {

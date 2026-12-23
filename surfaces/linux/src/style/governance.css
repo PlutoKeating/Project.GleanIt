@@ -683,13 +683,6 @@ button.gleanit-link-arrow:hover { color: @glit_ink; }
   color: @glit_ink_support;
 }
 
-/* ── 签署条：上下各一条线，右侧是整屏唯一的白色按钮 ──────────────── */
-.gleanit-sign-bar {
-  border-top: 1px solid @glit_line_rail;
-  border-bottom: 1px solid @glit_line_rail;
-  padding: 22px 0;
-}
-
 /* ── 刻度：全站唯一的滑杆 ─────────────────────────────────────────── */
 scale.gleanit-scale-input {
   min-height: 28px;

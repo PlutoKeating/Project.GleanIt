@@ -16,9 +16,9 @@ use std::sync::{Arc, Mutex};
 
 use gleanit_crypto::{AccountRootKey, DeviceIdentity, EpochKeyRing};
 use gleanit_ewave::{
-    AssemblyRequest, Authority, BudgetProfile, Conscience, ConscienceManifest, ContextAssembler,
-    FocusConfig, MemoryEntry, MemoryKind, Mutability, ObserveOptions, ProtectedDirective,
-    ProvenanceRecord, SerpentineGraph, ValueEntry,
+    AssemblyRequest, Authority, BudgetProfile, Conscience, ContextAssembler, FocusConfig,
+    MemoryEntry, MemoryKind, Mutability, ObserveOptions, ProtectedDirective, ProvenanceRecord,
+    SerpentineGraph, ValueEntry,
 };
 use gleanit_harness::{
     AcpJsonRpcDriver, ClaudeCodeDriver, CodexDriver, CodingAgentKind, DiscoveryConfig,
@@ -71,13 +71,13 @@ fn write_executable_script(path: &Path, body: &str) -> Result<(), Box<dyn Error>
 }
 
 fn build_sample_conscience_and_graph() -> Result<(Conscience, SerpentineGraph), Box<dyn Error>> {
-    let root_key = AccountRootKey::from_bytes([0x42; 32]);
     let root_directives = vec![ProtectedDirective {
         id: String::from("root-sovereignty"),
         authority: Authority::Root,
         title: String::from("主权红线"),
         content: String::from("严禁泄露宿主凭据或绕过洁净室校验。"),
         created_at_ms: 1_795_400_000_000,
+        why: String::new(),
     }];
     let operator_directives = vec![ProtectedDirective {
         id: String::from("op-engineering"),
@@ -85,13 +85,8 @@ fn build_sample_conscience_and_graph() -> Result<(Conscience, SerpentineGraph), 
         title: String::from("工程纪律"),
         content: String::from("研发变更必须在隔离 Git Worktree 中执行。"),
         created_at_ms: 1_795_400_000_000,
+        why: String::new(),
     }];
-    let manifest = ConscienceManifest::sign_with_root(
-        &root_key,
-        &root_directives,
-        &operator_directives,
-        1_795_400_000_000,
-    )?;
     let prov = ProvenanceRecord {
         written_by: String::from("seed"),
         at_ms: 1_795_400_000_000,
@@ -104,7 +99,6 @@ fn build_sample_conscience_and_graph() -> Result<(Conscience, SerpentineGraph), 
         schema_version: String::from("ewave-conscience/v1"),
         root_directives,
         operator_directives,
-        manifest,
         identity: Vec::new(),
         values: vec![ValueEntry {
             id: String::from("core-honesty"),

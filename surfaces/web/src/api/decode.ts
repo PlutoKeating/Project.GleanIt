@@ -4,7 +4,6 @@ import type {
   AuditItem,
   AuditPage,
   Baseline,
-  BaselineSigned,
   Device,
   DevicesView,
   Directive,
@@ -83,7 +82,6 @@ function obj<T>(shape: { [K in keyof T]: Decoder<T[K]> }): Decoder<T> {
 
 const overview: Decoder<SeaOverview> = obj<SeaOverview>({
   agent: obj({ name: str, since_ms: num }),
-  baseline: obj({ signed: bool, directive_count: num, signed_at_ms: nullable(num) }),
   counts: obj({ core_values: num, about_user: num, memories: num, muted: num }),
   pending: obj({ disclosures: num, approvals: num }),
   hosts: arr(obj({ host: str, name: str, connected: bool, last_seen_ms: nullable(num) })),
@@ -170,11 +168,9 @@ const memories: Decoder<MemoriesPage> = obj<MemoriesPage>({
   total: num,
 });
 
-const directive: Decoder<Directive> = obj<Directive>({ id: str, title: str, text: str });
+const directive: Decoder<Directive> = obj<Directive>({ id: str, title: str, text: str, since_ms: num, why: str });
 
 const baseline: Decoder<Baseline> = obj<Baseline>({
-  signed: bool,
-  signed_at_ms: nullable(num),
   directives: arr(directive),
   deployment: arr(directive),
 });
@@ -203,6 +199,7 @@ const devices: Decoder<DevicesView> = obj<DevicesView>({
   this_device: obj({ id: str, name: str, added_ms: num }),
   devices: arr(device),
   hub: obj({ url: nullable(str), connected: bool }),
+  needs_passphrase: bool,
 });
 
 const auditItem: Decoder<AuditItem> = obj<AuditItem>({
@@ -210,7 +207,7 @@ const auditItem: Decoder<AuditItem> = obj<AuditItem>({
   at_ms: num,
   kind: str,
   summary: str,
-  actor: oneOf(["owner", "owner_evidence", "arbiter", "import", "system"]),
+  actor: oneOf(["self", "owner", "owner_evidence", "arbiter", "import", "system"]),
   entry_id: nullable(str),
 });
 
@@ -221,7 +218,6 @@ const audit: Decoder<AuditPage> = obj<AuditPage>({
 
 const entryWrite: Decoder<EntryWrite> = obj<EntryWrite>({ id: str, audit_seq: num });
 
-const baselineSigned: Decoder<BaselineSigned> = obj<BaselineSigned>({ signed_at_ms: num });
 
 export const RESULT_DECODERS: { [M in SeaMethod]: Decoder<SeaMethods[M]["result"]> } = {
   sea_overview: overview,
@@ -237,7 +233,6 @@ export const RESULT_DECODERS: { [M in SeaMethod]: Decoder<SeaMethods[M]["result"
   sea_entry_update: entryWrite,
   sea_entry_mute: entryWrite,
   sea_entry_erase: entryWrite,
-  sea_baseline_sign: baselineSigned,
   sea_focus_set: us,
   sea_rhythm_set: self,
   sea_device_revoke: devices,

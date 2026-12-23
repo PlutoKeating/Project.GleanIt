@@ -423,17 +423,14 @@ impl ConscienceArbiter {
         spine: &mut SpineEngine<S>,
         now_ms: u64,
     ) -> Result<ArbiterBatchReport> {
-        // 提交前核验受保护 ROOT / OPERATOR 签名清单未被篡改
-        conscience.verify_signature_and_hashes()?;
-
         // Gate 1: 严禁任何 LLM Proposal 触及 ROOT (100) 或 OPERATOR (80)
         for prop in proposals {
             let sup_hits_protected = prop
                 .supersedes
                 .as_deref()
-                .is_some_and(|sid| conscience.manifest.contains_protected_id(sid));
+                .is_some_and(|sid| conscience.is_directive(sid));
             if prop.target_authority >= Authority::Operator
-                || conscience.manifest.contains_protected_id(&prop.target_id)
+                || conscience.is_directive(&prop.target_id)
                 || sup_hits_protected
             {
                 let _ = Self::append_audit_event(

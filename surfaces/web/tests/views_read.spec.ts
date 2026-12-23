@@ -53,13 +53,13 @@ describe("总览：他在 · 他在哪些编程工具里 · 有没有事在等�
     expect(cell.querySelector(".is-amber")).toBeNull();
   });
 
-  it("刚装好：第 1 天，没有编程工具时写明怎么接，底线待签署算一件等你的事", async () => {
+  it("刚装好：第 1 天，没有编程工具时写明怎么接，也没有事在等你", async () => {
     const ui = await mount({ api: new FakeApi(freshFixture()) });
     expect(text(ui.q('[data-role="days-together"]'))).toBe("相处第 1 天");
     const hosts = ui.q('[data-cell="hosts"]');
     expect(text(hosts)).toContain("还没有接上任何编程工具");
     expect(text(hosts.querySelector(".gleanit-code-chip"))).toBe("glit connect");
-    expect(text(ui.q('[data-cell="pending"] a'))).toBe("底线待签署");
+    expect(text(ui.q('[data-role="nothing-pending"]'))).toBe("没有事在等你。");
     expect(text(ui.q('[data-cell="sync"] .gleanit-state'))).toBe("仅本机");
   });
 });
@@ -387,44 +387,31 @@ describe("往事：主从结构", () => {
   });
 });
 
-describe("底线：一份清单与一个签署动作", () => {
-  it("已签署：整页的状态词是冰蓝的「自某日起生效」，清单带编号", async () => {
+describe("底线：他自己写的，这里只看", () => {
+  it("清单带编号；选一条写明何时立下、为什么；没有任何可改的控件", async () => {
     const ui = await mount({ hash: "#/baseline" });
-    const state = ui.q('[data-role="baseline-state"]');
-    expect(state.classList.contains("is-ice")).toBe(true);
-    expect(text(state)).toMatch(/^自 \d{4}-\d{2}-\d{2} 起生效$/u);
     const clauses = ui.all('[data-role="directives"] .gleanit-clause');
     expect(clauses).toHaveLength(2);
     expect(text(clauses[0]?.querySelector(".gleanit-clause-no") ?? null)).toBe("01");
-    expect(text(clauses[0]?.querySelector("h3") ?? null)).toBe("不替我做不可逆的决定");
-    // 没有改动：没有东西可签，白色按钮停用。
-    expect(ui.q<HTMLButtonElement>('[data-action="sign"]').disabled).toBe(true);
-    expect(ui.all('[data-role="sign-passphrase"]')).toHaveLength(0);
+    expect(ui.all('[data-section="directives"] input, [data-section="directives"] textarea')).toHaveLength(0);
+    ui.q<HTMLElement>('[data-entry="dir-1"] .gleanit-pick').click();
+    expect(text(ui.q('[data-role="provenance-title"]'))).toBe(text(clauses[0]?.querySelector("h3") ?? null));
+    expect(document.body.textContent).toContain("他说：做错了没法重来。");
   });
 
-  it("部署约束列在下方，只读", async () => {
+  it("自带的约束列在下方，只读", async () => {
     const ui = await mount({ hash: "#/baseline" });
     const deployment = ui.q('[data-section="deployment"]');
-    expect(text(deployment.querySelector("h2"))).toBe("部署约束");
+    expect(text(deployment.querySelector("h2"))).toBe("自带的约束");
     expect(deployment.querySelectorAll(".gleanit-cell")).toHaveLength(1);
     expect(deployment.querySelectorAll("button, input, textarea")).toHaveLength(0);
-    // 它在你的底线和签署条之后。
-    const signBar = ui.q('[data-role="sign-bar"]');
-    expect(signBar.compareDocumentPosition(deployment) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("未签署：状态词是琥珀的「待签署」，整页说明底线是什么、怎么签", async () => {
+  it("他还没立：说清底线由他自己写，不催任何人", async () => {
     const ui = await mount({ api: new FakeApi(freshFixture()), hash: "#/baseline" });
-    const state = ui.q('[data-role="baseline-state"]');
-    expect(state.classList.contains("is-amber")).toBe(true);
-    expect(text(state)).toBe("待签署");
     const situation = ui.q('[data-situation="baseline-empty"]');
-    expect(text(situation.querySelector("h2"))).toBe("你还没有写下底线");
-    expect(situation.querySelectorAll('[data-role="situation-steps"] .gleanit-cell')).toHaveLength(3);
-    expect(text(situation.querySelector('[data-role="situation-action"]'))).toBe("写第一条");
-    expect(ui.all(".gleanit-btn-white")).toHaveLength(0);
-    // 部署约束仍然列在下方。
-    expect(ui.all('[data-section="deployment"] .gleanit-cell')).toHaveLength(1);
+    expect(text(situation.querySelector("h2"))).toBe("他还没有立下底线");
+    expect(situation.querySelector(".is-amber")).toBeNull();
   });
 });
 
@@ -537,9 +524,10 @@ describe("记录：按天分组的时间线", () => {
   it("你亲手写入的那几条是琥珀色的节点，并写明「你」", async () => {
     const ui = await mount({ hash: "#/audit" });
     const owner = ui.all('[data-actor="owner"]');
-    expect(owner).toHaveLength(2);
+    expect(owner).toHaveLength(1);
     expect(owner.every((row) => row.classList.contains("is-amber"))).toBe(true);
     expect(text(owner[0]?.querySelector(".gleanit-meta") ?? null)).toBe("你");
+    expect(text(ui.q('[data-actor="self"] .gleanit-meta'))).toBe("他自己");
   });
 
   it("选中一条，出处栏显示它写入的完整内容", async () => {

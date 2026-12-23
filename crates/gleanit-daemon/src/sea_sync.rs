@@ -41,7 +41,6 @@ impl SharedDaemonCore {
         if replayed == state.conscience {
             return Ok(false);
         }
-        replayed.verify_signature_and_hashes()?;
         state
             .graph
             .align_with_conscience(&replayed, now_unix_ms())?;

@@ -8,13 +8,12 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 
-use gleanit_crypto::AccountRootKey;
 use gleanit_ewave::{
-    AttachOptions, Authority, BranchOptions, Conscience, ConscienceManifest, EdgeKind,
-    EwaveSnapshot, FocusConfig, GraphNode, GraphOptions, LinkOptions, LockActor, LockMode,
-    LogicPolarity, MemoryEntry, MemoryKind, MergeOptions, MergeResult, Mutability, NodeId,
-    ObserveOptions, ProvenanceRecord, SayItIngestContext, SayItIngestStatus, SayItSourceKey,
-    SayItTombstoneKind, SerpentineGraph, SourceDeletionPlan, SourceDependency, TemporalInput,
+    AttachOptions, Authority, BranchOptions, Conscience, EdgeKind, EwaveSnapshot, FocusConfig,
+    GraphNode, GraphOptions, LinkOptions, LockActor, LockMode, LogicPolarity, MemoryEntry,
+    MemoryKind, MergeOptions, MergeResult, Mutability, NodeId, ObserveOptions, ProvenanceRecord,
+    SayItIngestContext, SayItIngestStatus, SayItSourceKey, SayItTombstoneKind, SerpentineGraph,
+    SourceDeletionPlan, SourceDependency, TemporalInput,
 };
 use serde_json::{Value, json};
 
@@ -296,13 +295,10 @@ fn memory(id: &str, written_by: &str, dependencies: Vec<SourceDependency>) -> Me
 }
 
 fn conscience_with(memories: Vec<MemoryEntry>) -> TestResult<Conscience> {
-    let root_key = AccountRootKey::from_bytes([0x42u8; 32]);
-    let manifest = ConscienceManifest::sign_with_root(&root_key, &[], &[], NOW_MS)?;
     Ok(Conscience {
         schema_version: String::from("ewave-conscience/v1"),
         root_directives: Vec::new(),
         operator_directives: Vec::new(),
-        manifest,
         identity: Vec::new(),
         values: Vec::new(),
         relationships: Vec::new(),

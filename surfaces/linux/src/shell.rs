@@ -336,16 +336,12 @@ impl Shell {
     /// 导航上的信号词：只表示「这一页有事在等你」，琥珀色短词，不用圆点。
     fn apply_signals(&self, overview: SeaOverview) {
         let waiting_self = overview.pending.disclosures;
-        let unsigned = !overview.baseline.signed;
         for item in self.side_nav.iter().chain(self.top_nav.iter()) {
             let (count, word) = match item.key {
                 PageKey::SelfPage if waiting_self > 0 => (
                     Some(format!("{waiting_self} 处")),
                     format!("{waiting_self} 处变化等你看"),
                 ),
-                PageKey::Baseline if unsigned => {
-                    (Some(String::from("待签署")), String::from("待签署"))
-                }
                 _ => (None, String::new()),
             };
             match count {

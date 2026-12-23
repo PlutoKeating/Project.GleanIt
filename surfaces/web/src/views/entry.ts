@@ -33,6 +33,7 @@ const ACTOR: Record<string, string> = {
   owner_evidence: "你原话中的证据",
   arbiter: "自动判断",
   import: "导入",
+  self: "他自己",
   system: "系统",
 };
 
