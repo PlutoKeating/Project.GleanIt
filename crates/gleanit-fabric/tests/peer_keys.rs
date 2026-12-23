@@ -1114,7 +1114,9 @@ async fn readiness_diagnostics_classify_fixed_quic_errors_without_remote_text() 
                 Action::Reply(bytes) => {
                     send.write_all(bytes).await?;
                     send.finish()?;
-                    send.stopped().await?;
+                    // The dialer may close the session as soon as it has read
+                    // the reply, before this acknowledgement comes back.
+                    let _ = send.stopped().await;
                 }
                 // Releasing both halves without an end marker is what the peer
                 // observes as a reset stream. Keep the session itself open past

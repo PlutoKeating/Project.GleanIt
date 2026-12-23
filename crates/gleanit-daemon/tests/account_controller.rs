@@ -761,7 +761,7 @@ fn synthetic_issuer_accepts_only_its_registered_literal_loopback_path() -> TestR
     );
     let path = format!(
         "/oauth/callback/{:x}",
-        Sha256::digest(fixture.origin.as_bytes())
+        Sha256::digest(format!("{}/", fixture.origin).as_bytes())
     );
     for (redirect, accepted) in [
         (format!("http://127.0.0.1:32123{path}"), true),

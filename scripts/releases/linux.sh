@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # release-kit build command for one Linux tarball (release-kit.json): scripts/releases/linux.sh x64|arm64.
-# Built with cargo-zigbuild against glibc 2.36, so the floor does not follow this machine's glibc; arm64 is
+# Built with cargo-zigbuild against glibc 2.35, so the floor does not follow this machine's glibc; arm64 is
 # cross-compiled. Pinned zig and cargo-zigbuild live in the ignored target/release-tools; staging happens in
 # $RELEASE_RUN_DIR. The tarball holds bin/ (the four programs and the web console), icons, LICENSE and VERSION.
 set -euo pipefail
 
 arch=${1:?usage: scripts/releases/linux.sh x64|arm64}
 case "$arch" in x64) target=x86_64-unknown-linux-gnu ;; arm64) target=aarch64-unknown-linux-gnu ;; *) echo "unknown arch $arch" >&2; exit 2 ;; esac
-glibc=2.36
+glibc=2.35
 cd "$(git rev-parse --show-toplevel)"
 tools=$PWD/target/release-tools
 

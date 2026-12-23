@@ -8,15 +8,15 @@ import { createSocket } from 'node:dgram';
 import { pathToFileURL } from 'node:url';
 const [service, home] = process.argv.slice(2);
 const { generateKeyPair, exportJWK, SignJWT } = await import(pathToFileURL(service + '/node_modules/jose/dist/webapi/index.js'));
-const pair = await generateKeyPair('RS256');
-const jwk = { ...await exportJWK(pair.publicKey), kid: 'fixture', alg: 'RS256', use: 'sig' };
+const pair = await generateKeyPair('ES256');
+const jwk = { ...await exportJWK(pair.publicKey), kid: 'fixture', alg: 'ES256', use: 'sig' };
 const codes = new Map();
 const counts = { token: 0, refresh: 0, enroll: 0, roster: 0, browser: 0, appendPosts: 0, errors: [] };
 let origin, upstream, child, heldRosters = 0;
 function settings() { try { return JSON.parse(readFileSync(home + '/settings.json')); } catch { return {}; } }
 function save() { writeFileSync(home + '/counts.json', JSON.stringify(counts)); }
 function json(res, value, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); }
-async function token(sub = 'fixture-account-only') { return new SignJWT({ sub, serial: counts.token + counts.refresh, client_id: 'gleanit-runtime', scp: ['openid', 'gleanit.devices.read', 'gleanit.devices.write'] }).setProtectedHeader({ alg: 'RS256', kid: 'fixture' }).setIssuer(origin).setIssuedAt().setExpirationTime('1h').sign(pair.privateKey); }
+async function token(sub = 'fixture-account-only') { return new SignJWT({ sub, serial: counts.token + counts.refresh, client_id: 'gleanit-runtime', scp: ['openid', 'gleanit.devices.read', 'gleanit.devices.write'] }).setProtectedHeader({ alg: 'ES256', kid: 'fixture' }).setIssuer(origin).setIssuedAt().setExpirationTime('1h').sign(pair.privateKey); }
 const server = https.createServer({ key: readFileSync(home + '/key.pem'), cert: readFileSync(home + '/cert.pem') }, async (req, res) => {
   const config = settings();
   const url = new URL(req.url, origin);
@@ -26,7 +26,7 @@ const server = https.createServer({ key: readFileSync(home + '/key.pem'), cert: 
     const redirect = url.searchParams.get('redirect_uri');
     let callback;
     try { callback = new URL(redirect); } catch { return json(res, { error: 'invalid_redirect_uri' }, 400); }
-    const registeredPath = '/oauth/callback/' + createHash('sha256').update(origin).digest('hex');
+    const registeredPath = '/oauth/callback/' + createHash('sha256').update(origin + '/').digest('hex');
     if (callback.protocol !== 'http:' || callback.hostname !== '127.0.0.1' || callback.pathname !== registeredPath || callback.search || callback.hash || callback.username || callback.password || Number(callback.port) < 1 || callback.href !== redirect) return json(res, { error: 'invalid_redirect_uri' }, 400);
     if (url.searchParams.get('client_id') !== 'gleanit-runtime' || url.searchParams.get('response_type') !== 'code' || url.searchParams.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(url.searchParams.get('code_challenge') ?? '') || !url.searchParams.get('state')) return json(res, { error: 'invalid_request' }, 400);
     counts.browser++; save();

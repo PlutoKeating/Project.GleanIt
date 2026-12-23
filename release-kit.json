@@ -20,7 +20,7 @@
         "kind": "npm"
       }
     ],
-    "note": "The C library (glibc 2.36 or newer) and the Linux user session the programs run in are not inventoried."
+    "note": "The C library (glibc 2.35 or newer) and the Linux user session the programs run in are not inventoried."
   },
   "signing": {
     "manifest": "ed25519",

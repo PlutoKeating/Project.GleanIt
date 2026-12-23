@@ -10,7 +10,7 @@
       "本机没有 Claude Code 时，回想改借 DeepSeek Harness。",
         "修好了登录不上的问题；要用多台设备同步，请升到这一版。"
     ],
-    "minGlibc": "2.36"
+    "minGlibc": "2.35"
   },
   "linuxarm64": {
     "version": "4.1.0",
@@ -22,6 +22,6 @@
       "本机没有 Claude Code 时，回想改借 DeepSeek Harness。",
         "修好了登录不上的问题；要用多台设备同步，请升到这一版。"
     ],
-    "minGlibc": "2.36"
+    "minGlibc": "2.35"
   }
 }
