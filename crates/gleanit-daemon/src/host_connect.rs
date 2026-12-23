@@ -596,6 +596,8 @@ pub fn doctor_claude_code(glit_home: &Path, target: Option<&ClaudeCodeTarget>) -
     } else {
         doctor_line(false, "守护进程", "没有在运行。执行 `glit up`")
     });
+    let reflection = crate::reflection::reflection_health(glit_home);
+    lines.push(doctor_line(reflection.ok, "回想", reflection.detail));
 
     let Some(target) = target else {
         lines.push(doctor_line(

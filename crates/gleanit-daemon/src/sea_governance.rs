@@ -182,7 +182,7 @@ fn lately_of(glit_home: &std::path::Path, conscience: &gleanit_ewave::Conscience
     read.sort_by_key(|item| std::cmp::Reverse(item.at_ms));
     read.truncate(12);
     SelfLately {
-        last_reflected_ms: (ledger.last_run_ms > 0).then_some(ledger.last_run_ms),
+        last_reflected_ms: (ledger.last_ok_ms > 0).then_some(ledger.last_ok_ms),
         last_explored_ms: (ledger.last_explore_ms > 0).then_some(ledger.last_explore_ms),
         curious: ledger.curious.clone(),
         bring_up: ledger.bring_up.clone(),
@@ -1132,13 +1132,14 @@ impl SharedDaemonCore {
             );
         }
         let home = self.config.gleanit_home.clone();
-        let mut ledger = crate::reflection::ReflectionLedger::load(&home);
-        ledger.quiet = !speak_first;
-        if !speak_first {
-            ledger.bring_up = None;
-        }
-        ledger.quiet_hours = quiet_hours;
-        if let Err(err) = ledger.save(&home) {
+        let saved = crate::reflection::ReflectionLedger::update(&home, |ledger| {
+            ledger.quiet = !speak_first;
+            if !speak_first {
+                ledger.bring_up = None;
+            }
+            ledger.quiet_hours = quiet_hours;
+        });
+        if let Err(err) = saved {
             return from_error(&err);
         }
         match self.sea_self() {

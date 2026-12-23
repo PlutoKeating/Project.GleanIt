@@ -1130,6 +1130,17 @@ fn an_off_record_stretch_leaves_nothing_behind() -> TestResult {
 
     // 对话里说一句就无痕，再说一句就恢复。
     let session = Session::start(&rig, "o-1")?;
+    // 后台任务的通知走同一个入口，里面提到「无痕」不算用户说的。
+    let notice = rig.fire(
+        "UserPromptSubmit",
+        &json!({"hook_event_name": "UserPromptSubmit", "session_id": session.id,
+            "prompt": "<task-notification>报告：无痕 有</task-notification>"}),
+        &[],
+    )?;
+    let notice = String::from_utf8_lossy(&notice.stdout).into_owned();
+    assert_eq!(notice.trim(), "", "{notice}");
+    assert!(!session.status_line()?.contains("无痕"));
+
     session.say("接下来这段无痕")?;
     assert!(
         session.status_line()?.ends_with("· 无痕"),
@@ -1315,6 +1326,84 @@ fn when_left_alone_he_looks_back_on_a_session_through_the_users_own_host() -> Te
         String::from_utf8_lossy(&again.stdout).contains("没有新的相处可回想"),
         "同一段相处只回想一次"
     );
+    Ok(())
+}
+
+/// 由登录服务拉起的守护进程，`PATH` 里没有用户自己的程序目录；宿主失败时进度不能往前走。
+#[cfg(unix)]
+#[test]
+fn he_finds_the_host_outside_path_and_never_skips_a_talk_that_failed() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new("reflect-path")?;
+    let user_home = rig.glit_home.join("user-home");
+    let bin = user_home.join(".local/bin");
+    fs::create_dir_all(&bin)?;
+    let host = bin.join("claude");
+    let answer = |text: &str| -> Result<(), Box<dyn Error>> {
+        let inner = json!({"memories": [{"text": text}]}).to_string();
+        fs::write(
+            bin.join("answer.json"),
+            json!({"result": inner}).to_string(),
+        )?;
+        Ok(())
+    };
+    // 提示词从标准输入来；没有回答文件时，像额度用完那样报错。
+    fs::write(
+        &host,
+        "#!/bin/sh\nhere=$(dirname \"$0\")\ncat > \"$here/prompt.txt\"\n\
+         cat \"$here/answer.json\" 2>/dev/null || echo '{\"is_error\":true,\"result\":\"额度用完了\"}'\n",
+    )?;
+    fs::set_permissions(&host, fs::Permissions::from_mode(0o755))?;
+    let home_text = user_home.to_string_lossy().into_owned();
+    let up = rig.glit(
+        &["up"],
+        None,
+        &[
+            ("GLEANIT_DAEMON_BIN", env!("CARGO_BIN_EXE_gleanitd")),
+            ("HOME", home_text.as_str()),
+            ("PATH", "/usr/bin:/bin"),
+        ],
+    )?;
+    assert!(
+        up.status.success(),
+        "{}",
+        String::from_utf8_lossy(&up.stderr)
+    );
+    let _guard = DaemonProcessGuard(&rig);
+
+    assert!(rig.glit(&["connect"], None, &[])?.status.success());
+
+    let session = Session::start(&rig, "rp-1")?;
+    session.say("下个月我们搬到海边去住")?;
+    session.end_turn()?;
+
+    let failed = rig.glit(&["reflect"], None, &[])?;
+    assert!(!failed.status.success(), "宿主报错时要如实说");
+    let status = rig.glit(&["status"], None, &[])?;
+    let status = String::from_utf8_lossy(&status.stdout).into_owned();
+    assert!(
+        status.contains("reflection: failing") && status.contains("额度用完了"),
+        "失败要看得见: {status}"
+    );
+
+    answer("用户下个月搬到海边")?;
+    let first = rig.glit(&["reflect"], None, &[])?;
+    let said = String::from_utf8_lossy(&first.stdout).into_owned();
+    assert!(said.contains("留下 1 条"), "失败的那段要能补上: {said}");
+    assert!(fs::read_to_string(bin.join("prompt.txt"))?.contains("下个月我们搬到海边去住"));
+
+    // 同一个会话后来又聊的，接着回想，且只看新的部分。
+    session.say("新家的猫叫栗子")?;
+    session.end_turn()?;
+    answer("新家的猫叫栗子")?;
+    let second = rig.glit(&["reflect"], None, &[])?;
+    let said = String::from_utf8_lossy(&second.stdout).into_owned();
+    assert!(said.contains("留下 1 条"), "{said}");
+    let prompt = fs::read_to_string(bin.join("prompt.txt"))?;
+    assert!(prompt.contains("用户：新家的猫叫栗子"), "{prompt}");
+    assert!(!prompt.contains("用户：下个月我们搬到海边去住"), "{prompt}");
+    let status = rig.glit(&["status"], None, &[])?;
+    assert!(String::from_utf8_lossy(&status.stdout).contains("reflection: ok"));
     Ok(())
 }
 

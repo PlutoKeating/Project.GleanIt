@@ -479,6 +479,12 @@ fn run_status(args: &[String]) -> Result<()> {
                             detail: e.to_string(),
                         }
                     })?;
+                    value["reflection"] = serde_json::to_value(
+                        gleanit_daemon::reflection::reflection_health(&glit_home),
+                    )
+                    .map_err(|e| GleanItError::SerializationError {
+                        detail: e.to_string(),
+                    })?;
                     let s = serde_json::to_string_pretty(&value).map_err(|e| {
                         GleanItError::SerializationError {
                             detail: e.to_string(),
@@ -499,6 +505,12 @@ fn run_status(args: &[String]) -> Result<()> {
                     print_fabric_status_text(&st.fabric);
                     print_channel_health_text(&st.channels);
                     println!("account: {}", account.state);
+                    let reflection = gleanit_daemon::reflection::reflection_health(&glit_home);
+                    println!(
+                        "reflection: {} {}",
+                        if reflection.ok { "ok" } else { "failing" },
+                        reflection.detail
+                    );
                 }
                 return Ok(());
             }

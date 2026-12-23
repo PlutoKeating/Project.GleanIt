@@ -68,6 +68,54 @@ impl CodingAgentKind {
     }
 }
 
+/// 在用户主目录下、宿主常被装进去的程序目录。
+const USER_PROGRAM_DIRS: &[&str] = &[
+    ".local/bin",
+    ".claude/local",
+    ".opencode/bin",
+    ".npm-global/bin",
+    ".bun/bin",
+    ".volta/bin",
+    ".cargo/bin",
+];
+
+/// 找宿主程序时要看的目录：先按 `PATH`，再补上用户自己的程序目录。
+///
+/// 守护进程由登录服务拉起时，`PATH` 里通常没有 `~/.local/bin`，只看 `PATH` 会找不到
+/// 用户明明装好的宿主。
+#[must_use]
+pub fn host_search_paths() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).collect())
+        .unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from);
+    let user_dirs = home
+        .iter()
+        .flat_map(|home| USER_PROGRAM_DIRS.iter().map(|dir| home.join(dir)))
+        .chain([
+            PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/opt/homebrew/bin"),
+        ]);
+    for dir in user_dirs {
+        if !dirs.contains(&dir) && dir.is_dir() {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+/// 在 [`host_search_paths`] 里找一个宿主程序。
+#[must_use]
+pub fn find_host_program(name: &str) -> Option<PathBuf> {
+    host_search_paths()
+        .into_iter()
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
 /// 嗅探配置（默认共享并发截止时间 `6ms`，保证全流程严格 `<10ms`）。
 #[derive(Clone, Debug)]
 pub struct DiscoveryConfig {
@@ -79,9 +127,7 @@ pub struct DiscoveryConfig {
 
 impl Default for DiscoveryConfig {
     fn default() -> Self {
-        let search_paths = std::env::var_os("PATH")
-            .map(|p| std::env::split_paths(&p).collect())
-            .unwrap_or_default();
+        let search_paths = host_search_paths();
         Self {
             search_paths,
             env_overrides: BTreeMap::new(),

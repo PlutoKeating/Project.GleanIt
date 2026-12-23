@@ -3722,8 +3722,12 @@ impl GleanItDaemon {
                 tick,
                 &shared_core,
                 |core| {
-                    let _ = core.reflect_if_due(false);
-                    let _ = core.explore_if_due(false);
+                    if let Err(error) = core.reflect_if_due(false) {
+                        eprintln!("gleanitd reflection: {error}");
+                    }
+                    if let Err(error) = core.explore_if_due(false) {
+                        eprintln!("gleanitd explore: {error}");
+                    }
                 },
             )?);
         }

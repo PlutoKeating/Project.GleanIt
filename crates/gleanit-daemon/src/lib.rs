@@ -35,6 +35,7 @@ pub mod sea_archive;
 pub mod sea_governance;
 mod sea_ops;
 mod sea_sync;
+mod transcript;
 pub mod version_gate;
 pub mod web_console;
 

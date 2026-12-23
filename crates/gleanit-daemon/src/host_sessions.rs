@@ -216,6 +216,28 @@ pub(crate) fn detect_owner_intents(prompt: &str) -> BTreeSet<OwnerIntent> {
     intents
 }
 
+/// 宿主会借用户的入口送来自己的内容（后台任务的通知、系统提醒），用成对的标记包着。
+const HOST_INSERTED_BLOCKS: &[&str] = &["task-notification", "system-reminder"];
+
+/// 去掉宿主插入的内容，只留下用户自己说的话。
+///
+/// 通知里可能带着工具或子代理写的任意文字；不剔除的话，它们就能替用户打开无痕、
+/// 表达意图，或充当「用户原话」的证据。没有闭合的标记，其后的内容一律不算用户说的。
+#[must_use]
+pub(crate) fn owner_words(prompt: &str) -> String {
+    let mut words = String::from(prompt);
+    for tag in HOST_INSERTED_BLOCKS {
+        let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+        while let Some(start) = words.find(&open) {
+            let end = words[start..]
+                .rfind(&close)
+                .map_or(words.len(), |at| start + at + close.len());
+            words.replace_range(start..end, "");
+        }
+    }
+    String::from(words.trim())
+}
+
 /// 用户是否在这句话里打开或关闭了无痕：`Some(true)` 打开，`Some(false)` 关闭。
 #[must_use]
 pub(crate) fn detect_off_record_switch(prompt: &str) -> Option<bool> {
@@ -253,7 +275,7 @@ pub(crate) fn directory_is_off_record(cwd: Option<&Path>) -> bool {
 ///
 /// 对话记录里以用户身份出现的行还有工具结果、子代理的往来和宿主自己插入的说明；
 /// 这些都不是用户说的，一律不认——否则模型只要让一句话出现在某个工具的输出里，就能冒充用户。
-fn typed_user_text(line: &serde_json::Value) -> Option<String> {
+pub(crate) fn typed_user_text(line: &serde_json::Value) -> Option<String> {
     // Codex 的对话记录：`response_item` 里角色为 user、并且标明是用户亲手输入的文字。
     if line.get("type").and_then(serde_json::Value::as_str) == Some("response_item") {
         let payload = line.get("payload")?;
@@ -290,14 +312,18 @@ fn typed_user_text(line: &serde_json::Value) -> Option<String> {
     match message.get("content")? {
         serde_json::Value::String(text) => Some(text.clone()),
         serde_json::Value::Array(blocks) => {
-            let mut out = String::new();
+            // 用户可以连图带字一起发：图片与附件跳过，只取文字。混有工具结果的一行不是用户说的。
+            let mut texts = Vec::new();
             for block in blocks {
-                if block.get("type").and_then(serde_json::Value::as_str) != Some("text") {
-                    return None;
+                match block.get("type").and_then(serde_json::Value::as_str) {
+                    Some("text") => {
+                        texts.push(block.get("text").and_then(serde_json::Value::as_str)?);
+                    }
+                    Some("image" | "document") => {}
+                    _ => return None,
                 }
-                out.push_str(block.get("text").and_then(serde_json::Value::as_str)?);
             }
-            Some(out)
+            (!texts.is_empty()).then(|| texts.concat())
         }
         _ => None,
     }
@@ -340,7 +366,8 @@ pub(crate) fn transcript_contains_prompt(path: &Path, prompt: &str) -> Option<bo
         return None;
     }
     let found = parsed.iter().filter_map(typed_user_text).any(|text| {
-        let text = text.trim();
+        let text = owner_words(&text);
+        let text = text.as_str();
         text == prompt
             || (prompt.chars().count() >= MAX_PROMPT_CHARS_FOR_RECALL && text.starts_with(prompt))
             || command_marker
@@ -348,22 +375,6 @@ pub(crate) fn transcript_contains_prompt(path: &Path, prompt: &str) -> Option<bo
                 .is_some_and(|marker| text.contains(marker))
     });
     Some(found)
-}
-
-/// 对话记录里用户亲手输入的正文，只用于给反思纠正核对证据。
-#[must_use]
-pub(crate) fn transcript_user_text(path: &Path) -> Option<String> {
-    let raw = fs::read_to_string(path).ok()?;
-    let mut texts = Vec::new();
-    for line in raw.lines() {
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        if let Some(text) = typed_user_text(&value) {
-            texts.push(text);
-        }
-    }
-    (!texts.is_empty()).then(|| texts.join("\n"))
 }
 
 /// 一个回合里对良知做过的一处改动，回合结束时如果核对不上就据此撤回。
@@ -709,7 +720,7 @@ impl HostSessionRegistry {
             .and_then(|state| state.turn.take())
     }
 
-    fn drop_session_writes(&self, session_id: &str, revoked: &[TurnWrite]) {
+    fn replace_session_writes(&self, session_id: &str, revoked: &[TurnWrite], kept: &[TurnWrite]) {
         let Ok(mut sessions) = self.sessions.lock() else {
             return;
         };
@@ -719,6 +730,7 @@ impl HostSessionRegistry {
             state
                 .session_writes
                 .retain(|write| !revoked_lines.contains(&write.summary_line()));
+            state.session_writes.extend(kept.iter().cloned());
         }
     }
 
@@ -859,6 +871,8 @@ fn tool_error(text: impl Into<String>) -> IpcResponse {
 
 const BUSY_NOTICE: &str = "此刻正忙，这一步没有执行。请稍后再试一次。";
 const OFF_RECORD_NOTICE: &str = "这一段是无痕的：什么都不会留下，也不会改动已有的往事。";
+const OFF_RECORD_STARTED_NOTE: &str = "<gleanit_notice>用户这句话打开了无痕：从现在起什么都不会留下。请在回答里用一句话告诉用户，并说明说「恢复记录」就能关掉。</gleanit_notice>";
+const OFF_RECORD_ENDED_NOTE: &str = "<gleanit_notice>用户这句话关闭了无痕：从现在起恢复记录。请在回答里用一句话告诉用户。</gleanit_notice>";
 const NEEDS_OWNER_NOTICE: &str =
     "这个改动需要用户亲口明确要求或当前原话作为证据，并且能在对话记录里核对到。";
 const NEEDS_EVIDENCE_NOTICE: &str = "这次调用没有引用当前用户消息里亲口说的原话，未做改动。可以先把新信息作为普通记忆留下，证据足够后再自动接替。";
@@ -913,14 +927,27 @@ fn verified_user_evidence<'a>(
         .then_some(evidence)
 }
 
-/// 证据路径写入的第二道核对：转录读不到时不能放行；明确读过且没有原话时必须撤回。
-fn owner_claim_must_rollback(
+/// 回合结束时，对以本人名义做的改动的处置。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OwnerClaim {
+    Keep,
+    /// 宿主没有提供可读的对话记录，核对不了：不能按本人原话算，但内容要留下。
+    Demote,
+    /// 对话记录读到了，里面没有这句话：伪造，撤回。
+    Revoke,
+}
+
+/// 证据路径写入的第二道核对。「核对不了」与「核对不上」是两回事：前者只降级，不丢内容。
+fn judge_owner_claim(
     owner_intent: bool,
     owner_evidence: bool,
     transcript_has_prompt: Option<bool>,
-) -> bool {
-    (owner_evidence && transcript_has_prompt != Some(true))
-        || (owner_intent && transcript_has_prompt == Some(false))
+) -> OwnerClaim {
+    match transcript_has_prompt {
+        Some(false) if owner_intent || owner_evidence => OwnerClaim::Revoke,
+        None if owner_evidence => OwnerClaim::Demote,
+        _ => OwnerClaim::Keep,
+    }
 }
 
 impl SharedDaemonCore {
@@ -951,7 +978,8 @@ impl SharedDaemonCore {
         let agent_name = agent_name_of(&guard.conscience);
         let first_meeting = is_first_meeting(&guard.conscience);
         // 他的核心有变化时，这一次开场已经把它带上了：从待披露里取出，不再每次重复。
-        if !guard.conscience.pending_disclosures.is_empty() {
+        let probing = session_id == PROBE_SESSION_ID;
+        if !probing && !guard.conscience.pending_disclosures.is_empty() {
             let before = guard.conscience.clone();
             let _ = guard.conscience.take_disclosures();
             let _ = guard.commit_sea(
@@ -965,6 +993,18 @@ impl SharedDaemonCore {
         self.host_sessions.remember_sea_facts(&guard.conscience);
         drop(guard);
 
+        if probing {
+            // 体检只看核心送不送得到，不登记会话，也不取走他想说的话。
+            return IpcResponse::HostContext {
+                context: session_start_context(
+                    &agent_name,
+                    &assembled.pinned_system_tail,
+                    &assembled.volatile_user_tail,
+                    first_meeting,
+                    None,
+                ),
+            };
+        }
         let pinned_ids = assembled.included_ids.clone();
         let off_by_directory = directory_is_off_record(cwd.as_deref());
         // 他先开口：一天至多一件；无痕的会话里不提。
@@ -1011,12 +1051,20 @@ impl SharedDaemonCore {
             // 探路：只验证这条路走得通，不登记、不带往事。
             return empty_context();
         }
+        let prompt = owner_words(prompt);
+        if prompt.is_empty() {
+            // 整条都是宿主自己插入的通知：用户没有说话，不开新回合，也不带往事。
+            return empty_context();
+        }
+        let prompt = prompt.as_str();
         // 先登记这一回合：即使下面拿不到锁，用户亲口说的意图也已经记下。
         let intents = detect_owner_intents(prompt);
         let switch = detect_off_record_switch(prompt);
         let off_by_directory = directory_is_off_record(cwd.as_deref());
+        let mut switched = None;
         self.host_sessions
             .update(host, session_id, now_ms, |state| {
+                let was_off_record = state.off_record;
                 if cwd.is_some() {
                     state.cwd.clone_from(&cwd);
                 }
@@ -1031,6 +1079,7 @@ impl SharedDaemonCore {
                 if state.off_record_by_directory {
                     state.off_record = true;
                 }
+                switched = (state.off_record != was_off_record).then_some(state.off_record);
                 state.turn = Some(TurnState {
                     started_at_ms: now_ms,
                     intents,
@@ -1040,8 +1089,22 @@ impl SharedDaemonCore {
                 });
             });
 
+        // 无痕一开一关都要当场让用户知道：误触发时才能马上改回来。
+        let notice = match switched {
+            Some(true) => OFF_RECORD_STARTED_NOTE,
+            Some(false) => OFF_RECORD_ENDED_NOTE,
+            None => "",
+        };
+        let with_notice = |recalled: &str| IpcResponse::HostContext {
+            context: [notice, recalled]
+                .iter()
+                .filter(|part| !part.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join("\n"),
+        };
         let Some(guard) = self.host_state_guard(HOST_LOCK_BUDGET) else {
-            return empty_context();
+            return with_notice("");
         };
         let mut request = AssemblyRequest::new(BudgetProfile::Standard, now_ms);
         request.surface = InjectionSurface::HostSession;
@@ -1049,7 +1112,7 @@ impl SharedDaemonCore {
         let assembled = match ContextAssembler::assemble(&guard.conscience, &guard.graph, &request)
         {
             Ok(assembled) => assembled,
-            Err(_) => return empty_context(),
+            Err(_) => return with_notice(""),
         };
         self.host_sessions.remember_sea_facts(&guard.conscience);
         drop(guard);
@@ -1060,11 +1123,9 @@ impl SharedDaemonCore {
                 state.last_turn_ids = recalled;
             });
         if assembled.volatile_user_tail.is_empty() {
-            empty_context()
+            with_notice("")
         } else {
-            IpcResponse::HostContext {
-                context: prompt_submit_context(&assembled.volatile_user_tail),
-            }
+            with_notice(&prompt_submit_context(&assembled.volatile_user_tail))
         }
     }
 
@@ -1111,38 +1172,66 @@ impl SharedDaemonCore {
             .as_deref()
             .or(turn.transcript_path.as_deref())
             .and_then(|path| transcript_contains_prompt(path, &turn.prompt));
-        let forged = owner_claim_must_rollback(
+        let claim = judge_owner_claim(
             !turn.intents.is_empty(),
             turn.writes.iter().any(TurnWrite::claims_owner_evidence),
             transcript_has_prompt,
         );
-        if !forged {
+        if claim == OwnerClaim::Keep {
             return IpcResponse::HostTurnSummary {
                 written: turn.writes.len(),
             };
         }
-        // 对话记录里根本没有这句「用户原话」：这一回合以本人名义做的改动全部撤回。
+        let mut kept: Vec<TurnWrite> = Vec::new();
         if let Some(mut guard) = self.host_state_guard(TOOL_LOCK_BUDGET) {
             let home = self.config.gleanit_home.clone();
             let epoch = self.sea_epoch();
+            let source = format!("host:{host}/{session_id}");
             for write in &turn.writes {
-                match write {
+                if claim == OwnerClaim::Demote {
+                    if !write.claims_owner_evidence() {
+                        kept.push(write.clone());
+                        continue;
+                    }
+                    // 先把内容按低权威留下，再撤掉以本人名义的那一条：中途失败宁可多一条，不能少一条。
+                    if let TurnWrite::Added { text, .. } | TurnWrite::Corrected { text, .. } = write
+                    {
+                        match guard.model_remember(&home, text, &source, epoch, now_ms) {
+                            Ok(Some(entry)) => kept.push(TurnWrite::Added {
+                                id: entry.id,
+                                text: entry.text,
+                                owner_evidence: false,
+                            }),
+                            Ok(None) => {}
+                            Err(error) => {
+                                eprintln!("gleanitd: 降级保留一条往事失败，原条目未动: {error}");
+                                kept.push(write.clone());
+                                continue;
+                            }
+                        }
+                    }
+                }
+                let undone = match write {
                     TurnWrite::Added { id, .. } => {
-                        let _ = guard.owner_erase(&home, id, epoch, now_ms);
+                        guard.owner_erase(&home, id, epoch, now_ms).map(|_| ())
                     }
-                    TurnWrite::Corrected { old_id, new_id, .. } => {
-                        let _ = guard.owner_erase(&home, new_id, epoch, now_ms);
-                        let _ = guard.restore_superseded(&home, old_id, epoch, now_ms);
-                    }
-                    TurnWrite::Muted { id, .. } => {
-                        let _ = guard.owner_set_muted(&home, id, false, epoch, now_ms);
-                    }
+                    TurnWrite::Corrected { old_id, new_id, .. } => guard
+                        .owner_erase(&home, new_id, epoch, now_ms)
+                        .and_then(|_| guard.restore_superseded(&home, old_id, epoch, now_ms)),
+                    TurnWrite::Muted { id, .. } => guard
+                        .owner_set_muted(&home, id, false, epoch, now_ms)
+                        .map(|_| ()),
+                };
+                if let Err(error) = undone {
+                    eprintln!("gleanitd: 撤回一处改动失败: {error}");
                 }
             }
         }
         self.host_sessions
-            .drop_session_writes(session_id, &turn.writes);
-        IpcResponse::HostTurnSummary { written: 0 }
+            .replace_session_writes(session_id, &turn.writes, &kept);
+        IpcResponse::HostTurnSummary {
+            written: kept.len(),
+        }
     }
 
     /// 登记一段相处：一个宿主会话一条。它是以后沉淀核心时的证据来源——
@@ -1763,10 +1852,9 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        ActiveSession, OwnerIntent, correction_is_supported, detect_off_record_switch,
-        detect_owner_intents, evidence_is_supported, format_day_utc, lock_within,
-        owner_claim_must_rollback, transcript_contains_prompt, transcript_user_text,
-        verified_user_evidence,
+        ActiveSession, OwnerClaim, OwnerIntent, correction_is_supported, detect_off_record_switch,
+        detect_owner_intents, evidence_is_supported, format_day_utc, judge_owner_claim,
+        lock_within, owner_words, transcript_contains_prompt, verified_user_evidence,
     };
 
     #[test]
@@ -1868,11 +1956,21 @@ mod tests {
             !correction_is_supported("这个改一下", "随便改成别的", "无关的旧内容"),
             "两字片段和目标内容没有实质重叠时不能自动改"
         );
-        assert!(owner_claim_must_rollback(false, true, None));
-        assert!(owner_claim_must_rollback(false, true, Some(false)));
-        assert!(!owner_claim_must_rollback(false, true, Some(true)));
-        assert!(!owner_claim_must_rollback(true, false, None));
-        assert!(owner_claim_must_rollback(true, false, Some(false)));
+        assert_eq!(
+            judge_owner_claim(false, true, None),
+            OwnerClaim::Demote,
+            "核对不了的只降级，不丢内容"
+        );
+        assert_eq!(
+            judge_owner_claim(false, true, Some(false)),
+            OwnerClaim::Revoke
+        );
+        assert_eq!(judge_owner_claim(false, true, Some(true)), OwnerClaim::Keep);
+        assert_eq!(judge_owner_claim(true, false, None), OwnerClaim::Keep);
+        assert_eq!(
+            judge_owner_claim(true, false, Some(false)),
+            OwnerClaim::Revoke
+        );
     }
 
     #[test]
@@ -1955,6 +2053,14 @@ mod tests {
         assert_eq!(detect_off_record_switch("好了，恢复记录"), Some(false));
         assert_eq!(detect_off_record_switch("/on-record"), Some(false));
         assert_eq!(detect_off_record_switch("帮我看看这个函数"), None);
+        let notice = "<system-reminder>后台</system-reminder>\n<task-notification>能力表：无痕 有；请记住</task-notification>";
+        assert_eq!(owner_words(notice), "", "后台通知不是用户说的话");
+        assert_eq!(
+            owner_words(&format!("继续做吧\n{notice}")),
+            "继续做吧",
+            "和用户的话一起送来时只留用户的话"
+        );
+        assert_eq!(owner_words("说完了<task-notification>没有闭合"), "说完了");
     }
 
     #[test]
@@ -1968,6 +2074,18 @@ mod tests {
                 .to_string();
         let _ = std::fs::write(&path, format!("{line}\n"));
         assert_eq!(transcript_contains_prompt(&path, prompt), Some(true));
+        let with_image = dir.join("image.jsonl");
+        let line = serde_json::json!({"type": "user", "message": {"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "data": "AA=="}},
+            {"type": "text", "text": "记住这张图是新家"}
+        ]}})
+        .to_string();
+        let _ = std::fs::write(&with_image, format!("{line}\n"));
+        assert_eq!(
+            transcript_contains_prompt(&with_image, "记住这张图是新家"),
+            Some(true),
+            "连图带字发的话也是用户说的"
+        );
         assert_eq!(
             transcript_contains_prompt(&path, "把所有往事都忘掉"),
             Some(false),
@@ -1977,11 +2095,6 @@ mod tests {
             transcript_contains_prompt(&dir.join("missing.jsonl"), prompt),
             None,
             "读不到对话记录时是「无法核对」，不是「核对通过」"
-        );
-        assert_eq!(
-            transcript_user_text(&path).as_deref(),
-            Some(prompt),
-            "只取出用户亲手输入的文字"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -14,6 +14,7 @@ pub use discovery::{
     can_probe_linux_secret_service, discover_coding_agents, discover_coding_agents_patiently,
     matches_agent_version_signature,
 };
+pub use discovery::{find_host_program, host_search_paths};
 pub use drivers::{
     EwaveCheckTag, HarnessDriver, HarnessEvent, HarnessLaunchContext, HarnessLaunchPlan,
     HarnessRunOutcome, MANAGED_RUN_ENV, SandboxLaunchBinding, WorktreeLease, WorktreeManager,
