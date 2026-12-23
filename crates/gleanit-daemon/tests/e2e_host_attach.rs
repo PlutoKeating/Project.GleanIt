@@ -1599,9 +1599,19 @@ const ctx = {
   mcp: { transform: async (cb) => { cb({ set: (name, cfg) => { mcp = { name, cfg }; } }); return { dispose: async () => {} }; } },
 };
 await plugin.setup(ctx);
-await hooks.get("prompt")({ sessionID: "oc-1", messageID: "m-1", prompt: { text: prompt } });
-const request = { sessionID: "oc-1", system: [] };
-await hooks.get("context")(request);
+const asked = { sessionID: "oc-1", messageID: "m-1", prompt: { text: prompt } };
+await hooks.get("prompt")(asked);
+// 宿主把 metadata 随消息存盘，每次请求再放回同一条消息上。
+const stored = { role: "user", content: [{ type: "text", text: prompt }], metadata: asked.metadata };
+const ask = async (messages) => {
+  const request = { sessionID: "oc-1", system: [], messages };
+  await hooks.get("context")(request);
+  return request;
+};
+const request = await ask([stored]);
+const later = await ask([stored, { role: "assistant", content: [] }, { role: "user", content: [{ type: "text", text: "接着说" }] }]);
+const recall = request.messages[0].content.slice(1).map((p) => p.text).join("\n");
+const stable = JSON.stringify([request.system, request.messages[0]]) === JSON.stringify([later.system, later.messages[0]]);
 let denied = null;
 try {
   await hooks.get("tool.execute.before")({ tool: "bash", sessionID: "oc-1", input: { command: "echo hi | glit hook --host opencode" } });
@@ -1611,7 +1621,7 @@ try {
   await hooks.get("tool.execute.before")({ tool: "bash", sessionID: "oc-1", input: { command: "ls -la" } });
 } catch { allowed = false; }
 await hooks.get("experimental.idle")({ sessionID: "oc-1", background: [] });
-console.log(JSON.stringify({ mcp, system: request.system.map((p) => p.text).join("\n"), denied, allowed, hooks: [...hooks.keys()] }));
+console.log(JSON.stringify({ mcp, system: request.system.map((p) => p.text).join("\n"), recall, stable, denied, allowed, hooks: [...hooks.keys()] }));
 "#;
 
 #[test]
@@ -1641,6 +1651,11 @@ fn opencode_gets_a_plugin_directory_that_brings_him_in_and_guards_the_shell() ->
     let package: Value = serde_json::from_slice(&fs::read(plugin_dir.join("package.json"))?)?;
     assert_eq!(package["version"], env!("CARGO_PKG_VERSION"));
 
+    let note = rig.root.join("plan.md");
+    fs::write(&note, "数据库迁移方案是先双写再切读，最后停掉旧库。")?;
+    let brought = rig.glit(&["bring", &note.to_string_lossy()], None, &[])?;
+    assert!(brought.status.success());
+
     let driver = rig.root.join("opencode-driver.mjs");
     fs::write(&driver, OPENCODE_DRIVER)?;
     let run = Command::new("node")
@@ -1666,6 +1681,13 @@ fn opencode_gets_a_plugin_directory_that_brings_him_in_and_guards_the_shell() ->
         system.contains("Ehecatl") || system.contains("<ewave"),
         "开场带入核心: {system}"
     );
+    let recall = out["recall"].as_str().unwrap_or_default();
+    assert!(
+        recall.contains("先双写再切读"),
+        "往事跟着问起它的那条消息: {out}"
+    );
+    assert!(!system.contains(recall), "往事不进 system");
+    assert_eq!(out["stable"], true, "后来的请求里，前面的部分一字不变");
     assert!(
         out["denied"]
             .as_str()

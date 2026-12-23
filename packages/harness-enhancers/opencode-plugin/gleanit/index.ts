@@ -24,11 +24,20 @@ interface SystemPart {
 interface PromptEvent {
   readonly sessionID: string;
   prompt: { text?: string };
+  /** 随这条消息存进会话；之后每次请求都能从消息上读回来，不会发给模型。 */
+  metadata?: Json;
+}
+
+interface RequestMessage {
+  readonly role: string;
+  readonly content: readonly unknown[];
+  readonly metadata?: Json;
 }
 
 interface ContextEvent {
   readonly sessionID: string;
   system: SystemPart[];
+  messages: RequestMessage[];
 }
 
 interface IdleEvent {
@@ -61,11 +70,8 @@ interface PluginContext {
   };
 }
 
-/** 一个会话里要送进去的东西：开场的核心，和这一轮带进去的往事。 */
-interface SessionState {
-  core: string;
-  recall: string;
-}
+/** 往事记在带来它的那条消息的 metadata 里，用这个名字。 */
+const RECALL_KEY = "gleanit.recall";
 
 function managed(): boolean {
   return (process.env["GLEANIT_MANAGED_RUN"] ?? "") !== "";
@@ -152,7 +158,7 @@ export default {
   async setup(ctx: PluginContext): Promise<void> {
     if (managed()) return;
     const cwd = ctx.location?.directory ?? process.cwd();
-    const sessions = new Map<string, SessionState>();
+    const sessions = new Map<string, string>();
 
     const isChild = async (sessionID: string): Promise<boolean> => {
       try {
@@ -173,16 +179,16 @@ export default {
 
     await ctx.session.hook("prompt", async (event) => {
       if (await isChild(event.sessionID)) return;
-      let state = sessions.get(event.sessionID);
-      if (state === undefined) {
+      if (!sessions.has(event.sessionID)) {
         const start = await glitHook({
           hook_event_name: "SessionStart",
           session_id: event.sessionID,
           cwd,
           source: "startup",
         });
-        state = { core: additionalContext(start), recall: "" };
-        sessions.set(event.sessionID, state);
+        // 没拿到就不记，下一句话再试。
+        const core = additionalContext(start);
+        if (core.trim() !== "") sessions.set(event.sessionID, core);
       }
       const text = event.prompt.text ?? "";
       if (text.trim() === "") return;
@@ -192,15 +198,21 @@ export default {
         cwd,
         prompt: text,
       });
-      state.recall = additionalContext(submitted);
+      const recall = additionalContext(submitted);
+      if (recall.trim() !== "") event.metadata = { ...event.metadata, [RECALL_KEY]: recall };
     });
 
-    // 每一次向模型发请求（含压缩）都带上：核心放在 system 里，压缩丢不了。
+    // 核心放在 system 里，压缩丢不了，整个会话不变。往事跟着带来它的那条消息走：
+    // 每次请求都在同一个位置、同样的内容，厂商按前缀匹配的缓存才一直命中。
     await ctx.session.hook("context", async (event) => {
-      const state = sessions.get(event.sessionID);
-      if (state === undefined) return;
-      const text = [state.core, state.recall].filter((part) => part.trim() !== "").join("\n\n");
-      if (text !== "") event.system.push({ type: "text", text });
+      const core = sessions.get(event.sessionID);
+      if (core !== undefined) event.system.push({ type: "text", text: core });
+      event.messages = event.messages.map((message) => {
+        const recall = message.metadata?.[RECALL_KEY];
+        return message.role === "user" && typeof recall === "string"
+          ? { ...message, content: [...message.content, { type: "text", text: recall }] }
+          : message;
+      });
     });
 
     await ctx.tool.hook("execute.before", async (event) => {
@@ -219,7 +231,7 @@ export default {
     });
 
     await ctx.session.hook("experimental.idle", async (event) => {
-      if (!sessions.has(event.sessionID)) return;
+      if (await isChild(event.sessionID)) return;
       await glitHook({ hook_event_name: "Stop", session_id: event.sessionID, cwd });
     });
   },
