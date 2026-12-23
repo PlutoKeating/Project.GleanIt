@@ -8,7 +8,6 @@
 
 mod commit_run;
 pub mod grant;
-pub mod heart;
 pub mod registry;
 pub mod run_machine;
 pub mod verifier;
@@ -16,10 +15,6 @@ pub mod verifier;
 pub use grant::{
     CapabilityInvocation, CapabilitySet, GrantContext, GrantEngine, GrantedInvocation,
     MovementLedger, MovementOutcome, MovementRecord, PrincipalRole, ScopeChain,
-};
-pub use heart::{
-    EndogenousDrives, FALL_ASLEEP_THRESHOLD, HeartScheduler, HostInhibitors,
-    NATURAL_WAKE_THRESHOLD, SleepPhase, TAU_SLEEP_HOURS, TAU_WAKE_HOURS, WakeSignalResult,
 };
 pub use registry::{
     ArtifactEntry, ArtifactEntryKind, ArtifactManifest, ArtifactRef, CapabilityDescriptor,
@@ -63,21 +58,19 @@ pub struct BlindKernel<S: MaterializedStore> {
     registry: InterfaceRegistry,
     grant_engine: GrantEngine,
     ledger: MovementLedger,
-    heart: HeartScheduler,
     runs: RunStateMachine,
     verifier: CleanRoomVerifierEngine,
 }
 
 impl<S: MaterializedStore> BlindKernel<S> {
     #[must_use]
-    pub fn new(spine: SpineEngine<S>, sandbox: SandboxManager, heart: HeartScheduler) -> Self {
+    pub fn new(spine: SpineEngine<S>, sandbox: SandboxManager) -> Self {
         Self {
             spine,
             sandbox,
             registry: InterfaceRegistry::new(),
             grant_engine: GrantEngine::new(),
             ledger: MovementLedger::new(),
-            heart,
             runs: RunStateMachine::new(),
             verifier: CleanRoomVerifierEngine::new(),
         }
@@ -109,15 +102,6 @@ impl<S: MaterializedStore> BlindKernel<S> {
     #[must_use]
     pub const fn ledger(&self) -> &MovementLedger {
         &self.ledger
-    }
-
-    #[must_use]
-    pub const fn heart(&self) -> &HeartScheduler {
-        &self.heart
-    }
-
-    pub fn heart_mut(&mut self) -> &mut HeartScheduler {
-        &mut self.heart
     }
 
     #[must_use]

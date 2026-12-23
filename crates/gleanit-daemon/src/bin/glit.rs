@@ -42,7 +42,7 @@ Commands:
   doctor      Check, host by host, that his core, memories and signals get through
   down        Gracefully shut down running gleanitd
   open        Open the local governance surface (prints the URL when no desktop is available)
-  status      Show daemon, sovereign spine, heart and fabric status
+  status      Show daemon, sovereign spine and fabric status
   agents      Discover installed Coding Agents (<10ms parallel probe)
   delegate    Hand one task to a local coding agent in an isolated worktree; verified in the clean room
   export      Export readable Markdown + Spine ZIP; with a passphrase it also carries a recovery bundle

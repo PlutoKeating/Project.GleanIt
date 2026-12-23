@@ -355,7 +355,6 @@ fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
     let provider = Arc::new(Provider(Mutex::new(gleanit_kernel::BlindKernel::new(
         provider,
         gleanit_sandbox::SandboxManager::new(gleanit_sandbox::SandboxConfig::new(&home.0)),
-        gleanit_kernel::HeartScheduler::new(1, 0.15, gleanit_kernel::SleepPhase::Awake),
     ))));
     let db = rusqlite::Connection::open(home.0.join("spine/spine.sqlite"))?;
     if fail_cleanup {

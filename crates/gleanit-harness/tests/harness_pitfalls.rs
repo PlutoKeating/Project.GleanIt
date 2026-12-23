@@ -29,8 +29,8 @@ use gleanit_harness::{
     prepare_stripped_oauth_stubs,
 };
 use gleanit_kernel::{
-    BlindKernel, CapabilityDescriptor, CapabilityOrigin, ExecutionSurface, HeartScheduler,
-    MovementOutcome, PrincipalRole, SinkClass, SleepPhase,
+    BlindKernel, CapabilityDescriptor, CapabilityOrigin, ExecutionSurface, MovementOutcome,
+    PrincipalRole, SinkClass,
 };
 use gleanit_sandbox::{
     SandboxConfig, SandboxManager, UpstreamRequest, UpstreamResponse, UpstreamTransport,
@@ -1052,11 +1052,7 @@ fn mcp_bridge_and_isolated_git_worktree_enforce_blind_kernel_router_deprivation(
         store,
     )?;
     let sandbox = SandboxManager::new(SandboxConfig::new(&glit_home));
-    let mut kernel = BlindKernel::new(
-        spine,
-        sandbox,
-        HeartScheduler::new(42, 0.2, SleepPhase::Awake),
-    );
+    let mut kernel = BlindKernel::new(spine, sandbox);
 
     for (cap_id, sink, surface) in [
         (
@@ -1298,11 +1294,7 @@ fn regression_r1_finding2_mcp_skill_synthesize_validates_rel_path_before_any_hos
         store,
     )?;
     let sandbox = SandboxManager::new(SandboxConfig::new(&glit_home));
-    let mut kernel = BlindKernel::new(
-        spine,
-        sandbox,
-        HeartScheduler::new(7, 0.2, SleepPhase::Awake),
-    );
+    let mut kernel = BlindKernel::new(spine, sandbox);
     kernel.register_capability(CapabilityDescriptor {
         capability_id: String::from("skill.synthesize"),
         interface_id: String::from("core"),
@@ -1790,11 +1782,7 @@ fn regression_r2_all_four_mcp_202_native_configs_subdir_delete_git_mv_and_secure
         store,
     )?;
     let sandbox = SandboxManager::new(SandboxConfig::new(&glit_home));
-    let mut kernel = BlindKernel::new(
-        spine,
-        sandbox,
-        HeartScheduler::new(11, 0.2, SleepPhase::Awake),
-    );
+    let mut kernel = BlindKernel::new(spine, sandbox);
     let (conscience, graph) = build_sample_conscience_and_graph()?;
     let router_mcp = McpBridgeSession::router_default(BTreeSet::new());
 

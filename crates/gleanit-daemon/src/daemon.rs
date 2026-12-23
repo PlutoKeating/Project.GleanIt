@@ -32,8 +32,7 @@ use gleanit_harness::{
 };
 use gleanit_kernel::{
     BlindKernel, CapabilityDescriptor, CapabilityInvocation, CapabilityOrigin, CapabilitySet,
-    CleanRoomVerifierDag, ExecutionSurface, HeartScheduler, PrincipalRole, ScopeChain, SinkClass,
-    SleepPhase, VerificationMark,
+    CleanRoomVerifierDag, ExecutionSurface, PrincipalRole, ScopeChain, SinkClass, VerificationMark,
 };
 use gleanit_sandbox::{
     NetworkPolicy, SandboxConfig, SandboxExecSpec, SandboxManager, SandboxMode, TicketRequest,
@@ -184,7 +183,6 @@ pub struct DaemonStatus {
     pub total_runs: usize,
     pub total_verifier_runs: u64,
     pub spine_events_count: usize,
-    pub sleep_phase: SleepPhase,
     /// 可选 fabric 段落（默认关闭时 `enabled=false, lease="disabled"`）。
     pub fabric: FabricStatus,
 }
@@ -2096,7 +2094,6 @@ impl SharedDaemonCore {
                     total_runs: guard.kernel.runs().list_runs().len(),
                     total_verifier_runs: guard.kernel.total_verifier_runs(),
                     spine_events_count: events_count,
-                    sleep_phase: guard.kernel.heart().phase(),
                     fabric: {
                         let mut status = FabricStatus::disabled();
                         if let Some(direct) = self.direct.get() {
@@ -2877,11 +2874,7 @@ impl GleanItDaemon {
             &config.gleanit_home,
         )));
 
-        let mut kernel = BlindKernel::new(
-            spine,
-            kernel_sandbox,
-            HeartScheduler::new(1, 0.15, SleepPhase::Awake),
-        );
+        let mut kernel = BlindKernel::new(spine, kernel_sandbox);
         register_standard_capabilities(&mut kernel)?;
         let _ = kernel.rehydrate_from_spine()?;
 

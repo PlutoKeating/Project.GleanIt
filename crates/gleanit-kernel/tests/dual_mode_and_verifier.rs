@@ -10,10 +10,9 @@ use std::path::{Path, PathBuf};
 use gleanit_crypto::{AccountRootKey, DeviceIdentity, EpochKeyRing};
 use gleanit_kernel::{
     BlindKernel, CapabilityDescriptor, CapabilityInvocation, CapabilityOrigin, CapabilitySet,
-    CleanRoomVerifierDag, EndogenousDrives, EvolvedSkillSpec, ExecutionSurface,
-    ExternalWriteDisposition, FALL_ASLEEP_THRESHOLD, HeartScheduler, HostInhibitors,
-    MovementOutcome, NATURAL_WAKE_THRESHOLD, PrincipalRole, RunMode, RunStatus, ScopeChain,
-    SinkClass, SleepPhase, VerifierNode, WakeSignalResult, compute_workspace_tree_blake3,
+    CleanRoomVerifierDag, EvolvedSkillSpec, ExecutionSurface, ExternalWriteDisposition,
+    MovementOutcome, PrincipalRole, RunMode, RunStatus, ScopeChain, SinkClass, VerifierNode,
+    compute_workspace_tree_blake3,
 };
 use gleanit_sandbox::{SandboxCommand, SandboxConfig, SandboxManager};
 use gleanit_spine::{MaterializedStore, RusqliteWalStore, SpineEngine};
@@ -68,9 +67,8 @@ fn build_test_kernel(tmp: &TempDirGuard) -> Result<BlindKernel<RusqliteWalStore>
     let mut sbx_cfg = SandboxConfig::new(&glit_home);
     sbx_cfg.user_home = Some(fake_user_home);
     let sandbox = SandboxManager::new(sbx_cfg);
-    let heart = HeartScheduler::new(0xfeed_face_cafe_babe, 0.20, SleepPhase::Awake);
 
-    let mut kernel = BlindKernel::new(spine, sandbox, heart);
+    let mut kernel = BlindKernel::new(spine, sandbox);
     for desc in [
         CapabilityDescriptor {
             capability_id: String::from("fs.local_read"),
@@ -730,107 +728,6 @@ fn clean_room_verifier_blocks_reward_hacking_vacuous_zero_tests_and_toctou_mutat
     )?;
     assert_eq!(back_to_explore.mode, RunMode::Explore);
     assert_eq!(back_to_explore.status, RunStatus::Active);
-
-    Ok(())
-}
-
-#[test]
-fn heart_scheduler_two_process_sleep_circadian_inhibitors_emergency_bypass_and_seeded_thinning()
--> TestResult {
-    // 1. 精确核对昼夜节律 C 公式：16:00 达峰值 1.0，04:00 达谷值 0.0
-    let c_peak = HeartScheduler::circadian_process_c(16.0);
-    let c_trough = HeartScheduler::circadian_process_c(4.0);
-    assert!((c_peak - 1.0).abs() < 1e-12);
-    assert!(c_trough.abs() < 1e-12);
-
-    // 2. 清醒期 S 上升（tau_wake = 16h）+ 任务消耗抬升 -> 深夜 S - C > 0.35 入睡 -> 睡眠期衰减（tau_sleep = 4h）-> 晨间 S - C < -0.15 自然苏醒
-    let mut heart = HeartScheduler::new(42, 0.15, SleepPhase::Awake);
-    let s0 = heart.sleep_pressure_s();
-    // 推进 15 小时（08:00 -> 23:00）
-    let phase_23 = heart.advance_hours(15.0, 23.0);
-    assert!(heart.sleep_pressure_s() > s0);
-    // 叠加高强度任务消耗使困倦度越过 0.35
-    let phase_after_exertion = heart.record_task_exertion(0.20, 23.5);
-    let _ = phase_23;
-    assert!(heart.sleepiness(23.5) > FALL_ASLEEP_THRESHOLD);
-    assert_eq!(phase_after_exertion, SleepPhase::Asleep);
-
-    // 深度睡眠期间：普通非紧急唤醒被抑制，但长辈看护紧急告警（bypass_sleep_inhibition = true）立即穿透唤醒！
-    let normal_wake = heart.handle_wake_signal(1.0, false);
-    assert!(matches!(normal_wake, WakeSignalResult::Suppressed { .. }));
-
-    let mut emergency_clone = heart.clone();
-    emergency_clone.set_inhibitors(HostInhibitors {
-        paused: false,
-        low_battery: true,
-        overheating: false,
-        budget_exhausted: false,
-    });
-    let emergency_wake = emergency_clone.handle_wake_signal(1.0, true);
-    assert!(matches!(
-        emergency_wake,
-        WakeSignalResult::Woken {
-            emergency_bypass: true,
-            ..
-        }
-    ));
-    assert_eq!(emergency_clone.phase(), SleepPhase::Awake);
-
-    // 睡满 9 小时至次日 08:30：睡眠压力按 tau_sleep=4h 指数回落，S - C < -0.15 自然苏醒
-    let morning_phase = heart.advance_hours(9.0, 8.5);
-    assert!(heart.sleepiness(8.5) < NATURAL_WAKE_THRESHOLD);
-    assert_eq!(morning_phase, SleepPhase::Awake);
-
-    // 3. 抑制器（paused / budget_exhausted / overheating）阻断自发唤醒采样
-    let mut paused_heart = HeartScheduler::new(99, 0.10, SleepPhase::Awake);
-    paused_heart.set_inhibitors(HostInhibitors {
-        paused: true,
-        low_battery: false,
-        overheating: false,
-        budget_exhausted: false,
-    });
-    assert!(
-        paused_heart
-            .sample_next_wake_delay_hours(14.0, 12.0)
-            .is_none()
-    );
-
-    // 4. 相同随机种子的非齐次泊松稀疏（Thinning）采样器严格确定性可复现，且高驱力期望唤醒间隔短于低驱力
-    let mut h_a = HeartScheduler::new(20261124, 0.15, SleepPhase::Awake);
-    let mut h_b = HeartScheduler::new(20261124, 0.15, SleepPhase::Awake);
-    let d1 = h_a
-        .sample_next_wake_delay_hours(15.0, 24.0)
-        .ok_or("清醒活跃态应在窗口内采样出唤醒延迟")?;
-    let d2 = h_b
-        .sample_next_wake_delay_hours(15.0, 24.0)
-        .ok_or("相同种子应采样出相同唤醒延迟")?;
-    assert!((d1 - d2).abs() < 1e-15);
-    assert!(d1 > 0.0 && d1 <= 24.0);
-
-    let mut high_sum = 0.0;
-    let mut low_sum = 0.0;
-    for seed in 1..=32u64 {
-        let mut hi = HeartScheduler::new(seed * 7919, 0.10, SleepPhase::Awake);
-        hi.set_drives(EndogenousDrives {
-            curiosity: 1.0,
-            expression: 1.0,
-            social: 1.0,
-            commitments: 1.0,
-        });
-        let mut lo = HeartScheduler::new(seed * 7919, 0.10, SleepPhase::Awake);
-        lo.set_drives(EndogenousDrives {
-            curiosity: 0.05,
-            expression: 0.05,
-            social: 0.05,
-            commitments: 0.05,
-        });
-        high_sum += hi.sample_next_wake_delay_hours(15.0, 48.0).unwrap_or(48.0);
-        low_sum += lo.sample_next_wake_delay_hours(15.0, 48.0).unwrap_or(48.0);
-    }
-    assert!(
-        high_sum < low_sum,
-        "高内生驱力平均下次唤醒延迟 ({high_sum:.3}h) 必须显著短于低内生驱力 ({low_sum:.3}h)"
-    );
 
     Ok(())
 }
