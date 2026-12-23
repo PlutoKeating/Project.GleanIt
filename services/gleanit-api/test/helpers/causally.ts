@@ -1,5 +1,5 @@
 // 本地假 CausallyID：发现文档、访问令牌 JWKS 与 security-events JWKS 各一个端点。
-// 访问令牌 RS256、删除事件 ES256，与 CausallyID 的形状一致；测试只依赖真实签名，不 mock 验签。
+// 访问令牌 ES256、删除事件 ES256，与 CausallyID 的形状一致；测试只依赖真实签名，不 mock 验签。
 import { createServer, type RequestListener } from "node:http";
 import { createServer as createTlsServer } from 'node:https';
 import type { AddressInfo } from "node:net";
@@ -25,13 +25,13 @@ export interface FakeIssuer {
 }
 
 export async function startFakeIssuer(options: { customKeys?: boolean; tls?: { key: string; cert: string } } = {}): Promise<FakeIssuer> {
-  const access = await generateKeyPair("RS256");
+  const access = await generateKeyPair("ES256");
   const event = await generateKeyPair("ES256");
   const otherEvent = await generateKeyPair("ES256");
 
   let issuer = "";
   const accessJwks = JSON.stringify({
-    keys: [{ ...(await exportJWK(access.publicKey)), kid: "access", alg: "RS256", use: "sig" }],
+    keys: [{ ...(await exportJWK(access.publicKey)), kid: "access", alg: "ES256", use: "sig" }],
   });
   const eventJwks = JSON.stringify({
     keys: [{ ...(await exportJWK(event.publicKey)), kid: "event", alg: "ES256", use: "sig" }],
@@ -72,7 +72,7 @@ export async function startFakeIssuer(options: { customKeys?: boolean; tls?: { k
       issuerOverride?: string,
     ) {
       let jwt = new SignJWT({ sub, client_id: clientId, scp: scopes })
-        .setProtectedHeader({ alg: "RS256", kid: "access" })
+        .setProtectedHeader({ alg: "ES256", kid: "access" })
         .setIssuer(issuerOverride ?? issuer)
         .setIssuedAt()
         .setExpirationTime("1h");

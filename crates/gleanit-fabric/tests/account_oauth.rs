@@ -1425,7 +1425,7 @@ async fn bound_redirect_hash_is_exact_and_ports_do_not_change_issuer_path() -> T
         "synthetic-client",
         &[],
     )?;
-    assert_ne!(issuer_callback_path(&no_slash), path);
+    assert_eq!(issuer_callback_path(&no_slash), path);
     for port in [12345, 54321] {
         let redirect = client.loopback_redirect_uri(port)?;
         assert_eq!(redirect.port(), Some(port));

@@ -455,11 +455,13 @@ impl AccountClient {
 }
 
 /// Registration contract, usable without network IO: `/oauth/callback/` followed
-/// by lowercase SHA-256 hex of the exact configured issuer UTF-8 bytes, including
-/// its trailing slash. Each AS must register only its own path for this client;
-/// wildcard redirect paths defeat issuer isolation. The loopback port may vary.
+/// by lowercase SHA-256 hex of the issuer with exactly one trailing slash, so the
+/// registered path survives an issuer that adds or drops it. Each AS must register
+/// only its own path for this client; wildcard redirect paths defeat issuer
+/// isolation. The loopback port may vary.
 pub fn issuer_callback_path(config: &ControlPlaneConfig) -> String {
-    let hash: String = Sha256::digest(config.issuer().as_bytes())
+    let issuer = format!("{}/", config.issuer().trim_end_matches('/'));
+    let hash: String = Sha256::digest(issuer.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();

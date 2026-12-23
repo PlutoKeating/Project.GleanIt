@@ -52,7 +52,7 @@ GleanIt 云端只保存账号、设备登记、签名名册与会合元数据。
 | GET/HEAD | `/dl/<文件名>`、`/dl/gleanit-<版本>.SHA256SUMS(.sig)` | release-kit：槽内原件，支持 Range 与条件请求；不在任一槽的版本 404 |
 | * | `/api/release-write/*` | release-kit 写入端，只认 `RELEASE_PUBLISH_TOKEN` / `RELEASE_PROMOTE_TOKEN` |
 
-访问令牌先验 RS256 签名、issuer、受众与客户端；`deleted_subs` 有墓碑时返回 410。缺少 scope 时 403，
+访问令牌先验 ES256 签名、issuer、受众与客户端；`deleted_subs` 有墓碑时返回 410。缺少 scope 时 403，
 令牌缺失/无效时 401。公开的发布代理不要求登录，但同样受 Host allowlist 约束。
 
 Host allowlist 按 `host[:port]` 精确匹配：生产只接受 `ALLOWED_HOSTS` 中的
@@ -74,7 +74,7 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 
 ### 首次登记、名册 v2 与公开配对
 
-`A` 为配置的规范 `CONTROL_ORIGIN`、精确 `CAUSALLY_ISSUER`、已验 token `client_id` 的绑定摘要。算法与 Rust `ControlPlaneConfig` 一致：SHA-256 输入为 `gleanit/control-plane/authority/v1\0`，依次附上三个 UTF-8 字符串，每段前置 8 字节大端长度。issuer 尾斜杠参与身份，不作归一化；token/discovery/删除 subject 的 issuer 均须精确匹配。所有部署必须显式配置规范 `CONTROL_ORIGIN`，缺失或非法时共享路由返回 500 `server misconfigured`，不回退官方。官方配置显式使用 `https://gleanit.plutokeating.beer`，issuer 为 `https://id.causally.xyz/`。不从 Forwarded 或请求 body 推断 authority/owner。
+`A` 为配置的规范 `CONTROL_ORIGIN`、精确 `CAUSALLY_ISSUER`、已验 token `client_id` 的绑定摘要。算法与 Rust `ControlPlaneConfig` 一致：SHA-256 输入为 `gleanit/control-plane/authority/v1\0`，依次附上三个 UTF-8 字符串，每段前置 8 字节大端长度。issuer 尾斜杠参与身份，不作归一化；token/discovery/删除 subject 的 issuer 均须精确匹配。所有部署必须显式配置规范 `CONTROL_ORIGIN`，缺失或非法时共享路由返回 500 `server misconfigured`，不回退官方。官方配置显式使用 `https://gleanit.plutokeating.beer`，issuer 为 `https://id.causally.xyz`。不从 Forwarded 或请求 body 推断 authority/owner。
 
 以下 `U=SHA256(sub)`；`J` 为无空白 JSON 数组；`P(D)=[device_id,hex(ed25519_pubkey),hex(xwing_pubkey)]`。UUID、hex 小写，整数限 JS safe integer。
 
@@ -114,7 +114,7 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 | D1 | `gleanit`，id `681b6ae5-7874-4091-a39b-141efc817202`，binding `DB` |
 | 静态 Pages 项目 | `gleanit-site`（[Git 构建设置](../../website/README.md#git-pages-官网-gleanit-site)） |
 | 自定义域 | `gleanit.plutokeating.beer` |
-| CausallyID issuer | `https://id.causally.xyz/` |
+| CausallyID issuer | `https://id.causally.xyz` |
 | 客户端 ID | `gleanit-runtime`, `gleanit-web` |
 | 迁移 | `0000_meta.sql` 至 `0003_registry_anchors.sql`；DO migration `registry-v1` |
 
@@ -159,7 +159,7 @@ npm run start:node
 - alarm 在启动后扫描并定时消费，不依赖 HTTP 请求。消费、过期 KV 清理、下一 alarm 原子提交，失败保留
   原 alarm 并按 1–30 秒退避；删除完成才清 intent/alarm，旧定时器重新查持久状态，不会复活已删账号。
 - 删除按 intent+alarm → 墓碑与 pending → purge（保留 intent/alarm）→ complete → 清 intent/alarm。启动最多重试 64 条 pending 回执；即使尚未写到 D1 pending，持久 alarm 仍会继续 intent。故障后重启也保留封写，不能注册或重建 anchor，不删除数据库文件。
-- 认证协议沿用既有 RS256 访问令牌与 ES256 RISC 删除事件。issuer 的 OIDC 发现文档提供访问 JWKS；
+- 认证协议沿用ES256 访问令牌与 ES256 RISC 删除事件。issuer 的 OIDC 发现文档提供访问 JWKS；
   删除事件 JWKS 在同一 issuer 的 `/security-events/jwks.json`，事件受众使用配置的客户端列表。
   可用 `CAUSALLY_JWKS_URL` / `CAUSALLY_EVENT_JWKS_URL` 分别显式指定访问/删除验签端点；
   这只改变公钥来源，仍检查配置的 issuer、客户端/受众、算法、scope 或事件 typ/subject。
@@ -216,7 +216,7 @@ npm run dev:devices
 ## 测试说明
 
 - `test/auth-events.test.ts` 与 `test/devices.test.ts` 使用与 CausallyID 形状相同的合成令牌：
-  访问令牌 RS256（含 `aud` 有效/错误、`client_id` 错误用例），删除事件 ES256（含 `aud`、`typ`、
+  访问令牌 ES256（含 `aud` 有效/错误、`client_id` 错误用例），删除事件 ES256（含 `aud`、`typ`、
   issuer、签名公钥错误用例）。**未对生产 luwu 签发的真实 token/aud 形式做在线验证**；
   上线前用真实生产令牌走一次 discovery/JWKS 验证。
 - `test/workerd-deletion.test.ts` 用 Miniflare 起真实 workerd、按顺序执行全部 additive 迁移，验证删除事务、
@@ -243,7 +243,7 @@ npm run dev:devices
 
 部署凭据引用 Cloudflare 已有 Workers Builds token，不创建新令牌、不复制令牌值。构建不运行 Rust、官网或原生发行流程，不执行 D1 迁移。首次连接只保存配置，首个成功构建仍需核对构建日志的 Git SHA 与实际 Worker version；不能以连接成功代替部署验收。
 
-启用精确 issuer 校验前，维护者须核对部署变量为 `CAUSALLY_ISSUER=https://id.causally.xyz/`；`--keep-vars` 可能保留旧的不带斜杠值，不能仅凭配置文件已更新判定线上生效。本地测试与 dry-run 不修改线上变量。
+部署变量 `CAUSALLY_ISSUER` 必须和 CausallyID 发现文档里的 `issuer` 逐字一致（现在是 `https://id.causally.xyz`，末尾没有斜杠）；不一致时所有令牌都会被拒。本地测试与 dry-run 不修改线上变量。
 
 保留整个仓库 checkout：测试默认读取本次集成的 `scripts/install.sh`。`npm test` / `npm run build:worker` 保留完整测试，其中 `pages-worker-contract.test.ts` 会构建官网，运行前还须准备 `website/` 的依赖；这组联合验收不作为只安装服务依赖的 Workers Builds 命令。[发版手册](../../docs/RELEASE.md)里的联合验收将 `GLEANIT_INSTALLER` 指向同一提交的 Pages 产物，从实际分发文件进入测试。
 

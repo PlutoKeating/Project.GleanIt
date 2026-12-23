@@ -71,7 +71,7 @@ impl ControlPlaneConfig {
     pub fn official() -> Self {
         Self {
             control_origin: "https://gleanit.plutokeating.beer".into(),
-            issuer: "https://id.causally.xyz/".into(),
+            issuer: "https://id.causally.xyz".into(),
             client_id: "gleanit-runtime".into(),
             stun_servers: OFFICIAL_STUN_SERVERS.map(String::from).to_vec(),
         }

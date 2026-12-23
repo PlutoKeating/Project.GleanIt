@@ -37,7 +37,7 @@ export const DEFAULTS = {
   APP_VERSION: "0.1.0",
   ALLOWED_HOSTS: "gleanit.plutokeating.beer",
   CORS_ORIGINS: "https://gleanit.plutokeating.beer",
-  CAUSALLY_ISSUER: "https://id.causally.xyz/",
+  CAUSALLY_ISSUER: "https://id.causally.xyz",
   CAUSALLY_CLIENT_IDS: "gleanit-runtime,gleanit-web",
   STUN_SERVERS: "stun.cloudflare.com:3478,stun.miwifi.com:3478,stun.chat.bilibili.com:3478",
 } as const;

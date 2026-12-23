@@ -7,7 +7,8 @@
     "date": "2026-12-24",
     "notes": [
       "DeepSeek Harness 接得完整了：不再需要 pnpm，有斜杠命令，在里面聊的事也会被回想和沉淀（需要 dsh 0.3）。",
-      "本机没有 Claude Code 时，回想改借 DeepSeek Harness。"
+      "本机没有 Claude Code 时，回想改借 DeepSeek Harness。",
+        "修好了登录不上的问题；要用多台设备同步，请升到这一版。"
     ],
     "minGlibc": "2.36"
   },
@@ -18,7 +19,8 @@
     "date": "2026-12-24",
     "notes": [
       "DeepSeek Harness 接得完整了：不再需要 pnpm，有斜杠命令，在里面聊的事也会被回想和沉淀（需要 dsh 0.3）。",
-      "本机没有 Claude Code 时，回想改借 DeepSeek Harness。"
+      "本机没有 Claude Code 时，回想改借 DeepSeek Harness。",
+        "修好了登录不上的问题；要用多台设备同步，请升到这一版。"
     ],
     "minGlibc": "2.36"
   }

@@ -20,7 +20,7 @@ fn official_and_custom_use_the_same_configuration_contract() -> Result<()> {
         official.control_origin(),
         "https://gleanit.plutokeating.beer"
     );
-    assert_eq!(official.issuer(), "https://id.causally.xyz/");
+    assert_eq!(official.issuer(), "https://id.causally.xyz");
     assert_eq!(official.client_id(), "gleanit-runtime");
     // 官方部署不再有任何自建的引导或地址发现地址；清单第一项是 Cloudflare 的公共 STUN。
     assert_eq!(official.stun_servers()[0], "stun.cloudflare.com:3478");
@@ -120,7 +120,7 @@ fn custom_preserves_exact_issuer_slash_and_official_binding() -> Result<()> {
     assert_eq!(no_slash.issuer(), "https://id.causally.xyz");
     assert_eq!(
         official.authority_binding_digest(),
-        slash.authority_binding_digest()
+        no_slash.authority_binding_digest()
     );
     assert_ne!(
         slash.authority_binding_digest(),

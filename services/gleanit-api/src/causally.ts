@@ -1,6 +1,6 @@
 // CausallyID（三产品统一账号服务）的令牌与账号删除事件校验。
 //
-// - 访问令牌：issuer 由运行时配置，先读发现文档拿到 issuer 与 jwks_uri，再验签（RS256）。
+// - 访问令牌：issuer 由运行时配置，先读发现文档拿到 issuer 与 jwks_uri，再验签（ES256）。
 //   受众/客户端必须落在 CAUSALLY_CLIENT_IDS（gleanit-runtime、gleanit-web）；权限按 scope 判断。
 // - 账号删除：CausallyID 的 RISC 推送，请求体是 secevent+jwt。typ 必须是 secevent+jwt、算法 ES256，
 //   公钥默认在 <issuer>/security-events/jwks.json，可显式配置独立的公开 JWKS 地址。
@@ -9,7 +9,7 @@ import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify, type JWTPayload }
 import type { MetaDb } from './platform';
 
 export const ACCOUNT_PURGED = "https://schemas.openid.net/secevent/risc/event-type/account-purged";
-export const ACCESS_TOKEN_ALG = "RS256";
+export const ACCESS_TOKEN_ALG = "ES256";
 export const DELETION_EVENT_ALG = "ES256";
 export const DELETION_EVENT_TYP = "secevent+jwt";
 
