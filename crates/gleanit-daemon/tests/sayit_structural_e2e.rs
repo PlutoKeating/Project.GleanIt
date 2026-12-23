@@ -387,7 +387,7 @@ fn seed_home(home: &Path) -> TestResult {
         .ok_or("创世后脊柱不该是空的")?;
     let now_ms = head.wall_ms() + 1;
     let mut spine = SpineEngine::new(agent, device, ring, head, store)?;
-    let base = gleanit_ewave::journal::replay(&mut spine)?.ok_or("创世后应有良知基线")?;
+    let base = gleanit_ewave::journal::replay(&spine)?.ok_or("创世后应有良知基线")?;
     let mut seeded = base.clone();
     seeded.memories = seed_memories();
     gleanit_ewave::journal::commit(

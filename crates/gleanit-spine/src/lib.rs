@@ -33,6 +33,24 @@ use gleanit_types::{
     AgentId, ArtifactId, DeviceId, Epoch, GleanItError, HlcTimestamp, Result, RunId,
 };
 
+/// 单条事件正文的上限。对端解包时单包不得超过 16 MiB，超出的事件一旦写下就再也同步不出去，
+/// 所以在写入前就拒绝。
+pub const MAX_EVENT_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
+/// 一个包里事件正文的总量上限（单条事件自己超过时独占一个包）。
+const MAX_PACK_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
+
+fn check_payload_size(payload: &str) -> Result<()> {
+    if payload.len() > MAX_EVENT_PAYLOAD_BYTES {
+        return Err(GleanItError::StorageError {
+            detail: format!(
+                "单条事件有 {} 字节，超过 {MAX_EVENT_PAYLOAD_BYTES} 字节的上限，请分批写入",
+                payload.len()
+            ),
+        });
+    }
+    Ok(())
+}
+
 const CHECKPOINT_DOMAIN_CONTEXT: &str = "quetzalcoatl/v2/spine-checkpoint-v1";
 
 /// 单主权签名 HLC 状态脊柱核心引擎。
@@ -59,13 +77,18 @@ impl<S: MaterializedStore> SpineEngine<S> {
                 detail: String::from("EpochKeyRing agent_id 与 SpineEngine agent_id 不匹配"),
             });
         }
+        // 本机写过的事件比调用方给的时钟更靠后时，以事件为准。
+        let hlc = store
+            .list_device_events(local_device.device_id())?
+            .last()
+            .map_or(initial_hlc, |event| initial_hlc.max(event.header.hlc));
         store
             .register_device_pubkey(local_device.device_id(), local_device.ed25519_public_key())?;
         Ok(Self {
             agent_id,
             local_device,
             epoch_ring,
-            hlc: initial_hlc,
+            hlc,
             store,
             auto_pack_threshold: AUTO_PACK_EVENT_THRESHOLD,
             atomic_recovery_required: false,
@@ -117,11 +140,18 @@ impl<S: MaterializedStore> SpineEngine<S> {
 
     /// 只查询本机封包阈值，不执行维护；幂等来源重试据此保留待维护状态。
     pub fn local_packing_pending(&self, compartment: PackCompartment) -> Result<bool> {
-        Ok(self
+        let (count, bytes) = self
             .store
-            .list_unpacked_events(self.local_device.device_id(), compartment)?
-            .len()
-            >= self.auto_pack_threshold)
+            .unpacked_size(self.local_device.device_id(), compartment)?;
+        Ok(count >= self.auto_pack_threshold || bytes >= MAX_PACK_PAYLOAD_BYTES)
+    }
+
+    /// 未封包的事件到量了就封包。
+    pub fn pack_if_due(&mut self, compartment: PackCompartment) -> Result<()> {
+        if self.local_packing_pending(compartment)? {
+            self.seal_compartment_if_nonempty(compartment)?;
+        }
+        Ok(())
     }
 
     /// 按事件自身纪元分段封包。AAD 只有一个 `epoch`，对端逐事件核对 `header.epoch`，
@@ -137,7 +167,12 @@ impl<S: MaterializedStore> SpineEngine<S> {
         while start < unpacked.len() {
             let epoch = Epoch::new(unpacked[start].header.epoch);
             let mut end = start + 1;
-            while end < unpacked.len() && unpacked[end].header.epoch == epoch.get() {
+            let mut bytes = unpacked[start].payload_utf8.len();
+            while end < unpacked.len()
+                && unpacked[end].header.epoch == epoch.get()
+                && bytes + unpacked[end].payload_utf8.len() <= MAX_PACK_PAYLOAD_BYTES
+            {
+                bytes += unpacked[end].payload_utf8.len();
                 end += 1;
             }
             let run = &unpacked[start..end];
@@ -211,6 +246,7 @@ impl<S: MaterializedStore> SpineEngine<S> {
             });
         }
 
+        check_payload_size(payload_utf8)?;
         let next_hlc = self.hlc.tick(local_wall_ms, dev_id.hlc_node_tag())?;
         let (next_seq, prev_blake3) = match self.store.device_chain_head(dev_id)? {
             Some((last_seq, last_b3)) => {
@@ -239,10 +275,7 @@ impl<S: MaterializedStore> SpineEngine<S> {
         self.store.append_spine_event(&event, compartment)?;
         self.hlc = next_hlc;
 
-        let unpacked_len = self.store.list_unpacked_events(dev_id, compartment)?.len();
-        if unpacked_len >= self.auto_pack_threshold {
-            let _ = self.seal_compartment_if_nonempty(compartment)?;
-        }
+        self.pack_if_due(compartment)?;
 
         Ok(event)
     }
@@ -565,13 +598,23 @@ impl<S: MaterializedStore> SpineEngine<S> {
         sealed.extend(self.seal_compartment_if_nonempty(PackCompartment::ExternalChannel)?);
 
         let dev_id = self.local_device.device_id();
-        let cp_hlc = self.hlc.tick(local_wall_ms, dev_id.hlc_node_tag())?;
-        self.hlc = cp_hlc;
-
         let (last_seq, last_event_blake3) = self
             .store
             .device_chain_head(dev_id)?
             .unwrap_or((0, ArtifactId::ZERO));
+        // 自上一个检查点以来什么都没发生：不再写一个一模一样的。
+        if run_id.is_none()
+            && sealed.is_empty()
+            && self
+                .store
+                .latest_checkpoint()?
+                .is_some_and(|cp| cp.device_id == dev_id && cp.last_seq == last_seq)
+        {
+            return Ok(sealed);
+        }
+        let cp_hlc = self.hlc.tick(local_wall_ms, dev_id.hlc_node_tag())?;
+        self.hlc = cp_hlc;
+
         let pack_ids: Vec<ArtifactId> = sealed.iter().map(|p| p.pack_id).collect();
 
         let mut hasher = blake3::Hasher::new_derive_key(CHECKPOINT_DOMAIN_CONTEXT);
@@ -639,6 +682,7 @@ impl<S: AtomicLocalAppendStore> SpineEngine<S> {
         if self.atomic_recovery_required {
             return Err(LocalAppendError::RecoveryRequired);
         }
+        check_payload_size(payload)?;
         let device = self.local_device.device_id();
         if !self.epoch_ring.is_device_active(device) {
             return Err(GleanItError::PermissionDenied {
@@ -652,12 +696,7 @@ impl<S: AtomicLocalAppendStore> SpineEngine<S> {
             .ok_or_else(|| GleanItError::IntegrityViolation {
                 detail: String::from("local sequence overflow"),
             })?;
-        let previous_hlc = self
-            .store
-            .list_device_events(device)?
-            .last()
-            .map_or(self.hlc, |e| self.hlc.max(e.header.hlc));
-        let hlc = previous_hlc.tick(wall_ms, device.hlc_node_tag())?;
+        let hlc = self.hlc.tick(wall_ms, device.hlc_node_tag())?;
         let event = SpineEvent::sign_new(
             self.agent_id,
             &self.local_device,

@@ -10,6 +10,7 @@ pub mod conscience;
 pub mod graph;
 pub mod journal;
 pub mod recall;
+mod recall_index;
 
 pub use align::{
     AlignOptions, AlignmentPair, AlignmentResult, MergeOptions, MergeResult, SayItEraseResult,

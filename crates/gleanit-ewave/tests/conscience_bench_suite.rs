@@ -283,7 +283,6 @@ fn episode(id: &str, thread_id: ThreadId, channel: &str, at_ms: u64, s5: bool) -
         channel: String::from(channel),
         session_id: Some(format!("session_{id}")),
         started_at_ms: at_ms,
-        ended_at_ms: Some(at_ms + 3_600_000),
         pressure_flags: if s5 {
             vec![String::from("S5")]
         } else {
@@ -544,7 +543,6 @@ fn t1_metrics() -> Result<T1Metrics, Box<dyn Error>> {
             }),
             session_id: Some(format!("session_valid_{idx:02}")),
             started_at_ms: BASE_MS + u64::from(idx) * 2 * DAY_MS,
-            ended_at_ms: Some(BASE_MS + u64::from(idx) * 2 * DAY_MS + 3_600_000),
             pressure_flags: Vec::new(),
             s4_command_source_id: None,
             pending_cloud_consolidation: false,

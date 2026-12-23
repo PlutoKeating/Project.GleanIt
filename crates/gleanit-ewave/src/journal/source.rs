@@ -629,7 +629,15 @@ pub(super) fn parse_change(payload: &str) -> Result<Option<SeaChangeEvent>> {
 }
 
 pub fn replay_sources<S: MaterializedStore>(spine: &SpineEngine<S>) -> Result<SourceState> {
+    Ok(read_journal(spine)?.0)
+}
+
+/// 读一遍整条日志：来源状态，以及按全序排好的变更。
+pub(super) fn read_journal<S: MaterializedStore>(
+    spine: &SpineEngine<S>,
+) -> Result<(SourceState, Vec<(ArtifactId, SeaChangeEvent)>)> {
     let mut state = SourceState::default();
+    let mut changes = Vec::new();
     for (event, _) in spine.store().list_all_events()? {
         let Some(change) = parse_change(&event.payload_utf8)? else {
             continue;
@@ -656,21 +664,28 @@ pub fn replay_sources<S: MaterializedStore>(spine: &SpineEngine<S>) -> Result<So
             event.verify(&key)?;
             state.reduce(batch, &event, &change.deltas)?;
         }
-        for (index, delta) in change.deltas.into_iter().enumerate() {
+        for (index, delta) in change.deltas.iter().enumerate() {
             if !state.applies_delta(event.event_blake3, index) {
                 continue;
             }
             match delta {
                 SeaDelta::EntryPut { layer, id, .. } => {
-                    state.seen_entries.insert(EntryRef { layer, id });
+                    state.seen_entries.insert(EntryRef {
+                        layer: *layer,
+                        id: id.clone(),
+                    });
                 }
                 SeaDelta::EntryRemove { layer, id } => {
-                    state.tombstones.insert(EntryRef { layer, id });
+                    state.tombstones.insert(EntryRef {
+                        layer: *layer,
+                        id: id.clone(),
+                    });
                 }
                 _ => {}
             }
         }
+        changes.push((event.event_blake3, change));
     }
     state.extend_tombstones();
-    Ok(state)
+    Ok((state, changes))
 }

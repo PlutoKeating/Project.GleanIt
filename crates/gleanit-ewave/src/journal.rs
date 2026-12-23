@@ -7,7 +7,7 @@
 //! 3. **按条目记差异，不记整份快照。** 一条事件只带这一次变了的条目，谁改的都一样：
 //!    仲裁器、导入、治理面上的亲手修改，走的是同一个提交函数。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use gleanit_crypto::{EntryKey, PackCompartment, SealedEntry, open_entry, seal_entry};
 use gleanit_spine::{MaterializedStore, SpineEngine};
@@ -105,43 +105,20 @@ pub struct SeaChangeEvent {
     pub deltas: Vec<SeaDelta>,
 }
 
-/// 条目钥匙的存放处。必须是能真正删除的地方。
-pub trait EntryKeyStore {
-    fn load_key(&self, layer: SeaLayer, id: &str) -> Result<Option<EntryKey>>;
-    /// 取这个条目的钥匙，没有就新建一把并存下。
-    fn obtain_key(&mut self, layer: SeaLayer, id: &str) -> Result<EntryKey>;
-    fn destroy_key(&mut self, layer: SeaLayer, id: &str) -> Result<()>;
-}
-
-/// 把条目钥匙放在脊柱本地库的私有存储里（不进签名链、不进导出的密文包）。
-pub struct StoreEntryKeys<'a, S: MaterializedStore>(pub &'a mut S);
-
 /// 一个条目的钥匙在私有状态块里的名字。
 pub fn entry_key_blob_name(layer: SeaLayer, id: &str) -> String {
     format!("{ENTRY_KEY_PREFIX}/{}/{id}", layer.as_str())
 }
 
-impl<S: MaterializedStore> EntryKeyStore for StoreEntryKeys<'_, S> {
-    fn load_key(&self, layer: SeaLayer, id: &str) -> Result<Option<EntryKey>> {
-        match self.0.get_private_blob(&entry_key_blob_name(layer, id))? {
-            Some(hex) => Ok(Some(EntryKey::from_hex(hex.trim())?)),
-            None => Ok(None),
-        }
-    }
-
-    fn obtain_key(&mut self, layer: SeaLayer, id: &str) -> Result<EntryKey> {
-        if let Some(existing) = self.load_key(layer, id)? {
-            return Ok(existing);
-        }
-        let key = EntryKey::generate();
-        self.0
-            .put_private_blob(&entry_key_blob_name(layer, id), &key.to_hex())?;
-        Ok(key)
-    }
-
-    fn destroy_key(&mut self, layer: SeaLayer, id: &str) -> Result<()> {
-        self.0.delete_private_blob(&entry_key_blob_name(layer, id))
-    }
+fn load_key<S: MaterializedStore>(
+    store: &S,
+    layer: SeaLayer,
+    id: &str,
+) -> Result<Option<EntryKey>> {
+    store
+        .get_private_blob(&entry_key_blob_name(layer, id))?
+        .map(|hex| EntryKey::from_hex(hex.trim()))
+        .transpose()
 }
 
 fn serialization_error(what: &str, err: &serde_json::Error) -> GleanItError {
@@ -279,9 +256,8 @@ fn diff(before: Option<&Conscience>, after: &Conscience) -> Result<Vec<PlainDelt
 
 /// 把 `before → after` 的差异写成一条变更事件。没有差异时什么都不写，返回 `None`。
 ///
-/// 抹除（条目从 `after` 里消失）时先销毁钥匙、再写事件：即使在两步之间崩溃，
-/// 重放时也会因为钥匙不在而把那一条当作已抹除。
-pub fn commit<S: MaterializedStore>(
+/// 事件与条目钥匙的增删在同一个事务里：要么都落盘，要么什么都没发生。
+pub fn commit<S: AtomicLocalAppendStore>(
     spine: &mut SpineEngine<S>,
     before: Option<&Conscience>,
     after: &Conscience,
@@ -294,23 +270,27 @@ pub fn commit<S: MaterializedStore>(
         return Ok(None);
     }
     let mut deltas = Vec::with_capacity(plain.len());
-    {
-        let mut keys = StoreEntryKeys(spine.store_mut());
-        for delta in plain {
-            match delta {
-                PlainDelta::Put { layer, id, json } => {
-                    let key = keys.obtain_key(layer, &id)?;
-                    let sealed = seal_entry(&key, &id, json.as_bytes())?;
-                    deltas.push(SeaDelta::EntryPut { layer, id, sealed });
-                }
-                PlainDelta::Remove { layer, id } => {
-                    keys.destroy_key(layer, &id)?;
-                    deltas.push(SeaDelta::EntryRemove { layer, id });
-                }
-                PlainDelta::Ready(ready) => deltas.push(*ready),
+    let seen = BTreeSet::new();
+    let mut keys = StagedEntryKeys {
+        store: spine.store(),
+        seen: &seen,
+        changes: BTreeMap::new(),
+    };
+    for delta in plain {
+        match delta {
+            PlainDelta::Put { layer, id, json } => {
+                let key = keys.obtain_key(layer, &id)?;
+                let sealed = seal_entry(&key, &id, json.as_bytes())?;
+                deltas.push(SeaDelta::EntryPut { layer, id, sealed });
             }
+            PlainDelta::Remove { layer, id } => {
+                keys.destroy_key(layer, &id)?;
+                deltas.push(SeaDelta::EntryRemove { layer, id });
+            }
+            PlainDelta::Ready(ready) => deltas.push(*ready),
         }
     }
+    let changes = keys.changes.into_values().collect();
     let event = SeaChangeEvent {
         kind: String::from(SEA_CHANGE_KIND),
         schema_version: after.schema_version.clone(),
@@ -320,8 +300,10 @@ pub fn commit<S: MaterializedStore>(
         deltas,
     };
     let payload = to_json(&event, "序列化变更事件失败")?;
-    let appended = spine.append_event(PackCompartment::Core, &payload, now_ms)?;
-    Ok(Some(appended.header.seq))
+    let appended = spine.append_event_atomic(PackCompartment::Core, &payload, changes, now_ms)?;
+    // 事件已经落盘；封包只是整理，没做成就留给下一次。
+    let _ = spine.pack_if_due(PackCompartment::Core);
+    Ok(Some(appended.seq))
 }
 
 /// 新来源写者的提交上下文；候选良知在收到 Committed 后才可发布。
@@ -343,19 +325,7 @@ struct StagedEntryKeys<'a, S: MaterializedStore> {
     seen: &'a BTreeSet<EntryRef>,
     changes: BTreeMap<EntryRef, PrivateBlobCas>,
 }
-impl<S: MaterializedStore> EntryKeyStore for StagedEntryKeys<'_, S> {
-    fn load_key(&self, layer: SeaLayer, id: &str) -> Result<Option<EntryKey>> {
-        let entry = EntryRef {
-            layer,
-            id: id.into(),
-        };
-        if let Some(change) = self.changes.get(&entry) {
-            return change.replacement().map(EntryKey::from_hex).transpose();
-        }
-        let name = entry_key_blob_name(layer, id);
-        let read = PrivateBlobCas::new(name.clone(), self.store.get_private_blob(&name)?, None);
-        read.expected().map(EntryKey::from_hex).transpose()
-    }
+impl<S: MaterializedStore> StagedEntryKeys<'_, S> {
     fn obtain_key(&mut self, layer: SeaLayer, id: &str) -> Result<EntryKey> {
         let entry = EntryRef {
             layer,
@@ -541,6 +511,46 @@ pub fn commit_with_source<S: AtomicLocalAppendStore>(
         .map(SourceCommit::Committed)
 }
 
+/// 一层里的条目：保持先后次序，按编号直接定位。
+struct Slots<T> {
+    items: Vec<Option<T>>,
+    index: HashMap<String, usize>,
+}
+
+impl<T> Default for Slots<T> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            index: HashMap::new(),
+        }
+    }
+}
+
+impl<T: serde::de::DeserializeOwned> Slots<T> {
+    fn put(&mut self, id: &str, value: serde_json::Value) -> Result<()> {
+        let entry = serde_json::from_value(value)
+            .map_err(|e| serialization_error("解析变更事件里的条目失败", &e))?;
+        match self.index.get(id) {
+            Some(&at) => self.items[at] = Some(entry),
+            None => {
+                self.index.insert(String::from(id), self.items.len());
+                self.items.push(Some(entry));
+            }
+        }
+        Ok(())
+    }
+
+    fn remove(&mut self, id: &str) {
+        if let Some(at) = self.index.remove(id) {
+            self.items[at] = None;
+        }
+    }
+
+    fn into_vec(self) -> Vec<T> {
+        self.items.into_iter().flatten().collect()
+    }
+}
+
 #[derive(Default)]
 struct Rebuilt {
     schema_version: String,
@@ -549,25 +559,16 @@ struct Rebuilt {
         Vec<ProtectedDirective>,
         ConscienceManifest,
     )>,
-    identity: Vec<IdentityBlock>,
-    values: Vec<ValueEntry>,
-    relationships: Vec<Relationship>,
-    memories: Vec<MemoryEntry>,
-    episodes: Vec<Episode>,
+    identity: Slots<IdentityBlock>,
+    values: Slots<ValueEntry>,
+    relationships: Slots<Relationship>,
+    memories: Slots<MemoryEntry>,
+    episodes: Slots<Episode>,
     focus: Option<FocusConfig>,
     disclosures: Vec<DisclosureNotice>,
     grants_given: Vec<PersonaGrant>,
     grants_received: Vec<PersonaGrant>,
     peer_links: BTreeMap<String, String>,
-}
-
-fn upsert_by_id<T>(items: &mut Vec<T>, entry: T, id_of: impl Fn(&T) -> &str) {
-    let id = id_of(&entry).to_owned();
-    if let Some(slot) = items.iter_mut().find(|item| id_of(item) == id) {
-        *slot = entry;
-    } else {
-        items.push(entry);
-    }
 }
 
 fn bound_entry_value(plaintext: &[u8], signed_id: &str) -> Result<serde_json::Value> {
@@ -582,51 +583,29 @@ fn bound_entry_value(plaintext: &[u8], signed_id: &str) -> Result<serde_json::Va
 impl Rebuilt {
     fn remove(&mut self, layer: SeaLayer, id: &str) {
         match layer {
-            SeaLayer::Identity => self.identity.retain(|e| e.id != id),
-            SeaLayer::Value => self.values.retain(|e| e.id != id),
-            SeaLayer::Relationship => self.relationships.retain(|e| e.id != id),
-            SeaLayer::Memory => self.memories.retain(|e| e.id != id),
-            SeaLayer::Episode => self.episodes.retain(|e| e.id != id),
+            SeaLayer::Identity => self.identity.remove(id),
+            SeaLayer::Value => self.values.remove(id),
+            SeaLayer::Relationship => self.relationships.remove(id),
+            SeaLayer::Memory => self.memories.remove(id),
+            SeaLayer::Episode => self.episodes.remove(id),
         }
     }
 
     fn put(&mut self, layer: SeaLayer, id: &str, plaintext: &[u8]) -> Result<()> {
         let value = bound_entry_value(plaintext, id)?;
-        let bad = |e: serde_json::Error| serialization_error("解析变更事件里的条目失败", &e);
         match layer {
-            SeaLayer::Identity => upsert_by_id(
-                &mut self.identity,
-                serde_json::from_value(value).map_err(bad)?,
-                |e: &IdentityBlock| e.id.as_str(),
-            ),
-            SeaLayer::Value => upsert_by_id(
-                &mut self.values,
-                serde_json::from_value(value).map_err(bad)?,
-                |e: &ValueEntry| e.id.as_str(),
-            ),
-            SeaLayer::Relationship => upsert_by_id(
-                &mut self.relationships,
-                serde_json::from_value(value).map_err(bad)?,
-                |e: &Relationship| e.id.as_str(),
-            ),
-            SeaLayer::Memory => upsert_by_id(
-                &mut self.memories,
-                serde_json::from_value(value).map_err(bad)?,
-                |e: &MemoryEntry| e.id.as_str(),
-            ),
-            SeaLayer::Episode => upsert_by_id(
-                &mut self.episodes,
-                serde_json::from_value(value).map_err(bad)?,
-                |e: &Episode| e.id.as_str(),
-            ),
+            SeaLayer::Identity => self.identity.put(id, value),
+            SeaLayer::Value => self.values.put(id, value),
+            SeaLayer::Relationship => self.relationships.put(id, value),
+            SeaLayer::Memory => self.memories.put(id, value),
+            SeaLayer::Episode => self.episodes.put(id, value),
         }
-        Ok(())
     }
 
-    fn apply(&mut self, delta: SeaDelta, keys: &dyn EntryKeyStore) -> Result<()> {
+    fn apply<S: MaterializedStore>(&mut self, delta: SeaDelta, store: &S) -> Result<()> {
         match delta {
             SeaDelta::SourceBatch { .. } => {}
-            SeaDelta::EntryPut { layer, id, sealed } => match keys.load_key(layer, &id)? {
+            SeaDelta::EntryPut { layer, id, sealed } => match load_key(store, layer, &id)? {
                 Some(key) => {
                     let plaintext = open_entry(&key, &id, &sealed)?;
                     self.put(layer, &id, &plaintext)?;
@@ -658,14 +637,14 @@ impl Rebuilt {
             root_directives,
             operator_directives,
             manifest,
-            identity: self.identity,
-            values: self.values,
-            relationships: self.relationships,
-            memories: self.memories,
+            identity: self.identity.into_vec(),
+            values: self.values.into_vec(),
+            relationships: self.relationships.into_vec(),
+            memories: self.memories.into_vec(),
             focus: self.focus.unwrap_or_default(),
             grants_given: self.grants_given,
             grants_received: self.grants_received,
-            episodes: self.episodes,
+            episodes: self.episodes.into_vec(),
             peer_links: self.peer_links,
             pending_disclosures: self.disclosures,
         })
@@ -683,7 +662,7 @@ pub struct EntryVersion {
 
 /// 按时间先后列出一个条目的每一个版本。钥匙已经销毁（被抹除）的条目返回空。
 pub fn entry_history<S: MaterializedStore>(
-    spine: &mut SpineEngine<S>,
+    spine: &SpineEngine<S>,
     layer: SeaLayer,
     id: &str,
 ) -> Result<Vec<EntryVersion>> {
@@ -694,8 +673,7 @@ pub fn entry_history<S: MaterializedStore>(
     }) {
         return Ok(Vec::new());
     }
-    let keys = StoreEntryKeys(spine.store_mut());
-    let Some(key) = keys.load_key(layer, id)? else {
+    let Some(key) = load_key(spine.store(), layer, id)? else {
         return Ok(Vec::new());
     };
     let mut versions = Vec::new();
@@ -766,24 +744,26 @@ pub fn erased_entries<S: MaterializedStore>(
         .collect())
 }
 
+/// 一次重放的结果。
+pub struct Replayed {
+    /// 还没有任何变更事件时为 `None`。
+    pub conscience: Option<Conscience>,
+    /// 被抹除过的全部条目。本机据此销毁对应的钥匙。
+    pub erased: Vec<(SeaLayer, String)>,
+}
+
 /// 由脊柱里的变更事件重放出良知。还没有任何变更事件时返回 `None`。
 ///
 /// 多设备下每台设备都写自己的变更；脊柱按 HLC、设备编号、序号给出同一个全序，
 /// 所以收齐同一批事件的设备重放出同一份良知（同一条目以 HLC 靠后的写入为准）。
-pub fn replay<S: MaterializedStore>(spine: &mut SpineEngine<S>) -> Result<Option<Conscience>> {
-    let sources = replay_sources(spine)?;
-    let events = spine.store().list_all_events()?;
-    let mut changes = Vec::new();
-    for (event, _) in events {
-        if let Some(change) = parse_change(&event.payload_utf8)? {
-            changes.push((event.event_blake3, change));
-        }
-    }
-    if changes.is_empty() {
-        return Ok(None);
-    }
+pub fn replay<S: MaterializedStore>(spine: &SpineEngine<S>) -> Result<Option<Conscience>> {
+    Ok(replay_all(spine)?.conscience)
+}
+
+/// 整条日志只读一遍、只解析一遍，同时给出良知与抹除清单。
+pub fn replay_all<S: MaterializedStore>(spine: &SpineEngine<S>) -> Result<Replayed> {
+    let (sources, changes) = source::read_journal(spine)?;
     let mut rebuilt = Rebuilt::default();
-    let keys = StoreEntryKeys(spine.store_mut());
     for (hash, change) in changes {
         // Source records cannot replace the conscience schema via audit metadata.
         if !sources.is_source_event(hash) {
@@ -801,8 +781,15 @@ pub fn replay<S: MaterializedStore>(spine: &mut SpineEngine<S>) -> Result<Option
             {
                 continue;
             }
-            rebuilt.apply(delta, &keys)?;
+            rebuilt.apply(delta, spine.store())?;
         }
     }
-    Ok(rebuilt.finish())
+    Ok(Replayed {
+        conscience: rebuilt.finish(),
+        erased: sources
+            .tombstones
+            .into_iter()
+            .map(|entry| (entry.layer, entry.id))
+            .collect(),
+    })
 }

@@ -13,7 +13,7 @@ use std::path::Path;
 
 use gleanit_ewave::{
     Authority, Conscience, IdentityBlock, MemoryEntry, MemoryKind, ModelRef, ModelRole, Mutability,
-    ObserveOptions, Proposal, ProposalStatus, ProvenanceRecord, SayItSourceKey, SayItTombstoneKind,
+    Proposal, ProposalStatus, ProvenanceRecord, SayItSourceKey, SayItTombstoneKind,
     SerpentineGraph, SignalKind, SourceDeletionPlan, SourceDependency,
 };
 use gleanit_types::{GleanItError, Result};
@@ -37,6 +37,9 @@ const IDENTITY_ABOUT_ID: &str = "soul";
 const MAX_NAME_CHARS: usize = 64;
 /// 自述每次开场都整段带进宿主会话，太长会挤掉别的内容。
 const MAX_ABOUT_CHARS: usize = 2_000;
+
+/// 成批写入时，一条变更事件最多带这么多正文。
+const MAX_BATCH_BYTES: usize = 1024 * 1024;
 
 /// 一次写入的结果，供回执使用。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +99,62 @@ fn clean_text(text: &str) -> Result<String> {
     Ok(trimmed.to_owned())
 }
 
+/// 一条新的往事。`about_user` 为真时落在「关于我」这一层。
+fn new_entry(
+    content: String,
+    about_user: bool,
+    topic: Option<&str>,
+    source: &str,
+    written_by: &str,
+    now_ms: u64,
+) -> MemoryEntry {
+    let (authority, mutability, about) = if about_user {
+        (
+            Authority::UserPref,
+            Mutability::user_pref_default(),
+            vec![String::from("user")],
+        )
+    } else {
+        (Authority::Memory, Mutability::memory_free(), Vec::new())
+    };
+    MemoryEntry {
+        id: new_memory_id(),
+        kind: MemoryKind::Fact,
+        topic: topic
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(String::from),
+        content,
+        about,
+        salience: 0.9,
+        evidence_count: 1,
+        constant: false,
+        untrusted: false,
+        muted: false,
+        pressure_flags: Vec::new(),
+        authority,
+        mutability,
+        valid_from_ms: now_ms,
+        invalid_at_ms: None,
+        triggers: Vec::new(),
+        provenance: ProvenanceRecord {
+            written_by: String::from(written_by),
+            at_ms: now_ms,
+            source_event_ids: vec![String::from(source)],
+            model: None,
+            supersedes: None,
+            dependencies: Vec::new(),
+        },
+    }
+}
+
+/// 要成批记下的一条：正文、话题、来源标记。
+pub(crate) struct NewMemory {
+    pub text: String,
+    pub topic: String,
+    pub source: String,
+}
+
 fn new_memory_id() -> String {
     format!("mem-{}", Uuid::new_v4().simple())
 }
@@ -145,7 +204,9 @@ fn give_superseded_versions_their_own_ids(conscience: &mut Conscience) {
 }
 
 impl DaemonMutableState {
-    /// 提交对良知的改动，并把本机的检索索引存盘。写不进脊柱时内存恢复原样。
+    /// 提交对良知的改动，再让本机的检索索引跟上并存盘。写不进脊柱时内存恢复原样。
+    ///
+    /// 改动只写在良知上；索引总是由提交之后的良知对齐出来，不会领先于脊柱。
     pub(crate) fn finish_sea_write(
         &mut self,
         glit_home: &Path,
@@ -155,7 +216,9 @@ impl DaemonMutableState {
         now_ms: u64,
     ) -> Result<Option<u64>> {
         give_superseded_versions_their_own_ids(&mut self.conscience);
-        let seq = self.commit_sea(before, actor, summary, now_ms)?;
+        let committed = self.commit_sea(before, actor, summary, now_ms);
+        self.graph.align_with_conscience(&self.conscience, now_ms)?;
+        let seq = committed?;
         let DaemonMutableState {
             ref mut persisted,
             ref graph,
@@ -175,19 +238,6 @@ impl DaemonMutableState {
         now_ms: u64,
     ) -> Result<Option<u64>> {
         self.finish_sea_write(glit_home, before, SEA_ACTOR_OWNER, summary, now_ms)
-    }
-
-    fn insert_memory(&mut self, entry: MemoryEntry) {
-        let _ = self.graph.observe(
-            serde_json::json!({"memory_id": entry.id}),
-            ObserveOptions {
-                id: Some(entry.id.clone()),
-                text: Some(entry.content.clone()),
-                at: Some(entry.valid_from_ms),
-                ..Default::default()
-            },
-        );
-        self.conscience.memories.push(entry);
     }
 
     /// 本人给他起名字、写自述。没给的那一项不动；空着交上来算没写清楚，不当作清空。
@@ -305,59 +355,63 @@ impl DaemonMutableState {
     ) -> Result<WrittenEntry> {
         let text = clean_text(text)?;
         let before = self.conscience.clone();
-        let authority = if about_user {
-            Authority::UserPref
-        } else {
-            Authority::Memory
-        };
-        let entry = MemoryEntry {
-            id: new_memory_id(),
-            kind: MemoryKind::Fact,
-            topic: topic
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .map(String::from),
-            content: text.clone(),
-            about: if about_user {
-                vec![String::from("user")]
-            } else {
-                Vec::new()
-            },
-            salience: 0.9,
-            evidence_count: 1,
-            constant: false,
-            untrusted: false,
-            muted: false,
-            pressure_flags: Vec::new(),
-            authority,
-            mutability: if about_user {
-                Mutability::user_pref_default()
-            } else {
-                Mutability::memory_free()
-            },
-            valid_from_ms: now_ms,
-            invalid_at_ms: None,
-            triggers: Vec::new(),
-            provenance: ProvenanceRecord {
-                written_by: String::from(written_by),
-                at_ms: now_ms,
-                source_event_ids: vec![String::from(source)],
-                model: None,
-                supersedes: None,
-                dependencies: Vec::new(),
-            },
-        };
+        let entry = new_entry(text.clone(), about_user, topic, source, written_by, now_ms);
         let written = WrittenEntry {
             id: entry.id.clone(),
-            layer: String::from(authority.as_str()),
+            layer: String::from(entry.authority.as_str()),
             text,
             audit_seq: None,
         };
-        self.insert_memory(entry);
+        self.conscience.memories.push(entry);
         let mut written = written;
         written.audit_seq =
             self.finish_sea_write(glit_home, before, written_by, "记下一条", now_ms)?;
         Ok(written)
+    }
+
+    /// 成批记下。按正文大小分成若干条变更事件，每条事件要么整批落盘、要么什么都没留下。
+    pub(crate) fn remember_many(
+        &mut self,
+        glit_home: &Path,
+        items: Vec<NewMemory>,
+        about_user: bool,
+        written_by: &str,
+        now_ms: u64,
+    ) -> Result<()> {
+        let mut items = items.into_iter().peekable();
+        while items.peek().is_some() {
+            let before = self.conscience.clone();
+            let mut bytes = 0usize;
+            while bytes < MAX_BATCH_BYTES
+                && let Some(item) = items.next()
+            {
+                bytes += item.text.len();
+                self.conscience.memories.push(new_entry(
+                    item.text,
+                    about_user,
+                    Some(&item.topic),
+                    &item.source,
+                    written_by,
+                    now_ms,
+                ));
+            }
+            self.finish_sea_write(glit_home, before, written_by, "带进来一批", now_ms)?;
+        }
+        Ok(())
+    }
+
+    /// 本人抹除若干条，一次落盘。返回真正抹除了几条。
+    pub(crate) fn owner_erase_many(
+        &mut self,
+        glit_home: &Path,
+        ids: &BTreeSet<String>,
+        now_ms: u64,
+    ) -> Result<usize> {
+        let before = self.conscience.clone();
+        self.conscience.memories.retain(|m| !ids.contains(&m.id));
+        let erased = before.memories.len() - self.conscience.memories.len();
+        self.finish_owner_write(glit_home, before, "撤回一批", now_ms)?;
+        Ok(erased)
     }
 
     /// 本人纠正一条往事：旧的那条到此为止（留作历史），新的一条接替它。
@@ -435,9 +489,7 @@ impl DaemonMutableState {
             text,
             audit_seq: None,
         };
-        // 旧版本不再参与检索；它的文字留在良知里作历史，不留在检索索引里。
-        let _ = self.graph.redact_entry(id, now_ms);
-        self.insert_memory(replacement);
+        self.conscience.memories.push(replacement);
         let mut written = written;
         written.audit_seq =
             self.finish_sea_write(glit_home, before, written_by, "纠正一条", now_ms)?;
@@ -508,7 +560,6 @@ impl DaemonMutableState {
         }
         let before = self.conscience.clone();
         self.conscience.memories.retain(|m| m.id != id);
-        let _ = self.graph.redact_entry(id, now_ms);
         self.finish_sea_write(glit_home, before, SEA_ACTOR_OWNER, "本人抹除了一条", now_ms)
     }
 
@@ -599,7 +650,7 @@ impl DaemonMutableState {
         }
         self.conscience = staged_conscience;
         outcome.audit_seq =
-            self.commit_sea(before, SEA_ACTOR_OWNER, "按来源删除派生内容", now_ms)?;
+            self.finish_owner_write(glit_home, before, "按来源删除派生内容", now_ms)?;
         Ok(outcome)
     }
 
@@ -620,15 +671,6 @@ impl DaemonMutableState {
             return Ok(());
         };
         entry.invalid_at_ms = None;
-        let restored = entry.clone();
-        let _ = self.graph.observe(
-            serde_json::json!({"memory_id": restored.id}),
-            ObserveOptions {
-                text: Some(restored.content.clone()),
-                at: Some(now_ms),
-                ..Default::default()
-            },
-        );
         self.finish_sea_write(
             glit_home,
             before,

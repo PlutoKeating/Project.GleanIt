@@ -652,7 +652,6 @@ pub struct Episode {
     pub channel: String,
     pub session_id: Option<String>,
     pub started_at_ms: u64,
-    pub ended_at_ms: Option<u64>,
     pub pressure_flags: Vec<String>,
     pub s4_command_source_id: Option<String>,
     pub pending_cloud_consolidation: bool,

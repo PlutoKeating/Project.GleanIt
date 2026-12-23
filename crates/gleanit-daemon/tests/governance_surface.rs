@@ -356,8 +356,13 @@ fn an_export_carries_him_to_an_empty_home_and_only_the_passphrase_opens_it() -> 
 
     // 口令不对打不开；对了，空目录里他原样回来。
     assert!(gleanit_daemon::restore_offline(&home_b, &zip, "湖边第四棵柳树下面").is_err());
+    assert!(!home_b.join("identity").exists(), "没恢复成就什么都不留下");
+    // 上次恢复到一半断了电：重来一次就好。
+    fs::create_dir_all(home_b.join(".restoring/identity"))?;
+    fs::write(home_b.join(".restoring/identity/sovereign_state.json"), "{")?;
     let report = gleanit_daemon::restore_offline(&home_b, &zip, "湖边第三棵柳树下面")?;
     assert_eq!(report.agent_name, "青羽");
+    assert!(!home_b.join(".restoring").exists());
     assert!(
         gleanit_daemon::restore_offline(&home_b, &zip, "湖边第三棵柳树下面").is_err(),
         "已经有一片海的目录不接受恢复"
@@ -571,10 +576,52 @@ fn a_watched_notes_folder_keeps_flowing_in_and_follows_edits_and_deletions() -> 
         },
     )?;
     assert_eq!(changed["data"]["updated"], 1, "{changed}");
-    assert_eq!(changed["data"]["erased"], 1, "{changed}");
+    assert_eq!(
+        changed["data"]["erased"], 0,
+        "第一轮没见到，先不动: {changed}"
+    );
     let now = all(&client)?;
     assert!(now.contains("改到下周一"), "{now}");
     assert!(!now.contains("定在周四"), "改了的旧内容不留: {now}");
+    assert!(now.contains("绿萝"), "{now}");
+
+    let look = || {
+        call(
+            &client,
+            &IpcRequest::ImportWatch {
+                path: None,
+                stop: false,
+            },
+        )
+    };
+    // 整个目录没挂上：无论看几轮，记忆都在。
+    let away = root.join("vault-away");
+    fs::rename(&notes, &away)?;
+    for _ in 0..3 {
+        let report = look()?;
+        assert_eq!(report["data"]["erased"], 0, "{report}");
+        assert_eq!(
+            report["data"]["unavailable"].as_array().map(Vec::len),
+            Some(1),
+            "{report}"
+        );
+    }
+    // 挂载点还在、里面却空了，也一样。
+    fs::create_dir(&notes)?;
+    assert_eq!(look()?["data"]["erased"], 0);
+    let kept = all(&client)?;
+    assert!(
+        kept.contains("改到下周一") && kept.contains("绿萝"),
+        "{kept}"
+    );
+
+    // 回来之后，连续两轮都不在的那一篇才抹除。
+    fs::remove_dir(&notes)?;
+    fs::rename(&away, &notes)?;
+    let gone = look()?;
+    assert_eq!(gone["data"]["erased"], 1, "{gone}");
+    let now = all(&client)?;
     assert!(!now.contains("绿萝"), "删了的抹除: {now}");
+    assert!(now.contains("改到下周一"), "{now}");
     Ok(())
 }

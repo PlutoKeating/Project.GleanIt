@@ -59,6 +59,10 @@ impl MaterializedStore for LegacyOnlyStore {
         Ok(Vec::new())
     }
 
+    fn unpacked_size(&self, _: DeviceId, _: PackCompartment) -> Result<(usize, usize)> {
+        Ok((0, 0))
+    }
+
     fn mark_events_packed(
         &mut self,
         _: DeviceId,

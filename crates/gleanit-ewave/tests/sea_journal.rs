@@ -9,7 +9,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use gleanit_crypto::{AccountRootKey, DeviceIdentity, EpochKeyRing};
-use gleanit_ewave::journal::{self, EntryKeyStore, SeaLayer, StoreEntryKeys};
+use gleanit_ewave::journal::{self, SeaLayer, entry_key_blob_name};
 use gleanit_ewave::{
     Authority, Conscience, ConscienceManifest, FocusConfig, IdentityBlock, MemoryEntry, MemoryKind,
     Mutability, ProtectedDirective, ProvenanceRecord, ValueEntry,
@@ -157,15 +157,12 @@ fn all_payloads(spine: &SpineEngine<RusqliteWalStore>) -> Result<String, Box<dyn
 #[test]
 fn a_baseline_and_later_changes_replay_to_exactly_the_same_conscience() -> TestResult {
     let (mut spine, _guard) = test_spine("replay")?;
-    assert!(
-        journal::replay(&mut spine)?.is_none(),
-        "还没有事件时无可重放"
-    );
+    assert!(journal::replay(&spine)?.is_none(), "还没有事件时无可重放");
 
     let baseline = sample()?;
-    let seq = journal::commit(&mut spine, None, &baseline, "system", "收编为基线", BASE_MS)?;
+    let seq = journal::commit(&mut spine, None, &baseline, "system", "出厂基线", BASE_MS)?;
     assert!(seq.is_some());
-    assert_eq!(journal::replay(&mut spine)?, Some(baseline.clone()));
+    assert_eq!(journal::replay(&spine)?, Some(baseline.clone()));
 
     let mut changed = baseline.clone();
     changed
@@ -187,7 +184,7 @@ fn a_baseline_and_later_changes_replay_to_exactly_the_same_conscience() -> TestR
         BASE_MS + 5_000,
     )?;
     assert!(seq.is_some());
-    assert_eq!(journal::replay(&mut spine)?, Some(changed.clone()));
+    assert_eq!(journal::replay(&spine)?, Some(changed.clone()));
 
     let nothing = journal::commit(
         &mut spine,
@@ -205,7 +202,7 @@ fn a_baseline_and_later_changes_replay_to_exactly_the_same_conscience() -> TestR
 fn entry_text_never_enters_the_signed_chain_in_the_clear() -> TestResult {
     let (mut spine, _guard) = test_spine("sealed")?;
     let baseline = sample()?;
-    let _ = journal::commit(&mut spine, None, &baseline, "system", "收编为基线", BASE_MS)?;
+    let _ = journal::commit(&mut spine, None, &baseline, "system", "出厂基线", BASE_MS)?;
     let payloads = all_payloads(&spine)?;
     for secret in ["青霉素", "双写", "青羽", "诚实披露"] {
         assert!(
@@ -228,7 +225,7 @@ fn entry_text_never_enters_the_signed_chain_in_the_clear() -> TestResult {
 fn erasing_an_entry_destroys_its_key_and_every_earlier_version_with_it() -> TestResult {
     let (mut spine, _guard) = test_spine("erase")?;
     let baseline = sample()?;
-    let _ = journal::commit(&mut spine, None, &baseline, "system", "收编为基线", BASE_MS)?;
+    let _ = journal::commit(&mut spine, None, &baseline, "system", "出厂基线", BASE_MS)?;
 
     // 先改一次，让链里有这一条的两个版本。
     let mut revised = baseline.clone();
@@ -256,18 +253,20 @@ fn erasing_an_entry_destroys_its_key_and_every_earlier_version_with_it() -> Test
     )?;
 
     assert!(
-        StoreEntryKeys(spine.store_mut())
-            .load_key(SeaLayer::Memory, "mem-allergy")?
+        spine
+            .store()
+            .get_private_blob(&entry_key_blob_name(SeaLayer::Memory, "mem-allergy"))?
             .is_none(),
         "抹除就是销毁这一条的钥匙"
     );
     assert!(
-        StoreEntryKeys(spine.store_mut())
-            .load_key(SeaLayer::Memory, "mem-db")?
+        spine
+            .store()
+            .get_private_blob(&entry_key_blob_name(SeaLayer::Memory, "mem-db"))?
             .is_some(),
         "别的条目的钥匙不受影响"
     );
-    let replayed = journal::replay(&mut spine)?.ok_or("应能重放")?;
+    let replayed = journal::replay(&spine)?.ok_or("应能重放")?;
     assert_eq!(replayed, erased);
     assert!(replayed.memories.iter().all(|m| m.id != "mem-allergy"));
     Ok(())
@@ -277,16 +276,78 @@ fn erasing_an_entry_destroys_its_key_and_every_earlier_version_with_it() -> Test
 fn a_destroyed_key_alone_is_enough_for_replay_to_treat_the_entry_as_erased() -> TestResult {
     let (mut spine, _guard) = test_spine("crash")?;
     let baseline = sample()?;
-    let _ = journal::commit(&mut spine, None, &baseline, "system", "收编为基线", BASE_MS)?;
+    let _ = journal::commit(&mut spine, None, &baseline, "system", "出厂基线", BASE_MS)?;
 
-    // 模拟「钥匙已销毁、抹除事件还没来得及写」就崩溃。
-    StoreEntryKeys(spine.store_mut()).destroy_key(SeaLayer::Memory, "mem-db")?;
+    // 钥匙单独没了（例如换机时没带过来）。
+    spine
+        .store_mut()
+        .delete_private_blob(&entry_key_blob_name(SeaLayer::Memory, "mem-db"))?;
 
-    let replayed = journal::replay(&mut spine)?.ok_or("应能重放")?;
+    let replayed = journal::replay(&spine)?.ok_or("应能重放")?;
     assert!(
         replayed.memories.iter().all(|m| m.id != "mem-db"),
         "钥匙不在的条目重放时必须消失，不能报错也不能复活"
     );
     assert!(replayed.memories.iter().any(|m| m.id == "mem-allergy"));
+    Ok(())
+}
+
+#[test]
+fn a_change_that_cannot_be_written_leaves_the_key_and_the_history_untouched() -> TestResult {
+    let (mut spine, _guard) = test_spine("atomic")?;
+    let baseline = sample()?;
+    let _ = journal::commit(&mut spine, None, &baseline, "system", "出厂基线", BASE_MS)?;
+
+    // 抹除一条的同时塞进一条写不下的：整次写入都不算数，被抹除的那把钥匙必须还在。
+    let mut after = baseline.clone();
+    after.memories.retain(|m| m.id != "mem-allergy");
+    after.memories.push(memory(
+        "mem-huge",
+        &"x".repeat(gleanit_spine::MAX_EVENT_PAYLOAD_BYTES),
+    ));
+    assert!(
+        journal::commit(
+            &mut spine,
+            Some(&baseline),
+            &after,
+            "owner",
+            "抹除",
+            BASE_MS + 1
+        )
+        .is_err()
+    );
+    assert_eq!(journal::replay(&spine)?.ok_or("应能重放")?, baseline);
+    Ok(())
+}
+
+#[test]
+fn the_recall_index_follows_the_conscience_and_keeps_no_text_of_what_is_gone() -> TestResult {
+    let mut graph = gleanit_ewave::SerpentineGraph::new(Default::default())?;
+    let mut conscience = sample()?;
+    assert!(graph.align_with_conscience(&conscience, BASE_MS)?);
+    assert!(
+        !graph.align_with_conscience(&conscience, BASE_MS + 1)?,
+        "没变就不动"
+    );
+
+    // 一条被纠正（旧的失效），一条被抹除。
+    conscience.memories[1].invalid_at_ms = Some(BASE_MS + 2);
+    conscience.memories.remove(0);
+    conscience
+        .memories
+        .push(memory("mem-db-2", "数据库迁移改为停机切换。"));
+    assert!(graph.align_with_conscience(&conscience, BASE_MS + 2)?);
+    let saved = graph.to_json_v2()?;
+    assert!(
+        !saved.contains("青霉素") && !saved.contains("先双写"),
+        "{saved}"
+    );
+    assert!(saved.contains("停机切换"));
+
+    // 撤回纠正：旧的那条重新查得到。
+    conscience.memories[0].invalid_at_ms = None;
+    assert!(graph.align_with_conscience(&conscience, BASE_MS + 3)?);
+    assert!(graph.to_json_v2()?.contains("先双写"));
+    assert!(!graph.align_with_conscience(&conscience, BASE_MS + 4)?);
     Ok(())
 }

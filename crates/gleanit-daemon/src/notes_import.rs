@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::daemon::{SharedDaemonCore, now_unix_ms};
+use crate::sea_ops::NewMemory;
 
 const WRITTEN_BY: &str = "import";
 /// 同一毫秒里的几批也要有不同的编号。
@@ -46,12 +47,26 @@ pub(crate) struct Chunk {
     pub origin: String,
 }
 
-fn truncate(text: &str) -> String {
-    if text.chars().count() > MAX_CHUNK_CHARS {
-        text.chars().take(MAX_CHUNK_CHARS).collect::<String>() + "…"
-    } else {
-        String::from(text)
+/// 太长的一段切成几条，一个字也不丢。优先在换行处切，整行都太长时才从中间切。
+fn split_long(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut rest = text;
+    while let Some((limit, _)) = rest.char_indices().nth(MAX_CHUNK_CHARS) {
+        let cut = rest[..limit].rfind('\n').map_or(limit, |at| at + 1);
+        parts.push(String::from(rest[..cut].trim_end()));
+        rest = &rest[cut..];
     }
+    parts.push(String::from(rest.trim_end()));
+    parts.retain(|part| !part.trim().is_empty());
+    parts
+}
+
+fn chunks_of(topic: &str, origin: &str, text: &str) -> impl Iterator<Item = Chunk> {
+    split_long(text).into_iter().map(move |text| Chunk {
+        topic: String::from(topic),
+        text,
+        origin: String::from(origin),
+    })
 }
 
 /// Markdown 与纯文本：按标题切段，没有标题的按空行切段；太短的段合进下一段。
@@ -82,12 +97,8 @@ pub(crate) fn chunk_markdown(topic: &str, origin: &str, raw: &str) -> Vec<Chunk>
         sections.push(current.trim().to_owned());
     }
     sections
-        .into_iter()
-        .map(|text| Chunk {
-            topic: String::from(topic),
-            text: truncate(&text),
-            origin: String::from(origin),
-        })
+        .iter()
+        .flat_map(|text| chunks_of(topic, origin, text))
         .collect()
 }
 
@@ -141,11 +152,11 @@ pub(crate) fn chunk_chat_export(origin: &str, raw: &str) -> Option<Vec<Chunk>> {
         if said.is_empty() {
             continue;
         }
-        out.push(Chunk {
-            topic: title.clone(),
-            text: truncate(&format!("对话「{title}」里我说过：\n{}", said.join("\n"))),
-            origin: String::from(origin),
-        });
+        out.extend(chunks_of(
+            &title,
+            origin,
+            &format!("对话「{title}」里我说过：\n{}", said.join("\n")),
+        ));
     }
     Some(out)
 }
@@ -173,11 +184,11 @@ pub(crate) fn chunk_character_card(origin: &str, value: &Value) -> Option<Vec<Ch
     ] {
         let text = data[field].as_str().unwrap_or_default().trim();
         if text.chars().count() >= MIN_CHUNK_CHARS {
-            out.push(Chunk {
-                topic: String::from(name),
-                text: truncate(&format!("角色卡「{name}」的{label}：{text}")),
-                origin: String::from(origin),
-            });
+            out.extend(chunks_of(
+                name,
+                origin,
+                &format!("角色卡「{name}」的{label}：{text}"),
+            ));
         }
     }
     (!out.is_empty()).then_some(out)
@@ -212,10 +223,12 @@ pub(crate) fn card_json_from_png(bytes: &[u8]) -> Option<Value> {
     found
 }
 
-fn collect_files(path: &Path, out: &mut Vec<PathBuf>) {
+/// 收集一个路径下的全部文件。返回是否每个目录都读到了：读漏了就不能拿来判断谁被删了。
+fn collect_files(path: &Path, out: &mut Vec<PathBuf>) -> bool {
+    let mut complete = true;
     if path.is_dir() {
         let Ok(entries) = fs::read_dir(path) else {
-            return;
+            return false;
         };
         let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
         children.sort();
@@ -225,12 +238,15 @@ fn collect_files(path: &Path, out: &mut Vec<PathBuf>) {
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.starts_with('.'));
             if !hidden {
-                collect_files(&child, out);
+                complete &= collect_files(&child, out);
             }
         }
     } else if path.is_file() {
         out.push(path.to_path_buf());
+    } else {
+        complete = false;
     }
+    complete
 }
 
 /// 把若干路径（文件或目录）读成要带进来的段落。
@@ -321,19 +337,17 @@ impl SharedDaemonCore {
         let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
             detail: String::from("守护进程状态锁中毒"),
         })?;
-        let mut added = 0usize;
-        for chunk in &chunks {
-            guard.remember_written_by(
-                &home,
-                &chunk.text,
-                about_me,
-                Some(&chunk.topic),
-                &format!("{}:{}", source_tag(&batch_id), chunk.origin),
-                WRITTEN_BY,
-                now_unix_ms(),
-            )?;
-            added += 1;
-        }
+        let added = chunks.len();
+        let tag = source_tag(&batch_id);
+        let items = chunks
+            .into_iter()
+            .map(|chunk| NewMemory {
+                source: format!("{tag}:{}", chunk.origin),
+                text: chunk.text,
+                topic: chunk.topic,
+            })
+            .collect();
+        guard.remember_many(&home, items, about_me, WRITTEN_BY, now_unix_ms())?;
         Ok(ImportReport {
             batch_id,
             files,
@@ -349,7 +363,7 @@ impl SharedDaemonCore {
         let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
             detail: String::from("守护进程状态锁中毒"),
         })?;
-        let doomed: Vec<String> = guard
+        let doomed: BTreeSet<String> = guard
             .conscience
             .memories
             .iter()
@@ -361,19 +375,31 @@ impl SharedDaemonCore {
             })
             .map(|m| m.id.clone())
             .collect();
-        for id in &doomed {
-            guard.owner_erase(&home, id, now_unix_ms())?;
-        }
+        let erased = guard.owner_erase_many(&home, &doomed, now_unix_ms())?;
         Ok(UndoReport {
             batch_id: String::from(batch_id),
-            erased: doomed.len(),
+            erased,
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{card_json_from_png, chunk_character_card, chunk_chat_export, chunk_markdown};
+    use super::{
+        MAX_CHUNK_CHARS, card_json_from_png, chunk_character_card, chunk_chat_export,
+        chunk_markdown, split_long,
+    };
+
+    #[test]
+    fn a_long_passage_is_cut_into_pieces_without_losing_a_character() {
+        let line = "湖边第三棵柳树下面埋着一只铁盒。".repeat(20);
+        let text = vec![line.as_str(); 30].join("\n") + &"甲".repeat(MAX_CHUNK_CHARS * 2 + 7);
+        let parts = split_long(&text);
+        assert!(parts.len() > 3);
+        assert!(parts.iter().all(|p| p.chars().count() <= MAX_CHUNK_CHARS));
+        assert_eq!(parts.concat().replace('\n', ""), text.replace('\n', ""));
+        assert_eq!(split_long("短的一段"), ["短的一段"]);
+    }
 
     #[test]
     fn character_cards_come_in_as_plain_memories_from_json_and_png() {
@@ -440,6 +466,9 @@ const SOURCES_FILE: &str = "imports/sources.json";
 struct WatchedFile {
     sha256: String,
     batch_id: String,
+    /// 上一轮就没见到它。连续两轮都不在才算真的删了。
+    #[serde(default)]
+    missing: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -475,6 +504,8 @@ pub struct WatchReport {
     pub added: usize,
     pub updated: usize,
     pub erased: usize,
+    /// 这一轮读不全的目录（没挂上、没权限）：里面的往事原样留着。
+    pub unavailable: Vec<String>,
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -504,7 +535,7 @@ impl SharedDaemonCore {
         self.sync_watched_notes()
     }
 
-    /// 重读每个登记的目录：新文件带进来，改了的旧批次抹除、新内容接替，删了的抹除。
+    /// 重读每个登记的目录：新文件带进来，改了的由新内容接替，连续两轮都不在的抹除。
     pub(crate) fn sync_watched_notes(&self) -> Result<WatchReport> {
         let home = self.config.gleanit_home.clone();
         let mut ledger = load_sources(&home);
@@ -512,48 +543,64 @@ impl SharedDaemonCore {
             sources: ledger.sources.keys().cloned().collect(),
             ..WatchReport::default()
         };
-        for (root, source) in &mut ledger.sources {
+        for root in report.sources.clone() {
             let mut files = Vec::new();
-            collect_files(Path::new(root), &mut files);
+            let complete = collect_files(Path::new(&root), &mut files);
+            let known = ledger.sources.entry(root.clone()).or_default();
+            // 读不全，或者原来有东西、现在整个空了：多半是没挂上，不当作删除。
+            if !complete || (files.is_empty() && !known.files.is_empty()) {
+                report.unavailable.push(root);
+                continue;
+            }
             let mut seen = BTreeSet::new();
             for file in files {
                 let key = file.to_string_lossy().into_owned();
+                seen.insert(key.clone());
                 let Ok(bytes) = fs::read(&file) else {
                     continue;
                 };
                 let sha = digest(&bytes);
-                seen.insert(key.clone());
-                let previous = source.files.get(&key).cloned();
-                if previous.as_ref().is_some_and(|p| p.sha256 == sha) {
-                    continue;
+                let source = ledger.sources.entry(root.clone()).or_default();
+                if let Some(entry) = source.files.get_mut(&key) {
+                    entry.missing = false;
+                    if entry.sha256 == sha {
+                        continue;
+                    }
                 }
-                if let Some(old) = &previous {
-                    self.undo_import(&old.batch_id)?;
-                }
+                // 先带进新的、记下账，再抹除旧的：中途断了只会多一份，不会丢。
                 let imported = self.import_notes(std::slice::from_ref(&file), false)?;
-                if imported.added == 0 {
-                    source.files.remove(&key);
-                    continue;
-                }
-                source.files.insert(
-                    key,
-                    WatchedFile {
-                        sha256: sha,
-                        batch_id: imported.batch_id,
-                    },
-                );
-                if previous.is_some() {
-                    report.updated += 1;
+                let previous = if imported.added == 0 {
+                    source.files.remove(&key)
                 } else {
-                    report.added += 1;
+                    source.files.insert(
+                        key,
+                        WatchedFile {
+                            sha256: sha,
+                            batch_id: imported.batch_id,
+                            missing: false,
+                        },
+                    )
+                };
+                save_sources(&home, &ledger)?;
+                match previous {
+                    Some(old) => {
+                        self.undo_import(&old.batch_id)?;
+                        report.updated += 1;
+                    }
+                    None if imported.added > 0 => report.added += 1,
+                    None => {}
                 }
             }
-            let gone: Vec<String> = source
-                .files
-                .keys()
-                .filter(|key| !seen.contains(*key))
-                .cloned()
-                .collect();
+            let source = ledger.sources.entry(root).or_default();
+            let mut gone = Vec::new();
+            for (key, entry) in &mut source.files {
+                if !seen.contains(key) {
+                    if entry.missing {
+                        gone.push(key.clone());
+                    }
+                    entry.missing = true;
+                }
+            }
             for key in gone {
                 if let Some(old) = source.files.remove(&key) {
                     self.undo_import(&old.batch_id)?;

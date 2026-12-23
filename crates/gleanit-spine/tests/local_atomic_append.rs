@@ -266,6 +266,47 @@ fn committed_survives_pack_failure_and_busy_reader_without_claiming_physical_era
 }
 
 #[test]
+fn an_idle_device_does_not_pile_up_checkpoints() -> TestResult {
+    let (_db, mut spine, _sql) = fixture()?;
+    append_plain(&mut spine, 10)?;
+    for now in 201..206 {
+        spine.seal_checkpoint(None, now)?;
+    }
+    assert_eq!(spine.store().list_checkpoints()?.len(), 1);
+    append_plain(&mut spine, 10)?;
+    spine.seal_checkpoint(None, 300)?;
+    assert_eq!(spine.store().list_checkpoints()?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn packs_stay_openable_however_much_is_written_at_once() -> TestResult {
+    let (_db, mut spine, _sql) = fixture()?;
+    spine.set_auto_pack_threshold(usize::MAX);
+    for _ in 0..5 {
+        append_plain(&mut spine, 5 * 1024 * 1024)?;
+    }
+    spine.seal_checkpoint(None, 300)?;
+    let packs = spine.store().list_packfiles()?;
+    assert_eq!(packs.len(), 5, "每包不超过 8 MiB，两条 5 MiB 的事件不同包");
+    for pack in &packs {
+        let key = spine.epoch_ring().current_epoch_key().ok_or("epoch key")?;
+        gleanit_crypto::open_packfile(pack, key)?;
+    }
+    // 一条大到对端解不开的事件，写之前就拒绝，链头不动。
+    let head = spine.store().list_all_events()?.len();
+    assert!(append_plain(&mut spine, gleanit_spine::MAX_EVENT_PAYLOAD_BYTES).is_err());
+    assert_eq!(spine.store().list_all_events()?.len(), head);
+    append_plain(&mut spine, 10)
+}
+
+fn append_plain(spine: &mut SpineEngine<RusqliteWalStore>, bytes: usize) -> TestResult {
+    let payload = format!(r#"{{"kind":"plain","body":"{}"}}"#, "x".repeat(bytes));
+    spine.append_event_atomic(PackCompartment::Core, &payload, Vec::new(), 200)?;
+    Ok(())
+}
+
+#[test]
 fn fix1_busy_checkpoint_alone_marks_committed_pending_with_high_pack_threshold() -> TestResult {
     let (db, mut spine, sql) = fixture()?;
     spine.set_auto_pack_threshold(usize::MAX);

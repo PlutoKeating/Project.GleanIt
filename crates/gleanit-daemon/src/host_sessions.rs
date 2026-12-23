@@ -46,8 +46,6 @@ const TRANSCRIPT_TAIL_BYTES: u64 = 4 * 1024 * 1024;
 const TOOL_TICKET_TTL_MS: u64 = 60 * 1_000;
 /// 同时保留的工具票据上限。
 const MAX_TOOL_TICKETS: usize = 64;
-/// 同一个会话的相处记录，隔这么久才更新一次结束时刻（避免每个回合都写一条事件）。
-const EPISODE_TOUCH_INTERVAL_MS: u64 = 5 * 60 * 1_000;
 /// `glit doctor` 探路时用的会话编号：不登记、不留相处记录。
 pub const PROBE_SESSION_ID: &str = "glit-doctor";
 /// 放在目录里的无痕标记：这个目录及其子目录里的会话整段不留。
@@ -1243,32 +1241,21 @@ impl SharedDaemonCore {
             return;
         };
         let id = format!("ep-{host}-{session_id}");
-        let existing_end = guard
-            .conscience
-            .episodes
-            .iter()
-            .find(|episode| episode.id == id)
-            .map(|episode| episode.ended_at_ms.unwrap_or(episode.started_at_ms));
-        if existing_end.is_some_and(|end| now_ms.saturating_sub(end) < EPISODE_TOUCH_INTERVAL_MS) {
+        if guard.conscience.episodes.iter().any(|e| e.id == id) {
             return;
         }
         let before = guard.conscience.clone();
-        if let Some(episode) = guard.conscience.episodes.iter_mut().find(|e| e.id == id) {
-            episode.ended_at_ms = Some(now_ms);
-        } else {
-            guard.conscience.episodes.push(Episode {
-                id,
-                thread_id: ThreadId::new_v4(),
-                peer_ids: vec![String::from("owner")],
-                channel: format!("host:{host}"),
-                session_id: Some(String::from(session_id)),
-                started_at_ms: started_at_ms.unwrap_or(now_ms),
-                ended_at_ms: Some(now_ms),
-                pressure_flags: Vec::new(),
-                s4_command_source_id: None,
-                pending_cloud_consolidation: false,
-            });
-        }
+        guard.conscience.episodes.push(Episode {
+            id,
+            thread_id: ThreadId::new_v4(),
+            peer_ids: vec![String::from("owner")],
+            channel: format!("host:{host}"),
+            session_id: Some(String::from(session_id)),
+            started_at_ms: started_at_ms.unwrap_or(now_ms),
+            pressure_flags: Vec::new(),
+            s4_command_source_id: None,
+            pending_cloud_consolidation: false,
+        });
         let _ = guard.commit_sea(before, SEA_ACTOR_SYSTEM, "登记了一段相处", now_ms);
     }
 

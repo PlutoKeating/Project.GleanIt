@@ -315,6 +315,44 @@ pub fn restore_from_archive(
             ),
         });
     }
+    // 全部在暂存目录里做完、核对过，再搬进家目录；中途失败什么都不留下，可以直接重来。
+    let staging = glit_home.join(RESTORE_STAGING);
+    let storage = |what: &str, err: &std::io::Error| GleanItError::StorageError {
+        detail: format!("{what}: {err}"),
+    };
+    if staging.exists() {
+        fs::remove_dir_all(&staging).map_err(|e| storage("清不掉上次没做完的恢复", &e))?;
+    }
+    let restored = restore_into(&staging, zip_path, passphrase).and_then(|report| {
+        install_restored(&staging, glit_home)
+            .map_err(|e| storage("恢复好的内容搬不进家目录", &e))?;
+        Ok(report)
+    });
+    let _ = fs::remove_dir_all(&staging);
+    restored
+}
+
+/// 恢复时的暂存目录。
+const RESTORE_STAGING: &str = ".restoring";
+
+/// 把暂存目录里的东西搬进家目录。身份最后搬：它在，才算有一片海。
+fn install_restored(staging: &Path, glit_home: &Path) -> std::io::Result<()> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(staging)? {
+        names.push(entry?.file_name());
+    }
+    names.sort_by_key(|name| name == "identity");
+    for name in names {
+        let target = glit_home.join(&name);
+        if target.is_dir() {
+            fs::remove_dir(&target)?;
+        }
+        fs::rename(staging.join(&name), target)?;
+    }
+    Ok(())
+}
+
+fn restore_into(glit_home: &Path, zip_path: &Path, passphrase: &str) -> Result<RestoreReport> {
     let payload = open_recovery_bundle(zip_path, passphrase)?;
     crate::daemon::write_restored_identity(glit_home, &payload)?;
     if let Some(membership) = &payload.membership_state_json {
@@ -329,10 +367,9 @@ pub fn restore_from_archive(
     for (name, value) in &payload.entry_keys {
         spine.store_mut().put_private_blob(name, value)?;
     }
-    let conscience =
-        journal::replay(&mut spine)?.ok_or_else(|| GleanItError::IntegrityViolation {
-            detail: String::from("导出包里没有他的变更记录，无法恢复。"),
-        })?;
+    let conscience = journal::replay(&spine)?.ok_or_else(|| GleanItError::IntegrityViolation {
+        detail: String::from("导出包里没有他的变更记录，无法恢复。"),
+    })?;
     conscience.verify_signature_and_hashes()?;
     let memories = conscience
         .memories

@@ -2140,7 +2140,7 @@ fn run_bring(args: &[String]) -> Result<()> {
                     println!("不再看 {}。已经带进来的留着。", dir.display());
                 } else {
                     println!(
-                        "会一直看着 {}：每五分钟重读一次，新增的带进来，改了的接替，删了的抹除。",
+                        "会一直看着 {}：每五分钟重读一次，新增的带进来，改了的接替，连续两次都不在的抹除。",
                         dir.display()
                     );
                 }
@@ -2148,6 +2148,11 @@ fn run_bring(args: &[String]) -> Result<()> {
                     "这一次：新增 {} 个文件，更新 {} 个，抹除 {} 个。",
                     report.added, report.updated, report.erased
                 );
+                for path in &report.unavailable {
+                    println!(
+                        "{path} 这次读不全，或者整个空了：可能是没挂上，带进来过的都先留着。真要全部撤掉，用 glit bring --undo <批次>。"
+                    );
+                }
                 Ok(())
             }
             IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),

@@ -182,7 +182,6 @@ fn bounded_budget_refills_after_the_entry_has_been_stable_for_a_consolidation_wi
             channel: String::from("host:claude-code"),
             session_id: Some(format!("s-{idx}")),
             started_at_ms: BASE_MS + idx * HOUR_MS,
-            ended_at_ms: Some(BASE_MS + idx * HOUR_MS + 60_000),
             pressure_flags: Vec::new(),
             s4_command_source_id: Some(format!("cmd-{idx}")),
             pending_cloud_consolidation: false,

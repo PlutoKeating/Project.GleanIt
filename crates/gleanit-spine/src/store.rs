@@ -60,6 +60,12 @@ pub trait MaterializedStore {
         device_id: DeviceId,
         compartment: PackCompartment,
     ) -> Result<Vec<SpineEvent>>;
+    /// 未封包事件的条数与正文总字节数。
+    fn unpacked_size(
+        &self,
+        device_id: DeviceId,
+        compartment: PackCompartment,
+    ) -> Result<(usize, usize)>;
     fn mark_events_packed(
         &mut self,
         device_id: DeviceId,
@@ -181,6 +187,16 @@ impl From<GleanItError> for LocalAppendError {
         Self::NotCommitted(error)
     }
 }
+impl From<LocalAppendError> for GleanItError {
+    fn from(error: LocalAppendError) -> Self {
+        match error {
+            LocalAppendError::NotCommitted(error) => error,
+            LocalAppendError::RecoveryRequired => Self::StorageError {
+                detail: String::from("这次写入的结果不明，请重启守护进程（glit down，再 glit up）"),
+            },
+        }
+    }
+}
 impl std::fmt::Display for LocalAppendError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -230,10 +246,12 @@ fn parse_compartment(s: &str) -> Result<PackCompartment> {
     }
 }
 
-/// 基于 `rusqlite` `journal_mode = WAL` + `FTS5 trigram` 的本地物化存储实现。
+/// 基于 `rusqlite` `journal_mode = WAL` 的本地存储实现。
 pub struct RusqliteWalStore {
     conn: Connection,
     local_append_recovery_required: bool,
+    /// 上一次真删之后预写日志没能截断（有别的读者），下次提交时补上。
+    purge_pending: bool,
 }
 
 impl RusqliteWalStore {
@@ -254,7 +272,7 @@ impl RusqliteWalStore {
             .map_err(sql_err)?;
         conn.execute_batch(
             "
-            PRAGMA synchronous = NORMAL;
+            PRAGMA synchronous = FULL;
             PRAGMA foreign_keys = ON;
 
             CREATE TABLE IF NOT EXISTS device_keys (
@@ -320,7 +338,15 @@ impl RusqliteWalStore {
         Ok(Self {
             conn,
             local_append_recovery_required: false,
+            purge_pending: false,
         })
+    }
+
+    /// 这个连接至今改动过多少行。守护进程是唯一的写者，所以两次读到同一个数，
+    /// 就说明库里什么都没变。
+    #[must_use]
+    pub fn change_count(&self) -> u64 {
+        self.conn.total_changes()
     }
 
     /// 真删的最后一步：把预写日志并回主库并截断。
@@ -455,8 +481,11 @@ impl AtomicLocalAppendStore for RusqliteWalStore {
             .private_changes()
             .iter()
             .any(|c| c.replacement().is_none());
+        if deletes || self.purge_pending {
+            self.purge_pending = self.purge_freed_pages().is_err();
+        }
         Ok(LocalAppendCommit {
-            maintenance_pending: deletes && self.purge_freed_pages().is_err(),
+            maintenance_pending: self.purge_pending,
         })
     }
 }
@@ -819,6 +848,23 @@ impl MaterializedStore for RusqliteWalStore {
             out.push(ev);
         }
         Ok(out)
+    }
+
+    fn unpacked_size(
+        &self,
+        device_id: DeviceId,
+        compartment: PackCompartment,
+    ) -> Result<(usize, usize)> {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(payload_utf8 AS BLOB))), 0)
+                 FROM spine_events
+                 WHERE device_id = ?1 AND compartment = ?2 AND pack_id IS NULL;",
+                params![device_id.to_string(), compartment.as_str()],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .map(|(count, bytes)| (count.unsigned_abs() as usize, bytes.unsigned_abs() as usize))
+            .map_err(sql_err)
     }
 
     fn mark_events_packed(

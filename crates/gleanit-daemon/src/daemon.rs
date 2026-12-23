@@ -634,7 +634,7 @@ fn load_or_init_sovereign_bundle(
         .map_err(|_| GleanItError::StorageError {
             detail: "cannot inspect sovereign identity".into(),
         })?;
-    let persisted = if state_exists {
+    let mut persisted = if state_exists {
         let state: SovereignStateFile = read_json_file(&state_path, "主权身份文件")?;
         let keys: SovereignKeysFile = read_json_file(&keys_path, "密钥文件")?;
         PersistedSovereignState {
@@ -701,7 +701,7 @@ fn load_or_init_sovereign_bundle(
 
     // 良知以脊柱里的变更事件为准。全新安装还没有任何变更事件，先写下出厂良知作基线，从此只追加。
     let adopting = glit_home.join(crate::pair_adopt::ADOPTING_MARKER).exists();
-    let conscience = match journal::replay(&mut spine)? {
+    let conscience = match crate::sea_sync::replay_and_forget(&mut spine)? {
         Some(replayed) => {
             if adopting {
                 let _ = fs::remove_file(glit_home.join(crate::pair_adopt::ADOPTING_MARKER));
@@ -725,8 +725,11 @@ fn load_or_init_sovereign_bundle(
         }
     };
     conscience.verify_signature_and_hashes()?;
-    let graph = SerpentineGraph::from_json_v2(&persisted.graph_json_v2)?;
-    save_sovereign_state(glit_home, &persisted)?;
+    let mut graph = SerpentineGraph::from_json_v2(&persisted.graph_json_v2)?;
+    // 上次可能停在「良知已落盘、索引还没存」之间：开工前先对齐，抹除过的文字不留在快照里。
+    if graph.align_with_conscience(&conscience, now_ms)? || !state_exists {
+        save_graph_snapshot(glit_home, &mut persisted, &graph)?;
+    }
 
     Ok((spine, conscience, graph, persisted))
 }
@@ -1099,7 +1102,7 @@ fn export_sea(
 ) -> Result<bool> {
     let (spine, conscience, graph, persisted) = parts;
     let mut extra = crate::sea_archive::readable_sea_files(conscience);
-    let recoverable = if let Some(passphrase) = passphrase {
+    let recoverable = if let Some(passphrase) = passphrase.filter(|_| options.include_spine_packs) {
         crate::sea_governance::require_owner_passphrase(glit_home, passphrase)?;
         let payload = recovery_payload(
             glit_home,
@@ -1271,6 +1274,8 @@ pub(crate) struct DaemonMutableState {
     pub(crate) graph: SerpentineGraph,
     pub(crate) arbiter: ConscienceArbiter,
     pub(crate) persisted: PersistedSovereignState,
+    /// 内存里的良知与脊柱对齐时，库的改动计数。
+    pub(crate) aligned_at: Option<u64>,
 }
 
 impl DaemonMutableState {
@@ -1284,6 +1289,7 @@ impl DaemonMutableState {
         summary: &str,
         now_ms: u64,
     ) -> Result<Option<u64>> {
+        let was_aligned = self.aligned_at == Some(self.kernel.spine().store().change_count());
         match journal::commit(
             self.kernel.spine_mut(),
             Some(&before),
@@ -1292,7 +1298,12 @@ impl DaemonMutableState {
             summary,
             now_ms,
         ) {
-            Ok(seq) => Ok(seq),
+            Ok(seq) => {
+                if was_aligned {
+                    self.aligned_at = Some(self.kernel.spine().store().change_count());
+                }
+                Ok(seq)
+            }
             Err(err) => {
                 self.conscience = before;
                 Err(err)
@@ -2673,6 +2684,7 @@ impl GleanItDaemon {
                 graph,
                 arbiter,
                 persisted,
+                aligned_at: None,
             }),
             host_sessions: crate::host_sessions::HostSessionRegistry::default(),
             approvals: crate::approvals::ApprovalQueue::default(),
@@ -2732,8 +2744,12 @@ impl GleanItDaemon {
                 Duration::from_secs(300),
                 &shared_core,
                 |core| {
-                    let _ = core.pull_sayit();
-                    let _ = core.sync_watched_notes();
+                    if let Err(error) = core.pull_sayit() {
+                        eprintln!("gleanitd sayit: {error}");
+                    }
+                    if let Err(error) = core.sync_watched_notes() {
+                        eprintln!("gleanitd notes: {error}");
+                    }
                 },
             )?);
         }

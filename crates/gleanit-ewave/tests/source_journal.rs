@@ -67,7 +67,7 @@ fn malformed_signed_source_record_fails_closed() -> TestResult {
         200,
     )?;
     assert!(
-        journal::replay(&mut spine).is_err(),
+        journal::replay(&spine).is_err(),
         "signed source corruption cannot be silently skipped"
     );
     assert!(journal::erased_entries(&spine).is_err());
@@ -149,7 +149,6 @@ fn candidate(before: &Conscience) -> Conscience {
         channel: "synthetic".into(),
         session_id: None,
         started_at_ms: 100,
-        ended_at_ms: None,
         pressure_flags: vec![],
         s4_command_source_id: None,
         pending_cloud_consolidation: false,
@@ -175,7 +174,7 @@ fn receipts_cursors_and_keys_survive_cache_loss_and_legal_revision() -> TestResu
         &source,
         &context(),
     )?)?;
-    assert_eq!(journal::replay(&mut spine)?, Some(after.clone()));
+    assert_eq!(journal::replay(&spine)?, Some(after.clone()));
     let state = journal::replay_sources(&spine)?;
     let device = spine.local_device().device_id();
     assert_eq!(
@@ -221,10 +220,10 @@ fn receipts_cursors_and_keys_survive_cache_loss_and_legal_revision() -> TestResu
     )?)?;
     assert_eq!(spine.store().get_private_blob(&key_name)?, key);
     assert_eq!(
-        journal::entry_history(&mut spine, SeaLayer::Memory, SOURCE_MEMORY.as_str())?.len(),
+        journal::entry_history(&spine, SeaLayer::Memory, SOURCE_MEMORY.as_str())?.len(),
         2
     );
-    assert_eq!(journal::replay(&mut spine)?, Some(revised));
+    assert_eq!(journal::replay(&spine)?, Some(revised));
     for (event, _) in spine.store().list_all_events()? {
         event.verify(spine.local_device().ed25519_public_key())?;
         assert!(!event.payload_utf8.contains("SYNTHETIC-SOURCE-CANARY"));
@@ -332,7 +331,7 @@ fn missing_undeleted_key_is_not_regenerated_and_independent_entry_is_not_claimed
     )?)?;
     let name = journal::entry_key_blob_name(SeaLayer::Memory, SOURCE_MEMORY.as_str());
     spine.store_mut().delete_private_blob(&name)?;
-    let loaded = journal::replay(&mut spine)?.ok_or("baseline missing")?;
+    let loaded = journal::replay(&spine)?.ok_or("baseline missing")?;
     assert!(
         journal::commit_with_source(
             &mut spine,
@@ -556,7 +555,7 @@ fn source_commit_child() -> TestResult {
         HlcTimestamp::from_parts(100, 0, 1),
         RusqliteWalStore::open(&path.join("spine.sqlite"))?,
     )?;
-    let before = journal::replay(&mut spine)?.ok_or("baseline")?;
+    let before = journal::replay(&spine)?.ok_or("baseline")?;
     let after = candidate(&before);
     let receipt = committed(journal::commit_with_source(
         &mut spine,
@@ -613,7 +612,7 @@ fn committed_source_process_kill_retries_original_receipt_without_new_event() ->
         HlcTimestamp::from_parts(100, 0, 1),
         RusqliteWalStore::open(&db.0.join("spine.sqlite"))?,
     )?;
-    let after = journal::replay(&mut spine)?.ok_or("committed conscience")?;
+    let after = journal::replay(&spine)?.ok_or("committed conscience")?;
     assert_eq!(after.memories.len(), 1);
     assert_eq!(after.episodes.len(), 1);
     assert_eq!(
@@ -728,7 +727,7 @@ fn signed_source_cannot_claim_applied_entries_without_their_initial_put() -> Tes
     };
     spine.append_event(PackCompartment::Core, &serde_json::to_string(&event)?, 200)?;
     assert!(journal::replay_sources(&spine).is_err());
-    assert!(journal::replay(&mut spine).is_err());
+    assert!(journal::replay(&spine).is_err());
     Ok(())
 }
 
@@ -766,9 +765,9 @@ fn escaped_signed_json_replays_the_same_body_and_history() -> TestResult {
             .store_mut()
             .put_private_blob(&name, &spine.store().get_private_blob(&name)?.ok_or("key")?)?;
     }
-    assert_eq!(journal::replay(&mut target)?, Some(after));
+    assert_eq!(journal::replay(&target)?, Some(after));
     assert_eq!(
-        journal::entry_history(&mut target, SeaLayer::Memory, SOURCE_MEMORY.as_str())?.len(),
+        journal::entry_history(&target, SeaLayer::Memory, SOURCE_MEMORY.as_str())?.len(),
         1
     );
     Ok(())
@@ -848,6 +847,7 @@ impl MaterializedStore for LostAckStore {
         spine_event_count_and_heads(limit: usize) -> StoreResult<(u64,Vec<SpineEventHead>)>;
         list_all_unpacked_events() -> StoreResult<Vec<(SpineEvent,PackCompartment)>>;
         list_unpacked_events(device: DeviceId, comp: PackCompartment) -> StoreResult<Vec<SpineEvent>>;
+        unpacked_size(device: DeviceId, comp: PackCompartment) -> StoreResult<(usize, usize)>;
         list_packfiles() -> StoreResult<Vec<SealedPackfile>>;
         latest_checkpoint() -> StoreResult<Option<SpineCheckpoint>>;
         list_checkpoints() -> StoreResult<Vec<SpineCheckpoint>>;
@@ -908,7 +908,7 @@ fn unknown_result_cannot_be_bypassed_by_same_instance_deduplication() -> TestRes
         journal::commit_with_source(&mut reopened, &before, &after, &source, &context())?,
         SourceCommit::AlreadyApplied(_)
     ));
-    assert_eq!(journal::replay(&mut reopened)?, Some(after));
+    assert_eq!(journal::replay(&reopened)?, Some(after));
     assert_eq!(reopened.store().list_all_events()?.len(), 2);
     Ok(())
 }
@@ -991,8 +991,8 @@ fn body_id_attack(layer: SeaLayer, deleted: bool) -> TestResult {
         ],
     };
     signed_change(&mut spine, &change)?;
-    assert_integrity(journal::replay(&mut spine));
-    assert_integrity(journal::entry_history(&mut spine, layer, outer));
+    assert_integrity(journal::replay(&spine));
+    assert_integrity(journal::entry_history(&spine, layer, outer));
     Ok(())
 }
 #[test]
@@ -1062,9 +1062,9 @@ fn fix1_duplicate_signed_batch_with_changed_body_is_rejected_by_all_readers() ->
         signed_change(&mut spine, &change)?;
         assert_integrity(journal::replay_sources(&spine));
         assert_integrity(journal::erased_entries(&spine));
-        assert_integrity(journal::replay(&mut spine));
+        assert_integrity(journal::replay(&spine));
         assert_integrity(journal::entry_history(
-            &mut spine,
+            &spine,
             SeaLayer::Memory,
             SOURCE_MEMORY.as_str(),
         ));
@@ -1114,13 +1114,13 @@ fn fix1_exact_sealed_effect_is_applied_once_despite_json_encoding_changes() -> T
     spine
         .append_event(PackCompartment::Core, &serde_json::to_string(&value)?, 600)?
         .verify(spine.local_device().ed25519_public_key())?;
-    assert_eq!(journal::replay(&mut spine)?, Some(after));
+    assert_eq!(journal::replay(&spine)?, Some(after));
     assert_eq!(
-        journal::entry_history(&mut spine, SeaLayer::Memory, SOURCE_MEMORY.as_str())?.len(),
+        journal::entry_history(&spine, SeaLayer::Memory, SOURCE_MEMORY.as_str())?.len(),
         1
     );
     assert_eq!(
-        journal::entry_history(&mut spine, SeaLayer::Episode, SOURCE_EPISODE.as_str())?.len(),
+        journal::entry_history(&spine, SeaLayer::Episode, SOURCE_EPISODE.as_str())?.len(),
         1
     );
     Ok(())
@@ -1350,13 +1350,13 @@ fn fix1_mixed_batch_applies_new_effects_without_reapplying_old_receipt() -> Test
         &next,
         &context(),
     )?)?;
-    assert_eq!(journal::replay(&mut spine)?, Some(candidate));
+    assert_eq!(journal::replay(&spine)?, Some(candidate));
     assert_eq!(
-        journal::entry_history(&mut spine, SeaLayer::Memory, SOURCE_MEMORY.as_str())?.len(),
+        journal::entry_history(&spine, SeaLayer::Memory, SOURCE_MEMORY.as_str())?.len(),
         1
     );
     assert_eq!(
-        journal::entry_history(&mut spine, SeaLayer::Memory, new_entry.id())?.len(),
+        journal::entry_history(&spine, SeaLayer::Memory, new_entry.id())?.len(),
         1
     );
     Ok(())

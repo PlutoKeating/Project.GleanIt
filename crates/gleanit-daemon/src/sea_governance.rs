@@ -836,8 +836,7 @@ impl DaemonMutableState {
             .ok_or_else(|| GleanItError::StorageError {
                 detail: format!("没有找到编号为 {id} 的往事。"),
             })?;
-        let versions =
-            journal::entry_history(self.kernel.spine_mut(), SeaLayer::Memory, &entry.id)?;
+        let versions = journal::entry_history(self.kernel.spine(), SeaLayer::Memory, &entry.id)?;
         let mut history = Vec::new();
         let mut previous: Option<MemoryEntry> = None;
         for version in versions {

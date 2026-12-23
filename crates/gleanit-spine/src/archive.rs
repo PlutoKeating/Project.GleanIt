@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gleanit_crypto::{
     AccountRootKey, EpochKey, MemberOperation, PackCompartment, SealedManifestEnvelope,
@@ -105,6 +105,27 @@ pub fn export_zip_archive_with<S: MaterializedStore>(
         })?;
     }
 
+    // 写完整了才换上去：中途失败时，原来那份备份还在。
+    let mut partial = zip_path.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    let written = write_zip_archive(engine, &partial, options, extra_files).and_then(|()| {
+        std::fs::rename(&partial, zip_path).map_err(|e| GleanItError::StorageError {
+            detail: format!("导出写好了，但放不到 {}: {e}", zip_path.display()),
+        })
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    written
+}
+
+fn write_zip_archive<S: MaterializedStore>(
+    engine: &SpineEngine<S>,
+    zip_path: &Path,
+    options: ZipExportOptions,
+    extra_files: &[(String, Vec<u8>)],
+) -> Result<()> {
     let file = File::create(zip_path).map_err(|e| GleanItError::StorageError {
         detail: format!("创建 ZIP 归档文件失败: {e}"),
     })?;
@@ -161,10 +182,13 @@ pub fn export_zip_archive_with<S: MaterializedStore>(
         write_zip_entry(&mut writer, ".gleanit-spine/manifest.json", &envelope_bytes)?;
     }
 
-    writer.finish().map_err(|e| GleanItError::StorageError {
-        detail: format!("收尾写入 ZIP 归档失败: {e}"),
-    })?;
-    Ok(())
+    writer
+        .finish()
+        .map_err(std::io::Error::other)
+        .and_then(|file| file.sync_all())
+        .map_err(|e| GleanItError::StorageError {
+            detail: format!("收尾写入 ZIP 归档失败: {e}"),
+        })
 }
 
 /// 读出归档里的一个文件；没有这个文件时返回 `None`。

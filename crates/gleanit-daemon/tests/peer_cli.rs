@@ -496,6 +496,10 @@ fn watch(home: &Home, text: &str) -> TestResult {
     let notes = home.0.join("notes");
     io_context("watch_create_notes", fs::create_dir_all(&notes))?;
     io_context("watch_write_note", fs::write(notes.join("note.md"), text))?;
+    io_context(
+        "watch_write_note",
+        fs::write(notes.join("other.md"), "这一篇一直都在，不参与核对。"),
+    )?;
     let output = io_context(
         "bring_watch_spawn_output",
         home.command(&["bring"]).arg("--watch").arg(notes).output(),
@@ -678,18 +682,21 @@ fn four_default_cli_peers_pair_in_either_direction_and_converge_actual_edges_and
         fs::remove_file(homes[0].0.join("notes/note.md")),
     )?;
     eprintln!("[peer-cli] stage=erase_import");
-    assert!(
-        io_context(
-            "erase_watch_spawn_output",
-            homes[0]
-                .command(&["bring"])
-                .arg("--watch")
-                .arg(homes[0].0.join("notes"))
-                .output()
-        )?
-        .status
-        .success()
-    );
+    // 连续两轮都不在，才算删了。
+    for _ in 0..2 {
+        assert!(
+            io_context(
+                "erase_watch_spawn_output",
+                homes[0]
+                    .command(&["bring"])
+                    .arg("--watch")
+                    .arg(homes[0].0.join("notes"))
+                    .output()
+            )?
+            .status
+            .success()
+        );
+    }
     eprintln!("[peer-cli] stage=erase_convergence");
     until(Duration::from_secs(40), || {
         for home in homes.iter() {
