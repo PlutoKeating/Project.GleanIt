@@ -24,17 +24,6 @@ dependencies = [
 
 [[package]]
 name = "aes"
-version = "0.8.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b169f7a6d4742236a0a00c541b845991d0ac43e546831af1249753ab4c3aa3a0"
-dependencies = [
- "cfg-if",
- "cipher 0.4.4",
- "cpufeatures 0.2.17",
-]
-
-[[package]]
-name = "aes"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc0fc36d7440d015b45468ba08a21e80e056ebbd014c611c6298bb7503e04bd1"
@@ -51,7 +40,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f2b8006a0c83f52b62ba44a97b58bf76fe2f70a329e588f67f89691d93d498f"
 dependencies = [
  "aead 0.6.1",
- "aes 0.9.4",
+ "aes",
  "cipher 0.5.2",
  "ctr",
  "ctutils",
@@ -903,7 +892,7 @@ version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b2c7b707106416bb46237cf25b702975015079fc5fa8791232b639bc4619c2de"
 dependencies = [
- "aes 0.9.4",
+ "aes",
  "aes-gcm",
  "arrayvec",
  "aws-lc-rs",
@@ -1430,7 +1419,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-crypto"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "argon2",
  "blake3",
@@ -1453,9 +1442,8 @@ dependencies = [
 
 [[package]]
 name = "gleanit-daemon"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
- "aes 0.8.4",
  "base64 0.22.1",
  "blake3",
  "futures-util",
@@ -1489,7 +1477,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-desktop"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "gleanit-daemon",
  "gtk4",
@@ -1503,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-ewave"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -1519,7 +1507,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-fabric"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -1552,7 +1540,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-harness"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "blake3",
  "gleanit-crypto",
@@ -1575,7 +1563,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-install"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -1590,7 +1578,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-kernel"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -1605,7 +1593,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-sandbox"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "blake3",
  "gleanit-crypto",
@@ -1620,7 +1608,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-sandbox-mxc"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "gleanit-sandbox",
  "mxc-sdk",
@@ -1629,7 +1617,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-spine"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "blake3",
  "gleanit-crypto",
@@ -1644,7 +1632,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-tray"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "ksni",
  "native-windows-derive",
@@ -1654,7 +1642,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-types"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3763,7 +3751,7 @@ version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "298554811ee24adbfee0bf8628c2e220989543c83c55c3869437dc1f3a43e340"
 dependencies = [
- "aes 0.9.4",
+ "aes",
  "aes-gcm",
  "ctr",
  "dimpl",

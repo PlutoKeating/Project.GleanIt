@@ -4,10 +4,6 @@ GleanIt 的安装包用共用发行工具 `@plutokeating/release-kit`（规范 v
 
 各版本说明见 [CHANGELOG.md](../CHANGELOG.md)。
 
-## 3.0.0 升级提示
-
-安装包随附根目录 `LICENSE`。先部署支持 `gleanit/presence/v2` 和 `GET /api/stun` 的 API。WebRTC 直连只支持 IPv4，与 2.3.x 不互通。全部设备升级后重新执行 `glit login` 并配对。自托管使用可重复的 `--stun HOST:PORT`。
-
 ## 1. 发行配置
 
 | 文件 | 内容 |
@@ -15,7 +11,7 @@ GleanIt 的安装包用共用发行工具 `@plutokeating/release-kit`（规范 v
 | [`release-kit.json`](../release-kit.json) | 产品 `gleanit`、正式域、源码仓与存档仓、两个平台 `linuxx64` / `linuxarm64`（`tar` 格式，主程序 `glit`，安装脚本 `/install`）、构建命令、SBOM 登记的锁文件、签名清单公钥 |
 | [`release.json`](../release.json) | 本次发行：版本、`versionCode`（主×10000+次×100+修订）、日期与说明。不写包的大小与摘要 |
 | [`scripts/releases/check.mjs`](../scripts/releases/check.mjs) | 发版前核对：版本等于 `Cargo.toml` 的 workspace 版本；`versionCode` 符合规则；`scripts/install.sh`、`crates/gleanit-install` 与 `release-kit.json` 的公钥相同 |
-| [`scripts/releases/linux.sh`](../scripts/releases/linux.sh) | 一个架构的构建：cargo-zigbuild 以 glibc 2.36 为下限构建四个程序（arm64 交叉编译），连同 Web 治理面、图标、`LICENSE` 与 `VERSION` 打成 `gleanit-<版本>-linux-<架构>.tar.gz`。固定版本的 zig 与 cargo-zigbuild 装在被忽略的 `target/release-tools` |
+| [`scripts/releases/linux.sh`](../scripts/releases/linux.sh) | 一个架构的构建：cargo-zigbuild 以 glibc 2.36 为下限构建四个程序（arm64 交叉编译），连同 网页管理页、图标、`LICENSE` 与 `VERSION` 打成 `gleanit-<版本>-linux-<架构>.tar.gz`。固定版本的 zig 与 cargo-zigbuild 装在被忽略的 `target/release-tools` |
 
 ## 2. 信任根与凭据
 
@@ -66,22 +62,7 @@ GleanIt 的安装包用共用发行工具 `@plutokeating/release-kit`（规范 v
 
 `scripts/tests/install_resolution.fixture.sh` 用回环服务器扮演 release-kit 来源，列出每种情形的响应与请求序列；从仓库根运行 `bash scripts/tests/install_verify_sig.test.sh`。更严格的 Linux 验收运行 `bash scripts/tests/install_network.test.sh`：只启用 loopback，并记录和检查整棵进程树的 IP 目的地（需 unshare、ip、strace）。成功须验签并执行本地安全包的版本检查；跳转、传输、验签、摘要错误不得改装、换源或换版本。
 
-### 发行联合验收
-
-从最终集成提交执行，当前未验。记录最终 commit、writer commit、两版签名清单的 commit 行和摘要、索引 generation/sequence、实测架构与退出码；不要用以前分支的结果代替。
-
-本地集成基线 `a647eadb` 已含 reader、installer、主题和发行生产者；本次合入 writer `35115de9` 并接入独立的 R2 job。未合入并行的设备、行为或传输分支。集中验收按[逐面主题清单](../packages/design-system/THEME-QA.md)补录深色与晨光偏好、官网安装命令及断开公网后的本机治理面；GitHub 留档不作为运行时下载源。
-
-1. **离线夹具与构建入口**：Linux、Node 24/npm、Bash、curl 和 GNU wget、Python 3、tar、OpenSSL（Ed25519）、Perl、sha256sum、util-linux（flock/unshare）、iproute2、strace；需要允许用户及网络命名空间，能运行本地 workerd。先准备锁定依赖，从最终提交的仓库根执行（均不部署）：
-
-   ```bash
-   bash scripts/tests/official_release_final.sh
-   ```
-
-   `build:pages` 只构建，产物测试是 `test:pages`；`build:worker` 含 workerd/R2 安装夹具及打包 dry-run。网络门禁包住整个安装器套件；退出 77 表示环境阻塞，不能算通过。夹具使用临时测试钥及安全桩 `glit`，不能证明真实发行包可装。
-
-
-2. **从用户入口验收**：GET `/install` 须为 200 明文、逐字节等于源码。分别在 x64、arm64 的一次性 Linux 环境中，用该响应安装，禁止对外网出站，不设置测试公钥、`GLIT_RELEASE_BASE` 或伪造架构；用隔离 HOME、`GLIT_SKIP_SERVICE=1 GLIT_SKIP_CONNECT=1`。对照原始清单，在下载页和终端核对默认 stable、显式 preview、当前槽内 tag 钉版，记录实际 `glit --version`。只有清单确认该架构缺包或空槽才允许默认补位，并须报实际版本和原因；无相应实包的架构不得记为安装通过。核对响应字节摘要、Ed25519 签名、Range 续传、每次请求的目标；不允许 GitHub/npm/旧域回源或跳转。撤回一个槽后该 tag 应返回 404；在隔离桶中模拟缺件应返回 503，不补位、不修改已安装版本。实包、原生执行环境、writer 或绑定未就绪时保留未验项；只在全部完成后申请生产切换。
+发版脚本与安装脚本的离线检查：`bash scripts/tests/official_release_final.sh`（退出 77 表示环境不满足，不算通过）。
 
 ## 5. 验证签名（任何人、不依赖 GitHub 账号）
 
@@ -114,8 +95,6 @@ grep -cx "commit [0-9a-f]\{40\} $TAG" SHA256SUMS   # 必须输出 1：清单属�
 grep "  $ASSET\$" SHA256SUMS > "$ASSET.sha256"
 sha256sum -c "$ASSET.sha256"      # macOS: shasum -a 256 -c "$ASSET.sha256"
 ```
-
-顺序必须是**先验签、再核哈希**：反过来的话，不可信的清单就能定义「什么算正确」。
 
 顺序必须是**先验签、再核哈希**：反过来的话，不可信的清单就能定义「什么算正确」。
 
