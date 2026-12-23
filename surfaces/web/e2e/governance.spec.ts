@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
-// 治理面在真实 Chromium 里的验收：假守护进程按契约应答，写操作真的改它内存里的数据。
+// 管理页在真实 Chromium 里的验收：假守护进程按契约应答，写操作真的改它内存里的数据。
 
 const PASSPHRASE = "mock-passphrase";
 const VIEWS = ["", "self", "user", "us", "memories", "baseline", "hosts", "devices", "audit"] as const;
@@ -114,7 +114,7 @@ test.describe("握手与骨架", () => {
     await open(page, "hosts");
     const current = page.locator('nav a[aria-current="page"]');
     await expect(current).toHaveCount(1);
-    await expect(current).toContainText("宿主");
+    await expect(current).toContainText("工具");
     const edge = await current.evaluate((element) => {
       const style = getComputedStyle(element);
       return {
@@ -157,7 +157,7 @@ test.describe("握手与骨架", () => {
 });
 
 test.describe("九个视图的主路径", () => {
-  test("总览：他的名字、相处第几天，和三格——宿主、等你的事、同步", async ({ page }) => {
+  test("总览：他的名字、相处第几天，和三格——编程工具、等你的事、同步", async ({ page }) => {
     await open(page);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Ehecatl");
     await expect(page.locator('[data-role="days-together"]')).toHaveText("相处第 214 天");
@@ -382,13 +382,13 @@ test.describe("九个视图的主路径", () => {
     await expect(page.locator('[data-live="polite"]')).toHaveText("已签署，1 条底线自现在起生效。");
   });
 
-  test("宿主：每个宿主一行四格；通的冰蓝，不通的琥珀并写明下一步", async ({ page }) => {
+  test("编程工具：每个编程工具一行四格；通的冰蓝，不通的琥珀并写明下一步", async ({ page }) => {
     await open(page, "hosts");
     const checks = page.locator('[data-host="codex"] [data-role="host-checks"] > .gleanit-cell');
     await expect(checks).toHaveCount(4);
     const ys = await checks.evaluateAll((cells) => cells.map((cell) => Math.round(cell.getBoundingClientRect().y)));
     expect(new Set(ys).size).toBe(1);
-    await expect(checks.locator("h3")).toHaveText(["送核心", "送往事", "收信号", "压缩后不丢"]);
+    await expect(checks.locator("h3")).toHaveText(["送核心", "送往事", "收新事", "压缩后不丢"]);
 
     const failing = page.locator('[data-host="codex"] [data-check="signal"]');
     await expect(failing.locator(".gleanit-state")).toHaveText("不通");
@@ -399,7 +399,7 @@ test.describe("九个视图的主路径", () => {
     await expect(passing.locator(".gleanit-state")).toHaveCSS("color", "rgb(144, 151, 245)");
 
     await failing.locator(".gleanit-pick").click();
-    await expect(provenance(page).locator('[data-role="provenance-title"]')).toHaveText("Codex · 收信号");
+    await expect(provenance(page).locator('[data-role="provenance-title"]')).toHaveText("Codex · 收新事");
     await expect(provenance(page)).toContainText("下一步");
     // 装了没接上、没装：各只占一行，不铺四格。
     await expect(page.locator('[data-host="opencode"]')).toContainText("未接上");
@@ -682,7 +682,7 @@ test.describe("状态", () => {
       ["us", "commitments-empty", "你们还没有共同的承诺"],
       ["memories", "memories-empty", "他还没有任何往事"],
       ["baseline", "baseline-empty", "你还没有写下底线"],
-      ["hosts", "hosts-empty", "他还没有住进任何宿主"],
+      ["hosts", "hosts-empty", "还没有接上任何编程工具"],
       ["devices", "devices-only-this", "他只在这台设备上"],
       ["audit", "audit-empty", "还没有任何写入"],
     ];
@@ -699,7 +699,7 @@ test.describe("状态", () => {
     }
   });
 
-  test("守护进程中途联系不上：保留上一次的内容，导航上方一行琥珀色状态词，写动作不可用；恢复后自己接上", async ({
+  test("后台程序中途联系不上：保留上一次的内容，导航上方一行琥珀色状态词，写动作不可用；恢复后自己接上", async ({
     page,
   }) => {
     await open(page, "user");
@@ -714,7 +714,7 @@ test.describe("状态", () => {
 
     const status = page.locator('[data-role="daemon-status"]');
     await expect(status).toBeVisible();
-    await expect(status.locator(".gleanit-state")).toHaveText("联系不上守护进程");
+    await expect(status.locator(".gleanit-state")).toHaveText("联系不上后台程序");
     await expect(status.locator(".gleanit-state")).toHaveCSS("color", "rgb(229, 160, 61)");
     await expect(status).toContainText("glit up");
     // 它在导航入口的上方。
@@ -742,7 +742,7 @@ test.describe("状态", () => {
     await page.goto("/#/memories");
     await expect(page.locator('#app[data-boot="ready"]')).toBeVisible();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("往事");
-    await expect(page.locator('[data-situation="unreachable"]')).toContainText("联系不上本机的守护进程");
+    await expect(page.locator('[data-situation="unreachable"]')).toContainText("联系不上本机的后台程序");
     await expect(page.locator('[data-role="daemon-status"]')).toBeVisible();
 
     await page.unroute("**/auth/local");
@@ -753,12 +753,12 @@ test.describe("状态", () => {
 
   test("接口返回错误：写明代码和原因，可以重试", async ({ page, request }) => {
     await request.post("/__mock/fail", {
-      data: { method: "sea_devices", code: "STORAGE_ERROR", detail: "脊柱暂时读不出来。" },
+      data: { method: "sea_devices", code: "STORAGE_ERROR", detail: "记录暂时读不出来。" },
     });
     await open(page, "devices");
     const situation = page.locator('[data-situation="failed"]');
     await expect(situation).toContainText("这一页没有读出来");
-    await expect(situation).toContainText("脊柱暂时读不出来。");
+    await expect(situation).toContainText("记录暂时读不出来。");
     await expect(situation).toContainText("STORAGE_ERROR");
     await expect(page.locator("#app")).toHaveAttribute("data-connection", "online");
     await situation.locator('[data-role="situation-action"]').click();
@@ -785,11 +785,11 @@ test.describe("状态", () => {
   test("写操作失败：就地写明原因并播报，原来的内容不动", async ({ page, request }) => {
     await open(page, "memories");
     await request.post("/__mock/fail", {
-      data: { method: "sea_entry_mute", code: "STORAGE_ERROR", detail: "脊柱暂时写不进去。" },
+      data: { method: "sea_entry_mute", code: "STORAGE_ERROR", detail: "记录暂时写不进去。" },
     });
     await page.locator('[data-role="memory-detail"] [data-action="mute"]').click();
-    await expect(page.locator('[data-role="entry-error"]')).toHaveText("没有改成：脊柱暂时写不进去。");
-    await expect(page.locator('[data-live="assertive"]')).toHaveText("没有改成：脊柱暂时写不进去。");
+    await expect(page.locator('[data-role="entry-error"]')).toHaveText("没有改成：记录暂时写不进去。");
+    await expect(page.locator('[data-live="assertive"]')).toHaveText("没有改成：记录暂时写不进去。");
     await expect(page.locator('[data-entry="mem-001"] [data-mark="muted"]')).toHaveCount(0);
     await expect(page.locator('[data-role="provenance-recent"]')).toHaveCount(0);
   });

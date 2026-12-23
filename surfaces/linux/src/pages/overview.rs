@@ -66,13 +66,16 @@ impl OverviewPage {
     fn hosts_cell(&self, hosts: &[OverviewHost], now: u64) -> gtk::Widget {
         if hosts.is_empty() {
             let note = hbox(6);
-            note.append(&text("他还没有住进任何宿主。在终端运行", &["gleanit-body"]));
+            note.append(&text(
+                "还没有接上任何编程工具。在终端运行",
+                &["gleanit-body"],
+            ));
             let holder = vbox(10);
             holder.append(&note);
             holder.append(&code_chip("glit connect"));
-            holder.append(&text("把他接进去。", &["gleanit-body"]));
+            holder.append(&text("接上。", &["gleanit-body"]));
             return Self::cell(
-                "宿主",
+                "工具",
                 state_word(Tone::Amber, "还没有"),
                 &[
                     holder.upcast(),
@@ -108,7 +111,7 @@ impl OverviewPage {
             ));
         }
         Self::cell(
-            "宿主",
+            "工具",
             state,
             &[
                 list.upcast(),

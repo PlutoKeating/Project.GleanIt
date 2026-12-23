@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
-//! 治理面的同源托管：静态资源 + `/auth/local` + `/health` + `POST /rpc`。
-//! 使用真实守护进程与真实回环 TCP；治理面只有请求/响应，没有长连接。
+//! 管理页的同源托管：静态资源 + `/auth/local` + `/health` + `POST /rpc`。
+//! 使用真实守护进程与真实回环 TCP；管理页只有请求/响应，没有长连接。
 
 mod common;
 

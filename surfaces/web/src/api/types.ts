@@ -1,4 +1,4 @@
-// 治理面与守护进程之间的载荷（docs/GOVERNANCE_SURFACE.md 第 3 节）。时间一律是毫秒时间戳。
+// 管理页与守护进程之间的载荷（docs/GOVERNANCE_SURFACE.md 第 3 节）。时间一律是毫秒时间戳。
 
 export type SyncState = "local-only" | "synced" | "behind";
 

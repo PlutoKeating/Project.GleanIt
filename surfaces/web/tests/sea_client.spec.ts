@@ -221,7 +221,7 @@ describe("类型化客户端：失败的三种样子", () => {
     });
   });
 
-  it("守护进程不认识这个方法时是「接口未就绪」，不是普通错误", async () => {
+  it("后台程序不认识这个方法时是「接口未就绪」，不是普通错误", async () => {
     const denied = scripted(() =>
       Response.json(
         { kind: "error", data: { code: "PERMISSION_DENIED", detail: "该方法不允许经 Web 控制台调用" } },

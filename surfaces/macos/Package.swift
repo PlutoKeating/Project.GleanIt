@@ -9,7 +9,7 @@ let package = Package(
         .executable(name: "GleanItMac", targets: ["GleanItMac"]),
     ],
     targets: [
-        // 最小治理外壳：一个说明窗口 + 打开本机治理面的按钮，没有对话、输入框或流。
+        // 最小窗口：一个说明窗口 + 打开本机管理页的按钮，没有对话、输入框或流。
         .executableTarget(
             name: "GleanItMac",
             swiftSettings: [.swiftLanguageMode(.v6)]

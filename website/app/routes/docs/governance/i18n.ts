@@ -10,7 +10,7 @@ export const messages: Messages = {
         { kind: "figure", id: "governance" },
         { kind: "h2", id: "open", text: "打开" },
         { kind: "cmd", head: "Terminal", text: "glit open" },
-        { kind: "p", text: "它在本机打开。这是低频而郑重的地方：看他是谁，签下不许变的事。日常的动作都在宿主里，一句话就够，见[在宿主里怎么用](/docs/guide/in-host)。" },
+        { kind: "p", text: "它在本机打开。平时不用常来：想看看他是谁、签下不许变的事时再打开。日常的事在编程工具里说一句话就够，见[在编程工具里怎么用](/docs/guide/in-host)。" },
         { kind: "h2", id: "pages", text: "六页" },
         {
           kind: "rail",

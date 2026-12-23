@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! 时间与数字的写法：阿拉伯数字、固定格式，与 Web 治理面的 `ui/format.ts` 同构。
+//! 时间与数字的写法：阿拉伯数字、固定格式，与 Web 管理页的 `ui/format.ts` 同构。
 
 use gtk::glib;
 use gtk4 as gtk;

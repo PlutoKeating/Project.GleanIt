@@ -2,7 +2,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
 //! 新手验收回归：
-//! 1. `glit up` 不打印任何地址，只把人引向宿主；`glit open` 在无桌面时打印治理面的地址并以 0 退出；
+//! 1. `glit up` 不打印任何地址，只把人引向宿主；`glit open` 在无桌面时打印管理页的地址并以 0 退出；
 //! 2. 宿主没有任何登录凭据时，`glit delegate` 返回单前缀的 `MODEL_NOT_CONFIGURED`，并**绝不**向上游发请求；
 //! 3. 自家对话入口 `glit chat` 已不存在。
 //!
@@ -168,11 +168,11 @@ fn glit_open_prints_console_url_and_unconfigured_chat_is_typed_without_upstream_
         "glit up must not print a console URL: {up_stdout}"
     );
     assert!(
-        up_stdout.contains("打开你的宿主"),
+        up_stdout.contains("打开你的编程工具"),
         "glit up must point the user at their host: {up_stdout}"
     );
 
-    // 治理面只在用户主动要看时才打开：`glit open` 在无桌面时打印它的地址，并以 0 退出。
+    // 管理页只在用户主动要看时才打开：`glit open` 在无桌面时打印它的地址，并以 0 退出。
     let open_out = run_glit(&glit, home.path(), &glit_home, &["open"])?;
     assert!(
         open_out.status.success(),

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
-//! 治理面验收测试：Linux 纯原生桌面端的 ELF 动态链接合规，以及「只看和签」的治理面——
+//! 管理页验收测试：Linux 纯原生桌面端的 ELF 动态链接合规，以及「只看和签」的管理页——
 //! 九页都能从真实守护进程读出、没有给他发一句话的输入框、守护进程不在线时整页保留上一次的内容、
 //! 写动作（改、不主动提、抹除、签署、迎合）真的落到守护进程、token 与样式层不漂移。
 //! GTK 必须跑在进程主线程里，所以每个需要窗口的用例都由父测试以 `xvfb` 子进程驱动。
@@ -300,7 +300,7 @@ fn wait_for_daemon_runtime(home: &Path) {
 fn start_real_daemon(home: &Path) -> gleanit_daemon::DaemonHandle {
     let mut config = DaemonConfig::new(home.to_path_buf());
     config.discovery_search_paths = Some(Vec::new());
-    let daemon = GleanItDaemon::start(config).expect("真实守护进程启动");
+    let daemon = GleanItDaemon::start(config).expect("真实后台程序启动");
     wait_for_daemon_runtime(home);
     daemon
 }
@@ -613,12 +613,12 @@ fn public_brand_is_gleanit_and_internal_identifiers_stay() {
     let pages = read("src/pages/mod.rs");
     assert!(
         pages.contains("把 GleanIt 升级到最新版本。"),
-        "治理面帮助文字仍在使用旧公开名"
+        "管理页帮助文字仍在使用旧公开名"
     );
 
     let desktop = read("resources/org.gleanit.Desktop.desktop");
     assert!(desktop.lines().any(|line| line.trim() == "Name=GleanIt"));
-    assert!(desktop.contains("GleanIt 个人主权助手"));
+    assert!(desktop.contains("GleanIt：让你的 Agent 记得住事"));
     assert!(desktop.contains("Exec=gleanit-desktop"));
     assert!(desktop.contains("Icon=org.gleanit.Desktop"));
 
@@ -1159,7 +1159,7 @@ fn bundled_fonts_are_present_with_their_licenses() {
 }
 
 // ---------------------------------------------------------------------------
-// 4. 治理面子进程探针（xvfb + 真实守护进程）
+// 4. 管理页子进程探针（xvfb + 真实守护进程）
 // ---------------------------------------------------------------------------
 
 fn find_named(root: &impl IsA<gtk::Widget>, name: &str) -> Option<gtk::Widget> {
@@ -1765,7 +1765,7 @@ fn probe_outage(out: &Path) -> serde_json::Value {
     let user_text_after = visible_text(&user);
     // 一页从没读过：整页是联系不上的状态版面。
     shell.navigate(PageKey::Hosts);
-    let hosts = shell.page(PageKey::Hosts).expect("宿主页").root();
+    let hosts = shell.page(PageKey::Hosts).expect("编程工具页").root();
     let hosts_unreachable = wait_for_any(&hosts, &["situation-unreachable"], 6_000);
     if let Some(dir) = shots_dir() {
         let _ = fs::create_dir_all(&dir);
@@ -1922,7 +1922,7 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
                 requests.read_failure.fetch_add(1, Ordering::AcqRel);
                 Some(IpcResponse::Error {
                     code: String::from("STORAGE_ERROR"),
-                    detail: String::from("脊柱暂时读不出来。"),
+                    detail: String::from("记录暂时读不出来。"),
                 })
             }
             IpcRequest::SeaUser => {
@@ -1964,7 +1964,7 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
                 requests.device_revoke.fetch_add(1, Ordering::AcqRel);
                 Some(IpcResponse::Error {
                     code: String::from("STORAGE_ERROR"),
-                    detail: String::from("脊柱暂时写不进去。"),
+                    detail: String::from("记录暂时写不进去。"),
                 })
             }
             IpcRequest::SeaDeviceRevoke { .. } => {
@@ -2035,7 +2035,7 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     let read_marker = wait_for_any(&audit, &["situation-failed"], 4_000);
     let mounted_read_failure = read_marker
         && visible_text(&audit).contains("读取失败")
-        && visible_text(&audit).contains("脊柱暂时读不出来")
+        && visible_text(&audit).contains("记录暂时读不出来")
         && named_button_has_accessible_identity(&audit, "situation-retry", "重试");
     captures &= capture("read-failure");
 
@@ -2070,7 +2070,7 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     captures &= capture("offline");
 
     shell.navigate(PageKey::Hosts);
-    let hosts = shell.page(PageKey::Hosts).expect("宿主页").root();
+    let hosts = shell.page(PageKey::Hosts).expect("编程工具页").root();
     let host_loaded = wait_for_any(&hosts, &["host-checks"], 4_000);
     app::pump_events(100);
     let write_control_restored =
@@ -2109,7 +2109,7 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     let secret_set = set_editable(&window, "confirm-passphrase", "synthetic-passphrase");
     let first_confirmed = click_named(&window, "confirm-ok");
     let failure_shown =
-        app::pump_until(4_000, || visible_text(&window).contains("脊柱暂时写不进去"));
+        app::pump_until(4_000, || visible_text(&window).contains("记录暂时写不进去"));
     let device_revoke_failed = device_loaded
         && revoke_clicked
         && secret_set
@@ -2134,7 +2134,7 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
     shell.navigate(PageKey::Hosts);
     let host_text = visible_text(&hosts);
     let host_status = host_loaded
-        && ["送核心", "送往事", "收信号", "压缩后不丢", "通", "不通"]
+        && ["送核心", "送往事", "收新事", "压缩后不丢", "通", "不通"]
             .iter()
             .all(|text| host_text.contains(text));
 
@@ -2202,7 +2202,7 @@ fn governance_child_probe() {
         "contract-morning" => probe_contract(&out_path, true),
         other => serde_json::json!({ "ok": false, "error": format!("未知模式 {other}") }),
     };
-    fs::write(&out_path, report.to_string()).expect("写入治理面探针报告");
+    fs::write(&out_path, report.to_string()).expect("写入管理页探针报告");
 }
 
 /// 起真实守护进程并播种一片合成的海。
@@ -2274,7 +2274,7 @@ fn run_gov_child(
         .and_then(|raw| serde_json::from_slice(&raw).ok())
         .unwrap_or_else(|| {
             panic!(
-                "治理面探针没有写出报告: status={:?}\nstdout={}\nstderr={}",
+                "管理页探针没有写出报告: status={:?}\nstdout={}\nstderr={}",
                 output.status,
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
@@ -2293,7 +2293,7 @@ fn page_text<'a>(report: &'a serde_json::Value, slug: &str) -> &'a str {
     report["pages"][slug]["text"].as_str().unwrap_or_default()
 }
 
-/// 治理面里唯一允许存在的可编辑控件，以及它们各自的用途。
+/// 管理页里唯一允许存在的可编辑控件，以及它们各自的用途。
 /// 其中没有任何一个是「对他说一句话」。
 const ALLOWED_EDITABLES: [&str; 3] = ["memory-search", "sign-passphrase", "sign-passphrase-repeat"];
 
@@ -2369,7 +2369,7 @@ fn assert_governance_read(report: &serde_json::Value, narrow: bool) {
     assert!(overview.contains("青羽"), "总览要写他的名字: {overview}");
     assert!(overview.contains("相处第"), "{overview}");
     assert!(
-        overview.contains("等你的事") && overview.contains("同步") && overview.contains("宿主"),
+        overview.contains("等你的事") && overview.contains("同步") && overview.contains("工具"),
         "{overview}"
     );
     assert!(
@@ -2394,7 +2394,7 @@ fn assert_governance_read(report: &serde_json::Value, narrow: bool) {
     assert!(baseline.contains("待签署"), "{baseline}");
     let hosts = page_text(report, "hosts");
     assert!(
-        hosts.contains("重新体检") || hosts.contains("他还没有住进任何宿主"),
+        hosts.contains("重新体检") || hosts.contains("还没有接上任何编程工具"),
         "{hosts}"
     );
     let devices = page_text(report, "devices");
@@ -2529,7 +2529,7 @@ fn nine_pages_read_from_a_real_daemon_without_any_chat_input_at_wide_and_narrow_
         "{}",
         brief(&narrow)
     );
-    daemon.shutdown().expect("关闭守护进程");
+    daemon.shutdown().expect("关闭后台程序");
 }
 
 #[test]
@@ -2578,7 +2578,7 @@ fn every_write_in_the_governance_surface_reaches_the_daemon() {
     }
 
     let value = |request: &IpcRequest| -> serde_json::Value {
-        serde_json::to_value(client.call(request).expect("调用守护进程")).expect("序列化")
+        serde_json::to_value(client.call(request).expect("调用后台程序")).expect("序列化")
     };
     // 改：新的一条接替旧的，写着是你改的。
     let edited = value(&IpcRequest::SeaMemories {
@@ -2622,9 +2622,9 @@ fn every_write_in_the_governance_surface_reaches_the_daemon() {
     let floor = us["data"]["focus"]["floor_self"].as_f64().unwrap_or(0.0);
     assert!(
         (us_weight - 0.6_f64.min(1.0 - floor)).abs() < 0.011,
-        "迎合权重没有落到守护进程: {us}"
+        "迎合权重没有落到后台程序: {us}"
     );
-    daemon.shutdown().expect("关闭守护进程");
+    daemon.shutdown().expect("关闭后台程序");
 }
 
 #[test]
@@ -2665,7 +2665,7 @@ fn without_a_daemon_every_page_degrades_to_one_amber_line_and_a_next_step() {
         assert_eq!(
             entry["unreachable_situation"],
             serde_json::Value::Bool(true),
-            "{} 页在守护进程不在线时应是联系不上的状态版面: {}",
+            "{} 页在后台程序不在线时应是联系不上的状态版面: {}",
             info.slug,
             brief(entry)
         );
@@ -2706,7 +2706,7 @@ fn an_outage_keeps_the_last_content_and_switches_every_write_off() {
         sync.path().join("loaded").is_file(),
         "子进程没有在 30 秒内读完第一屏"
     );
-    daemon.shutdown().expect("关闭守护进程");
+    daemon.shutdown().expect("关闭后台程序");
     fs::write(sync.path().join("stopped"), "1").expect("写入同步标记");
     let (report, output) = handle.join().expect("子进程线程");
     assert!(
@@ -2867,7 +2867,7 @@ fn headless_smoke_launches_binary_against_real_daemon_and_exits_cleanly() {
     assert!(stdout.contains("page=overview"), "默认停在总览: {stdout}");
     assert!(
         stdout.contains("connected=true"),
-        "必须经本机 IPC 连上真实守护进程: {stdout}"
+        "必须经本机 IPC 连上真实后台程序: {stdout}"
     );
     assert!(
         stdout.contains("degraded=0"),
@@ -2885,7 +2885,7 @@ fn headless_smoke_launches_binary_against_real_daemon_and_exits_cleanly() {
         "托盘必须优雅降级而不是崩溃: {tray_field}"
     );
 
-    daemon.shutdown().expect("关闭守护进程");
+    daemon.shutdown().expect("关闭后台程序");
     assert!(!home.path().join("run/daemon.json").exists());
 }
 
@@ -2908,14 +2908,14 @@ fn headless_smoke_degrades_without_daemon_and_without_dbus() {
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
         output.status.success(),
-        "无守护进程时必须优雅退出而不是崩溃: status={:?} stdout={stdout} stderr={stderr}",
+        "无后台程序时必须优雅退出而不是崩溃: status={:?} stdout={stdout} stderr={stderr}",
         output.status
     );
     assert!(stdout.contains("SELF_TEST_OK"), "{stdout}");
     assert!(stdout.contains("window=visible"), "{stdout}");
     assert!(
         stdout.contains("connected=false"),
-        "无守护进程必须进入降级: {stdout}"
+        "无后台程序必须进入降级: {stdout}"
     );
     assert!(stdout.contains("degraded=1"), "降级必须显式标记: {stdout}");
     assert!(

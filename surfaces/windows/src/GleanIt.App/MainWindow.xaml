@@ -48,13 +48,13 @@
             </Viewbox>
         </ToggleButton>
         <TextBlock
-            Text="治理面在 Web 与 Linux 上；在终端运行 glit open。"
+            Text="管理页在 Web 与 Linux 上；在终端运行 glit open。"
             Foreground="{ThemeResource SecondaryBrush}"
             TextWrapping="Wrap" />
         <Button
             x:Name="OpenGovernanceButton"
-            Content="打开本机治理面"
-            AutomationProperties.Name="打开本机治理面"
+            Content="打开本机管理页"
+            AutomationProperties.Name="打开本机管理页"
             Background="{ThemeResource InkBrush}"
             Foreground="{ThemeResource InverseBrush}"
             BorderThickness="0"

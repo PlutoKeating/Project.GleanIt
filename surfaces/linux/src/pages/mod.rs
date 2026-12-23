@@ -84,15 +84,15 @@ pub fn unavailable(body: &gtk::Box, error: &ApiError, retry: Rc<dyn Fn()>) {
                 kind: "not-ready",
                 tone: Tone::Amber,
                 word: "接口未就绪",
-                title: "这个守护进程还不提供这一页的内容",
-                body: "页面已经连上它，但它不认识这一页要用的读取方法。通常是守护进程的版本比治理面旧。",
+                title: "这个后台程序还不提供这一页的内容",
+                body: "页面已经连上它，但它不认识这一页要用的读取方法。通常是后台程序的版本比管理页旧。",
                 steps: &[
                     Step {
                         title: "升级",
                         text: "把 GleanIt 升级到最新版本。",
                     },
                     Step {
-                        title: "重启守护进程",
+                        title: "重启后台程序",
                         text: "在终端先运行 glit down，再运行 glit up。",
                     },
                     Step {

@@ -15,9 +15,9 @@ pub const DISPLAY_NAME: &str = "GleanIt";
 
 pub fn status_text(online: bool) -> String {
     if online {
-        format!("{DISPLAY_NAME} · 守护进程正在运行")
+        format!("{DISPLAY_NAME} · 后台程序正在运行")
     } else {
-        format!("{DISPLAY_NAME} · 守护进程未运行")
+        format!("{DISPLAY_NAME} · 后台程序未运行")
     }
 }
 

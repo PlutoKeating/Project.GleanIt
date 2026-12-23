@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
-//! 治理面的接口（docs/GOVERNANCE_SURFACE.md 第 3 节）：只看和签。
+//! 管理页的接口（docs/GOVERNANCE_SURFACE.md 第 3 节）：只看和签。
 //!
-//! 播种一片合成的海，然后按治理面的用法走一遍：总览、他、往事、单条的来历、
+//! 播种一片合成的海，然后按管理页的用法走一遍：总览、他、往事、单条的来历、
 //! 改 / 不主动提 / 抹除、签底线（第一次签即设口令，之后口令不对就签不了）、迎合、记录。
 
 mod common;
@@ -28,7 +28,7 @@ fn call(client: &IpcClient, request: &IpcRequest) -> Result<serde_json::Value, B
     let response = client.call(request)?;
     let value = serde_json::to_value(&response)?;
     if value["kind"] == "error" {
-        return Err(format!("守护进程报错: {value}").into());
+        return Err(format!("后台程序报错: {value}").into());
     }
     Ok(value)
 }

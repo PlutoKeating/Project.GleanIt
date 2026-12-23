@@ -67,7 +67,7 @@ test("未知外观回深色，禁用持久化仍可手动切换", async ({ page 
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(22, 24, 39)");
 });
 
-test("旧 light 偏好首次读取即迁移到治理面自己的 morning 命名空间", async ({ page }) => {
+test("旧 light 偏好首次读取即迁移到管理页自己的 morning 命名空间", async ({ page }) => {
   await page.addInitScript(({ legacyKey }) => localStorage.setItem(legacyKey, "light"), {
     legacyKey: LEGACY_THEME_KEY,
   });
@@ -82,7 +82,7 @@ test("旧 light 偏好首次读取即迁移到治理面自己的 morning 命名�
   ).toEqual({ current: "morning", legacy: null });
 });
 
-test("网站与回环治理面的浏览器来源不共享显式选择", async ({ page, baseURL }) => {
+test("网站与回环管理页的浏览器来源不共享显式选择", async ({ page, baseURL }) => {
   await page.goto("/#/devices");
   await page.getByRole("button", { name: "晨光主题" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
@@ -135,7 +135,7 @@ test("深浅主题之间只改变颜色、阴影与日月 glyph", async ({ page 
   expect(await page.evaluate(() => getComputedStyle(document.body).backgroundImage)).toBe("none");
 });
 
-test("辅助治理面只经回环 sea 接口读取且没有对话输入", async ({ page, baseURL }) => {
+test("辅助管理页只经回环 sea 接口读取且没有对话输入", async ({ page, baseURL }) => {
   const origin = new URL(baseURL!).origin;
   await page.addInitScript(() => {
     const attempts: Array<{ transport: string; url: string }> = [];

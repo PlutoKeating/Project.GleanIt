@@ -133,15 +133,15 @@ function Compact({ id, spec }: { id: string; spec: Spec }) {
 /** 文档总览：从安装到看见他只有三步；其余的等需要时再读。 */
 const journey: Record<Lang, Spec> = {
   zh: {
-    aria: "时间线：安装，接上宿主，打开宿主时他在了。之后的仪表盘与带走，等需要时再用。",
+    aria: "时间线：安装，接上编程工具，打开编程工具就能用。之后的仪表盘与带走，等需要时再用。",
     rows: [
       {
         title: "从安装到他在",
         meta: "三步",
         steps: [
           { label: "安装", note: "一行命令", mark: "pass" },
-          { label: "接上宿主", note: "安装时自动完成", mark: "pass" },
-          { label: "打开宿主，他在了", note: "状态栏上有他的名字", mark: "end" },
+          { label: "接上编程工具", note: "安装时自动完成", mark: "pass" },
+          { label: "打开编程工具就能用", note: "状态栏上有他的名字", mark: "end" },
           { label: "仪表盘", note: "看和签", mark: "later" },
           { label: "带走", note: "导出与恢复", mark: "later" },
         ],
@@ -169,7 +169,7 @@ const journey: Record<Lang, Spec> = {
 /** 安装页：安装器按这个顺序做事，任何一步对不上都不会继续。 */
 const installer: Record<Lang, Spec> = {
   zh: {
-    aria: "时间线：安装器先验证签名，再核对内容，然后安装，最后一步把它接进本机已有的宿主。",
+    aria: "时间线：安装器先验证签名，再核对内容，然后安装，最后一步把它接进本机已有的编程工具。",
     rows: [
       {
         title: "安装器做的事",
@@ -178,7 +178,7 @@ const installer: Record<Lang, Spec> = {
           { label: "验证签名", mark: "pass" },
           { label: "核对内容", mark: "pass" },
           { label: "安装", mark: "pass" },
-          { label: "接进宿主", mark: "end" },
+          { label: "接进编程工具", mark: "end" },
         ],
       },
     ],
@@ -203,16 +203,16 @@ const installer: Record<Lang, Spec> = {
 /** 接上宿主页：接上之后一次会话里发生的事；它出故障时宿主照常工作。 */
 const session: Record<Lang, Spec> = {
   zh: {
-    aria: "轨迹对比。上方：它出故障时，带入这一步被跳过，宿主照常工作。下方：接上之后，会话开始带入他的核心，每次提交带入相关往事，宿主压缩对话后核心还在。",
+    aria: "轨迹对比。上方：它出故障时，带入这一步被跳过，编程工具照常工作。下方：接上之后，会话开始带入他的核心，每次提交带入相关往事，编程工具压缩对话后核心还在。",
     rows: [
       {
         title: "它出故障时",
-        meta: "宿主不受影响",
+        meta: "编程工具不受影响",
         weak: true,
         steps: [
           { label: "会话开始", mark: "neutral" },
           { label: "这一步被跳过", mark: "amber" },
-          { label: "宿主照常工作", mark: "later" },
+          { label: "编程工具照常工作", mark: "later" },
         ],
       },
       {
@@ -221,7 +221,7 @@ const session: Record<Lang, Spec> = {
         steps: [
           { label: "会话开始", note: "带入他的核心", mark: "pass" },
           { label: "每次提交", note: "带入相关往事", mark: "pass" },
-          { label: "宿主压缩对话后", note: "核心还在", mark: "end" },
+          { label: "编程工具压缩对话后", note: "核心还在", mark: "end" },
         ],
       },
     ],
@@ -255,7 +255,7 @@ const session: Record<Lang, Spec> = {
 /** 首页「它不是什么」：又一个聊天框会带来的三件事，对照它实际的样子。 */
 const boundary: Record<Lang, Spec> = {
   zh: {
-    aria: "轨迹对比。上方，它不是这样：多一个聊天窗口，多一份模型账单，记忆留在别人的云上。下方，它是这样：对话在你的宿主里，模型是宿主的那一份，数据在你的设备上。",
+    aria: "轨迹对比。上方，它不是这样：多一个聊天窗口，多一份模型账单，记忆留在别人的云上。下方，它是这样：对话在你的编程工具里，模型是编程工具的那一份，数据在你的设备上。",
     rows: [
       {
         title: "它不是这样",
@@ -269,10 +269,10 @@ const boundary: Record<Lang, Spec> = {
       },
       {
         title: "它是这样",
-        meta: "接在你的宿主上",
+        meta: "接在你的编程工具上",
         steps: [
-          { label: "对话在你的宿主里", note: "它没有聊天界面", mark: "pass" },
-          { label: "模型是宿主的那一份", note: "它不供应模型", mark: "pass" },
+          { label: "对话在你的编程工具里", note: "它没有聊天界面", mark: "pass" },
+          { label: "模型是编程工具的那一份", note: "它不供应模型", mark: "pass" },
           { label: "数据在你的设备上", note: "同步的只有密文", mark: "end" },
         ],
       },

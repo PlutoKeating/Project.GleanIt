@@ -3,7 +3,7 @@ import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // 视觉语言只有一份：packages/design-system。这里守住三件事——
-// 页面骨架按系统规范；治理面自己不带任何样式与数值；追加进设计系统的组件不破它的硬规则。
+// 页面骨架按系统规范；管理页自己不带任何样式与数值；追加进设计系统的组件不破它的硬规则。
 
 const WEB = process.cwd();
 const DESIGN = resolve(WEB, "../../packages/design-system");
@@ -24,7 +24,7 @@ function withoutComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//gu, "").replace(/^\s*\/\/.*$/gmu, "");
 }
 
-/** 治理面自己的源码：`src/cache` 与 `src/worker` 是另一条产品线的地基，不在其中。 */
+/** 管理页自己的源码：`src/cache` 与 `src/worker` 是另一条产品线的地基，不在其中。 */
 function surfaceSources(): Array<{ path: string; text: string }> {
   return walk(join(WEB, "src"))
     .map((path) => relative(WEB, path))
@@ -106,7 +106,7 @@ describe("页面骨架按设计系统的规范", () => {
   });
 });
 
-describe("治理面自己不带样式，也不重述数值", () => {
+describe("管理页自己不带样式，也不重述数值", () => {
   it("源码里没有样式表", () => {
     const styles = walk(join(WEB, "src")).filter((path) => /\.(css|scss|less)$/u.test(path));
     expect(styles).toEqual([]);

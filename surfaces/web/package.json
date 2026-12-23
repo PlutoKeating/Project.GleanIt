@@ -3,7 +3,7 @@
   "version": "2.1.9",
   "private": true,
   "type": "module",
-  "description": "GleanIt 治理面（Web）：只有看和签",
+  "description": "GleanIt 管理页（Web）：只有看和签",
   "license": "LicenseRef-MITNC-1.0",
   "engines": {
     "node": ">=22"

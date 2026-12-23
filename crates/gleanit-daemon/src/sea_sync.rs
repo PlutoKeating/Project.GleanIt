@@ -25,7 +25,7 @@ impl SharedDaemonCore {
     pub(crate) fn resync_sea_from_spine(&self) -> Result<bool> {
         let home = self.config.gleanit_home.clone();
         let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-            detail: String::from("守护进程状态锁中毒"),
+            detail: String::from("后台程序状态锁中毒"),
         })?;
         let state = &mut *guard;
         // 上次对齐之后库里什么都没变，就没有什么要重放的。

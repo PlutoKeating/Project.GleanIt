@@ -51,7 +51,7 @@ async function waitForHealth(baseUrl: string, stderr: () => string, timeoutMs = 
     await new Promise((done) => setTimeout(done, 250));
   }
   throw new Error(
-    `真实 gleanitd 在 ${timeoutMs} ms 内未就绪（${lastError}）。守护进程 stderr:\n${stderr()}`,
+    `真实 gleanitd 在 ${timeoutMs} ms 内未就绪（${lastError}）。后台程序 stderr:\n${stderr()}`,
   );
 }
 

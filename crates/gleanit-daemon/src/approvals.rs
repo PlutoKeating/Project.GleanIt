@@ -1,7 +1,7 @@
 //! 要你拍板的事：交给后台做完、在洁净室里验收通过的改动，合进你的工作目录之前先等你一句话。
 //!
 //! 拍板的地方有三个：桌面通知上的两个键（Linux 上经 `notify-send --action`），终端里的
-//! `glit approve`，以及治理面总览上的计数。没拍板之前，改动只在它自己的工作树里，你的目录一个字节都没动。
+//! `glit approve`，以及管理页总览上的计数。没拍板之前，改动只在它自己的工作树里，你的目录一个字节都没动。
 //! 守护进程重启后，没拍板的事作废（工作树随之删除），要做就再交一次。
 
 use std::process::{Command, Stdio};
@@ -131,7 +131,7 @@ impl SharedDaemonCore {
             let Some(index) = items.iter().position(|item| item.view.id == id) else {
                 return Err(GleanItError::invalid_id(
                     "ApprovalId",
-                    format!("没有等你拍板的 {id}（可能已经拍过板，或者守护进程重启过）"),
+                    format!("没有等你拍板的 {id}（可能已经拍过板，或者后台程序重启过）"),
                 ));
             };
             items.remove(index)

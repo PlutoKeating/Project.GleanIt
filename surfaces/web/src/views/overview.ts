@@ -106,15 +106,15 @@ export class OverviewView extends BaseView<SeaOverview> {
     if (hosts.length === 0) {
       return this.#cell(
         "hosts",
-        "宿主",
+        "工具",
         stateWord("amber", "还没有"),
-        h("p", null, "他还没有住进任何宿主。在终端运行 ", command("glit connect"), " 把他接进去。"),
+        h("p", null, "还没有接上任何编程工具。在终端运行 ", command("glit connect"), " 接上。"),
         h("a", { class: "gleanit-link-arrow", href: hrefFor("hosts") }, "看怎么接", arrowIcon()),
       );
     }
     return this.#cell(
       "hosts",
-      "宿主",
+      "工具",
       connected > 0
         ? stateWord("ice", `${connected} 个通着`)
         : stateWord("amber", "都没接上"),

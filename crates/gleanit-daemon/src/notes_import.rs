@@ -367,7 +367,7 @@ impl SharedDaemonCore {
         let batch_id = new_batch_id();
         let home = self.config.gleanit_home.clone();
         let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-            detail: String::from("守护进程状态锁中毒"),
+            detail: String::from("后台程序状态锁中毒"),
         })?;
         let added = chunks.len();
         let tag = source_tag(&batch_id);
@@ -410,7 +410,7 @@ impl SharedDaemonCore {
             }
         }
         let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-            detail: String::from("守护进程状态锁中毒"),
+            detail: String::from("后台程序状态锁中毒"),
         })?;
         let mut known: BTreeSet<String> = guard
             .conscience
@@ -434,7 +434,7 @@ impl SharedDaemonCore {
         let home = self.config.gleanit_home.clone();
         let prefix = format!("{}:", source_tag(batch_id));
         let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-            detail: String::from("守护进程状态锁中毒"),
+            detail: String::from("后台程序状态锁中毒"),
         })?;
         let doomed: BTreeSet<String> = guard
             .conscience

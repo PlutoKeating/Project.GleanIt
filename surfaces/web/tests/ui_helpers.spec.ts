@@ -267,9 +267,9 @@ describe("状态版面：现状和下一步", () => {
   });
 
   it("把失败写成一句给人看的话", () => {
-    expect(describeError(new DaemonUnreachable("x"))).toBe("联系不上本机的守护进程。");
-    expect(describeError(new SeaError("sea_self", "STORAGE_ERROR", "脊柱读不出来。", 200))).toBe(
-      "脊柱读不出来。",
+    expect(describeError(new DaemonUnreachable("x"))).toBe("联系不上本机的后台程序。");
+    expect(describeError(new SeaError("sea_self", "STORAGE_ERROR", "记录读不出来。", 200))).toBe(
+      "记录读不出来。",
     );
     expect(describeError(new SeaError("sea_self", "STORAGE_ERROR", "", 200))).toContain("STORAGE_ERROR");
     expect(describeError(new SeaError("sea_self", "MALFORMED_RESPONSE", "data.x 应为 数字", 200))).toContain(

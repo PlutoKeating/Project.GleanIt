@@ -92,7 +92,7 @@ const HOST_ONLY_SUBCOMMANDS: &[&str] = &["hook", "mcp", "statusline"];
 ///
 /// 钩子和模型能执行的命令是同一个系统用户，模型可以自己调钩子冒充用户说话。
 /// 这里只是第一道闸（挡住顺手而为的冒充）；真正的限制是：以本人名义的改动还要和对话记录核对，
-/// 并且最高只能写到「关于我」这一层，底线只能在治理面里签。
+/// 并且最高只能写到「关于我」这一层，底线只能在管理页里签。
 #[must_use]
 pub fn command_calls_host_only_entry(command: &str) -> bool {
     let cleaned: String = command
@@ -163,7 +163,7 @@ fn guard_shell_command(event: &Value) -> Option<String> {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
                 "permissionDecisionReason":
-                    "这些是宿主自己调用的入口，不能在命令行里调用。用户原话提供了证据时，请用对应的工具并逐字引用；抹除仍要用户明确要求。",
+                    "这些是编程工具自己调用的入口，不能在命令行里调用。用户原话提供了证据时，请用对应的工具并逐字引用；抹除仍要用户明确要求。",
             }
         })
         .to_string()
@@ -459,7 +459,7 @@ mod tests {
         let out = run_hook(&home, "claude-code", &event);
         assert!(
             out.contains("\"permissionDecision\":\"deny\""),
-            "守护进程不在时这道闸也要生效：{out}"
+            "后台程序不在时这道闸也要生效：{out}"
         );
     }
 

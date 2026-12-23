@@ -84,11 +84,11 @@ impl Tray for LinuxTray {
         vec![
             Self::item(&status_text(self.online), TrayAction::OpenGovernance, false),
             MenuItem::Separator,
-            Self::item("打开治理面", TrayAction::OpenGovernance, true),
-            Self::item("启动守护进程", TrayAction::StartDaemon, !self.online),
-            Self::item("停止守护进程", TrayAction::StopDaemon, self.online),
+            Self::item("打开管理页", TrayAction::OpenGovernance, true),
+            Self::item("启动后台程序", TrayAction::StartDaemon, !self.online),
+            Self::item("停止后台程序", TrayAction::StopDaemon, self.online),
             MenuItem::Separator,
-            Self::item("退出托盘（守护进程继续运行）", TrayAction::QuitTray, true),
+            Self::item("退出托盘（后台程序继续运行）", TrayAction::QuitTray, true),
         ]
     }
 }

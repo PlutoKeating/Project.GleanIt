@@ -12,7 +12,7 @@ struct GleanItMacApp: App {
     }
 }
 
-/// 最小治理外壳：说明治理面在哪里，并提供一个打开本机治理面的按钮。
+/// 最小窗口：说明管理页在哪里，并提供一个打开本机管理页的按钮。
 struct GovernanceShellView: View {
     @State private var status = ""
     @AppStorage("gleanit.theme") private var theme = "dark"
@@ -27,11 +27,11 @@ struct GovernanceShellView: View {
             Toggle("晨光主题", isOn: Binding(get: { morning }, set: { theme = $0 ? "morning" : "dark" }))
                 .tint(palette.ink)
                 .accessibilityIdentifier("morning-theme")
-            Text("治理面在 Web 与 Linux 上；在终端运行 glit open。")
+            Text("管理页在 Web 与 Linux 上；在终端运行 glit open。")
                 .foregroundStyle(palette.secondary)
-            Button("打开本机治理面") {
+            Button("打开本机管理页") {
                 status = GlitOpen.run()
-                    ? "已请求打开本机治理面。"
+                    ? "已请求打开本机管理页。"
                     : "没有找到 glit 命令；请在终端运行 glit open。"
             }
             .buttonStyle(PrimaryButtonStyle(palette: palette))
@@ -74,7 +74,7 @@ struct PrimaryButtonStyle: ButtonStyle {
     }
 }
 
-/// 通过 `PATH` 里的 `glit open` 打开本机治理面；找不到或启动失败返回 `false`。
+/// 通过 `PATH` 里的 `glit open` 打开本机管理页；找不到或启动失败返回 `false`。
 enum GlitOpen {
     static func run() -> Bool {
         let process = Process()

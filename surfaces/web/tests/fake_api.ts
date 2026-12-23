@@ -138,7 +138,7 @@ export function fullFixture(): Fixture {
         layer: "USER_PREF",
         topic: null,
         by_owner: true,
-        source: { kind: "owner", label: "治理面" },
+        source: { kind: "owner", label: "管理页" },
       }),
     ],
     facts: [
@@ -171,7 +171,7 @@ export function fullFixture(): Fixture {
         { id: "dir-1", title: "不替我做不可逆的决定", text: "涉及钱和删除数据的事，必须等我确认。" },
         { id: "dir-2", title: "不泄露我的私事", text: "关于家人和健康的往事，不对外引用。" },
       ],
-      deployment: [{ id: "dep-1", title: "守护进程不调用模型", text: "对话和推理都发生在宿主里。" }],
+      deployment: [{ id: "dep-1", title: "后台程序不调用模型", text: "对话和推理都发生在编程工具里。" }],
     },
     hosts: {
       hosts: [
@@ -246,7 +246,7 @@ export function freshFixture(): Fixture {
       signed: false,
       signed_at_ms: null,
       directives: [],
-      deployment: [{ id: "dep-1", title: "守护进程不调用模型", text: "对话和推理都发生在宿主里。" }],
+      deployment: [{ id: "dep-1", title: "后台程序不调用模型", text: "对话和推理都发生在编程工具里。" }],
     },
     hosts: { hosts: [] },
     devices: {

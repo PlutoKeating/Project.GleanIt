@@ -97,12 +97,12 @@ describe("改：就地换成文本框，保存后这一条就地更新", () => {
     await select(ui, "fact-1");
     press(ui.q('[data-entry="fact-1"] [data-action="edit"]'));
     type(ui.q<HTMLTextAreaElement>('[data-role="entry-edit-text"]'), "做软件工程，也写 Go。");
-    api.failNext("sea_entry_update", "STORAGE_ERROR", "脊柱暂时写不进去。");
+    api.failNext("sea_entry_update", "STORAGE_ERROR", "记录暂时写不进去。");
     submit(ui.q<HTMLFormElement>('[data-role="entry-editor"]'));
     await settle();
 
-    expect(text(ui.q('[data-role="entry-error"]'))).toBe("没有改成：脊柱暂时写不进去。");
-    expect(ui.alerted()).toBe("没有改成：脊柱暂时写不进去。");
+    expect(text(ui.q('[data-role="entry-error"]'))).toBe("没有改成：记录暂时写不进去。");
+    expect(ui.alerted()).toBe("没有改成：记录暂时写不进去。");
     expect(ui.q<HTMLTextAreaElement>('[data-role="entry-edit-text"]').value).toBe("做软件工程，也写 Go。");
     expect(text(ui.q('[data-entry="fact-1"] .gleanit-row-text'))).toBe("做软件工程，主要写 Rust 和 TypeScript。");
     expect(ui.all('[data-role="provenance-recent"]')).toHaveLength(0);
@@ -148,11 +148,11 @@ describe("不主动提：一个开关", () => {
     const api = new FakeApi();
     const ui = await mount({ api, hash: "#/user" });
     await select(ui, "fact-1");
-    api.failNext("sea_entry_mute", "STORAGE_ERROR", "脊柱暂时写不进去。");
+    api.failNext("sea_entry_mute", "STORAGE_ERROR", "记录暂时写不进去。");
     press(ui.q('[data-entry="fact-1"] [data-action="mute"]'));
     await settle();
     expect(ui.all('[data-entry="fact-1"] [data-mark="muted"]')).toHaveLength(0);
-    expect(text(ui.q('[data-role="entry-error"]'))).toBe("没有改成：脊柱暂时写不进去。");
+    expect(text(ui.q('[data-role="entry-error"]'))).toBe("没有改成：记录暂时写不进去。");
     expect(ui.q('[data-entry="fact-1"] [data-action="mute"]').getAttribute("aria-pressed")).toBe("false");
   });
 });
@@ -213,12 +213,12 @@ describe("抹除：必须二次确认", () => {
     const api = new FakeApi();
     const ui = await mount({ api, hash: "#/memories" });
     press(ui.q('[data-role="memory-detail"] [data-action="erase"]'));
-    api.failNext("sea_entry_erase", "STORAGE_ERROR", "脊柱暂时写不进去。");
+    api.failNext("sea_entry_erase", "STORAGE_ERROR", "记录暂时写不进去。");
     submit(inDialog<HTMLFormElement>("form"));
     await settle();
     expect(dialog().open).toBe(true);
-    expect(text(inDialog('[data-role="dialog-error"]'))).toBe("没有做成：脊柱暂时写不进去。");
-    expect(ui.alerted()).toBe("没有做成：脊柱暂时写不进去。");
+    expect(text(inDialog('[data-role="dialog-error"]'))).toBe("没有做成：记录暂时写不进去。");
+    expect(ui.alerted()).toBe("没有做成：记录暂时写不进去。");
     expect(ui.all('[data-entry="mem-1"]')).toHaveLength(1);
   });
 });
@@ -460,12 +460,12 @@ describe("他独处时：节律写在句子里", () => {
     expect(ui.api.callsTo("sea_rhythm_set")[1]?.params).toEqual({ speak_first: false, quiet_hours: null });
   });
 
-  it("选中他读到的一条：出处栏写明低权威来源与出处", async () => {
+  it("选中他读到的一条：出处栏写明只当参考与出处", async () => {
     const ui = await mount({ hash: "#/self" });
     ui.q<HTMLButtonElement>('[data-role="alone-read"] .gleanit-pick').click();
     await settle();
     const provenance = text(document.querySelector('[data-role="provenance"]') ?? document.body);
-    expect(provenance).toContain("低权威来源");
+    expect(provenance).toContain("只当参考");
     expect(provenance).toContain("https://example.org/regalloc");
   });
 });

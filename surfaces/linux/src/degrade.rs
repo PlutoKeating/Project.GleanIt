@@ -12,17 +12,17 @@ pub const STATUS_WORD: &str = "联系不上";
 
 /// 导航上方那一行的说明（后面接着命令 `glit up`）。
 pub const STATUS_TEXT: &str =
-    "本机的守护进程没有响应。页面保留着上一次读到的内容，写动作暂时不可用。在终端运行";
+    "本机的后台程序没有响应。页面保留着上一次读到的内容，写动作暂时不可用。在终端运行";
 
 /// 下一步要运行的命令。
 pub const NEXT_STEP_COMMAND: &str = "glit up";
 
 /// 整页读不出来时的标题。
-pub const UNREACHABLE_TITLE: &str = "联系不上本机的守护进程";
+pub const UNREACHABLE_TITLE: &str = "联系不上本机的后台程序";
 
 /// 整页读不出来时的说明。
 pub const UNREACHABLE_BODY: &str =
-    "治理面的每一页都从它读取。它没有在运行，或者刚刚被重启。启动之后这一页会自己读出来。";
+    "管理页的每一页都从它读取。它没有在运行，或者刚刚被重启。启动之后这一页会自己读出来。";
 
 /// 一段给人看的降级说明。
 #[derive(Clone, Debug, PartialEq, Eq)]

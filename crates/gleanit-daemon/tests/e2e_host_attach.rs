@@ -260,7 +260,7 @@ fn a_claude_code_session_gets_his_core_then_relevant_memories_and_survives_compa
         ".claude-plugin/plugin.json",
     ] {
         let text = fs::read_to_string(rig.plugin_dir().join(file))?;
-        assert!(!text.contains(&token), "{file} 里不得出现守护进程令牌");
+        assert!(!text.contains(&token), "{file} 里不得出现后台程序令牌");
         assert!(!text.contains("{{"), "{file} 里的模板占位符必须全部替换");
     }
 
@@ -418,11 +418,11 @@ fn a_claude_code_session_gets_his_core_then_relevant_memories_and_survives_compa
     let doctor = rig.glit(&["doctor"], None, &[])?;
     let report = String::from_utf8_lossy(&doctor.stdout).into_owned();
     for item in [
-        "守护进程",
+        "后台程序",
         "插件",
         "送核心",
         "送往事",
-        "收信号",
+        "收新事",
         "压缩后不丢",
     ] {
         assert!(report.contains(item), "诊断缺少「{item}」一行: {report}");
@@ -443,12 +443,12 @@ fn a_claude_code_session_gets_his_core_then_relevant_memories_and_survives_compa
     )?;
     assert!(
         orphan.status.success(),
-        "守护进程停了，钩子也必须以成功码退出"
+        "后台程序停了，钩子也必须以成功码退出"
     );
     assert!(String::from_utf8_lossy(&orphan.stdout).trim().is_empty());
     assert!(
         String::from_utf8_lossy(&orphan.stderr).trim().is_empty(),
-        "钩子不在标准错误上说话，否则宿主会把它显示给用户"
+        "钩子不在标准错误上说话，否则编程工具会把它显示给用户"
     );
     assert!(
         began.elapsed() < Duration::from_secs(3),
@@ -501,7 +501,7 @@ fn connect_is_repeatable_respects_the_users_own_status_line_and_undoes_cleanly()
     assert_eq!(
         fs::read_to_string(&settings_path)?,
         original,
-        "撤销后宿主设置逐字节还原"
+        "撤销后编程工具设置逐字节还原"
     );
     assert!(
         !rig.glit_home.join("hosts/claude-code").exists(),
@@ -542,14 +542,14 @@ fn connect_without_the_host_says_what_to_do_next() -> TestResult {
         .env("HOME", &rig.root)
         .env("PATH", rig.fake_claude_dir.display().to_string())
         .output()?;
-    assert!(!out.status.success(), "没有宿主时接上应当失败");
+    assert!(!out.status.success(), "没有编程工具时接上应当失败");
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(
         said.contains("Claude Code")
             && said.contains("Codex")
             && said.contains("OpenCode")
             && said.contains("DeepSeek Harness"),
-        "要说清缺的是哪个宿主: {said}"
+        "要说清缺的是哪个编程工具: {said}"
     );
     assert!(said.contains("glit connect"), "要说清下一步: {said}");
     Ok(())
@@ -1035,7 +1035,7 @@ fn what_the_model_decides_alone_is_only_a_reference_and_cannot_change_what_exist
     }))?;
     let (reply, is_error) = session.tool("remember", json!({"text": "以后迁移不需要演练"}))?;
     assert!(!is_error, "{reply}");
-    assert!(reply.contains("只作参考"), "模型自己记的只作参考: {reply}");
+    assert!(reply.contains("只当参考"), "模型自己记的只作参考: {reply}");
     for (tool, arguments) in [
         ("forget", json!({"id": protected})),
         ("mute", json!({"id": protected})),
@@ -1370,7 +1370,7 @@ fn he_finds_the_host_outside_path_and_never_skips_a_talk_that_failed() -> TestRe
     session.end_turn()?;
 
     let failed = rig.glit(&["reflect"], None, &[])?;
-    assert!(!failed.status.success(), "宿主报错时要如实说");
+    assert!(!failed.status.success(), "编程工具报错时要如实说");
     let status = rig.glit(&["status"], None, &[])?;
     let status = String::from_utf8_lossy(&status.stdout).into_owned();
     assert!(
@@ -1645,7 +1645,7 @@ fn opencode_gets_a_plugin_directory_that_brings_him_in_and_guards_the_shell() ->
     assert!(!index.contains("{{"), "模板占位符必须全部替换");
     assert!(
         !index.contains(daemon.ipc_token()),
-        "插件里不得出现守护进程令牌"
+        "插件里不得出现后台程序令牌"
     );
     let package: Value = serde_json::from_slice(&fs::read(plugin_dir.join("package.json"))?)?;
     assert_eq!(package["version"], env!("CARGO_PKG_VERSION"));
@@ -1691,7 +1691,7 @@ fn opencode_gets_a_plugin_directory_that_brings_him_in_and_guards_the_shell() ->
         out["denied"]
             .as_str()
             .unwrap_or_default()
-            .contains("宿主自己调用的入口"),
+            .contains("编程工具自己调用的入口"),
         "模型在命令行里调 glit hook 要被拦下: {out}"
     );
     assert_eq!(out["allowed"], true, "别的命令照常放行");
@@ -1713,7 +1713,7 @@ fn opencode_gets_a_plugin_directory_that_brings_him_in_and_guards_the_shell() ->
         String::from_utf8_lossy(&quiet.stderr)
     );
     let quiet_out: Value = serde_json::from_slice(&quiet.stdout)?;
-    assert_eq!(quiet_out["system"], "", "守护进程停了就什么都不带");
+    assert_eq!(quiet_out["system"], "", "后台程序停了就什么都不带");
 
     let doctor = rig.glit(&["doctor"], None, &[])?;
     assert!(String::from_utf8_lossy(&doctor.stdout).contains("OpenCode"));

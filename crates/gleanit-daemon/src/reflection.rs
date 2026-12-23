@@ -382,7 +382,7 @@ fn run_headless_with(
     }
     let mut child = command
         .spawn()
-        .map_err(|e| host_failed(format!("无法启动宿主: {e}")))?;
+        .map_err(|e| host_failed(format!("无法启动编程工具: {e}")))?;
     let stdin = child.stdin.take();
     let stdout = child.stdout.take();
     let (status, answer) = std::thread::scope(|scope| {
@@ -405,18 +405,18 @@ fn run_headless_with(
                 Ok(None) if Instant::now() >= deadline => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    break Err(host_failed("宿主太久没有回答"));
+                    break Err(host_failed("编程工具太久没有回答"));
                 }
                 Ok(None) => std::thread::sleep(Duration::from_millis(200)),
-                Err(e) => break Err(host_failed(format!("等待宿主失败: {e}"))),
+                Err(e) => break Err(host_failed(format!("等待编程工具失败: {e}"))),
             }
         };
         (status, reader.join())
     });
     let status = status?;
     let answer = answer
-        .map_err(|_| host_failed("读取宿主回答的线程异常退出"))?
-        .map_err(|e| host_failed(format!("读不到宿主的回答: {e}")))?;
+        .map_err(|_| host_failed("读取编程工具回答的线程异常退出"))?
+        .map_err(|e| host_failed(format!("读不到编程工具的回答: {e}")))?;
     // 额度用完、未登录时宿主也会给出一段 JSON，但标明这是错误。
     let refused = serde_json::from_str::<serde_json::Value>(answer.trim())
         .ok()
@@ -429,10 +429,10 @@ fn run_headless_with(
             .chars()
             .take(160)
             .collect();
-        return Err(host_failed(format!("宿主拒绝了这次回想：{why}")));
+        return Err(host_failed(format!("编程工具拒绝了这次回想：{why}")));
     }
     if !status.success() {
-        return Err(host_failed(format!("宿主异常退出（{status}）")));
+        return Err(host_failed(format!("编程工具异常退出（{status}）")));
     }
     Ok(answer)
 }
@@ -685,7 +685,7 @@ impl SharedDaemonCore {
                 .last_seen_ms()
                 .is_some_and(|seen| now_ms.saturating_sub(seen) < idle_ms)
             {
-                return not_yet("用户还在宿主里，不打扰");
+                return not_yet("用户还在编程工具里，不打扰");
             }
         }
         if ledger.curious.is_empty() {
@@ -738,7 +738,7 @@ impl SharedDaemonCore {
             .and_then(|json| serde_json::from_str(json).ok())
             .unwrap_or_default();
         let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-            detail: String::from("守护进程状态锁中毒"),
+            detail: String::from("后台程序状态锁中毒"),
         })?;
         let mut accepted = 0usize;
         for note in parsed.notes.iter().take(4) {
@@ -830,7 +830,7 @@ impl SharedDaemonCore {
             .last_seen_ms()
             .is_some_and(|seen| now_ms.saturating_sub(seen) < idle_ms)
         {
-            return Ok(Some("用户还在宿主里，不打扰"));
+            return Ok(Some("用户还在编程工具里，不打扰"));
         }
         let interval_ms = env_ms("GLEANIT_REFLECT_INTERVAL_MS", DEFAULT_INTERVAL_MS);
         if first_of_round && now_ms.saturating_sub(ledger.last_run_ms) < interval_ms {
@@ -850,7 +850,7 @@ impl SharedDaemonCore {
     ) -> Result<Option<(String, TranscriptChunk, u64)>> {
         let known: BTreeSet<String> = {
             let guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-                detail: String::from("守护进程状态锁中毒"),
+                detail: String::from("后台程序状态锁中毒"),
             })?;
             guard
                 .conscience
@@ -907,7 +907,7 @@ impl SharedDaemonCore {
         let claude_bin = reflection_host().ok_or_else(|| host_failed(NO_HOST))?;
         let (agent_name, core, known) = {
             let guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-                detail: String::from("守护进程状态锁中毒"),
+                detail: String::from("后台程序状态锁中毒"),
             })?;
             let conscience = &guard.conscience;
             let core: Vec<String> = conscience
@@ -953,12 +953,12 @@ impl SharedDaemonCore {
                     ledger.failures.remove(&episode_id);
                     ledger.progress.insert(episode_id.clone(), chunk.next);
                 }
-                ledger.last_error = Some(String::from("宿主的回答里没有可用的回想"));
+                ledger.last_error = Some(String::from("编程工具的回答里没有可用的回想"));
             })?;
             return Ok(ReflectionReport {
                 ran: true,
                 episode_id: Some(episode_id),
-                note: String::from("宿主没有给出可用的回想"),
+                note: String::from("编程工具没有给出可用的回想"),
                 ..ReflectionReport::default()
             });
         };
@@ -972,7 +972,7 @@ impl SharedDaemonCore {
         };
         let (proposed, accepted, pending) = {
             let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-                detail: String::from("守护进程状态锁中毒"),
+                detail: String::from("后台程序状态锁中毒"),
             })?;
             guard.submit_reflection(
                 glit_home,

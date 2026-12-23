@@ -8,7 +8,7 @@ function text(element: Element | null): string {
   return element?.textContent ?? "";
 }
 
-describe("总览：他在 · 他在哪些宿主里 · 有没有事在等我", () => {
+describe("总览：他在 · 他在哪些编程工具里 · 有没有事在等我", () => {
   it("居中的名字与「相处第 N 天」，其下一条三格的栅格", async () => {
     const ui = await mount();
     expect(ui.q("main h1").classList.contains("gleanit-display")).toBe(true);
@@ -21,10 +21,10 @@ describe("总览：他在 · 他在哪些宿主里 · 有没有事在等我", ()
       "pending",
       "sync",
     ]);
-    expect(ui.all('[data-role="overview-rail"] h2').map(text)).toEqual(["宿主", "等你的事", "同步"]);
+    expect(ui.all('[data-role="overview-rail"] h2').map(text)).toEqual(["工具", "等你的事", "同步"]);
   });
 
-  it("宿主格：通与不通都写成文字，不通的用琥珀字，没有圆点", async () => {
+  it("编程工具格：通与不通都写成文字，不通的用琥珀字，没有圆点", async () => {
     const ui = await mount();
     const hosts = ui.all('[data-cell="hosts"] .gleanit-signal');
     expect(hosts).toHaveLength(2);
@@ -53,11 +53,11 @@ describe("总览：他在 · 他在哪些宿主里 · 有没有事在等我", ()
     expect(cell.querySelector(".is-amber")).toBeNull();
   });
 
-  it("刚装好：第 1 天，没有宿主时写明怎么接，底线待签署算一件等你的事", async () => {
+  it("刚装好：第 1 天，没有编程工具时写明怎么接，底线待签署算一件等你的事", async () => {
     const ui = await mount({ api: new FakeApi(freshFixture()) });
     expect(text(ui.q('[data-role="days-together"]'))).toBe("相处第 1 天");
     const hosts = ui.q('[data-cell="hosts"]');
-    expect(text(hosts)).toContain("他还没有住进任何宿主");
+    expect(text(hosts)).toContain("还没有接上任何编程工具");
     expect(text(hosts.querySelector(".gleanit-code-chip"))).toBe("glit connect");
     expect(text(ui.q('[data-cell="pending"] a'))).toBe("底线待签署");
     expect(text(ui.q('[data-cell="sync"] .gleanit-state'))).toBe("仅本机");
@@ -428,8 +428,8 @@ describe("底线：一份清单与一个签署动作", () => {
   });
 });
 
-describe("宿主：每个宿主一行，四格对应四项", () => {
-  it("四格的顺序固定：送核心、送往事、收信号、压缩后不丢", async () => {
+describe("编程工具：每个编程工具一行，四格对应四项", () => {
+  it("四格的顺序固定：送核心、送往事、收新事、压缩后不丢", async () => {
     const ui = await mount({ hash: "#/hosts" });
     const host = ui.q('[data-host="claude-code"]');
     expect(text(host.querySelector("h2"))).toBe("Claude Code");
@@ -438,7 +438,7 @@ describe("宿主：每个宿主一行，四格对应四项", () => {
     expect(cells.map((cell) => text(cell.querySelector("h3")))).toEqual([
       "送核心",
       "送往事",
-      "收信号",
+      "收新事",
       "压缩后不丢",
     ]);
   });
@@ -454,7 +454,7 @@ describe("宿主：每个宿主一行，四格对应四项", () => {
     expect(text(ui.q('[data-role="view-state"]'))).toBe("1 步不通");
   });
 
-  it("没装的宿主只占一行，写明装上之后怎么接", async () => {
+  it("没装的编程工具只占一行，写明装上之后怎么接", async () => {
     const ui = await mount({ hash: "#/hosts" });
     const host = ui.q('[data-host="dsh"]');
     expect(text(host.querySelector(".gleanit-state"))).toBe("未安装");
@@ -462,7 +462,7 @@ describe("宿主：每个宿主一行，四格对应四项", () => {
     expect(text(host.querySelector(".gleanit-code-chip"))).toBe("glit connect");
   });
 
-  it("装了没接上的宿主也只占一行，不铺四格一样的「不通」", async () => {
+  it("装了没接上的编程工具也只占一行，不铺四格一样的「不通」", async () => {
     const ui = await mount({ hash: "#/hosts" });
     const host = ui.q('[data-host="opencode"]');
     expect(text(host.querySelector(".gleanit-state"))).toBe("未接上");
@@ -473,15 +473,15 @@ describe("宿主：每个宿主一行，四格对应四项", () => {
   it("选中一项检查，出处栏写明它查的是什么", async () => {
     const ui = await mount({ hash: "#/hosts" });
     ui.q<HTMLButtonElement>('[data-entry="claude-code:signal"] .gleanit-pick').click();
-    expect(text(ui.q('[data-role="provenance-title"]'))).toBe("Claude Code · 收信号");
-    expect(text(ui.q('[data-role="provenance-lead"]'))).toBe("调用之后，把这一轮的输出当作信号收回来。");
+    expect(text(ui.q('[data-role="provenance-title"]'))).toBe("Claude Code · 收新事");
+    expect(text(ui.q('[data-role="provenance-lead"]'))).toBe("聊完一轮，把新的事收回来。");
     expect(text(ui.aside)).toContain("下一步");
   });
 
-  it("一个宿主都没有：整页说明怎么把他接进去", async () => {
+  it("一个编程工具都没有：整页说明怎么接", async () => {
     const ui = await mount({ api: new FakeApi(freshFixture()), hash: "#/hosts" });
     const situation = ui.q('[data-situation="hosts-empty"]');
-    expect(text(situation.querySelector("h2"))).toBe("他还没有住进任何宿主");
+    expect(text(situation.querySelector("h2"))).toBe("还没有接上任何编程工具");
     expect(text(situation.querySelector(".gleanit-cmd-text"))).toBe("glit connect");
     expect(text(ui.q('[data-role="view-state"]'))).toBe("还没有接上");
   });

@@ -26,8 +26,8 @@ export const OVERVIEW: ViewInfo = {
   key: "overview",
   path: "",
   label: "总览",
-  lead: "他在不在，他在哪些宿主里，有没有事在等你。",
-  sentence: "第一眼只回答三件事：他在不在，他在哪些宿主里，有没有事在等你。想和他说话，去宿主。",
+  lead: "有没有在运行，接了哪些编程工具，有没有事等你处理。",
+  sentence: "先看三件事：有没有在运行，接了哪些编程工具，有没有事等你处理。想和他聊天，去编程工具里。",
 };
 
 /** 导航里的八个入口，顺序固定。 */
@@ -64,13 +64,13 @@ export const PAGES: readonly ViewInfo[] = [
     key: "baseline",
     path: "baseline",
     label: "底线",
-    lead: "无论如何不许变的几件事。写下并签署之后，它们先于一切送进每一个宿主。",
+    lead: "无论如何不许变的几件事。写下并签署之后，它们先于一切送进每一个编程工具。",
     sentence: "底线只有经你亲手签署才生效。这里写明它是什么时候签下的。",
   },
   {
     key: "hosts",
     path: "hosts",
-    label: "宿主",
+    label: "工具",
     lead: "他住在哪些工具里，每一步通不通。",
     sentence: "选一项检查，这里会写明它查的是什么，结果是什么。",
   },

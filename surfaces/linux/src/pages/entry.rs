@@ -37,7 +37,7 @@ pub fn muted_mark() -> gtk::Box {
 
 fn source_kind(kind: &str) -> &str {
     match kind {
-        "host" => "宿主里的相处",
+        "host" => "编程工具里的相处",
         "import" => "导入",
         "sayit" => "SayIt",
         "explore" => "他自己的探索",
@@ -62,7 +62,7 @@ fn history_action(action: &str) -> &str {
 pub fn actor_label(actor: &str) -> &str {
     match actor {
         "owner" => "你",
-        "arbiter" => "仲裁",
+        "arbiter" => "自动判断",
         "import" => "导入",
         "system" => "系统",
         other => other,

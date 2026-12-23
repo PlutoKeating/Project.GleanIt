@@ -74,7 +74,7 @@ pub(crate) fn now_unix_ms() -> u64 {
 fn model_not_configured_error() -> GleanItError {
     GleanItError::ModelNotConfigured {
         detail: String::from(
-            "本机宿主没有可用的登录凭据。受管运行直接复用宿主自己的登录，任选一种后重试：\
+            "本机编程工具没有可用的登录凭据。后台任务直接用编程工具自己的登录，任选一种后重试：\
              ① 在本机登录 Claude Code（终端运行 `claude`，再输入 /login）；\
              ② 在本机登录 Codex（终端运行 `codex login`）；\
              ③ 设置环境变量 GLEANIT_UPSTREAM_BEARER_TOKEN（自建兼容网关可填任意占位值），\
@@ -728,8 +728,7 @@ fn load_or_init_sovereign_bundle(glit_home: &Path) -> Result<LoadedSea> {
 }
 
 fn read_persisted_state(home: &Path) -> Result<PersistedSovereignState> {
-    let state: SovereignStateFile =
-        read_json_file(&home.join(SOVEREIGN_STATE_FILE), "主权身份文件")?;
+    let state: SovereignStateFile = read_json_file(&home.join(SOVEREIGN_STATE_FILE), "身份文件")?;
     let keys: SovereignKeysFile = read_json_file(&home.join(SOVEREIGN_KEYS_FILE), "密钥文件")?;
     Ok(PersistedSovereignState {
         agent_id: state.agent_id,
@@ -809,8 +808,7 @@ fn open_sovereign_spine(
 /// Pure existing-identity read for the adoption journal, including its fixed
 /// source backup. Never initializes, opens SQLite or unlocks a sealed root.
 pub(crate) fn read_peer_identity(home: &Path) -> Result<(AgentId, DeviceIdentity, [u8; 32])> {
-    let state: SovereignStateFile =
-        read_json_file(&home.join(SOVEREIGN_STATE_FILE), "主权身份文件")?;
+    let state: SovereignStateFile = read_json_file(&home.join(SOVEREIGN_STATE_FILE), "身份文件")?;
     let keys: SovereignKeysFile = read_json_file(&home.join(SOVEREIGN_KEYS_FILE), "密钥文件")?;
     let root = root_at_rest(&keys)?.public_key()?;
     let device = DeviceIdentity::from_seeds(
@@ -859,7 +857,7 @@ pub(crate) fn write_peer_adopted_identity(
             device_id: device.device_id(),
             graph_json_v2,
         },
-        "主权身份文件",
+        "身份文件",
     )?;
     #[cfg(unix)]
     for directory in [home.join("identity"), home.to_path_buf()] {
@@ -1024,7 +1022,7 @@ pub(crate) fn write_restored_identity(
             device_id: payload.device_id,
             graph_json_v2: payload.graph_json_v2.clone(),
         },
-        "主权身份文件",
+        "身份文件",
     )
 }
 
@@ -1035,7 +1033,7 @@ pub(crate) fn seal_restored_root(
     passphrase: &str,
 ) -> Result<()> {
     let state: SovereignStateFile =
-        read_json_file(&glit_home.join(SOVEREIGN_STATE_FILE), "主权身份文件")?;
+        read_json_file(&glit_home.join(SOVEREIGN_STATE_FILE), "身份文件")?;
     let keys: SovereignKeysFile = read_json_file(&glit_home.join(SOVEREIGN_KEYS_FILE), "密钥文件")?;
     let mut persisted = PersistedSovereignState {
         agent_id: state.agent_id,
@@ -1055,7 +1053,7 @@ pub(crate) fn open_restored_spine(
     glit_home: &Path,
 ) -> Result<(SpineEngine<RusqliteWalStore>, Option<AccountRootKey>)> {
     let state: SovereignStateFile =
-        read_json_file(&glit_home.join(SOVEREIGN_STATE_FILE), "主权身份文件")?;
+        read_json_file(&glit_home.join(SOVEREIGN_STATE_FILE), "身份文件")?;
     let keys: SovereignKeysFile = read_json_file(&glit_home.join(SOVEREIGN_KEYS_FILE), "密钥文件")?;
     let persisted = PersistedSovereignState {
         agent_id: state.agent_id,
@@ -1141,7 +1139,7 @@ fn save_sovereign_state(glit_home: &Path, persisted: &PersistedSovereignState) -
             device_id: persisted.device_id,
             graph_json_v2: persisted.graph_json_v2.clone(),
         },
-        "主权身份文件",
+        "身份文件",
     )
 }
 
@@ -1561,7 +1559,7 @@ impl SharedDaemonCore {
         if !probe.available {
             return Err(GleanItError::SandboxViolation {
                 detail: format!(
-                    "当前宿主无容器 OS 沙箱不可用，拒绝无沙箱执行 Worker: {}",
+                    "这台机器上没有可用的沙箱，拒绝无沙箱执行 Worker: {}",
                     probe.detail
                 ),
             });
@@ -2828,7 +2826,7 @@ pub fn restore_offline(
     if IpcClient::connect_from_home(glit_home)?.is_some() {
         return Err(GleanItError::PermissionDenied {
             detail: String::from(
-                "守护进程正在运行。恢复只放进一个空目录：先 glit down，或者用 --home 指向一个新目录。",
+                "后台程序正在运行。恢复只放进一个空目录：先 glit down，或者用 --home 指向一个新目录。",
             ),
         });
     }

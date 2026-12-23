@@ -140,8 +140,8 @@ export function unreachableSituation(retry: () => void): HTMLElement {
     kind: "unreachable",
     tone: "amber",
     word: "联系不上",
-    title: "联系不上本机的守护进程",
-    body: "治理面的每一页都从它读取。它没有在运行，或者刚刚被重启。启动之后这一页会自己读出来。",
+    title: "联系不上本机的后台程序",
+    body: "管理页的每一页都从它读取。它没有在运行，或者刚刚被重启。启动之后这一页会自己读出来。",
     command: { label: "在终端启动它：", text: "glit up" },
     action: { label: "重试", run: retry },
   });
@@ -153,11 +153,11 @@ export function notReadySituation(error: SeaError, retry: () => void): HTMLEleme
     kind: "not-ready",
     tone: "amber",
     word: "接口未就绪",
-    title: "这个守护进程还不提供这一页的内容",
-    body: "页面已经连上它，本机握手也通过了，但它不认识这一页要用的读取方法。通常是守护进程的版本比治理面旧。",
+    title: "这个后台程序还不提供这一页的内容",
+    body: "页面已经连上它，本机握手也通过了，但它不认识这一页要用的读取方法。通常是后台程序的版本比管理页旧。",
     steps: [
       { title: "升级", text: "把 GleanIt 升级到最新版本。" },
-      { title: "重启守护进程", text: "在终端先运行 glit down，再运行 glit up。" },
+      { title: "重启后台程序", text: "在终端先运行 glit down，再运行 glit up。" },
       { title: "回到这里", text: "点「重试」，这一页会重新读取。" },
     ],
     facts: [
@@ -190,10 +190,10 @@ export function failedSituation(error: unknown, retry: () => void): HTMLElement 
 
 /** 把一次失败写成一句给人看的话。 */
 export function describeError(error: unknown): string {
-  if (error instanceof DaemonUnreachable) return "联系不上本机的守护进程。";
+  if (error instanceof DaemonUnreachable) return "联系不上本机的后台程序。";
   if (error instanceof SeaError) {
-    if (error.code === "MALFORMED_RESPONSE") return `守护进程的答复读不懂：${error.detail}。`;
-    return error.detail !== "" ? error.detail : `守护进程拒绝了这次请求（${error.code}）。`;
+    if (error.code === "MALFORMED_RESPONSE") return `后台程序的答复读不懂：${error.detail}。`;
+    return error.detail !== "" ? error.detail : `后台程序拒绝了这次请求（${error.code}）。`;
   }
   return error instanceof Error ? error.message : String(error);
 }

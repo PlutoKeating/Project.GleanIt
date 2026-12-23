@@ -158,7 +158,7 @@ pub fn doctor_codex(glit_home: &Path, target: &CodexTarget) -> Vec<DoctorLine> {
         .is_some();
     let mut lines = vec![doctor_line(
         daemon_ok,
-        "守护进程",
+        "后台程序",
         if daemon_ok {
             "在运行"
         } else {

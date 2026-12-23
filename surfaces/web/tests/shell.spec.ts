@@ -44,7 +44,7 @@ describe("骨架：三栏各有固定职责", () => {
       "我们",
       "往事",
       "底线",
-      "宿主",
+      "工具",
       "设备",
       "记录",
     ]);
@@ -145,7 +145,7 @@ describe("出处栏永不留空", () => {
 });
 
 describe("导航上的信号词：只表示有事在等你", () => {
-  it("他变了、底线没签、没有宿主、同步落后，各在自己的入口旁", () => {
+  it("他变了、底线没签、没有编程工具、同步落后，各在自己的入口旁", () => {
     const overview = fullFixture().overview;
     expect(Object.keys(navSignals(overview))).toEqual(["self"]);
     expect(navSignals(overview).self).toEqual({ word: "1 处", text: "1 处变化等你看" });
@@ -156,7 +156,7 @@ describe("导航上的信号词：只表示有事在等你", () => {
     const behind = { ...overview, sync: { ...overview.sync, state: "behind" as const } };
     expect(navSignals(behind).devices).toEqual({ word: "落后", text: "同步落后" });
     expect(navSignals(fresh).baseline).toEqual({ word: "待签署", text: "待签署" });
-    expect(navSignals(fresh).hosts).toEqual({ word: "未接上", text: "没有接上任何宿主" });
+    expect(navSignals(fresh).hosts).toEqual({ word: "未接上", text: "没有接上任何编程工具" });
     expect(navSignals(null)).toEqual({});
   });
 
@@ -170,20 +170,20 @@ describe("导航上的信号词：只表示有事在等你", () => {
   });
 });
 
-describe("守护进程联系不上", () => {
+describe("后台程序联系不上", () => {
   it("第一次就联系不上：每一页都是「联系不上」的版面，说明下一步", async () => {
     const api = new FakeApi();
     api.down = true;
     const ui = await mount({ api, hash: "#/memories" });
     expect(ui.root.dataset["connection"]).toBe("unreachable");
     const situation = ui.q('[data-situation="unreachable"]');
-    expect(situation.textContent).toContain("联系不上本机的守护进程");
+    expect(situation.textContent).toContain("联系不上本机的后台程序");
     expect(situation.querySelector(".gleanit-cmd-text")?.textContent).toBe("glit up");
     expect(situation.querySelector('[data-role="situation-action"]')?.textContent).toBe("重试");
     // 页面的名字还在，出处栏也没有留空。
     expect(ui.q("main h1").textContent).toBe("往事");
     expect(ui.q('[data-role="provenance-lead"]').textContent?.length).toBeGreaterThan(8);
-    expect(ui.alerted()).toContain("联系不上本机的守护进程");
+    expect(ui.alerted()).toContain("联系不上本机的后台程序");
   });
 
   it("导航上方出现一行琥珀色状态词与下一步", async () => {
@@ -192,7 +192,7 @@ describe("守护进程联系不上", () => {
     const ui = await mount({ api });
     const status = ui.q('[data-role="daemon-status"]');
     expect(status.hidden).toBe(false);
-    expect(status.querySelector(".gleanit-state.is-amber")?.textContent).toBe("联系不上守护进程");
+    expect(status.querySelector(".gleanit-state.is-amber")?.textContent).toBe("联系不上后台程序");
     expect(status.querySelector(".gleanit-code-chip")?.textContent).toBe("glit up");
     // 它在导航栏里、导航入口之前。
     const nav = ui.q("nav");
@@ -228,7 +228,7 @@ describe("守护进程联系不上", () => {
     await settle();
     expect(ui.q('[data-role="daemon-status"]').hidden).toBe(true);
     expect(writes().every((control) => !control.disabled)).toBe(true);
-    expect(ui.said()).toContain("重新连上了守护进程");
+    expect(ui.said()).toContain("重新连上了后台程序");
   });
 
   it("「重试」立刻再读一遍", async () => {
@@ -285,11 +285,11 @@ describe("接口返回错误", () => {
 
   it("普通的读取失败：写明代码与原因，可以重试", async () => {
     const api = new FakeApi();
-    api.failNext("sea_devices", "STORAGE_ERROR", "脊柱暂时读不出来。");
+    api.failNext("sea_devices", "STORAGE_ERROR", "记录暂时读不出来。");
     const ui = await mount({ api, hash: "#/devices" });
     const situation = ui.q('[data-situation="failed"]');
     expect(situation.textContent).toContain("这一页没有读出来");
-    expect(situation.textContent).toContain("脊柱暂时读不出来。");
+    expect(situation.textContent).toContain("记录暂时读不出来。");
     expect(situation.textContent).toContain("STORAGE_ERROR");
     ui.q<HTMLButtonElement>('[data-role="situation-action"]').click();
     await vi.waitFor(() => expect(ui.all('[data-role="this-device"]')).toHaveLength(1));
@@ -302,7 +302,7 @@ describe("品牌名与兼容标识", () => {
     expect(read("../src/app.ts")).toContain('const TITLE = "GleanIt"');
   });
 
-  it("治理面所有页面都不显示内部代号", async () => {
+  it("管理页所有页面都不显示内部代号", async () => {
     const ui = await mount();
     for (const hash of EVERY_HASH) {
       await ui.go(hash);

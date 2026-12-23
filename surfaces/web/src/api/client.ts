@@ -1,4 +1,4 @@
-// 治理面的传输：本机握手 `POST /auth/local` 取会话令牌，之后每次调用都是一次 `POST /rpc` 的请求/响应。
+// 管理页的传输：本机握手 `POST /auth/local` 取会话令牌，之后每次调用都是一次 `POST /rpc` 的请求/响应。
 // 请求体 {"method","params"}，响应体 {"kind","data"}；失败是 {"kind":"error","data":{"code","detail"}}。
 import { DecodeError, RESULT_DECODERS } from "./decode.js";
 import type {
@@ -212,7 +212,7 @@ export class SeaClient implements SeaApi {
     try {
       payload = await response.json();
     } catch {
-      throw new SeaError(method, `HTTP_${response.status}`, "守护进程的答复不是 JSON", response.status);
+      throw new SeaError(method, `HTTP_${response.status}`, "后台程序的答复不是 JSON", response.status);
     }
     const envelope = asRecord(payload);
     const kind = stringAt(envelope, "kind");
@@ -229,7 +229,7 @@ export class SeaClient implements SeaApi {
       throw new SeaError(
         method,
         `HTTP_${response.status}`,
-        stringAt(envelope, "error") || `守护进程返回 ${response.status}`,
+        stringAt(envelope, "error") || `后台程序返回 ${response.status}`,
         response.status,
       );
     }

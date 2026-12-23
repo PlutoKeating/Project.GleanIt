@@ -433,7 +433,7 @@ echo 'GLIT_VERIFIER_REPORT: {"executed_tests": 4, "passed_tests": 4, "failed_tes
         let bodies = mock_upstream.captured_bodies.lock().map_err(|_| "lock")?;
         assert!(
             bodies.is_empty(),
-            "守护进程自身不得调用模型，上游不应收到任何请求"
+            "后台程序自身不得调用模型，上游不应收到任何请求"
         );
     }
 
@@ -735,7 +735,7 @@ fi
 MCP_OUT=$(/usr/bin/curl -s -f -X POST "$GLEANIT_MCP_URL" -H "Content-Type: application/json" -d '{{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{{}}}}')
 echo "$MCP_OUT" | grep -q 'ewave.recall' || exit 75
 
-# (D) 沙箱里没有守护进程的令牌与地址：模型执行的脚本够不着本地 IPC。
+# (D) 沙箱里没有后台程序的令牌与地址：模型执行的脚本够不着本地 IPC。
 if [ -n "$GLEANIT_IPC_TOKEN" ] || [ -n "$GLEANIT_DAEMON_URL" ]; then
   echo "CRITICAL: daemon IPC handle leaked into the Worker sandbox" >&2
   exit 76

@@ -153,7 +153,7 @@ pub(crate) fn apply_persisted_membership(
                 })?
             {
                 return Err(GleanItError::IntegrityViolation {
-                    detail: String::from("已有主权身份或脊柱却缺少成员历史，拒绝重新创世"),
+                    detail: String::from("已有身份或记录却缺少成员历史，拒绝重新创世"),
                 });
             }
         }

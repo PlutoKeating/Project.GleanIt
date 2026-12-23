@@ -371,7 +371,11 @@ impl SelfPage {
         did.set_widget_name("alone-did");
         let reflected = text(
             &lately.last_reflected_ms.map_or_else(
-                || String::from("还没有回想过你们的相处。你离开宿主半小时后，他会自己回想一次。"),
+                || {
+                    String::from(
+                        "还没有回想过你们的相处。你离开编程工具半小时后，他会自己回想一次。",
+                    )
+                },
                 |ms| format!("{}回想过一段相处。", format_ago(ms, now)),
             ),
             &["gleanit-timeline-text"],
@@ -493,7 +497,7 @@ impl SelfPage {
             "他独处时",
             false,
             Some(
-                "你不在的时候，他借你的宿主回想、出去读。循环和模型都是宿主的；外部来源未经本地验证，按低权威信息处理。",
+                "你不在的时候，他用你的编程工具回想、出去读，模型也是用它的；读来的东西没有核实过，只当参考。",
             ),
             &content,
         );
@@ -527,12 +531,12 @@ impl SelfPage {
                     body: "核心价值和性情不是填出来的。同一件事在多次相处里反复出现，经过冷却，才会沉淀成他的一部分。",
                     steps: &[
                         Step {
-                            title: "把他接进宿主",
+                            title: "接上编程工具",
                             text: "在终端运行 glit connect，他会住进你已经在用的工具。",
                         },
                         Step {
                             title: "照常相处",
-                            text: "不用专门教他。聊过的事会被当作信号收回来。",
+                            text: "不用专门教他。聊过的事他会自己收好。",
                         },
                         Step {
                             title: "回来看",
@@ -543,7 +547,7 @@ impl SelfPage {
                     facts: Vec::new(),
                     compact: false,
                 },
-                Some(("看宿主接上没有", PageKey::Hosts)),
+                Some(("看编程工具接上没有", PageKey::Hosts)),
             );
             return;
         }
@@ -626,10 +630,10 @@ impl SelfPage {
                 Provenance {
                     title: Some(excerpt(&read_gist(&item.text), 80)),
                     lead: String::from(
-                        "这是他独处时自己读到、记下的。来源未经本地验证，按低权威信息处理；宿主里引用时会标明来源。",
+                        "这是他独处时自己读到、记下的。没有核实过出处，只当参考；编程工具里引用时会标明来源。",
                     ),
                     facts: vec![
-                        Fact::new("层", "往事 · 低权威来源"),
+                        Fact::new("层", "往事 · 只当参考"),
                         Fact::new("读到", format_date_time(item.at_ms)),
                         Fact::new(
                             "出处",

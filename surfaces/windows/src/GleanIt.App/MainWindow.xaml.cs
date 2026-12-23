@@ -5,7 +5,7 @@ using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.Win32;
 
-/// <summary>最小治理外壳：说明治理面在哪里，并提供一个打开本机治理面的按钮。</summary>
+/// <summary>最小窗口：说明管理页在哪里，并提供一个打开本机管理页的按钮。</summary>
 public sealed partial class MainWindow : Window
 {
     // Unpackaged WinUI shell: HKCU does not require package identity or elevation.
@@ -70,7 +70,7 @@ public sealed partial class MainWindow : Window
         _ = sender;
         _ = e;
         StatusText.Text = TryRunGlitOpen()
-            ? "已请求打开本机治理面。"
+            ? "已请求打开本机管理页。"
             : "没有找到 glit 命令；请在终端运行 glit open。";
     }
 

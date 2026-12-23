@@ -218,7 +218,7 @@ pub fn disconnect_dsh(target: &DshTarget) -> Result<()> {
     Ok(())
 }
 
-/// 治理面「宿主」页用的本机状态。
+/// 管理页「宿主」页用的本机状态。
 pub(crate) fn dsh_local_state(glit_home: &Path) -> crate::host_connect::ClaudeCodeLocalState {
     let connected = dsh_home_dir().is_some_and(|dsh_home| {
         manifest_lists_bundle(&DshTarget {
@@ -257,7 +257,7 @@ pub fn doctor_dsh(glit_home: &Path, target: &DshTarget) -> Vec<DoctorLine> {
     vec![
         doctor_line(
             daemon_ok,
-            "守护进程",
+            "后台程序",
             if daemon_ok {
                 "在运行"
             } else {

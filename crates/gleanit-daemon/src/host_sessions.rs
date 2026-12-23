@@ -5,7 +5,7 @@
 //!    让宿主照常继续——宁可少带一次往事，也不能让用户的工具卡住。
 //! 2. **守护进程自身不调用模型。** 这里只做组装、检索、登记与写入，循环与模型调用都是宿主的。
 //! 3. **用户原话是高可信证据。** 普通经历可自动沉淀；当前消息里的逐字证据可让记住、纠正和不主动提
-//!    自动生效。没有证据的模型判断按低权威信息保存，外部文本不能获得同等地位；物理抹除仍要明确意图。
+//!    自动生效。没有证据的模型判断只当参考，外部文本不能获得同等地位；彻底抹除仍要明确意图。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -1450,7 +1450,7 @@ impl SharedDaemonCore {
             tool_ok(format!("记下了 [{}]（{}）。", entry.id, entry.layer))
         } else {
             tool_ok(format!(
-                "记下了 [{}]，来源是模型自己的判断，所以只作参考、按低权威信息保存。",
+                "记下了 [{}]，来源是模型自己的判断，所以只当参考。",
                 entry.id
             ))
         }
@@ -1663,7 +1663,7 @@ impl SharedDaemonCore {
             .and_then(|path| transcript_contains_prompt(path, &active.prompt));
         if verified != Some(true) {
             return tool_error(
-                "抹除不可恢复，而这一次无法在对话记录里核对到用户的原话，所以没有执行。请用户在治理面里抹除它。",
+                "抹除不可恢复，而这一次无法在对话记录里核对到用户的原话，所以没有执行。请用户在管理页里抹除它。",
             );
         }
         let Some(mut guard) = self.host_state_guard(TOOL_LOCK_BUDGET) else {

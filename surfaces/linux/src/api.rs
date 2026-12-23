@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! 治理面与守护进程之间的接口（`docs/GOVERNANCE_SURFACE.md` 第 3 节）。
+//! 管理页与守护进程之间的接口（`docs/GOVERNANCE_SURFACE.md` 第 3 节）。
 //!
 //! 单脊柱持有者：这里只经本机认证 IPC（`gleanit_daemon::IpcClient`）调用 `sea_*` 方法，
 //! 进程内绝不打开 `spine.sqlite`。守护进程每次启动都会换令牌与端口，所以每次调用都现读
@@ -18,7 +18,7 @@ use gleanit_daemon::{DirectiveDraft, IpcClient, IpcRequest, IpcResponse};
 use gtk::{gio, glib};
 use gtk4 as gtk;
 
-/// 读取与写入的时限：治理面是本机调用，超过它就当作联系不上。
+/// 读取与写入的时限：管理页是本机调用，超过它就当作联系不上。
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);
 /// 带口令的写（签底线、吊销）要做 Argon2id，第一次签署还要封存根私钥：多给些时间。
 const PASSPHRASE_CALL_TIMEOUT: Duration = Duration::from_secs(45);
@@ -45,12 +45,12 @@ impl ApiError {
     #[must_use]
     pub fn describe(&self) -> String {
         match self {
-            Self::Unreachable(_) => String::from("联系不上本机的守护进程。"),
+            Self::Unreachable(_) => String::from("联系不上本机的后台程序。"),
             Self::Remote { code, detail } if detail.is_empty() => {
-                format!("守护进程拒绝了这次请求（{code}）。")
+                format!("后台程序拒绝了这次请求（{code}）。")
             }
             Self::Remote { detail, .. } => detail.clone(),
-            Self::Unexpected(detail) => format!("守护进程的答复读不懂：{detail}。"),
+            Self::Unexpected(detail) => format!("后台程序的答复读不懂：{detail}。"),
         }
     }
 

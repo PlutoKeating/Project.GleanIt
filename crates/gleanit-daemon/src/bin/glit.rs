@@ -140,7 +140,9 @@ fn run_up(args: &[String]) -> Result<()> {
             "gleanitd already online (pid={}, agent={}, ipc={})",
             st.pid, st.agent_id, st.ipc_http_addr
         );
-        println!("打开你的宿主，他在了。还没接上的话执行 `glit connect`；治理面用 `glit open`。");
+        println!(
+            "打开你的编程工具就能用。还没接上就执行 `glit connect`；想看看他记了什么，用 `glit open`。"
+        );
         return Ok(());
     }
 
@@ -176,7 +178,7 @@ fn run_up(args: &[String]) -> Result<()> {
                     st.pid, st.agent_id, st.ipc_http_addr
                 );
                 println!(
-                    "打开你的宿主，他在了。还没接上的话执行 `glit connect`；治理面用 `glit open`。"
+                    "打开你的编程工具就能用。还没接上就执行 `glit connect`；想看看他记了什么，用 `glit open`。"
                 );
                 return Ok(());
             }
@@ -184,7 +186,7 @@ fn run_up(args: &[String]) -> Result<()> {
         }
         return Err(GleanItError::StorageError {
             detail: format!(
-                "{how} 已启动，但 {} 秒内守护进程没有就绪；查看：{}",
+                "{how} 已启动，但 {} 秒内后台程序没有就绪；查看：{}",
                 UP_READY_TIMEOUT.as_secs(),
                 if cfg!(target_os = "macos") {
                     "launchctl print gui/$(id -u)/beer.plutokeating.gleanit"
@@ -239,7 +241,7 @@ fn run_up(args: &[String]) -> Result<()> {
                 st.pid, st.agent_id, st.ipc_http_addr
             );
             println!(
-                "打开你的宿主，他在了。还没接上的话执行 `glit connect`；治理面用 `glit open`。"
+                "打开你的编程工具就能用。还没接上就执行 `glit connect`；想看看他记了什么，用 `glit open`。"
             );
             return Ok(());
         }
@@ -331,8 +333,8 @@ fn console_url(addr: std::net::SocketAddr) -> String {
     format!("http://{addr}/")
 }
 
-/// 安装包把治理面的静态资源放在可执行文件旁的 `web/`；源码构建（`target/debug`）默认没有。
-/// 只用于在打印治理面地址时给出诚实的说明，绝不阻断。
+/// 安装包把管理页的静态资源放在可执行文件旁的 `web/`；源码构建（`target/debug`）默认没有。
+/// 只用于在打印管理页地址时给出诚实的说明，绝不阻断。
 fn bundled_surface_available() -> bool {
     std::env::current_exe()
         .ok()
@@ -1327,7 +1329,7 @@ fn run_velopack_hook(hook: VelopackHook) -> Result<()> {
                 eprintln!("无法确定程序目录，跳过登记");
             }
             if let Err(err) = run_connect(&[]) {
-                eprintln!("接上宿主失败：{err}");
+                eprintln!("接上编程工具失败：{err}");
             }
             // 守护进程不在这里等待就绪；拉起后立刻返回，钩子不能超过 30 秒。
             if let Some(d) = exe_dir.map(|d| d.join("glit.exe")) {
@@ -1365,7 +1367,7 @@ fn run_velopack_hook(hook: VelopackHook) -> Result<()> {
                     .status();
             }
             if let Err(err) = run_connect(&[String::from("--undo")]) {
-                eprintln!("撤下宿主失败：{err}");
+                eprintln!("撤下编程工具失败：{err}");
             }
             // 数据目录（海）保留；只停止守护进程。
             let _ = run_down(&[]);
@@ -1693,12 +1695,12 @@ fn run_connect(args: &[String]) -> Result<()> {
             }
             Err(err) => println!(
                 "Codex 没有接上：{}",
-                err.detail().unwrap_or("宿主的插件命令失败")
+                err.detail().unwrap_or("编程工具的插件命令失败")
             ),
         }
     }
     let Some(target) = claude else {
-        println!("打开你的宿主，他在了。想确认每一步都通，执行 `glit doctor`。");
+        println!("接好了，打开你的编程工具就能用。想确认每一步都通，执行 `glit doctor`。");
         return Ok(());
     };
     let report = connect_claude_code(&target)?;
@@ -1714,7 +1716,7 @@ fn run_connect(args: &[String]) -> Result<()> {
             println!("  状态栏  设置文件读不懂，没有改动");
         }
     }
-    println!("打开你的 Claude Code，他在了。想确认每一步都通，执行 `glit doctor`。");
+    println!("接好了，打开你的 Claude Code 就能用。想确认每一步都通，执行 `glit doctor`。");
     Ok(())
 }
 
@@ -2360,7 +2362,7 @@ fn run_import(args: &[String]) -> Result<()> {
     let passphrase = read_passphrase(from_stdin, "导出时的口令: ")?;
     let report = restore_offline(&glit_home, &zip_path, &passphrase)?;
     println!(
-        "{} 回来了：{} 条往事，{} 条记录。运行 glit up 启动，然后打开你的宿主。",
+        "{} 回来了：{} 条往事，{} 条记录。运行 glit up 启动，然后打开你的编程工具。",
         report.agent_name, report.memories, report.events_imported
     );
     Ok(())
@@ -2405,7 +2407,7 @@ fn run_export(args: &[String]) -> Result<()> {
     let passphrase = if recoverable && can_ask {
         Some(read_passphrase(
             from_stdin,
-            "口令（用来封存恢复包；第一次输入即设定）: ",
+            "口令（用来锁住恢复包；第一次输入即设定）: ",
         )?)
     } else {
         None

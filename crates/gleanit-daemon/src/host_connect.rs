@@ -251,7 +251,7 @@ pub(crate) fn run_host_cli(program: &Path, args: &[&str]) -> Result<String> {
                 }
                 std::thread::sleep(Duration::from_millis(40));
             }
-            Err(e) => return Err(storage_error(format!("等待宿主命令失败: {e}"))),
+            Err(e) => return Err(storage_error(format!("等待编程工具命令失败: {e}"))),
         }
     };
     let mut stdout = String::new();
@@ -318,7 +318,7 @@ fn install_status_line(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => {
             return Err(storage_error(format!(
-                "读取宿主设置失败 ({}): {e}",
+                "读取编程工具设置失败 ({}): {e}",
                 path.display()
             )));
         }
@@ -372,7 +372,7 @@ fn install_status_line(
         write_private(&target.host_dir().join("settings.backup.json"), &original)?;
     }
     fs::write(&path, &updated)
-        .map_err(|e| storage_error(format!("写入宿主设置失败 ({}): {e}", path.display())))?;
+        .map_err(|e| storage_error(format!("写入编程工具设置失败 ({}): {e}", path.display())))?;
     record.status_line_inserted = inserted;
     Ok(StatusLineOutcome::Written)
 }
@@ -402,13 +402,13 @@ fn remove_status_line(target: &ClaudeCodeTarget, record: &ConnectRecord) -> Resu
                 return Ok(());
             }
             let mut text = serde_json::to_string_pretty(&Value::Object(map))
-                .map_err(|e| storage_error(format!("序列化宿主设置失败: {e}")))?;
+                .map_err(|e| storage_error(format!("序列化编程工具设置失败: {e}")))?;
             text.push('\n');
             text
         }
     };
     fs::write(&path, restored)
-        .map_err(|e| storage_error(format!("写入宿主设置失败 ({}): {e}", path.display())))
+        .map_err(|e| storage_error(format!("写入编程工具设置失败 ({}): {e}", path.display())))
 }
 
 fn load_record(target: &ClaudeCodeTarget) -> ConnectRecord {
@@ -514,7 +514,7 @@ fn hooks_registered(target: &ClaudeCodeTarget, event: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// 只看本地文件得到的接入状态：治理面每次打开都会读，不能去调宿主的命令行。
+/// 只看本地文件得到的接入状态：管理页每次打开都会读，不能去调宿主的命令行。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ClaudeCodeLocalState {
     pub installed: bool,
@@ -579,7 +579,7 @@ fn plugin_enabled_in_host(target: &ClaudeCodeTarget) -> Option<bool> {
     )
 }
 
-/// 按宿主做一次体检：守护进程、插件，以及四项——送核心、送往事、收信号、压缩后不丢。
+/// 按宿主做一次体检：守护进程、插件，以及四项——送核心、送往事、收新事、压缩后不丢。
 ///
 /// `target` 为 `None` 表示本机没有找到 Claude Code。
 #[must_use]
@@ -592,9 +592,9 @@ pub fn doctor_claude_code(glit_home: &Path, target: Option<&ClaudeCodeTarget>) -
             matches!(client.call(&IpcRequest::Status), Ok(IpcResponse::Status(_)))
         });
     lines.push(if daemon_up {
-        doctor_line(true, "守护进程", "在运行")
+        doctor_line(true, "后台程序", "在运行")
     } else {
-        doctor_line(false, "守护进程", "没有在运行。执行 `glit up`")
+        doctor_line(false, "后台程序", "没有在运行。执行 `glit up`")
     });
     let reflection = crate::reflection::reflection_health(glit_home);
     lines.push(doctor_line(reflection.ok, "回想", reflection.detail));
@@ -623,7 +623,7 @@ pub fn doctor_claude_code(glit_home: &Path, target: Option<&ClaudeCodeTarget>) -
         (true, Some(false)) => doctor_line(
             false,
             "插件",
-            "已装入但被停用。在宿主里启用它，或重新执行 `glit connect`",
+            "已装入但被停用。在编程工具里启用它，或重新执行 `glit connect`",
         ),
         _ => doctor_line(false, "插件", "还没有接上。执行 `glit connect`"),
     });
@@ -643,7 +643,7 @@ pub fn doctor_claude_code(glit_home: &Path, target: Option<&ClaudeCodeTarget>) -
         doctor_line(
             false,
             "送核心",
-            "这一步走不通：先看上面的守护进程与插件两行",
+            "这一步走不通：先看上面的后台程序与插件两行",
         )
     });
 
@@ -668,21 +668,21 @@ pub fn doctor_claude_code(glit_home: &Path, target: Option<&ClaudeCodeTarget>) -
         doctor_line(
             false,
             "送往事",
-            "这一步走不通：先看上面的守护进程与插件两行",
+            "这一步走不通：先看上面的后台程序与插件两行",
         )
     });
 
     lines.push(if hooks_registered(target, "Stop") {
-        doctor_line(true, "收信号", "回合结束时会向守护进程登记")
+        doctor_line(true, "收新事", "回合结束时会向后台程序登记")
     } else {
         doctor_line(
             false,
-            "收信号",
+            "收新事",
             "回合结束的钩子没有登记。重新执行 `glit connect`",
         )
     });
     lines.push(if hooks_registered(target, "SessionStart") {
-        doctor_line(true, "压缩后不丢", "宿主压缩对话后会重新带入核心")
+        doctor_line(true, "压缩后不丢", "编程工具压缩对话后会重新带入核心")
     } else {
         doctor_line(
             false,

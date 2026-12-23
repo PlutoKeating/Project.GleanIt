@@ -1,6 +1,6 @@
-//! 治理面的接口（`docs/GOVERNANCE_SURFACE.md` 第 3 节）：只「看」和「签」。
+//! 管理页的接口（`docs/GOVERNANCE_SURFACE.md` 第 3 节）：只「看」和「签」。
 //!
-//! 读方法把良知、记忆与脊柱整理成各页要的形状；写方法都是本人在治理面上亲手触发的，
+//! 读方法把良知、记忆与脊柱整理成各页要的形状；写方法都是本人在管理页上亲手触发的，
 //! 按本人的显式信号处理，经同一个变更日志落盘。这里没有任何把一句话发给他的入口。
 
 use std::fs;
@@ -419,7 +419,7 @@ fn from_error(err: &GleanItError) -> IpcResponse {
 const PASSPHRASE_MISMATCH: &str = "PASSPHRASE_MISMATCH";
 const PASSPHRASE_NOT_SET: &str = "PASSPHRASE_NOT_SET";
 
-const BUSY: &str = "守护进程此刻正忙，请稍后再试。";
+const BUSY: &str = "后台程序此刻正忙，请稍后再试。";
 
 fn by_owner(written_by: &str) -> bool {
     written_by == SEA_ACTOR_OWNER
@@ -701,10 +701,10 @@ fn change_kind(change: &SeaChangeEvent) -> String {
 
 fn spine_kind_summary(kind: &str) -> (&'static str, &'static str) {
     match kind {
-        k if k.starts_with("memory") => ("往事", "记忆物化"),
-        k if k.starts_with("conscience") => ("良知", "良知事件"),
+        k if k.starts_with("memory") => ("往事", "往事整理"),
+        k if k.starts_with("conscience") => ("他", "他的变化"),
         k if k.starts_with("fabric") || k.starts_with("device") => ("设备", "设备与组网"),
-        k if k.starts_with("run") || k.starts_with("worker") => ("运行", "受管运行"),
+        k if k.starts_with("run") || k.starts_with("worker") => ("运行", "后台任务"),
         _ => ("记录", "系统事件"),
     }
 }

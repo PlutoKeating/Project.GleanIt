@@ -1,4 +1,4 @@
-// 宿主：每个宿主一行发丝线栅格，四格对应四项——送核心、送往事、收信号、压缩后不丢。
+// 宿主：每个宿主一行发丝线栅格，四格对应四项——送核心、送往事、收新事、压缩后不丢。
 // 通的是冰蓝圆点加一句话，不通的是琥珀圆点加下一步怎么做。
 import type { HostCheck, HostCheckKey, HostView, HostsView as HostsPayload } from "../api/types.js";
 import { viewInfo } from "../shell/routes.js";
@@ -18,8 +18,8 @@ interface CheckInfo {
 export const HOST_CHECKS: readonly CheckInfo[] = [
   { key: "core", label: "送核心", meaning: "每次模型调用之前，把他的核心和你的底线送进去。" },
   { key: "recall", label: "送往事", meaning: "把和眼前这件事相关的往事送进去。" },
-  { key: "signal", label: "收信号", meaning: "调用之后，把这一轮的输出当作信号收回来。" },
-  { key: "compaction", label: "压缩后不丢", meaning: "宿主压缩上下文之后，他的核心和往事仍然在。" },
+  { key: "signal", label: "收新事", meaning: "聊完一轮，把新的事收回来。" },
+  { key: "compaction", label: "压缩后不丢", meaning: "编程工具压缩上下文之后，他的核心和往事仍然在。" },
 ];
 
 interface Picked {
@@ -49,14 +49,14 @@ export class HostsView extends BaseView<HostsPayload> {
           kind: "hosts-empty",
           tone: "amber",
           word: "还没有接上",
-          title: "他还没有住进任何宿主",
-          body: "宿主是你已经在用的工具。对话和推理都发生在那里；他只是在每次模型调用之前被送进去，调用之后把信号收回来。",
+          title: "还没有接上任何编程工具",
+          body: "编程工具是你已经在用的工具。聊天和思考都在那里；每次开口前把该记得的带进去，聊完再把新的收回来。",
           steps: [
-            { title: "装一个宿主", text: "Claude Code、Codex、OpenCode 都可以。已经在用的那个最好。" },
-            { title: "把他接进去", text: "在终端运行 glit connect。" },
-            { title: "回来看四项", text: "每个宿主会在这里列出四项检查，逐项写明通不通。" },
+            { title: "装一个编程工具", text: "Claude Code、Codex、OpenCode 都可以。已经在用的那个最好。" },
+            { title: "接上一个", text: "在终端运行 glit connect。" },
+            { title: "回来看四项", text: "每个编程工具会在这里列出四项检查，逐项写明通不通。" },
           ],
-          command: { label: "在终端把他接进本机的宿主：", text: "glit connect" },
+          command: { label: "在终端接上这台机器的编程工具：", text: "glit connect" },
         }),
       ]);
       this.defaultProvenance();
@@ -80,9 +80,9 @@ export class HostsView extends BaseView<HostsPayload> {
           "div",
           { class: "gleanit-view-section-head" },
           h("h2", { class: "gleanit-view-section-title is-minor", id: "sea-hosts-doctor" }, "重新体检"),
-          h("p", { class: "gleanit-view-section-note" }, "改过宿主的配置之后，在终端再查一遍。"),
+          h("p", { class: "gleanit-view-section-note" }, "改过编程工具的配置之后，在终端再查一遍。"),
         ),
-        commandBlock("逐个宿主查这四项：", "glit doctor"),
+        commandBlock("逐个编程工具查这四项：", "glit doctor"),
       ),
     ]);
     this.#updateProvenance();
@@ -140,7 +140,7 @@ export class HostsView extends BaseView<HostsPayload> {
     let sentence: Child;
     if (result === null) {
       state = stateWord("neutral", "没有检查");
-      sentence = "守护进程没有报告这一项。";
+      sentence = "后台程序没有报告这一项。";
     } else if (result.ok) {
       state = stateWord("ice", "通");
       sentence = result.detail;
@@ -201,14 +201,14 @@ export class HostsView extends BaseView<HostsPayload> {
         lead: info.meaning,
         facts: [
           { term: "结果", value: outcome },
-          { term: "宿主", value: host.name },
+          { term: "工具", value: host.name },
           { term: "版本", value: host.version ?? "未知", mono: true },
           { term: "接上", value: host.connected ? "是" : "否" },
         ],
         list:
           result === null
             ? undefined
-            : { label: result.ok ? "守护进程报告" : "下一步", items: [result.detail] },
+            : { label: result.ok ? "后台程序报告" : "下一步", items: [result.detail] },
       },
       byData(this.body, "entry", `${host.host}:${info.key}`),
     );

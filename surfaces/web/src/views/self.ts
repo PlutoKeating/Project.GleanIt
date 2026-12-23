@@ -64,11 +64,11 @@ export class SelfView extends BaseView<SeaSelf> {
           title: "他还没有长出自己的样子",
           body: "核心价值和性情不是填出来的。同一件事在多次相处里反复出现，经过冷却，才会沉淀成他的一部分。",
           steps: [
-            { title: "把他接进宿主", text: "在终端运行 glit connect，他会住进你已经在用的工具。" },
-            { title: "照常相处", text: "不用专门教他。聊过的事会被当作信号收回来。" },
+            { title: "接上编程工具", text: "在终端运行 glit connect，他会住进你已经在用的工具。" },
+            { title: "照常相处", text: "不用专门教他。聊过的事他会自己收好。" },
             { title: "回来看", text: "他的核心每变一次，这里就多一条，并写明来处。" },
           ],
-          link: { label: "看宿主接上没有", href: hrefFor("hosts") },
+          link: { label: "看编程工具接上没有", href: hrefFor("hosts") },
         }),
       ]);
       this.defaultProvenance();
@@ -312,7 +312,7 @@ export class SelfView extends BaseView<SeaSelf> {
           "p",
           { class: "gleanit-timeline-text" },
           lately.last_reflected_ms === null
-            ? "还没有回想过你们的相处。你离开宿主半小时后，他会自己回想一次。"
+            ? "还没有回想过你们的相处。你离开编程工具半小时后，他会自己回想一次。"
             : `${formatAgo(lately.last_reflected_ms, now)}回想过一段相处。`,
         ),
       ),
@@ -397,7 +397,7 @@ export class SelfView extends BaseView<SeaSelf> {
         h(
           "p",
           { class: "gleanit-view-section-note" },
-          "你不在的时候，他借你的宿主回想、出去读。循环和模型都是宿主的；外部来源未经本地验证，按低权威信息处理。",
+          "你不在的时候，他用你的编程工具回想、出去读，模型也是用它的；读来的东西没有核实过，只当参考。",
         ),
       ),
       h("div", { class: "gleanit-rail is-grid is-2" }, h("div", { class: "gleanit-cell" }, did), h("div", { class: "gleanit-cell" }, next)),
@@ -540,9 +540,9 @@ export class SelfView extends BaseView<SeaSelf> {
       this.ctx.provenance(
         {
           title: excerpt(item.text.replace(/^（他自己读到的：[^）]*）/u, "").replace(/\s*出处：\S+\s*$/u, ""), 80),
-          lead: "这是他独处时自己读到、记下的。来源未经本地验证，按低权威信息处理；宿主里引用时会标明来源。",
+          lead: "这是他独处时自己读到、记下的。没有核实过出处，只当参考；编程工具里引用时会标明来源。",
           facts: [
-            { term: "层", value: "往事 · 低权威来源" },
+            { term: "层", value: "往事 · 只当参考" },
             { term: "读到", value: formatDateTime(item.at_ms) },
             { term: "出处", value: source ?? "没有写明" },
           ],

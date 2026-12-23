@@ -9,18 +9,18 @@ export const messages: Record<Lang, IndexMessages> = {
     directory: "按你要做的事找",
     doc: {
       title: "文档",
-      lead: "从一行安装到打开宿主看见他，只有三步。其余的页面，等你需要时再读。",
+      lead: "从一行安装到用上，只有三步。其余的页面，等你需要时再读。",
       blocks: [
         { kind: "figure", id: "journey" },
         {
           kind: "p",
-          text: "GleanIt 是你的 Agent 的海：他的人格、价值、关系与记忆，带权威等级并签名，跟着你的设备走。它接在你已经在用的宿主上，让对话带着同一份人格与记忆。",
+          text: "GleanIt 是你的 Agent 的海：他的人格、价值、关系与记忆，带权威等级并签名，跟着你的设备走。它接在你已经在用的编程工具上，在哪里聊都是同一个他。",
         },
         { kind: "h2", id: "start", text: "现在就开始" },
         { kind: "cmd", label: "在终端里运行：", head: "Terminal", text: INSTALL_COMMAND },
         {
           kind: "p",
-          text: "Linux 安装器最后一步会自动把它接进本机已有的宿主；已经在用 DeepSeek Harness 的话，只在 dsh 里装一个适配包也行。接着照常启动宿主：状态栏上有他的名字，就是接上了。每一步的细节在[安装](/docs/start/install)与[接上宿主](/docs/start/connect)。",
+          text: "Linux 安装器最后一步会自动把它接进本机已有的编程工具；已经在用 DeepSeek Harness 的话，只在 dsh 里装一个适配包也行。接着照常启动编程工具：状态栏上有他的名字，就是接上了。每一步的细节在[安装](/docs/start/install)与[接上编程工具](/docs/start/connect)。",
         },
         { kind: "h2", id: "pages", text: "全部页面" },
       ],

@@ -1,4 +1,4 @@
-// 治理面的骨架：三栏，各有固定职责，从不互换。
+// 管理页的骨架：三栏，各有固定职责，从不互换。
 //   左：导航——八页的入口，每个入口旁可以有一个信号点；上方是守护进程联系不上时的那一行。
 //   中：正文——当前页。
 //   右：出处——当前选中条目的来历；没有选中时是这一页的一句话说明。
@@ -78,7 +78,7 @@ export function navSignals(overview: SeaOverview | null): Partial<Record<ViewKey
   }
   if (!overview.baseline.signed) signals.baseline = { word: "待签署", text: "待签署" };
   if (!overview.hosts.some((host) => host.connected)) {
-    signals.hosts = { word: "未接上", text: "没有接上任何宿主" };
+    signals.hosts = { word: "未接上", text: "没有接上任何编程工具" };
   }
   if (overview.sync.state === "behind") signals.devices = { word: "落后", text: "同步落后" };
   return signals;
@@ -287,7 +287,7 @@ export class GovernanceApp {
     this.#renderStatus();
     this.#applyWritable();
     if (next === "unreachable") {
-      this.#announcer.alert("联系不上本机的守护进程。页面保留上一次的内容，写动作暂时不可用。");
+      this.#announcer.alert("联系不上本机的后台程序。页面保留上一次的内容，写动作暂时不可用。");
       this.#scheduleRetry();
       return;
     }
@@ -296,7 +296,7 @@ export class GovernanceApp {
       this.#retryTimer = null;
     }
     if (previous === "unreachable") {
-      this.#announcer.say("重新连上了守护进程。");
+      this.#announcer.say("重新连上了后台程序。");
       // 重新连上：导航的信号点和眼前这一页都重读一遍。
       void this.#loadOverview().catch(() => undefined);
       void this.#current?.show(this.#route.param);
@@ -350,7 +350,7 @@ export class GovernanceApp {
     }
     this.#status.hidden = false;
     this.#status.replaceChildren(
-      stateWord("amber", "联系不上守护进程"),
+      stateWord("amber", "联系不上后台程序"),
       h("p", null, "下面是上一次的内容，写动作暂时不可用。在终端运行 ", command("glit up"), "。"),
       h(
         "button",

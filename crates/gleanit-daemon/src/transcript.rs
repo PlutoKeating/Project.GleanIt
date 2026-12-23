@@ -272,7 +272,7 @@ mod tests {
                     "content": [{"type": "input_text", "text": "我下周搬家"}],
                     "internal_chat_message_metadata_passthrough": {"content_item_kinds": ["user.text"]}}}),
                 serde_json::json!({"type": "response_item", "payload": {"role": "user",
-                    "content": [{"type": "input_text", "text": "宿主塞进来的说明"}]}}),
+                    "content": [{"type": "input_text", "text": "编程工具塞进来的说明"}]}}),
                 serde_json::json!({"type": "response_item", "payload": {"role": "assistant",
                     "content": [{"type": "output_text", "text": "需要列清单吗"}]}}),
                 user("<system-reminder>别当成用户说的</system-reminder>"),

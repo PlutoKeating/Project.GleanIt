@@ -12,7 +12,7 @@ import { describeError } from "../ui/situation.js";
 import type { ViewContext } from "./base.js";
 
 const SOURCE_KIND: Record<MemorySourceKind, string> = {
-  host: "宿主里的相处",
+  host: "编程工具里的相处",
   import: "导入",
   sayit: "SayIt",
   explore: "他自己的探索",
@@ -31,7 +31,7 @@ const HISTORY_ACTION: Record<MemoryHistoryAction, string> = {
 const ACTOR: Record<string, string> = {
   owner: "你",
   owner_evidence: "你原话中的证据",
-  arbiter: "仲裁",
+  arbiter: "自动判断",
   import: "导入",
   system: "系统",
 };

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
-//! GleanIt V2 Linux 纯原生桌面端（GTK4 + 动态 `libadwaita`）：**治理面**。
+//! GleanIt V2 Linux 纯原生桌面端（GTK4 + 动态 `libadwaita`）：**管理页**。
 //!
 //! 四层契约：
 //! 1. **只「看」和「签」**（000 号铁律：不做自己的 agent harness）：九页——总览、他、我、我们、

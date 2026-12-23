@@ -140,7 +140,7 @@ pub enum IpcRequest {
         path: Option<PathBuf>,
         stop: bool,
     },
-    /// 治理面（docs/GOVERNANCE_SURFACE.md 第 3 节）：只看和签。
+    /// 管理页（docs/GOVERNANCE_SURFACE.md 第 3 节）：只看和签。
     SeaOverview,
     SeaSelf,
     SeaUser,

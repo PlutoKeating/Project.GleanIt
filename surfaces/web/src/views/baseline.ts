@@ -89,7 +89,7 @@ export class BaselineView extends BaseView<Baseline> {
           steps: [
             { title: "写下", text: "每条一个短题和一句话。少而硬，三五条就够。" },
             { title: "签署", text: "输入口令并签署。第一次签署时，这个口令即被设定。" },
-            { title: "生效", text: "签署之后，它们先于一切送进每一个宿主。" },
+            { title: "生效", text: "签署之后，它们先于一切送进每一个编程工具。" },
           ],
           action: { label: "写第一条", run: () => this.#startEditing(null) },
         }),
@@ -405,7 +405,7 @@ export class BaselineView extends BaseView<Baseline> {
           { class: "gleanit-view-section-note" },
           settled
             ? "上面的每一条都在生效。改动任何一条之后，需要重新签署。"
-            : "签署之后，上面的每一条先于一切送进每一个宿主；之前签过的那一份随之作废。",
+            : "签署之后，上面的每一条先于一切送进每一个编程工具；之前签过的那一份随之作废。",
         ),
         settled
           ? null

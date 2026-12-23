@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test";
 // 守护进程一侧的 `sea_*` 还没有就绪时，界面进入「接口未就绪」的版面，而不是白屏或崩溃。
 
 test.describe("真实 gleanitd 同源托管", () => {
-  test("页面壳、样式、脚本与字体都由守护进程同源提供", async ({ page }) => {
+  test("页面壳、样式、脚本与字体都由后台程序同源提供", async ({ page }) => {
     const baseUrl = process.env.GLIT_REAL_DAEMON_URL;
     // 验收路径：环境原因不许 skip，必须大声失败。
     expect(baseUrl, "globalSetup 必须启动真实 gleanitd").toBeTruthy();
@@ -38,7 +38,7 @@ test.describe("真实 gleanitd 同源托管", () => {
     }
   });
 
-  test("本机握手成功，每一页都由真守护进程的接口读出", async ({ page }) => {
+  test("本机握手成功，每一页都由真后台程序的接口读出", async ({ page }) => {
     const baseUrl = process.env.GLIT_REAL_DAEMON_URL;
     if (!baseUrl) throw new Error("缺少 GLIT_REAL_DAEMON_URL");
 
@@ -83,7 +83,7 @@ test.describe("真实 gleanitd 同源托管", () => {
       ["self", "他"],
       ["memories", "往事"],
       ["baseline", "底线"],
-      ["hosts", "宿主"],
+      ["hosts", "工具"],
       ["devices", "设备"],
       ["audit", "记录"],
     ] as const) {

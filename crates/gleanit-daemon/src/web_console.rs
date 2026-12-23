@@ -1,15 +1,15 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
-//! 治理面的同源托管：静态资源 + `/auth/local` 同机浏览器认证 + `/health` + `POST /rpc`。
+//! 管理页的同源托管：静态资源 + `/auth/local` 同机浏览器认证 + `/health` + `POST /rpc`。
 //!
-//! 治理面只「看」和「签」：每次调用是一次请求/响应，没有长连接，也没有任何对话方法。
+//! 管理页只「看」和「签」：每次调用是一次请求/响应，没有长连接，也没有任何对话方法。
 //!
 //! 安全边界（纵深防御）：
 //! 1. 复用 [`crate::local_ipc::validate_loopback_host_and_origin`] 的严格回环 `Host` 校验；
 //! 2. `/auth/local` **必须**携带与 `Host` 逐字符同源的 `Origin`（浏览器同源 POST），
 //!    `curl` 式无 `Origin` 请求一律 `403`；本机脚本请走既有的本机 IPC；
-//! 3. 只允许治理面的 `sea_*` 方法与只读的 `status`；其余（导出、导入、组网、群组、通道、
+//! 3. 只允许管理页的 `sea_*` 方法与只读的 `status`；其余（导出、导入、组网、群组、通道、
 //!    宿主会话、委派、停机等）即使持有有效令牌也返回 `403 PERMISSION_DENIED`；
 //! 4. 仅在显式配置 web 根（`GLEANIT_WEB_DIR` 或可执行文件旁 `web/`）时启用；
 //!    静态资源拒绝 `%` 编码、`..`、点文件与逃逸根目录的符号链接；
@@ -226,7 +226,7 @@ impl WebConsole {
         let method = request.method.to_ascii_uppercase();
         let head_only = method == "HEAD";
 
-        // 未显式配置 web 根时，除存活探针外全部 404（治理面不对外存在）。
+        // 未显式配置 web 根时，除存活探针外全部 404（管理页不对外存在）。
         if self.dir.is_none() && path != "/health" {
             write_http_reply(
                 stream,
@@ -324,7 +324,7 @@ impl WebConsole {
             .and_then(serde_json::Value::as_str)
             .unwrap_or("");
         if !is_web_method_allowed(method) {
-            return WebReply::ipc_error(403, "PERMISSION_DENIED", "该方法不允许经治理面调用");
+            return WebReply::ipc_error(403, "PERMISSION_DENIED", "该方法不允许经管理页调用");
         }
         let parsed: IpcRequest = match serde_json::from_value(value) {
             Ok(parsed) => parsed,
@@ -606,7 +606,7 @@ mod tests {
         let reply = console.http_rpc(&request, &handler);
         assert_eq!(reply.status, 403, "委派受管运行不允许经 Web 调用");
         let reached = handler.last.lock().ok().and_then(|guard| guard.clone());
-        assert!(reached.is_none(), "被拒绝的方法不得到达守护进程");
+        assert!(reached.is_none(), "被拒绝的方法不得到达后台程序");
     }
 
     #[test]

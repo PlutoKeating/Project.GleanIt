@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! 宿主：每个宿主一行发丝线栅格，四格对应四项——送核心、送往事、收信号、压缩后不丢。
+//! 宿主：每个宿主一行发丝线栅格，四格对应四项——送核心、送往事、收新事、压缩后不丢。
 //! 通的是冰蓝圆点加一句话，不通的是琥珀圆点加下一步怎么做。
 
 use std::cell::RefCell;
@@ -42,13 +42,13 @@ const CHECKS: [CheckInfo; 4] = [
     },
     CheckInfo {
         key: "signal",
-        label: "收信号",
-        meaning: "调用之后，把这一轮的输出当作信号收回来。",
+        label: "收新事",
+        meaning: "聊完一轮，把新的事收回来。",
     },
     CheckInfo {
         key: "compaction",
         label: "压缩后不丢",
-        meaning: "宿主压缩上下文之后，他的核心和往事仍然在。",
+        meaning: "编程工具压缩上下文之后，他的核心和往事仍然在。",
     },
 ];
 
@@ -100,7 +100,7 @@ impl HostsPage {
         let (state, sentence) = match result {
             None => (
                 state_word(Tone::Quiet, "没有检查"),
-                String::from("守护进程没有报告这一项。"),
+                String::from("后台程序没有报告这一项。"),
             ),
             Some(check) if check.ok => (state_word(Tone::Ice, "通"), check.detail.clone()),
             Some(check) => (state_word(Tone::Amber, "不通"), check.detail.clone()),
@@ -193,23 +193,23 @@ impl HostsPage {
                     kind: "hosts-empty",
                     tone: Tone::Amber,
                     word: "还没有接上",
-                    title: "他还没有住进任何宿主",
-                    body: "宿主是你已经在用的工具。对话和推理都发生在那里；他只是在每次模型调用之前被送进去，调用之后把信号收回来。",
+                    title: "还没有接上任何编程工具",
+                    body: "编程工具是你已经在用的工具。聊天和思考都在那里；每次开口前把该记得的带进去，聊完再把新的收回来。",
                     steps: &[
                         Step {
-                            title: "装一个宿主",
+                            title: "装一个编程工具",
                             text: "Claude Code、Codex、OpenCode 都可以。已经在用的那个最好。",
                         },
                         Step {
-                            title: "把他接进去",
+                            title: "接上一个",
                             text: "在终端运行 glit connect。",
                         },
                         Step {
                             title: "回来看四项",
-                            text: "每个宿主会在这里列出四项检查，逐项写明通不通。",
+                            text: "每个编程工具会在这里列出四项检查，逐项写明通不通。",
                         },
                     ],
-                    command: Some(("在终端把他接进本机的宿主：", "glit connect")),
+                    command: Some(("在终端接上这台机器的编程工具：", "glit connect")),
                     facts: Vec::new(),
                     compact: false,
                 },
@@ -226,11 +226,11 @@ impl HostsPage {
         for host in &data.hosts {
             body.append(&self.host_group(host));
         }
-        let doctor = command_block("逐个宿主查这四项：", "glit doctor");
+        let doctor = command_block("逐个编程工具查这四项：", "glit doctor");
         body.append(&section(
             "重新体检",
             true,
-            Some("改过宿主的配置之后，在终端再查一遍。"),
+            Some("改过编程工具的配置之后，在终端再查一遍。"),
             &doctor,
         ));
     }
@@ -258,7 +258,7 @@ impl HostsPage {
             lead: info.meaning.to_owned(),
             facts: vec![
                 Fact::new("结果", outcome),
-                Fact::new("宿主", host.name.clone()),
+                Fact::new("工具", host.name.clone()),
                 Fact::mono(
                     "版本",
                     host.version.clone().unwrap_or_else(|| String::from("未知")),
@@ -268,7 +268,7 @@ impl HostsPage {
             list: result.map(|check| {
                 (
                     String::from(if check.ok {
-                        "守护进程报告"
+                        "后台程序报告"
                     } else {
                         "下一步"
                     }),

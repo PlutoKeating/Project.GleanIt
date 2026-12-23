@@ -246,12 +246,12 @@ impl UserPage {
                     body: "偏好和事实都从相处里来：你怎么说话、在意什么、提到过什么。不用专门告诉他，也不用在这里填。",
                     steps: &[
                         Step {
-                            title: "把他接进宿主",
+                            title: "接上编程工具",
                             text: "在终端运行 glit connect。",
                         },
                         Step {
                             title: "照常用你的工具",
-                            text: "聊过的会被当作信号收回来，经过审查才写下。",
+                            text: "聊过的会收回来，审过一遍才写下。",
                         },
                         Step {
                             title: "回来核对",
@@ -262,7 +262,7 @@ impl UserPage {
                     facts: Vec::new(),
                     compact: false,
                 },
-                Some(("看宿主接上没有", PageKey::Hosts)),
+                Some(("看编程工具接上没有", PageKey::Hosts)),
             );
             return;
         }

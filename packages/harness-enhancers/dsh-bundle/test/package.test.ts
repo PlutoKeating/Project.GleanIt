@@ -30,7 +30,7 @@ test("没有占位符或机器相关路径", () => {
   }
 });
 
-test("补丁插入一个带注入的宿主插件", () => {
+test("补丁插入一个带注入的编程工具插件", () => {
   assert.match(patch, /^\s*-\s*insert:/m);
   assert.match(patch, /^\s*-\s*id:\s*gleanit\s*$/m);
   assert.match(patch, /^\s*name:\s*"\.\/lib\/index\.js"\s*$/m);

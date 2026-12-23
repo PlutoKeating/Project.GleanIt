@@ -14,7 +14,7 @@ use gtk4 as gtk;
 use libadwaita as adw;
 use pango::prelude::FontMapExt;
 
-/// 治理面的 GTK CSS（token → GTK）。
+/// 管理页的 GTK CSS（token → GTK）。
 pub const GOVERNANCE_CSS: &str = include_str!("governance.css");
 
 const FONTS: [(&str, &[u8]); 5] = [

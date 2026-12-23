@@ -129,7 +129,7 @@ pub enum GleanItError {
     #[error("洁净室客观校验未通过: {detail}")]
     VerificationFailed { detail: String },
 
-    #[error("良知权威段保护拦截: {detail}")]
+    #[error("这一项受保护，不能这样改: {detail}")]
     ConscienceViolation { detail: String },
 
     #[error("零凭据代理拒绝请求: {detail}")]

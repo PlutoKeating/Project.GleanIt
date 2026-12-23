@@ -13,7 +13,7 @@ export const messages: Messages = {
           cells: [
             { num: "01", title: "数据在你的设备上", text: "云端只保存签名元数据；记忆正文经设备间 DirectIp 直连传输。" },
             { num: "02", title: "抹除就是删除", text: "抹除会删除正文与读取钥匙，这条内容从海里消失。" },
-            { num: "03", title: "宿主照常工作", text: "GleanIt 不可用时，你的宿主仍可正常使用。" },
+            { num: "03", title: "编程工具照常工作", text: "GleanIt 不可用时，你的编程工具仍可正常使用。" },
           ],
         },
       ],

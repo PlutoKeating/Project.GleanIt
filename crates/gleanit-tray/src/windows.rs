@@ -25,22 +25,22 @@ pub struct WindowsTray {
     #[nwg_control(parent: window, popup: true)]
     menu: nwg::Menu,
 
-    #[nwg_control(parent: menu, text: "守护进程状态见图标提示", disabled: true)]
+    #[nwg_control(parent: menu, text: "后台程序状态见图标提示", disabled: true)]
     status_item: nwg::MenuItem,
 
-    #[nwg_control(parent: menu, text: "打开治理面")]
+    #[nwg_control(parent: menu, text: "打开管理页")]
     #[nwg_events(OnMenuItemSelected: [WindowsTray::open])]
     open_item: nwg::MenuItem,
 
-    #[nwg_control(parent: menu, text: "启动守护进程")]
+    #[nwg_control(parent: menu, text: "启动后台程序")]
     #[nwg_events(OnMenuItemSelected: [WindowsTray::start])]
     start_item: nwg::MenuItem,
 
-    #[nwg_control(parent: menu, text: "停止守护进程")]
+    #[nwg_control(parent: menu, text: "停止后台程序")]
     #[nwg_events(OnMenuItemSelected: [WindowsTray::stop])]
     stop_item: nwg::MenuItem,
 
-    #[nwg_control(parent: menu, text: "退出托盘（守护进程继续运行）")]
+    #[nwg_control(parent: menu, text: "退出托盘（后台程序继续运行）")]
     #[nwg_events(OnMenuItemSelected: [WindowsTray::quit])]
     quit_item: nwg::MenuItem,
 }

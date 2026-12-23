@@ -124,7 +124,7 @@ pub fn opencode_connected(target: &OpenCodeTarget) -> bool {
     target.record_path().is_file() && ours(&target.plugin_dir())
 }
 
-/// 治理面「宿主」页用的本机状态：插件目录里四个挂点都在插件里，所以只看插件目录在不在。
+/// 管理页「宿主」页用的本机状态：插件目录里四个挂点都在插件里，所以只看插件目录在不在。
 #[must_use]
 pub(crate) fn opencode_local_state(glit_home: &Path) -> crate::host_connect::ClaudeCodeLocalState {
     let record = glit_home
@@ -166,7 +166,7 @@ pub fn doctor_opencode(glit_home: &Path, target: &OpenCodeTarget) -> Vec<DoctorL
     vec![
         doctor_line(
             daemon_ok,
-            "守护进程",
+            "后台程序",
             if daemon_ok {
                 "在运行"
             } else {

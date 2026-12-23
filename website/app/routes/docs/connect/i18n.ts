@@ -2,9 +2,9 @@ import type { Messages } from "~/lib/content";
 
 export const messages: Messages = {
   zh: {
-    metaTitle: "接上宿主",
+    metaTitle: "接上编程工具",
     doc: {
-      title: "接上宿主",
+      title: "接上编程工具",
       lead: "让你已经在用的工具从此认识你。接上是一条命令，撤销也是一条。",
       blocks: [
         { kind: "figure", id: "session" },
@@ -24,15 +24,15 @@ export const messages: Messages = {
           text: "DeepSeek Harness 以标准 dsh 适配包的形式接上：`glit connect` 会让 dsh 在一个 profile 里安装 `gleanit-dsh-bundle`。它不碰你的补丁文件。已经开着的 dsh 重启后生效。默认的 profile 是 `web`；桌面版要用 `--profile desktop`：",
         },
         { kind: "cmd", head: "Terminal", text: "glit connect --profile desktop" },
-        { kind: "h2", id: "use", step: 2, text: "照常启动宿主" },
-        { kind: "p", text: "接上之后，照常使用宿主。新增四件事：" },
+        { kind: "h2", id: "use", step: 2, text: "照常启动编程工具" },
+        { kind: "p", text: "接上之后，照常使用编程工具。新增四件事：" },
         {
           kind: "rail",
           cols: 2,
           cells: [
             { num: "01", title: "会话开始", text: "带入他的核心。" },
             { num: "02", title: "每次提交", text: "带入与这句话相关的往事。" },
-            { num: "03", title: "宿主压缩对话后", text: "核心还在。" },
+            { num: "03", title: "编程工具压缩对话后", text: "核心还在。" },
             { num: "04", title: "状态栏", text: "有他的名字。" },
           ],
         },
@@ -42,11 +42,11 @@ export const messages: Messages = {
           text: "查看工具里的接入状态，再保存一条测试偏好，并在新会话里询问它。确认能读到这条记忆后，再开始日常使用。",
         },
         { kind: "h2", id: "failure", text: "接不上的时候" },
-        { kind: "p", text: "它出故障时，宿主照常工作。可以在托盘的右键菜单里重新启动守护进程。" },
+        { kind: "p", text: "它出故障时，编程工具照常工作。可以在托盘的右键菜单里重新启动后台程序。" },
         { kind: "h2", id: "undo", text: "撤销" },
         {
           kind: "p",
-          text: "一步撤销，宿主回到接上之前的样子。DeepSeek Harness 那边只从 profile 里移除适配包，你自己的 `cordis.patch.yml` 一个字都不动。",
+          text: "一步撤销，编程工具回到接上之前的样子。DeepSeek Harness 那边只从 profile 里移除适配包，你自己的 `cordis.patch.yml` 一个字都不动。",
         },
         { kind: "cmd", head: "Terminal", text: "glit connect --undo" },
       ],

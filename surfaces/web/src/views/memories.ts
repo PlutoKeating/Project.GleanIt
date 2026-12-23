@@ -302,13 +302,13 @@ export class MemoriesView extends BaseView<MemoriesPage> {
           tone: "neutral",
           word: "还没有",
           title: "他还没有任何往事",
-          body: "往事从相处里来。你在宿主里和他聊过的事，会被当作信号收回来，经过独立审查才写下。也可以把过去带进来。",
+          body: "往事从相处里来。你和他聊过的事会收回来，单独审过一遍才写下。也可以把过去带进来。",
           steps: [
-            { title: "把他接进宿主", text: "在终端运行 glit connect。" },
+            { title: "接上编程工具", text: "在终端运行 glit connect。" },
             { title: "照常相处", text: "聊过的会自己沉淀，不需要你确认。" },
             { title: "回来核对", text: "每一件都能在这里搜到、改掉、不主动提或抹除。" },
           ],
-          link: { label: "看宿主接上没有", href: hrefFor("hosts") },
+          link: { label: "看编程工具接上没有", href: hrefFor("hosts") },
         }),
       ]);
       this.#updateProvenance();
@@ -450,7 +450,7 @@ export class MemoriesView extends BaseView<MemoriesPage> {
       tone: "neutral",
       word: "没有",
       title: "没有已过期的往事",
-      body: "有些事只在一段时间里成立。过了期限，它们不再送进宿主，但仍然列在这里备查。",
+      body: "有些事只在一段时间里成立。过了期限，它们不再送进编程工具，但仍然列在这里备查。",
       compact: true,
       headingLevel: 3,
       action: { label: "看全部往事", run: () => this.#setFilter("all") },

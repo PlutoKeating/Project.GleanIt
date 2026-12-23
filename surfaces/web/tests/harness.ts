@@ -1,4 +1,4 @@
-// 在 jsdom 里把治理面挂起来：一个替身守护进程、一个固定的「现在」、可选的窄屏。
+// 在 jsdom 里把管理页挂起来：一个替身守护进程、一个固定的「现在」、可选的窄屏。
 import { afterEach, vi } from "vitest";
 import { GovernanceApp } from "../src/app.js";
 import { FakeApi, NOW } from "./fake_api.js";

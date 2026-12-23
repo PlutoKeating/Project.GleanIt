@@ -52,7 +52,7 @@ function fakeHost(): Fake {
 
 function listener(fake: FakeContexts, name: string): (...args: unknown[]) => unknown {
   const found = fake.handlers.get(name);
-  if (found === undefined) throw new Error(`宿主没有注册 ${name}`);
+  if (found === undefined) throw new Error(`编程工具没有注册 ${name}`);
   return found;
 }
 
@@ -150,11 +150,11 @@ test("没有 glit 时插件照样挂上，守卫仍然生效", async () => {
   );
   assert.deepEqual(denial, {
     kind: "deny",
-    reason: "这些是宿主自己调用的入口，不能在命令行里调用。要记住、纠正或忘掉什么，请用对应的工具，并由用户亲口说出来。",
+    reason: "这些是编程工具自己调用的入口，不能在命令行里调用。要记住、纠正或忘掉什么，请用对应的工具，并由用户亲口说出来。",
   });
 });
 
-test("钩子失败时放行，不阻断宿主", async () => {
+test("钩子失败时放行，不阻断编程工具", async () => {
   const { ctx, fake } = fakeHost();
   apply(ctx, { locate: () => ({ path: "/nonexistent/glit", source: "env" }), fallbackCwd: "/tmp" });
   const created = listener(fake, "agent/created");

@@ -240,7 +240,7 @@ pub(crate) fn readable_sea_files(conscience: &Conscience) -> Vec<(String, Vec<u8
             notes.push("不主动提");
         }
         if memory.untrusted {
-            notes.push("来源未经本地验证，按低权威信息处理");
+            notes.push("没有核实过出处，只当参考");
         }
         let notes = if notes.is_empty() {
             String::new()

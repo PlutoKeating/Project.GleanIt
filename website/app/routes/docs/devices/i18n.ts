@@ -25,7 +25,7 @@ export const messages: Messages = {
         { kind: "p", text: "新设备把自己的设备公钥写回邀请，并显示一个完整指纹。" },
         { kind: "h2", id: "approve", step: 4, text: "在两台设备上核对完整指纹" },
         { kind: "cmd", head: "Terminal", text: "glit pair approve --fingerprint <完整指纹>" },
-        { kind: "p", text: "在已有设备上把你刚在新设备看到的完整指纹逐字核对，确认后才批准。再在新设备上接上宿主：" },
+        { kind: "p", text: "在已有设备上把你刚在新设备看到的完整指纹逐字核对，确认后才批准。再在新设备上接上编程工具：" },
         { kind: "cmd", head: "Terminal", text: "glit connect" },
         { kind: "h2", id: "sees", text: "云端看得到什么" },
         { kind: "p", text: "云端只保存签名授权、候选顺序、head 与摘要、短期签名地址。记忆正文、群原件与密钥只走设备间直连，不经云端；公共 STUN 服务器只看到设备的出口地址。更完整的说明在[安全与信任](/docs/guide/trust)。" },

@@ -500,7 +500,7 @@ impl SharedDaemonCore {
                     snapshot_sha256: previous.map(|projection| projection.snapshot_sha256.clone()),
                 };
                 let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-                    detail: String::from("守护进程状态锁中毒"),
+                    detail: String::from("后台程序状态锁中毒"),
                 })?;
                 self.sayit_fence(&mut guard, &context)?;
                 let outcome = guard.erase_source_projection(
@@ -519,7 +519,7 @@ impl SharedDaemonCore {
         // Reconcile deletion buckets against the final current-provenance state.
         if reached_head {
             let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-                detail: String::from("守护进程状态锁中毒"),
+                detail: String::from("后台程序状态锁中毒"),
             })?;
             self.sayit_fence(&mut guard, &context)?;
             let existing: BTreeSet<String> = guard
@@ -605,7 +605,7 @@ impl SharedDaemonCore {
                         .map(|projection| projection.snapshot_sha256.clone()),
                 };
                 let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-                    detail: String::from("守护进程状态锁中毒"),
+                    detail: String::from("后台程序状态锁中毒"),
                 })?;
                 self.sayit_fence(&mut guard, context)?;
                 let outcome = guard.erase_source_projection(
@@ -694,7 +694,7 @@ impl SharedDaemonCore {
         }
         {
             let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-                detail: String::from("守护进程状态锁中毒"),
+                detail: String::from("后台程序状态锁中毒"),
             })?;
             self.sayit_fence(&mut guard, binding)?;
             if let Some(tombstone) = guard.graph.sayit_tombstone(key)
@@ -748,7 +748,7 @@ impl SharedDaemonCore {
         };
 
         let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-            detail: String::from("守护进程状态锁中毒"),
+            detail: String::from("后台程序状态锁中毒"),
         })?;
         self.sayit_fence(&mut guard, binding)?;
         let DaemonMutableState {

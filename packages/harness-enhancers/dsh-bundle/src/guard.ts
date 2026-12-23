@@ -30,7 +30,7 @@ const SHELL_WRAPPERS: readonly string[] = [
 
 /** 拒绝时的说明。 */
 export const HOST_ONLY_DENIAL =
-  "这些是宿主自己调用的入口，不能在命令行里调用。要记住、纠正或忘掉什么，请用对应的工具，并由用户亲口说出来。";
+  "这些是编程工具自己调用的入口，不能在命令行里调用。要记住、纠正或忘掉什么，请用对应的工具，并由用户亲口说出来。";
 
 /** 我们自己的 MCP 工具名前缀：`mcp__gleanit__recall`。 */
 const OWN_TOOL_PREFIX = "mcp__gleanit__";
