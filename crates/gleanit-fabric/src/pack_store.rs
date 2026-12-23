@@ -9,9 +9,26 @@ const MAX_BATCH: u64 = 64 << 20;
 const CHUNK_BYTES: usize = 1 << 20;
 #[cfg(feature = "direct-objects")]
 const HEADER_BYTES: usize = 64 << 10;
+/// 每次收发的一小段。有没有进展按段算，慢链路上只要还在动就不放弃。
+#[cfg(feature = "direct-objects")]
+const STEP_BYTES: usize = 32 << 10;
+/// 一段都没动的最长等待，也是取件许可在没有动静时的有效期。
+#[cfg(feature = "direct-objects")]
+const IDLE: Duration = Duration::from_secs(30);
 
 pub(super) fn enabled() -> bool {
     cfg!(feature = "direct-objects")
+}
+
+/// 等一步网络动作；太久没有动静就当对方不在了。
+#[cfg(feature = "direct-objects")]
+async fn idle<T, E>(
+    step: impl std::future::Future<Output = std::result::Result<T, E>>,
+) -> Result<T> {
+    tokio::time::timeout(IDLE, step)
+        .await
+        .map_err(|_| refused())?
+        .map_err(|_| refused())
 }
 
 fn refused() -> GleanItError {
@@ -184,18 +201,22 @@ impl ObjectPlane {
                             let now = Instant::now();
                             grants.retain(|_, g| g.expires > now);
                             let key = (conn.remote_id(), epoch, hash);
+                            // 额度按收件的那台设备算，几台同时来取互不占用。
+                            let (held, held_bytes) = grants
+                                .iter()
+                                .filter(|((peer, ..), _)| *peer == key.0)
+                                .fold((0, 0), |(n, sum), (_, g)| {
+                                    (n + 1, sum + g.bytes.len() as u64)
+                                });
                             if !grants.contains_key(&key)
-                                && (grants.len() >= MAX_REFS
-                                    || grants.values().map(|g| g.bytes.len() as u64).sum::<u64>()
-                                        + len
-                                        > MAX_BATCH)
+                                && (held >= MAX_REFS || held_bytes + len > MAX_BATCH)
                             {
                                 return Err(refused());
                             }
                             grants.insert(
                                 key,
                                 Grant {
-                                    expires: now + Duration::from_secs(30),
+                                    expires: now + IDLE,
                                     bytes: Arc::from(bytes),
                                 },
                             );
@@ -234,7 +255,10 @@ impl ObjectPlane {
         &self,
         conn: &Connection,
         mut wire: Wire<T>,
+        received: &AtomicU64,
     ) -> Result<T> {
+        #[cfg(not(feature = "direct-objects"))]
+        let _ = received;
         let mut diagnostic = SyncDiagnostic::new("OBJECT_DECODE", "CANCELLED");
         let result = async {
             diagnostic.stage("SCOPE");
@@ -290,15 +314,7 @@ impl ObjectPlane {
                             None => &mut metadata,
                         };
                         diagnostic.stage("GET");
-                        tokio::time::timeout(
-                            Duration::from_secs(30),
-                            self.fetch(conn, &object, output),
-                        )
-                        .await
-                        .map_err(|_| {
-                            diagnostic.stage("GET_TIMEOUT");
-                            refused()
-                        })??;
+                        self.fetch(conn, &object, output, received).await?;
                         diagnostic.stage("PACK_VERIFY");
                         if object.header {
                             pending = Some(self.decode_header(&metadata)?);
@@ -345,7 +361,13 @@ impl ObjectPlane {
         Ok(*h.finalize().as_bytes())
     }
     #[cfg(feature = "direct-objects")]
-    async fn fetch(&self, rpc: &Connection, r: &PackRef, output: &mut Vec<u8>) -> Result<()> {
+    async fn fetch(
+        &self,
+        rpc: &Connection,
+        r: &PackRef,
+        output: &mut Vec<u8>,
+        received: &AtomicU64,
+    ) -> Result<()> {
         let mut diagnostic = SyncDiagnostic::new("GET_REVERSE_OUTBOUND", "CANCELLED");
         let result = async {
             // 不采用对端给出的任何地址：取回走的是与这条 RPC 相同的、已确认身份的对等连接。
@@ -365,7 +387,19 @@ impl ObjectPlane {
             send.write_all(&r.hash).await.map_err(|_| refused())?;
             send.finish().map_err(|_| refused())?;
             let limit = usize::try_from(r.bytes).map_err(|_| refused())?;
-            let bytes = recv.read_to_end(limit).await.map_err(|_| refused())?;
+            let mut bytes = Vec::with_capacity(limit);
+            let mut step = vec![0u8; STEP_BYTES];
+            while let Some(n) = tokio::time::timeout(IDLE, recv.read(&mut step))
+                .await
+                .map_err(|_| refused())?
+                .map_err(|_| refused())?
+            {
+                if bytes.len() + n > limit {
+                    return Err(refused());
+                }
+                bytes.extend_from_slice(&step[..n]);
+                received.fetch_add(n as u64, Ordering::Relaxed);
+            }
             conn.close(0u32.into(), b"scoped GET complete");
             if bytes.len() as u64 != r.bytes || blake3::hash(&bytes).as_bytes() != &r.hash {
                 diagnostic.stage("OBJECT_HASH_MISMATCH");
@@ -401,6 +435,20 @@ impl ObjectPlane {
         }
         Ok(pack)
     }
+    /// 取出一块，并把同一对端手上的许可都续上：它正在取，后面的块也会轮到。
+    #[cfg(feature = "direct-objects")]
+    fn renew(&self, key: &GrantKey) -> Result<Arc<[u8]>> {
+        let mut grants = self.grants.lock().map_err(|_| refused())?;
+        let now = Instant::now();
+        grants.retain(|_, grant| grant.expires > now);
+        let bytes = grants.get(key).ok_or_else(refused)?.bytes.clone();
+        for ((peer, epoch, _), grant) in grants.iter_mut() {
+            if (*peer, *epoch) == (key.0, key.1) {
+                grant.expires = now + IDLE;
+            }
+        }
+        Ok(bytes)
+    }
     pub(super) async fn serve(&self, conn: Connection) {
         #[cfg(feature = "direct-objects")]
         {
@@ -409,56 +457,37 @@ impl ObjectPlane {
                 diagnostic.stage("GET_SCOPE");
                 let epoch = self.scope(&conn)?;
                 diagnostic.stage("GET_REQUEST_READ");
-                let (mut send, mut recv) = conn.accept_bi().await.map_err(|_| refused())?;
-                let request = recv.read_to_end(32).await.map_err(|_| refused())?;
+                let (mut send, mut recv) = idle(conn.accept_bi()).await?;
+                let request = idle(recv.read_to_end(32)).await?;
                 let hash = <[u8; 32]>::try_from(request.as_slice()).map_err(|_| refused())?;
-                if self.scope(&conn)? != epoch {
-                    return Err(refused());
-                }
                 let key = (conn.remote_id(), epoch, hash);
                 diagnostic.stage("GRANT_LOOKUP");
-                let (bytes, expires) = {
-                    let grants = self.grants.lock().map_err(|_| refused())?;
-                    if SyncDiagnostic::enabled() {
-                        let grant = grants.get(&key);
-                        eprintln!(
-                            "sync-grant exists={} expired={}",
-                            grant.is_some(),
-                            grant.is_some_and(|g| g.expires <= Instant::now())
-                        );
-                        if grant.is_none() {
-                            diagnostic.stage("GRANT_MISSING");
-                        } else if grant.is_some_and(|g| g.expires <= Instant::now()) {
-                            diagnostic.stage("GRANT_EXPIRED");
-                        }
-                    }
-                    let grant = grants
-                        .get(&key)
-                        .filter(|g| g.expires > Instant::now())
-                        .ok_or_else(refused)?;
-                    (grant.bytes.clone(), grant.expires)
-                };
+                let bytes = self.renew(&key)?;
                 diagnostic.stage("GET_TRANSFER");
-                send.write_all(&bytes).await.map_err(|_| refused())?;
+                for step in bytes.chunks(STEP_BYTES) {
+                    if self.scope(&conn)? != epoch {
+                        return Err(refused());
+                    }
+                    idle(send.write_all(step)).await?;
+                    self.renew(&key)?;
+                }
                 send.finish().map_err(|_| refused())?;
-                send.stopped().await.map_err(|_| refused())?;
+                idle(send.stopped()).await?;
                 let mut grants = self.grants.lock().map_err(|_| refused())?;
+                // 期间又发过同一块的新许可时，留给那一次用。
                 if grants
                     .get(&key)
-                    .is_some_and(|grant| grant.expires == expires)
+                    .is_some_and(|grant| Arc::ptr_eq(&grant.bytes, &bytes))
                 {
                     grants.remove(&key);
                 }
                 Ok::<(), GleanItError>(())
             };
-            let result = tokio::time::timeout(Duration::from_secs(30), transfer).await;
-            match &result {
-                Ok(result) => diagnostic.finish(result),
-                Err(_) => diagnostic.end("GET_TIMEOUT"),
-            }
-            if matches!(result, Ok(Ok(()))) {
+            let result = transfer.await;
+            diagnostic.finish(&result);
+            if result.is_ok() {
                 // 等请求方读完并关闭会话，再释放本端的流。
-                let _ = tokio::time::timeout(Duration::from_secs(30), conn.closed()).await;
+                let _ = tokio::time::timeout(IDLE, conn.closed()).await;
                 return;
             }
         }

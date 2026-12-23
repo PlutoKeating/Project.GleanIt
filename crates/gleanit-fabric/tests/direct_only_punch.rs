@@ -138,7 +138,7 @@ async fn namespace_device() -> Result<(), Box<dyn Error>> {
     let begin = Instant::now();
     let reply = tokio::time::timeout(
         Duration::from_secs(12),
-        node.pull_history_page(addr, Vec::new()),
+        node.pull_history_page(addr, Vec::new(), &Default::default()),
     )
     .await?;
     let elapsed = begin.elapsed().as_millis();

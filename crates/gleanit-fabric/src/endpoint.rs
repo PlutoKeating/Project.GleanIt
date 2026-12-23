@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -682,7 +683,10 @@ impl FabricNode {
                                 return;
                             }
                             diagnostic.stage("OBJECT_DECODE");
-                            let req = match objects.decode(&stream_conn, wire).await {
+                            let req = match objects
+                                .decode(&stream_conn, wire, &AtomicU64::new(0))
+                                .await
+                            {
                                 Ok(req) => req,
                                 Err(error) => {
                                     diagnostic.end(error.code().as_str());
@@ -1002,6 +1006,7 @@ impl FabricNode {
         conn: &Connection,
         req: &FabricRpcRequest,
         page: bool,
+        received: &AtomicU64,
     ) -> Result<FabricRpcResponse> {
         let mut diagnostic = SyncDiagnostic::new("RPC_OUTBOUND", "CANCELLED");
         let result = async {
@@ -1048,7 +1053,7 @@ impl FabricNode {
                     }
                 })?;
             diagnostic.stage("OBJECT_DECODE");
-            let resp = self.objects.decode(conn, wire).await?;
+            let resp = self.objects.decode(conn, wire, received).await?;
             if let FabricRpcResponse::Error { code, detail } = &resp
                 && code == "PERMISSION_DENIED"
             {
@@ -1070,7 +1075,9 @@ impl FabricNode {
     ) -> Result<FabricRpcResponse> {
         let remote_id = peer_addr.id;
         let conn = self.data_connection(peer_addr).await?;
-        let response = self.send_rpc_over_conn(&conn, req, false).await;
+        let response = self
+            .send_rpc_over_conn(&conn, req, false, &AtomicU64::new(0))
+            .await;
         if response.is_err()
             && let Ok(mut pool) = self.pooled_conns.lock()
         {
@@ -1079,10 +1086,12 @@ impl FabricNode {
         response
     }
 
+    /// 拉一页历史。`received` 随收到的字节增长，调用方据此分辨「慢」与「没动静」。
     pub async fn pull_history_page(
         &self,
         peer: EndpointAddr,
         heads: Vec<(DeviceId, u64)>,
+        received: &AtomicU64,
     ) -> Result<(Vec<SealedPackfile>, u64)> {
         let conn = self.data_connection(peer).await?;
         let req = FabricRpcRequest::PullPackfiles {
@@ -1090,7 +1099,7 @@ impl FabricNode {
             sender_device_id: self.device_id,
             known_heads: heads,
         };
-        match self.send_rpc_over_conn(&conn, &req, true).await? {
+        match self.send_rpc_over_conn(&conn, &req, true, received).await? {
             FabricRpcResponse::HistoryPage {
                 packs,
                 seen_sender_seq,

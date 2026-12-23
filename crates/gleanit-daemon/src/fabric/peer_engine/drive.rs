@@ -158,8 +158,13 @@ impl PeerEngine {
                             })
                             .collect::<Result<Vec<_>>>()
                     })?;
-                    let (packs, seen) =
-                        turn.io(node.pull_history_page(peer.clone(), heads)).await?;
+                    let received = Default::default();
+                    let (packs, seen) = turn
+                        .transfer(
+                            &received,
+                            node.pull_history_page(peer.clone(), heads, &received),
+                        )
+                        .await?;
                     if !packs.is_empty() {
                         if !self.history_keys_ready(&round.scope, &packs)? {
                             return Ok((PeerSyncState::KeysPending, false));

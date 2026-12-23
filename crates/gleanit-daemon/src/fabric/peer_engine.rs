@@ -147,7 +147,6 @@ pub struct PeerEngine {
     state: Mutex<EngineState>,
     progress: Mutex<BTreeMap<gleanit_types::DeviceId, progress::PeerRound>>,
     sync_limits: PeerSyncLimits,
-    next_peer: std::sync::atomic::AtomicUsize,
 }
 impl PeerEngine {
     /// Controller entry: derive A/U from its freshly acquired access, and Agent
@@ -192,7 +191,6 @@ impl PeerEngine {
             }),
             progress: Mutex::new(BTreeMap::new()),
             sync_limits: PeerSyncLimits::default(),
-            next_peer: std::sync::atomic::AtomicUsize::new(0),
         })
     }
     pub fn with_sync_limits(mut self, limits: PeerSyncLimits) -> Result<Self> {

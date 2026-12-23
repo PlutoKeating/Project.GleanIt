@@ -345,27 +345,22 @@ impl PeerEngine {
             )?
             .active
         };
-        let mut peers = BTreeMap::new();
-        let targets = active
-            .keys()
-            .filter(|id| **id != node.device_id())
-            .copied()
-            .collect::<Vec<_>>();
-        let start = if targets.is_empty() {
-            0
-        } else {
-            self.next_peer
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                % targets.len()
-        };
-        for remote in targets.iter().cycle().skip(start).take(targets.len()) {
-            let outcome = if let Some(addr) = discovered.get(remote) {
-                self.sync_peer(node, addr.clone(), *remote, now_ms).await
-            } else {
-                Ok(PeerSyncState::WaitingDirect)
-            };
-            peers.insert(*remote, outcome);
-        }
+        // 各设备同时进行：慢的那台传它的大包，不耽误别的。
+        let peers = futures_util::future::join_all(
+            active
+                .keys()
+                .filter(|id| **id != node.device_id())
+                .map(|remote| async move {
+                    let outcome = match discovered.get(remote) {
+                        Some(addr) => self.sync_peer(node, addr.clone(), *remote, now_ms).await,
+                        None => Ok(PeerSyncState::WaitingDirect),
+                    };
+                    (*remote, outcome)
+                }),
+        )
+        .await
+        .into_iter()
+        .collect();
         Ok(SyncRound {
             peers,
             missing_keys: self.missing_keys()?,

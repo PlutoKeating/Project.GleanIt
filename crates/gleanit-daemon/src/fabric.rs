@@ -399,8 +399,11 @@ fn history_error(detail: &str) -> GleanItError {
     }
 }
 
-/// Read one chain-contiguous unit, not the entire SQLite pack_json column.
-/// Core/external packs with overlapping ranges must be verified in one transaction.
+/// 一页装到这么多就不再接下一组。小包因此一趟带走一批，大包仍然一趟一个。
+const PAGE_BYTES: usize = 4 << 20;
+const PAGE_PACKS: usize = 64;
+
+/// 按链的顺序取一页历史。范围重叠的几个包要在同一个事务里验证，所以一组不拆开。
 fn history_page_from_store(
     home: &Path,
     heads: Vec<(DeviceId, u64)>,
@@ -423,6 +426,8 @@ fn history_page_from_store(
     let mut page = Vec::new();
     let mut range: Option<(String, u64)> = None;
     let mut bytes = 0usize;
+    // 已经完整装进来的组到哪里为止。
+    let mut whole = 0usize;
     while let Some(row) = rows.next().map_err(db_err)? {
         let device: String = row.get(1).map_err(db_err)?;
         let seq = |column: usize| {
@@ -435,13 +440,14 @@ fn history_page_from_store(
             .as_ref()
             .is_some_and(|(d, end)| d != &device || first > *end)
         {
-            break;
+            whole = page.len();
+            range = None;
+            if bytes >= PAGE_BYTES || whole >= PAGE_PACKS {
+                break;
+            }
         }
         let end = range.as_ref().map_or(last, |(_, end)| last.max(*end));
         range = Some((device, end));
-        if page.len() >= 256 {
-            return Err(history_error("overlapping pack group exceeds page limit"));
-        }
         let id: String = row.get(0).map_err(db_err)?;
         let raw: String = tx
             .query_row(
@@ -456,8 +462,12 @@ fn history_page_from_store(
             return Err(history_error("stored replica belongs to another Agent"));
         }
         bytes = bytes.saturating_add(pack.ciphertext.len());
-        if bytes > 63 << 20 {
-            return Err(history_error("overlapping pack group exceeds page limit"));
+        if bytes > 63 << 20 || page.len() >= 128 {
+            if whole == 0 {
+                return Err(history_error("overlapping pack group exceeds page limit"));
+            }
+            page.truncate(whole);
+            break;
         }
         page.push(pack);
     }
