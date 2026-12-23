@@ -13,7 +13,7 @@ use gleanit_types::{AgentId, DeviceId, GleanItError, Result};
 
 const DEVICE_SEAL_INFO: &[u8] = b"quetzalcoatl/v2/device-sealed-secret";
 
-/// 封存好的一份秘密，可以原样交给 Hub 转交。
+/// 封存好的一份秘密，只有收件设备打得开。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceSealedSecret {
     pub aad_utf8: String,

@@ -113,8 +113,6 @@ pub enum IpcRequest {
         binding: crate::jellit_behavior::Binding,
         command: crate::jellit_behavior::Command,
     },
-    /// 生成（或换掉）应急码。
-    /// 应急码的现状。
     /// 等你拍板的事。
     Approvals,
     /// 拍板：同意就合进你的目录，不要就丢掉。
@@ -140,7 +138,7 @@ pub enum IpcRequest {
         path: Option<PathBuf>,
         stop: bool,
     },
-    /// 管理页（docs/GOVERNANCE_SURFACE.md 第 3 节）：只看和签。
+    /// 管理页（docs/GOVERNANCE_SURFACE.md 第 3 节）。
     SeaOverview,
     SeaSelf,
     SeaUser,
@@ -213,7 +211,7 @@ pub enum IpcRequest {
         #[serde(default)]
         passphrase: Option<String>,
     },
-    /// `glit nodes`：列出 fabric 对等节点、路径类型与当前 Router 租约持有者。
+    /// `glit nodes`：列出别的设备和各自的连接方式。
     FabricNodes,
     Shutdown,
 }

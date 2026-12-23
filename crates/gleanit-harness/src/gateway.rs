@@ -378,35 +378,6 @@ impl LoopbackGateway {
         })
     }
 
-    pub fn update_session_context(&self, cap_token: &str, ctx: AssembledContext) -> Result<()> {
-        let (target_cap, ok) = decode_hex_32_constant_shape(cap_token);
-        if !ok {
-            return Err(GleanItError::CredentialRejected {
-                detail: String::from("非法的会话能力密钥格式"),
-            });
-        }
-        let mut guard = self
-            .inner
-            .sessions
-            .lock()
-            .map_err(|_| GleanItError::StorageError {
-                detail: String::from("LoopbackGateway 会话表锁异常"),
-            })?;
-        let mut updated = false;
-        for s in guard.iter_mut() {
-            if constant_time_eq_32(&s.cap_token_bytes, &target_cap) {
-                s.assembled_context = ctx.clone();
-                updated = true;
-            }
-        }
-        if !updated {
-            return Err(GleanItError::CredentialRejected {
-                detail: String::from("未找到对应的活跃网关会话"),
-            });
-        }
-        Ok(())
-    }
-
     /// 将宿主侧剥离提取的真实 `~/.claude` / `~/.codex` 访问凭据绑定到当前网关会话（沙箱内仅见 `glit_stub_*`）。
     pub fn attach_extracted_oauth(
         &self,

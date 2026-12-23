@@ -15,8 +15,6 @@ use crate::local_ipc::IpcClient;
 
 /// 宿主标识。
 pub const HOST_DSH: &str = "dsh";
-const BLOCK_START: &str = "# >>> gleanit";
-const BLOCK_END: &str = "# <<< gleanit";
 /// dsh 的默认 profile；桌面版用 `desktop`，可通过 `--profile` 或 `GLEANIT_DSH_PROFILE` 覆盖。
 pub const DEFAULT_PROFILE: &str = "web";
 /// 已发布到 registry 的适配包名；安装器可以用 `GLEANIT_DSH_BUNDLE` 指向本地 `.tgz`。
@@ -38,10 +36,6 @@ pub struct DshTarget {
 impl DshTarget {
     fn host_dir(&self) -> PathBuf {
         self.glit_home.join("hosts").join(HOST_DSH)
-    }
-
-    fn legacy_patch_path(&self) -> PathBuf {
-        self.dsh_home.join("cordis.patch.yml")
     }
 
     fn record_path(&self) -> PathBuf {
@@ -75,60 +69,6 @@ pub fn dsh_home_dir() -> Option<PathBuf> {
         })
 }
 
-/// 去掉文件里旧版本写的那一段（含首尾标记行）。没有就原样返回。
-fn without_legacy_block(text: &str) -> String {
-    let mut out = Vec::new();
-    let mut inside = false;
-    for line in text.lines() {
-        if line.trim_start().starts_with(BLOCK_START) {
-            inside = true;
-            continue;
-        }
-        if inside {
-            if line.trim_start().starts_with(BLOCK_END) {
-                inside = false;
-            }
-            continue;
-        }
-        out.push(line);
-    }
-    let mut joined = out.join("\n");
-    while joined.ends_with("\n\n") {
-        joined.pop();
-    }
-    if !joined.is_empty() && !joined.ends_with('\n') {
-        joined.push('\n');
-    }
-    joined
-}
-
-fn has_legacy_block(text: &str) -> bool {
-    text.lines()
-        .any(|line| line.trim_start().starts_with(BLOCK_START))
-}
-
-/// 清理旧版本写下的补丁段与插件目录。保留用户自己的补丁内容。
-fn migrate_legacy(target: &DshTarget) -> Result<()> {
-    let patch = target.legacy_patch_path();
-    if let Ok(current) = fs::read_to_string(&patch)
-        && has_legacy_block(&current)
-    {
-        let rest = without_legacy_block(&current);
-        if rest.trim().is_empty() {
-            fs::remove_file(&patch)
-                .map_err(|e| storage_error(format!("删除旧 dsh 补丁失败: {e}")))?;
-        } else {
-            fs::write(&patch, rest).map_err(|e| storage_error(format!("写 dsh 补丁失败: {e}")))?;
-        }
-    }
-    let legacy = target.host_dir().join("plugin");
-    if legacy.exists() {
-        fs::remove_dir_all(&legacy)
-            .map_err(|e| storage_error(format!("删除旧 dsh 插件失败: {e}")))?;
-    }
-    Ok(())
-}
-
 fn bundle_spec() -> String {
     std::env::var("GLEANIT_DSH_BUNDLE")
         .ok()
@@ -155,12 +95,11 @@ fn manifest_lists_bundle(target: &DshTarget) -> bool {
         })
 }
 
-/// 接上 dsh：先清理旧补丁，再把标准 bundle 装进 profile。
+/// 接上 dsh：把标准 bundle 装进 profile。
 ///
 /// # Errors
 /// `dsh plugin add` 失败、超时或 profile 清单写不进去时返回错误。
 pub fn connect_dsh(target: &DshTarget) -> Result<()> {
-    migrate_legacy(target)?;
     fs::create_dir_all(target.host_dir())
         .map_err(|e| storage_error(format!("无法创建 dsh 接入目录: {e}")))?;
     let spec = bundle_spec();
@@ -185,10 +124,10 @@ pub fn connect_dsh(target: &DshTarget) -> Result<()> {
     )
 }
 
-/// 撤下：从 profile 里移除 bundle，再清理旧版遗留。用户自己的补丁不动。
+/// 撤下：从 profile 里移除 bundle。
 ///
 /// # Errors
-/// `dsh plugin remove` 失败或超时返回错误；本地遗留清理失败也返回错误。
+/// `dsh plugin remove` 失败或超时返回错误。
 pub fn disconnect_dsh(target: &DshTarget) -> Result<()> {
     let profile = fs::read_to_string(target.record_path())
         .ok()
@@ -203,7 +142,6 @@ pub fn disconnect_dsh(target: &DshTarget) -> Result<()> {
         &target.dsh_bin,
         &["plugin", "--profile", &profile, "remove", BUNDLE_NAME],
     )?;
-    migrate_legacy(target)?;
     let record = target.record_path();
     if record.exists() {
         fs::remove_file(&record)
@@ -272,7 +210,7 @@ pub fn doctor_dsh(glit_home: &Path, target: &DshTarget) -> Vec<DoctorLine> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DshTarget, connect_dsh, disconnect_dsh, has_legacy_block, manifest_lists_bundle};
+    use super::{DshTarget, connect_dsh, disconnect_dsh, manifest_lists_bundle};
 
     #[cfg(unix)]
     fn fake_dsh(
@@ -319,26 +257,14 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn connect_adds_the_bundle_and_keeps_the_users_patch_untouched()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn connect_adds_the_bundle_and_disconnect_removes_it() -> Result<(), Box<dyn std::error::Error>>
+    {
         let root =
             std::env::temp_dir().join(format!("glit-dsh-bundle-{}", crate::daemon::now_unix_ms()));
         let target = fake_dsh(&root, "web", "gleanit-dsh-bundle")?;
         std::fs::create_dir_all(&target.dsh_home)?;
-        let theirs = "# my overrides\n- id: ui-theme\n  config:\n    fontSize: 14\n";
-        std::fs::write(target.legacy_patch_path(), theirs)?;
-        // 旧版本的块也要被清掉，用户内容保留。
-        std::fs::write(
-            target.legacy_patch_path(),
-            format!("{theirs}# >>> gleanit\n- insert: []\n# <<< gleanit\n"),
-        )?;
-
         connect_dsh(&target)?;
         assert!(manifest_lists_bundle(&target));
-        let after = std::fs::read_to_string(target.legacy_patch_path())?;
-        assert_eq!(after, theirs, "用户自己的补丁一字不差");
-        assert!(!has_legacy_block(&after));
-
         disconnect_dsh(&target)?;
         assert!(!manifest_lists_bundle(&target));
         let _ = std::fs::remove_dir_all(&root);

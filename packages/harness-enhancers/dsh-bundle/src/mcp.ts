@@ -73,10 +73,10 @@ interface ToolSpec {
 
 const SPECS: ToolSpec[] = [
   { short: "recall", description: "查往事与出处", parameters: { query: { type: "string", required: true, description: "要查的内容" } } },
-  { short: "remember", description: "记住用户亲口说的一件事", parameters: { text: { type: "string", required: true, description: "要记住的内容" } } },
-  { short: "correct", description: "纠正一条已有记忆", parameters: { text: { type: "string", required: true, description: "纠正内容" } } },
-  { short: "mute", description: "让一条记忆不再主动提起", parameters: { text: { type: "string", required: true, description: "不再提的内容" } } },
-  { short: "forget", description: "抹除一条记忆", parameters: { text: { type: "string", required: true, description: "要抹除的内容" } } },
+  { short: "remember", description: "记住用户亲口说的一件事", parameters: { text: { type: "string", required: true, description: "要记住的内容" }, evidence: { type: "string", description: "用户这一句里的相关原话，逐字引用" } } },
+  { short: "correct", description: "纠正一条已有记忆", parameters: { id: { type: "string", required: true, description: "往事的编号（mem-…），先用 recall 查到" }, text: { type: "string", required: true, description: "改成什么" }, evidence: { type: "string", description: "用户这一句里的相关原话，逐字引用" } } },
+  { short: "mute", description: "让一条记忆不再主动提起", parameters: { id: { type: "string", required: true, description: "往事的编号（mem-…），先用 recall 查到" }, evidence: { type: "string", description: "用户这一句里的相关原话，逐字引用" } } },
+  { short: "forget", description: "抹除一条记忆", parameters: { id: { type: "string", required: true, description: "往事的编号（mem-…），先用 recall 查到" } } },
   { short: "why", description: "解释这一轮带入了哪些记忆与出处", parameters: {} },
   { short: "learned", description: "列出记了什么", parameters: {} },
   {

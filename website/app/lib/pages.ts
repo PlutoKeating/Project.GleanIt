@@ -50,7 +50,7 @@ export const DOC_NAV: DocEntry[] = [
     dir: "governance",
     section: "guide",
     label: { zh: "仪表盘", en: "Dashboard" },
-    summary: { zh: "只有看和签。亲手签下你的底线。", en: "Look and sign. Sign your bottom lines by hand." },
+    summary: { zh: "看看他是谁、记得什么，改掉记错的事。", en: "See who your agent is and what it remembers, and fix what is wrong." },
   },
   {
     path: "/docs/guide/devices",

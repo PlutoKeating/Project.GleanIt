@@ -209,7 +209,7 @@ fn entry_text_never_enters_the_signed_chain_in_the_clear() -> TestResult {
     );
     assert!(
         payloads.contains("凭据不外泄"),
-        "受保护条款不是可抹除的条目，照常明文签署"
+        "受保护条款不是可抹除的条目，照常明文记录"
     );
     Ok(())
 }

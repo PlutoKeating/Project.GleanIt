@@ -3,7 +3,7 @@
 //! `gleanitd` 的 `gleanit-fabric` 接入层：账号 Registry DirectIp 节点、成员历史持久化、
 //! 分页 Packfile 同步与 `peer_engine` 材料交换。
 //!
-//! 旧 Hub 会话、租约见证、Webhook/云恢复与短码配对已移除；本模块不持有 Hub 客户端或令牌。
+//! 本模块不持有云端客户端或令牌。
 
 use std::collections::BTreeMap;
 use std::fs;

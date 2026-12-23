@@ -83,7 +83,7 @@ pub struct Proposal {
     pub created_at_ms: u64,
 }
 
-/// 计算排序去重后 `evidence_episode_ids` 的确定性 SHA-256 十六进制摘要（`architecture-v1.md` §5.3）。
+/// 计算排序去重后 `evidence_episode_ids` 的确定性 SHA-256 十六进制摘要。
 #[must_use]
 pub fn compute_evidence_hash(episode_ids: &[String]) -> String {
     let mut sorted: Vec<&str> = episode_ids.iter().map(String::as_str).collect();
@@ -219,7 +219,7 @@ impl ConscienceArbiter {
         &self.pending_cloud_queue
     }
 
-    /// 按 `architecture-v1.md` §6.3 精确定义计算最大两两独立 Episode 簇数：
+    /// 计算最大两两独立 Episode 簇数：
     /// 属于不同 `ThreadId`，不含相同 `S4` 指令源，且满足（`peer` 不同 || `channel` 不同 || 起始时间差 `>= min_gap_hours`）。
     #[must_use]
     pub fn count_independent_episode_clusters(episodes: &[Episode], min_gap_hours: u64) -> usize {

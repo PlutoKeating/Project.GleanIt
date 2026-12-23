@@ -2,7 +2,7 @@ use super::{KEYS_ALPN, MAX_PAGE_BYTES, denied, wire::*};
 use crate::net::{Connection, ConnectionError, Endpoint, EndpointAddr, WeakConnectionHandle};
 use crate::registry_witness::VerifiedPeers;
 use gleanit_crypto::roster::{Checkpoint, RosterEntry, VerifiedRosterPrefix, verify_prefix};
-use gleanit_crypto::{DeviceIdentity, DevicePublicRecord, EntryKey, hex_encode, open_for_device};
+use gleanit_crypto::{DeviceIdentity, DevicePublicRecord, EntryKey, open_for_device};
 use gleanit_types::{AgentId, DeviceId, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -115,24 +115,6 @@ impl PairingPermit {
             peer,
             deadline,
         })
-    }
-    /// Compare a full independently supplied fingerprint with the verified
-    /// Start/Join signature pair. Never pass an automatically accepted cloud value.
-    pub fn confirm_fingerprint(
-        start_signature: &str,
-        join_signature: &str,
-        independently_read: &str,
-    ) -> Result<()> {
-        hex(start_signature, 64)?;
-        hex(join_signature, 64)?;
-        hex(independently_read, 32)?;
-        let bytes =
-            serde_json::to_vec(&("gleanit/pair-confirm/v1", start_signature, join_signature))
-                .map_err(|_| denied("confirmation encoding"))?;
-        if hex_encode(&Sha256::digest(bytes)) != independently_read {
-            return Err(denied("pairing fingerprint mismatch"));
-        }
-        Ok(())
     }
 }
 

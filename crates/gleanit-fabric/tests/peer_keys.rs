@@ -984,10 +984,6 @@ fn exact_array_projection_and_signature_bind_every_scope_and_page_field() -> Tes
     ack.verify(&scope, b.ed25519_public_key())?;
     ack.root_reply_digest = "ff".repeat(32);
     assert!(ack.verify(&scope, b.ed25519_public_key()).is_err());
-    assert!(
-        PairingPermit::confirm_fingerprint(&"aa".repeat(64), &"bb".repeat(64), &"00".repeat(32))
-            .is_err()
-    );
     Ok(())
 }
 

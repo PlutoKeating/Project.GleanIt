@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
-//! 管理页的接口（docs/GOVERNANCE_SURFACE.md 第 3 节）：只看和签。
+//! 管理页的接口（docs/GOVERNANCE_SURFACE.md 第 3 节）。
 //!
 //! 播种一片合成的海，然后按管理页的用法走一遍：总览、他、往事、单条的来历、
 //! 改 / 不主动提 / 抹除、签底线（第一次签即设口令，之后口令不对就签不了）、迎合、记录。

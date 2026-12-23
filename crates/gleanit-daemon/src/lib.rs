@@ -20,7 +20,6 @@ pub mod network_account;
 pub mod notes_import;
 pub mod pair_adopt;
 pub mod peer_key_material;
-pub mod platform_crypto;
 pub mod product_connections;
 pub mod product_tokens;
 pub mod reflection;
@@ -31,7 +30,6 @@ pub mod sea_governance;
 mod sea_ops;
 mod sea_sync;
 mod transcript;
-pub mod version_gate;
 pub mod web_console;
 
 pub use daemon::{
@@ -41,4 +39,3 @@ pub use daemon::{
 };
 pub use fabric::{FabricNodesReport, FabricPeerRow, FabricStatus};
 pub use local_ipc::{IpcClient, IpcRequest, IpcResponse, validate_loopback_host_and_origin};
-pub use platform_crypto::{decrypt_json_envelope, decrypt_wecom};

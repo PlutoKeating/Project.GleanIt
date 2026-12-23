@@ -164,7 +164,7 @@ impl SeaChangeEvent {
     }
 }
 
-/// 名字与自述合起来算「他是谁」；往事、关系和性情不算，底线由人签，也不算。
+/// 名字与自述合起来算「他是谁」；往事、关系和性情不算，底线整份后写为准，也不算。
 fn touches_core(deltas: &[SeaDelta]) -> bool {
     deltas.iter().any(|delta| {
         matches!(

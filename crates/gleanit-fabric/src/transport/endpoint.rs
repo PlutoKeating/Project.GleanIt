@@ -187,11 +187,6 @@ impl AlpnConnection {
         Arc::as_ptr(&self.0.session) as usize
     }
 
-    /// 两个句柄是否指向同一个会话。
-    pub fn same_session(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-
     /// 弱句柄：不延长会话与底层连接的存活。
     pub fn downgrade(&self) -> WeakAlpnConnection {
         WeakAlpnConnection(Arc::downgrade(&self.0))

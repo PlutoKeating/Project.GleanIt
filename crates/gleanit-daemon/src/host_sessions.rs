@@ -80,12 +80,7 @@ pub struct HostStatusLineView {
     pub pending_for_owner: usize,
     /// 这个会话是否处在无痕状态。
     pub off_record: bool,
-    /// 有新版时是版本号；`required` 为真表示低于 Hub 要求的最低版本，同步已暂停。
-    #[serde(default)]
-    pub update: Option<String>,
-    #[serde(default)]
-    pub update_required: bool,
-    /// 接了 Hub、但同步失败或很久没走完。
+    /// 接了账号、但同步失败或很久没走完。
     #[serde(default)]
     pub sync_stalled: bool,
 }
@@ -530,7 +525,7 @@ struct ActiveSession {
 /// 同步多久没走完算「中断」：三次心跳的时间。
 const SYNC_STALL_MS: u64 = 3 * 60 * 1_000;
 
-/// 接了 Hub 的设备：最近一次同步失败，或者上次走完已经过了很久（还没走完过的不算，刚启动）。
+/// 接了账号的设备：最近一次同步失败，或者上次走完已经过了很久（还没走完过的不算，刚启动）。
 pub(crate) fn sync_stalled(health: (Option<u64>, bool), now_ms: u64) -> bool {
     let (last_ok, failed) = health;
     failed || last_ok.is_some_and(|at| now_ms.saturating_sub(at) > SYNC_STALL_MS)
@@ -601,8 +596,6 @@ impl HostSessionRegistry {
             pending_for_owner: self.pending_for_owner.load(Ordering::Relaxed)
                 + self.pending_approvals.load(Ordering::Relaxed),
             off_record,
-            update: None,
-            update_required: false,
             sync_stalled: false,
         }
     }

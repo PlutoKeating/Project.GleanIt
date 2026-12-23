@@ -437,12 +437,6 @@ impl GraphNode {
             self.links.remove(lpos);
         }
     }
-
-    pub(crate) fn remove_all_links_with(&mut self, other_id: &str) {
-        self.out_links.retain(|x| x != other_id);
-        self.in_links.retain(|x| x != other_id);
-        self.links.retain(|x| x != other_id);
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -458,11 +452,6 @@ pub struct GraphEdge {
 }
 
 impl GraphEdge {
-    #[must_use]
-    pub fn signed_weight(&self) -> f64 {
-        self.weight * self.polarity.as_f64()
-    }
-
     #[must_use]
     pub fn key(&self) -> String {
         match self.kind {
@@ -615,25 +604,6 @@ impl Default for ActivateOptions {
             k: 3,
             depth: 1,
             filter: TemporalFilter::default(),
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct CollapseTimeOptions {
-    pub slice_id: String,
-    pub merge_branches: bool,
-    pub branch_merge_threshold: f64,
-    pub exclude_invalid: bool,
-}
-
-impl Default for CollapseTimeOptions {
-    fn default() -> Self {
-        Self {
-            slice_id: String::from("alpha_T"),
-            merge_branches: true,
-            branch_merge_threshold: 0.18,
-            exclude_invalid: true,
         }
     }
 }
@@ -1457,24 +1427,6 @@ impl SerpentineGraph {
         self.all(filter)
             .into_iter()
             .filter(|n| n.kind != NodeKind::Leaf)
-            .collect()
-    }
-
-    #[must_use]
-    pub fn project_roots(&self, filter: Option<&TemporalFilter>) -> Vec<&GraphNode> {
-        let Some(root) = self.nodes.get(&self.root_id) else {
-            return Vec::new();
-        };
-        root.children
-            .iter()
-            .filter_map(|id| self.nodes.get(id))
-            .filter(|node| {
-                node.kind == NodeKind::Branch
-                    && match filter {
-                        Some(f) => self.matches_filter(node, Some(f)),
-                        None => true,
-                    }
-            })
             .collect()
     }
 
@@ -3289,227 +3241,6 @@ impl SerpentineGraph {
             }
         }
         self.induce_subgraph(&keep, Some(slice_ids.join("+")))
-    }
-
-    /// 压缩多个时间切片空间 `{α_t}` 为单一时间不变空间 `α_T`（合并跨切片同名或近质心分支）。
-    pub fn collapse_time(&self, options: CollapseTimeOptions) -> Result<Self> {
-        let mut valid_ids = BTreeSet::new();
-        valid_ids.insert(self.root_id.clone());
-        for node in self.nodes.values() {
-            if node.kind == NodeKind::Root {
-                continue;
-            }
-            if options.exclude_invalid && !node.is_valid() {
-                continue;
-            }
-            valid_ids.insert(node.id.clone());
-        }
-
-        let collapsed_name = match &self.options.name {
-            Some(n) => format!("{n}:alpha_T"),
-            None => String::from("alpha_T"),
-        };
-        let mut projected = self.induce_subgraph(&valid_ids, Some(collapsed_name))?;
-        for node in projected.nodes.values_mut() {
-            node.time.slice_id = options.slice_id.clone();
-        }
-
-        if options.merge_branches {
-            let mut merged_any = true;
-            while merged_any {
-                merged_any = false;
-                let mut branch_ids: Vec<(NodeId, usize)> = projected
-                    .nodes
-                    .values()
-                    .filter(|n| n.kind == NodeKind::Branch)
-                    .map(|n| {
-                        let depth = projected.path(&n.id).map_or(0, |p| p.len());
-                        (n.id.clone(), depth)
-                    })
-                    .collect();
-                branch_ids.sort_by(|(a, da), (b, db)| da.cmp(db).then_with(|| cmp_utf16(a, b)));
-
-                'outer: for i in 0..branch_ids.len() {
-                    for j in (i + 1)..branch_ids.len() {
-                        let b1_id = &branch_ids[i].0;
-                        let b2_id = &branch_ids[j].0;
-                        let should_merge = {
-                            let (Some(b1), Some(b2)) =
-                                (projected.nodes.get(b1_id), projected.nodes.get(b2_id))
-                            else {
-                                continue;
-                            };
-                            if b1.primary_parent != b2.primary_parent {
-                                false
-                            } else {
-                                let norm1 =
-                                    normalize_nfkc_lower_trim(b1.label.as_deref().unwrap_or(""));
-                                let norm2 =
-                                    normalize_nfkc_lower_trim(b2.label.as_deref().unwrap_or(""));
-                                let same_label = !norm1.is_empty() && norm1 == norm2;
-                                let close_centroid = match (&b1.centroid, &b2.centroid) {
-                                    (Some(c1), Some(c2)) if c1.len() == c2.len() => {
-                                        cosine_distance(c1, c2)? <= options.branch_merge_threshold
-                                            && (norm1.is_empty() || norm2.is_empty() || same_label)
-                                    }
-                                    _ => false,
-                                };
-                                same_label || close_centroid
-                            }
-                        };
-                        if should_merge {
-                            projected.absorb_branch(b1_id, b2_id)?;
-                            merged_any = true;
-                            break 'outer;
-                        }
-                    }
-                }
-            }
-        }
-
-        projected.rebuild()?;
-        Ok(projected)
-    }
-
-    fn absorb_branch(&mut self, keeper_id: &str, absorbed_id: &str) -> Result<()> {
-        let absorbed_children = self
-            .nodes
-            .get(absorbed_id)
-            .map_or_else(Vec::new, |n| n.children.clone());
-        for cid in absorbed_children {
-            let was_primary = self
-                .nodes
-                .get(&cid)
-                .is_some_and(|c| c.primary_parent.as_deref() == Some(absorbed_id));
-            let weight = self
-                .edges
-                .get(&format!("hierarchy:{absorbed_id}>{cid}"))
-                .map_or(1.0, |e| e.weight);
-            let _ = self.detach_internal(&cid, absorbed_id, true, true)?;
-            if cid != keeper_id && !self.reaches(keeper_id, &cid) {
-                self.attach_internal(
-                    &cid,
-                    keeper_id,
-                    was_primary,
-                    true,
-                    weight,
-                    None,
-                    BTreeMap::new(),
-                )?;
-            }
-        }
-
-        let absorbed_parents = self
-            .nodes
-            .get(absorbed_id)
-            .map_or_else(Vec::new, |n| n.parents.clone());
-        for pid in absorbed_parents {
-            if pid == keeper_id {
-                continue;
-            }
-            let weight = self
-                .edges
-                .get(&format!("hierarchy:{pid}>{absorbed_id}"))
-                .map_or(1.0, |e| e.weight);
-            if !self
-                .edges
-                .contains_key(&format!("hierarchy:{pid}>{keeper_id}"))
-                && !self.reaches(&pid, keeper_id)
-            {
-                self.attach_internal(keeper_id, &pid, false, true, weight, None, BTreeMap::new())?;
-            }
-        }
-
-        let absorbed_links: Vec<GraphEdge> = self
-            .edges_for(Some(absorbed_id), Some(EdgeKind::Link), None)
-            .into_iter()
-            .cloned()
-            .collect();
-        for edge in absorbed_links {
-            let from_id = if edge.from == absorbed_id {
-                String::from(keeper_id)
-            } else {
-                edge.from
-            };
-            let to_id = if edge.to == absorbed_id {
-                String::from(keeper_id)
-            } else {
-                edge.to
-            };
-            if from_id != to_id {
-                let key = format!("link:{from_id}>{to_id}");
-                if !self.edges.contains_key(&key)
-                    && self.nodes.contains_key(&from_id)
-                    && self.nodes.contains_key(&to_id)
-                {
-                    self.edges.insert(
-                        key,
-                        GraphEdge {
-                            from: from_id.clone(),
-                            to: to_id.clone(),
-                            kind: EdgeKind::Link,
-                            weight: edge.weight,
-                            polarity: edge.polarity,
-                            relation: edge.relation,
-                            created_at: edge.created_at,
-                            meta: edge.meta,
-                        },
-                    );
-                    if let Some(f) = self.nodes.get_mut(&from_id) {
-                        f.add_out_link(&to_id);
-                    }
-                    if let Some(t) = self.nodes.get_mut(&to_id) {
-                        t.add_in_link(&from_id);
-                    }
-                }
-            }
-        }
-
-        self.delete_node_internal(absorbed_id)?;
-        Ok(())
-    }
-
-    fn delete_node_internal(&mut self, id: &str) -> Result<()> {
-        self.locks.remove(id);
-        let parents = self
-            .nodes
-            .get(id)
-            .map_or_else(Vec::new, |n| n.parents.clone());
-        for pid in parents {
-            let _ = self.detach_internal(id, &pid, true, true)?;
-        }
-        let out_links = self
-            .nodes
-            .get(id)
-            .map_or_else(Vec::new, |n| n.out_links.clone());
-        for oid in out_links {
-            self.edges.remove(&format!("link:{id}>{oid}"));
-            if let Some(target) = self.nodes.get_mut(&oid) {
-                target.remove_in_link(id);
-            }
-        }
-        let in_links = self
-            .nodes
-            .get(id)
-            .map_or_else(Vec::new, |n| n.in_links.clone());
-        for iid in in_links {
-            self.edges.remove(&format!("link:{iid}>{id}"));
-            if let Some(source) = self.nodes.get_mut(&iid) {
-                source.remove_out_link(id);
-            }
-        }
-        let links = self
-            .nodes
-            .get(id)
-            .map_or_else(Vec::new, |n| n.links.clone());
-        for lid in links {
-            if let Some(other) = self.nodes.get_mut(&lid) {
-                other.remove_all_links_with(id);
-            }
-        }
-        self.edges.retain(|_, e| e.from != id && e.to != id);
-        self.nodes.remove(id);
-        Ok(())
     }
 
     fn induce_subgraph(&self, keep: &BTreeSet<NodeId>, name: Option<String>) -> Result<Self> {

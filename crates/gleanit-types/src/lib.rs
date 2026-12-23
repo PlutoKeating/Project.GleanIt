@@ -1,10 +1,10 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
-//! `gleanit-types` — GleanIt V2 共享强类型标识符、混合逻辑时钟（HLC）与机器可读错误码原语。
+//! `gleanit-types` — GleanIt 共享强类型标识符、混合逻辑时钟（HLC）与机器可读错误码原语。
 //!
-//! 本 crate 零 I/O、零 `unsafe`、零供应商耦合，作为盲微内核、密码学状态脊柱、`gleanit-ewave`、
-//! 群组协同与跨端 FFI 的最底层类型契约。
+//! 本 crate 零 I/O、零 `unsafe`、零供应商耦合，作为盲微内核、密码学状态脊柱与
+//! `gleanit-ewave` 的最底层类型契约。
 
 use std::fmt;
 use std::str::FromStr;

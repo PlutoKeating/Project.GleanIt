@@ -3,11 +3,11 @@ use std::collections::BTreeMap;
 use std::error::Error;
 
 use gleanit_ewave::{
-    ActivateOptions, AlignOptions, AttachOptions, BranchOptions, CollapseTimeOptions,
-    DEFAULT_EMB_DIM, EdgeKind, EwaveSnapshot, GraphOptions, LinkOptions, LockActor, LockMode,
-    LogicPolarity, MergeOptions, NodeKind, ObserveAction, ObserveOptions, SayItIngestContext,
-    SayItIngestStatus, SerpentineGraph, SplitOptions, TemporalFilter, TemporalInput, TemporalMode,
-    cmp_utf16, fnv1a_utf16, hash_embed_64,
+    ActivateOptions, AlignOptions, AttachOptions, BranchOptions, DEFAULT_EMB_DIM, EdgeKind,
+    EwaveSnapshot, GraphOptions, LinkOptions, LockActor, LockMode, LogicPolarity, MergeOptions,
+    NodeKind, ObserveAction, ObserveOptions, SayItIngestContext, SayItIngestStatus,
+    SerpentineGraph, SplitOptions, TemporalFilter, TemporalInput, TemporalMode, cmp_utf16,
+    fnv1a_utf16, hash_embed_64,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -372,13 +372,13 @@ fn golden_v2_snapshot_roundtrips_and_matches_ts_ewave_aggregates() -> TestResult
         .edge("n_spine", "n_conscience", EdgeKind::Link)
         .ok_or("缺少正向逻辑边")?;
     assert_eq!(pos_edge.polarity, LogicPolarity::Positive);
-    assert!((pos_edge.signed_weight() - 0.9).abs() < 1e-12);
+    assert!((pos_edge.weight - 0.9).abs() < 1e-12);
 
     let neg_edge = graph
         .edge("n_conflict", "n_conscience", EdgeKind::Link)
         .ok_or("缺少负向逻辑边")?;
     assert_eq!(neg_edge.polarity, LogicPolarity::Negative);
-    assert!((neg_edge.signed_weight() - (-0.65)).abs() < 1e-12);
+    assert!((neg_edge.weight - 0.65).abs() < 1e-12);
 
     assert_eq!(graph.lock_mode("b_philo"), Some(LockMode::StructureFrozen));
     assert_eq!(
@@ -475,20 +475,6 @@ fn observe_promote_split_collapse_time_and_activate_polarity_separation() -> Tes
     assert_eq!(
         regions[0].slices,
         vec![String::from("2026-W47"), String::from("2026-W48")]
-    );
-
-    // 压缩时间维 α_t -> α_T：跨切片同名分支 "工作与系统架构" 归并，多父归属与 +1/-1 边完整保留
-    let collapsed = golden.collapse_time(CollapseTimeOptions::default())?;
-    assert_eq!(collapsed.verify(), Vec::<String>::new());
-    let slices = collapsed.slices();
-    assert_eq!(slices.len(), 1);
-    assert_eq!(slices[0].slice_id, "alpha_T");
-    assert_eq!(collapsed.project_roots(None).len(), 2);
-    assert_eq!(collapsed.leaves(None).len(), 3);
-    assert!(
-        collapsed
-            .edge("n_conflict", "n_conscience", EdgeKind::Link)
-            .is_some()
     );
 
     // 2. 验证 observe、Page-Hinkley cusum 漂移、最远点对确定性分裂与 promote

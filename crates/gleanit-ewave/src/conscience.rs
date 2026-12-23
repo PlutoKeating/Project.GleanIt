@@ -501,7 +501,7 @@ pub enum FocusShiftOutcome {
 }
 
 impl FocusConfig {
-    /// 执行 `architecture-v1.md` §8.3 的关系权重有界漂移规则：
+    /// 关系权重有界漂移规则：
     /// - `bot` / `system` 权重上限强制为 0；
     /// - 含 `S5` 施压信号一律拒绝漂移（`RefusedPressureS5`）；
     /// - `weights["self"]` 永远不低于 `floor_self`（默认 `0.4`），单一对象不超过 `ceiling_per_peer`（默认 `0.5`）。

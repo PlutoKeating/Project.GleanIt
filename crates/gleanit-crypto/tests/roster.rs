@@ -567,9 +567,7 @@ fn owner_agent_and_root_are_independently_bound() -> TestResult {
 }
 
 #[test]
-fn v1_and_missing_v2_fields_have_no_fallback() -> TestResult {
-    let old: Value = serde_json::from_str(include_str!("../../../spec/vectors/roster_v1.json"))?;
-    assert!(serde_json::from_value::<Vec<RosterEntry>>(old["entries"].clone()).is_err());
+fn missing_fields_have_no_fallback() -> TestResult {
     let f = Fixture::new()?;
     for field in [
         "writer_device_id",

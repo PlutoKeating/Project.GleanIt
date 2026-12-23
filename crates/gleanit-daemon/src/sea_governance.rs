@@ -1,4 +1,4 @@
-//! 管理页的接口（`docs/GOVERNANCE_SURFACE.md` 第 3 节）：只「看」和「签」。
+//! 管理页的接口（`docs/GOVERNANCE_SURFACE.md` 第 3 节）：看他是谁、记了什么，改掉记错的事。
 //!
 //! 读方法把良知、记忆与脊柱整理成各页要的形状；写方法都是本人在管理页上亲手触发的，
 //! 按本人的显式信号处理，经同一个变更日志落盘。这里没有任何把一句话发给他的入口。
@@ -22,7 +22,6 @@ use crate::sea_ops::{SEA_ACTOR_OWNER, SEA_ACTOR_OWNER_EVIDENCE};
 const PASSPHRASE_FILE: &str = "identity/owner_passphrase.json";
 const DEFAULT_PAGE: usize = 50;
 const MAX_PAGE: usize = 200;
-/// 底线最多几条、每条多长：底线是几句短话，不是文档。
 
 // ---------------------------------------------------------------- 载荷
 
@@ -1025,7 +1024,7 @@ impl SharedDaemonCore {
         .unwrap_or_else(|| error("STORAGE_ERROR", BUSY))
     }
 
-    /// 他独处时的节律：先不先开口、哪些钟点不打扰。只是你给他的安排，不是对他的改写，不经签署。
+    /// 他独处时的节律：先不先开口、哪些钟点不打扰。只是你给他的安排，不改写他是谁。
     pub(crate) fn sea_rhythm_set(
         &self,
         speak_first: bool,

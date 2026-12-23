@@ -33,13 +33,12 @@ pub use conscience::{
 };
 pub use graph::{
     ActivateOptions, ActivatedRegion, AddOptions, AttachOptions, BranchOptions, ClusteringFeature,
-    CollapseTimeOptions, DEFAULT_EMB_DIM, DEFAULT_EMB_MODEL_ID, EdgeKind, EdgeSnapshot,
-    EwaveSnapshot, GraphEdge, GraphNode, GraphOptions, GraphStats, LinkOptions, LockActor,
-    LockMode, LogicPolarity, NodeId, NodeKind, NodeLock, NodeSnapshot, ObserveAction,
-    ObserveOptions, ObserveResult, QueryInput, ScoredEdgeNode, ScoredNode, SerpentineGraph,
-    SplitOptions, SplitResult, TemporalFilter, TemporalInput, TemporalMode, TemporalTag,
-    TimeSliceSummary, cf_centroid, cf_combine, cf_from_vector, cmp_utf16, cosine_distance,
-    cosine_similarity, fnv1a_utf16, hash_embed, hash_embed_64, lexical_jaccard,
-    normalize_nfkc_lower_trim, normalize_vector,
+    DEFAULT_EMB_DIM, DEFAULT_EMB_MODEL_ID, EdgeKind, EdgeSnapshot, EwaveSnapshot, GraphEdge,
+    GraphNode, GraphOptions, GraphStats, LinkOptions, LockActor, LockMode, LogicPolarity, NodeId,
+    NodeKind, NodeLock, NodeSnapshot, ObserveAction, ObserveOptions, ObserveResult, QueryInput,
+    ScoredEdgeNode, ScoredNode, SerpentineGraph, SplitOptions, SplitResult, TemporalFilter,
+    TemporalInput, TemporalMode, TemporalTag, TimeSliceSummary, cf_centroid, cf_combine,
+    cf_from_vector, cmp_utf16, cosine_distance, cosine_similarity, fnv1a_utf16, hash_embed,
+    hash_embed_64, lexical_jaccard, normalize_nfkc_lower_trim, normalize_vector,
 };
 pub use recall::{LexicalIndex, RecalledMemory, lexical_terms, search_memories};

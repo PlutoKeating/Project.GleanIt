@@ -169,7 +169,7 @@ pub(crate) fn readable_sea_files(conscience: &Conscience) -> Vec<(String, Vec<u8
          - `他.md`：他是谁、他看重什么。\n\
          - `关于你.md`：他对你的了解。\n\
          - `往事.md`：他记得的事，最新的在前。\n\
-         - `底线.md`：你亲手签下的底线，以及部署约束。\n\n\
+         - `底线.md`：他给自己立的底线，以及自带的约束。\n\n\
          要在另一台机器上把他原样恢复，用 `glit import <这份导出>`，并输入导出时的口令。"
     );
     files.push((String::from("海/README.md"), readme.into_bytes()));

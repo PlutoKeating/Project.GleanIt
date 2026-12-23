@@ -117,9 +117,6 @@ impl DirectWait {
     pub fn ready(&self, now: Instant) -> bool {
         self.until.is_none_or(|t| now >= t)
     }
-    pub fn network_changed(&mut self) {
-        *self = Self::default();
-    }
 }
 
 pub struct DiscoveryClient<'a> {

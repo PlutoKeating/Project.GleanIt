@@ -375,7 +375,7 @@ impl DaemonMutableState {
 
 /// 设口令之后：把根私钥用口令封存，磁盘上只留公钥。之后守护进程启动不再需要根私钥
 /// （设备环由签过名的成员变更日志按根公钥核对重放），只有加设备、吊销、导出恢复包、
-/// 第一次在 Hub 注册这几件事要口令。已经封存过的不动。
+/// 第一次登录登记这几件事要口令。已经封存过的不动。
 pub(crate) fn seal_root_key(
     glit_home: &Path,
     persisted: &mut PersistedSovereignState,
@@ -1061,7 +1061,7 @@ pub(crate) fn open_restored_spine(
 }
 
 /// 恢复包的明文：身份、种子、纪元钥匙、成员表、每个条目的钥匙与检索索引。
-/// `root_key_hex` 由调用方给（应急恢复包里留空，根密钥从 Hub 的口令登录取回）。
+/// `root_key_hex` 由调用方给（应急恢复包里留空，根密钥另外给）。
 pub(crate) fn recovery_payload(
     glit_home: &Path,
     parts: (

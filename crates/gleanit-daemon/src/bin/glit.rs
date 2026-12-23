@@ -230,7 +230,7 @@ fn run_up(args: &[String]) -> Result<()> {
         detail: format!("启动后台 gleanitd 失败 ({}): {e}", daemon_bin.display()),
     })?;
 
-    // 接了 Hub 的守护进程要先起组网节点、连上中继才开本地接口，真实网络上要好几秒。
+    // 接了账号的后台程序要先起组网节点才开本地接口，真实网络上要好几秒。
     let deadline = Instant::now() + UP_READY_TIMEOUT;
     while Instant::now() < deadline {
         if let Some(client) = IpcClient::connect_from_home(&glit_home)?
