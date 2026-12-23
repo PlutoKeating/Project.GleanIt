@@ -99,8 +99,6 @@ pub struct SeaChangeEvent {
     pub schema_version: String,
     /// 谁改的：`owner`（本人亲手）、`arbiter`（仲裁放行）、`import`、`system`。
     pub actor: String,
-    /// 写入时持有的纪元；多设备下用来丢弃过期纪元写下的变更。
-    pub epoch: u64,
     pub at_ms: u64,
     /// 给审计看的一句话，不含任何条目正文。
     pub summary: String,
@@ -288,7 +286,6 @@ pub fn commit<S: MaterializedStore>(
     before: Option<&Conscience>,
     after: &Conscience,
     actor: &str,
-    epoch: u64,
     summary: &str,
     now_ms: u64,
 ) -> Result<Option<u64>> {
@@ -318,7 +315,6 @@ pub fn commit<S: MaterializedStore>(
         kind: String::from(SEA_CHANGE_KIND),
         schema_version: after.schema_version.clone(),
         actor: String::from(actor),
-        epoch,
         at_ms: now_ms,
         summary: String::from(summary),
         deltas,
@@ -535,7 +531,6 @@ pub fn commit_with_source<S: AtomicLocalAppendStore>(
         kind: SEA_CHANGE_KIND.into(),
         schema_version: after.schema_version.clone(),
         actor: context.actor.into(),
-        epoch: context.epoch,
         at_ms: context.wall_ms,
         summary: context.summary.into(),
         deltas,

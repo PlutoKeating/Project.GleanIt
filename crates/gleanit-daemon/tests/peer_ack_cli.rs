@@ -119,27 +119,31 @@ fn public_cli_lost_ack_then_third_peer_add_resumes_without_readding_or_replacing
     let original_credentials = credentials(&b)?;
     let pair_id = approve(&a, &b)?;
     assert_eq!(fixture.counts()?["appendPosts"], 1);
-    let receiver: Value = serde_json::from_slice(&fs::read(b.0.join("run/daemon.json"))?)?;
-    // Public resume restarts and commits adoption before its first lease POST.
+    // Public resume restarts and commits adoption before it reads the roster again.
     // Pause that real HTTP request, then inject the existing atomic-write failure
     // at ACK completion. No private journal encoding or controller test hook.
-    fixture.settings(serde_json::json!({"holdLeaseDevice": receiver["device_id"]}))?;
+    fixture.settings(serde_json::json!({"stepRoster": true}))?;
     let resume = b
         .command(&["pair", "resume", "--json"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
     let held = until("committed_before_first_ack", || {
-        Ok(fixture.home.0.join("lease-held").exists() && committed(&b)?)
+        let Ok(turn) = fs::read_to_string(fixture.home.0.join("roster-held")) else {
+            return Ok(false);
+        };
+        if committed(&b)? {
+            fs::write(
+                b.0.join("fabric/peer_adoption.json.fail"),
+                b"lose local ACK completion",
+            )?;
+            return Ok(true);
+        }
+        fs::write(fixture.home.0.join("roster-released"), turn)?;
+        Ok(false)
     });
-    if held.is_ok() {
-        fs::write(
-            b.0.join("fabric/peer_adoption.json.fail"),
-            b"lose local ACK completion",
-        )?;
-    }
     // Release on RED as well, so the fixture and CLI can finish cleanly.
-    fs::write(fixture.home.0.join("release-lease"), b"release")?;
+    fs::write(fixture.home.0.join("roster-released"), u32::MAX.to_string())?;
     let first = resume.wait_with_output()?;
     held?;
     assert!(

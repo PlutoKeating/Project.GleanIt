@@ -318,7 +318,6 @@ impl SharedDaemonCore {
             BATCH_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 100
         );
         let home = self.config.gleanit_home.clone();
-        let epoch = self.sea_epoch();
         let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
             detail: String::from("守护进程状态锁中毒"),
         })?;
@@ -331,7 +330,6 @@ impl SharedDaemonCore {
                 Some(&chunk.topic),
                 &format!("{}:{}", source_tag(&batch_id), chunk.origin),
                 WRITTEN_BY,
-                epoch,
                 now_unix_ms(),
             )?;
             added += 1;
@@ -347,7 +345,6 @@ impl SharedDaemonCore {
     /// 撤回一批：这一批带进来的每一条都抹除（真删）。
     pub(crate) fn undo_import(&self, batch_id: &str) -> Result<UndoReport> {
         let home = self.config.gleanit_home.clone();
-        let epoch = self.sea_epoch();
         let prefix = format!("{}:", source_tag(batch_id));
         let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
             detail: String::from("守护进程状态锁中毒"),
@@ -365,7 +362,7 @@ impl SharedDaemonCore {
             .map(|m| m.id.clone())
             .collect();
         for id in &doomed {
-            guard.owner_erase(&home, id, epoch, now_unix_ms())?;
+            guard.owner_erase(&home, id, now_unix_ms())?;
         }
         Ok(UndoReport {
             batch_id: String::from(batch_id),

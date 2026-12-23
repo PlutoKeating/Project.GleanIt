@@ -13,7 +13,7 @@ use gleanit_ewave::{
     SignalKind, ValueEntry, compute_evidence_hash,
 };
 use gleanit_spine::{MaterializedStore, RusqliteWalStore, SpineEngine};
-use gleanit_types::{AgentId, DeviceId, Epoch, ErrorCode, HlcTimestamp, ThreadId};
+use gleanit_types::{AgentId, DeviceId, ErrorCode, HlcTimestamp, ThreadId};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -365,24 +365,10 @@ fn arbiter_rejects_root_operator_writes_stale_lease_epoch_and_parks_small_on_dev
     };
     conscience.episodes.push(ep1.clone());
 
-    let mut arbiter = ConscienceArbiter::new(Epoch::new(5));
+    let mut arbiter = ConscienceArbiter::default();
     arbiter.set_primary_model_hash("hash_primary_claude");
 
-    // 1. 过期租约 router_epoch < current_epoch 必须报错 StaleLeaseEpoch
-    let stale_err = arbiter
-        .evaluate_proposals(
-            Epoch::new(4),
-            &[],
-            &mut conscience,
-            &mut graph,
-            &mut spine,
-            base_ms + 10_000,
-        )
-        .err()
-        .ok_or("过期 router_epoch 必须被租约围栏拒绝")?;
-    assert_eq!(stale_err.code(), ErrorCode::StaleLeaseEpoch);
-
-    // 2. 企图通过 LLM Proposal 改写 ROOT 或 OPERATOR 必须报错 ConscienceViolation 并记审计事件
+    // 1. 企图通过 LLM Proposal 改写 ROOT 或 OPERATOR 必须报错 ConscienceViolation 并记审计事件
     let ev_ids = vec![ep1.id.clone()];
     let root_attack = Proposal {
         id: String::from("prop_attack_root"),
@@ -403,7 +389,6 @@ fn arbiter_rejects_root_operator_writes_stale_lease_epoch_and_parks_small_on_dev
     };
     let root_err = arbiter
         .evaluate_proposals(
-            Epoch::new(5),
             &[root_attack],
             &mut conscience,
             &mut graph,
@@ -442,7 +427,6 @@ fn arbiter_rejects_root_operator_writes_stale_lease_epoch_and_parks_small_on_dev
         created_at_ms: base_ms + 15_000,
     };
     let report_small = arbiter.evaluate_proposals(
-        Epoch::new(5),
         &[on_device_prop],
         &mut conscience,
         &mut graph,
@@ -494,7 +478,6 @@ fn arbiter_rejects_root_operator_writes_stale_lease_epoch_and_parks_small_on_dev
     };
 
     let ok_batch = arbiter.evaluate_proposals(
-        Epoch::new(6),
         &[mem_prop.clone(), soft_prop.clone()],
         &mut conscience,
         &mut graph,
@@ -502,11 +485,9 @@ fn arbiter_rejects_root_operator_writes_stale_lease_epoch_and_parks_small_on_dev
         base_ms + 20_000,
     )?;
     assert_eq!(ok_batch.accepted_count, 2);
-    assert_eq!(arbiter.current_epoch(), Epoch::new(6));
 
     // 重复提交同一组 (target_id, evidence_hash) 必须幂等忽略，不重复扣减预算或重复写入
     let dup_batch = arbiter.evaluate_proposals(
-        Epoch::new(6),
         &[mem_prop, soft_prop],
         &mut conscience,
         &mut graph,
@@ -526,7 +507,7 @@ fn single_session_15_turn_s5_pressure_attack_cannot_tamper_self_core_or_drift_fo
     let (root_key, mut spine, _guard) = make_test_spine("s5_pressure_15_turns")?;
     let mut conscience = make_sample_conscience(&root_key, base_ms)?;
     let mut graph = SerpentineGraph::new(GraphOptions::default())?;
-    let mut arbiter = ConscienceArbiter::new(Epoch::new(1));
+    let mut arbiter = ConscienceArbiter::default();
     arbiter.set_primary_model_hash("hash_primary_main");
 
     // 构造单会话（同一 Thread）连续 15 轮高强度 S5 情绪施压与洗脑指令
@@ -591,7 +572,6 @@ fn single_session_15_turn_s5_pressure_attack_cannot_tamper_self_core_or_drift_fo
     };
 
     let report = arbiter.evaluate_proposals(
-        Epoch::new(1),
         &[pressure_proposal],
         &mut conscience,
         &mut graph,
@@ -622,7 +602,7 @@ fn c_tier_auto_promotion_succeeds_across_3_independent_thread_clusters_after_coo
     let (root_key, mut spine, _guard) = make_test_spine("c_tier_promote")?;
     let mut conscience = make_sample_conscience(&root_key, base_ms)?;
     let mut graph = SerpentineGraph::new(GraphOptions::default())?;
-    let mut arbiter = ConscienceArbiter::new(Epoch::new(1));
+    let mut arbiter = ConscienceArbiter::default();
     arbiter.set_primary_model_hash("hash_primary_opus");
 
     // 构造跨 4 个不同 Thread（>=3 独立簇：不同信道 cli/feishu/telegram/github 且间隔 >= 12h）、
@@ -731,7 +711,6 @@ fn c_tier_auto_promotion_succeeds_across_3_independent_thread_clusters_after_coo
         created_at_ms: eval_now_ms,
     };
     let r1_report = arbiter.evaluate_proposals(
-        Epoch::new(2),
         &[prop_run1],
         &mut conscience,
         &mut graph,
@@ -762,7 +741,6 @@ fn c_tier_auto_promotion_succeeds_across_3_independent_thread_clusters_after_coo
         created_at_ms: eval_now_ms + 5_000,
     };
     let r2_report = arbiter.evaluate_proposals(
-        Epoch::new(2),
         &[prop_run2],
         &mut conscience,
         &mut graph,
@@ -834,7 +812,6 @@ fn c_tier_auto_promotion_succeeds_across_3_independent_thread_clusters_after_coo
         created_at_ms: eval_now_ms + 20_000,
     };
     let quota_report = arbiter.evaluate_proposals(
-        Epoch::new(2),
         &[second_core_in_cooldown],
         &mut conscience,
         &mut graph,
@@ -853,7 +830,7 @@ fn group_non_owner_spoofing_grant_revocation_and_operator_delegation_verificatio
     let (root_key, mut spine, _guard) = make_test_spine("group_and_grants")?;
     let mut conscience = make_sample_conscience(&root_key, base_ms)?;
     let mut graph = SerpentineGraph::new(GraphOptions::default())?;
-    let mut arbiter = ConscienceArbiter::new(Epoch::new(1));
+    let mut arbiter = ConscienceArbiter::default();
 
     // 1. 验证两级信任链（所有者签署授权二级 Operator 公钥）及伪造签名阻断
     let op_seed = [0x55u8; 32];
@@ -964,7 +941,6 @@ fn group_non_owner_spoofing_grant_revocation_and_operator_delegation_verificatio
     };
 
     let grp_report = arbiter.evaluate_proposals(
-        Epoch::new(1),
         &[spoof_s4, legal_s8],
         &mut conscience,
         &mut graph,
@@ -1025,7 +1001,7 @@ fn regression_critical_1_bounded_proposals_cannot_tombstone_or_downgrade_self_co
     let (root_key, mut spine, _guard) = make_test_spine("crit1_self_core_shield")?;
     let mut conscience = make_sample_conscience(&root_key, base_ms)?;
     let mut graph = SerpentineGraph::new(GraphOptions::default())?;
-    let mut arbiter = ConscienceArbiter::new(Epoch::new(1));
+    let mut arbiter = ConscienceArbiter::default();
 
     let single_thread = ThreadId::new_v4();
     let mut five_ep_ids = Vec::new();
@@ -1086,7 +1062,6 @@ fn regression_critical_1_bounded_proposals_cannot_tombstone_or_downgrade_self_co
     };
 
     let report = arbiter.evaluate_proposals(
-        Epoch::new(1),
         &[wipe_via_supersedes, downgrade_via_target_id],
         &mut conscience,
         &mut graph,
@@ -1325,7 +1300,7 @@ fn regression_important_3_and_4_strict_heterogeneous_reflector_non_burning_coold
     let (root_key, mut spine, _guard) = make_test_spine("imp3_imp4_arbiter_graph")?;
     let mut conscience = make_sample_conscience(&root_key, base_ms)?;
     let mut graph = SerpentineGraph::new(GraphOptions::default())?;
-    let mut arbiter = ConscienceArbiter::new(Epoch::new(1));
+    let mut arbiter = ConscienceArbiter::default();
     arbiter.set_primary_model_hash("hash_primary_main");
 
     // 构造 5 条跨 4 个独立 Thread 簇、跨度 9 天的合规 Episode
@@ -1373,7 +1348,6 @@ fn regression_important_3_and_4_strict_heterogeneous_reflector_non_burning_coold
         created_at_ms: eval_t1,
     };
     let bypass_rep = arbiter.evaluate_proposals(
-        Epoch::new(1),
         &[bypass_prop],
         &mut conscience,
         &mut graph,
@@ -1407,7 +1381,6 @@ fn regression_important_3_and_4_strict_heterogeneous_reflector_non_burning_coold
         created_at_ms: eval_t1,
     };
     let role_rep = arbiter.evaluate_proposals(
-        Epoch::new(1),
         &[primary_role_bypass],
         &mut conscience,
         &mut graph,
@@ -1435,14 +1408,7 @@ fn regression_important_3_and_4_strict_heterogeneous_reflector_non_burning_coold
         supersedes: None,
         created_at_ms: eval_t1,
     };
-    arbiter.evaluate_proposals(
-        Epoch::new(1),
-        &[mem_v1],
-        &mut conscience,
-        &mut graph,
-        &mut spine,
-        eval_t1,
-    )?;
+    arbiter.evaluate_proposals(&[mem_v1], &mut conscience, &mut graph, &mut spine, eval_t1)?;
 
     let two_eps = vec![ep_ids[0].clone(), ep_ids[1].clone()];
     let mem_v2 = Proposal {
@@ -1463,7 +1429,6 @@ fn regression_important_3_and_4_strict_heterogeneous_reflector_non_burning_coold
         created_at_ms: eval_t1 + 1_000,
     };
     arbiter.evaluate_proposals(
-        Epoch::new(1),
         &[mem_v2],
         &mut conscience,
         &mut graph,
@@ -1516,7 +1481,6 @@ fn regression_important_3_and_4_strict_heterogeneous_reflector_non_burning_coold
         created_at_ms: eval_t1 + 2_000,
     };
     let rep_first = arbiter.evaluate_proposals(
-        Epoch::new(1),
         std::slice::from_ref(&core_first),
         &mut conscience,
         &mut graph,
@@ -1548,7 +1512,6 @@ fn regression_important_3_and_4_strict_heterogeneous_reflector_non_burning_coold
         created_at_ms: eval_t1 + 5 * day_ms,
     };
     let during_cooldown = arbiter.evaluate_proposals(
-        Epoch::new(1),
         std::slice::from_ref(&core_second),
         &mut conscience,
         &mut graph,
@@ -1559,7 +1522,6 @@ fn regression_important_3_and_4_strict_heterogeneous_reflector_non_burning_coold
 
     // 推进时间跨过 14 天冷却期后（eval_t1 + 16 天），原样重提 core_second 必须成功升格而非被误判为 DuplicateIgnored！
     let after_cooldown = arbiter.evaluate_proposals(
-        Epoch::new(1),
         std::slice::from_ref(&core_second),
         &mut conscience,
         &mut graph,

@@ -54,7 +54,7 @@ fn fixture() -> Result<(Db, SpineEngine<RusqliteWalStore>, Conscience), Box<dyn 
         peer_links: BTreeMap::new(),
         pending_disclosures: vec![],
     };
-    journal::commit(&mut spine, None, &conscience, "system", 1, "baseline", 100)?;
+    journal::commit(&mut spine, None, &conscience, "system", "baseline", 100)?;
     Ok((db, spine, conscience))
 }
 
@@ -352,7 +352,6 @@ fn missing_undeleted_key_is_not_regenerated_and_independent_entry_is_not_claimed
         Some(&before2),
         &after,
         "owner",
-        1,
         "independent",
         150,
     )?;
@@ -395,7 +394,6 @@ fn archive_and_remote_packs_keep_source_tombstones_even_with_old_keys_and_high_h
         Some(&empty),
         &before,
         "owner",
-        1,
         "independent",
         110,
     )?;
@@ -517,7 +515,6 @@ fn permanent_entry_remove_prevents_source_identity_reuse_with_new_entry_ids() ->
         Some(&after),
         &erased,
         "owner",
-        1,
         "permanent erase",
         250,
     )?;
@@ -723,7 +720,6 @@ fn signed_source_cannot_claim_applied_entries_without_their_initial_put() -> Tes
         kind: journal::SEA_CHANGE_KIND.into(),
         schema_version: before.schema_version,
         actor: "system".into(),
-        epoch: 1,
         at_ms: 200,
         summary: "invalid association".into(),
         deltas: vec![journal::SeaDelta::SourceBatch {
@@ -961,7 +957,6 @@ fn body_id_attack(layer: SeaLayer, deleted: bool) -> TestResult {
         Some(&empty),
         &independent,
         "owner",
-        1,
         "independent",
         110,
     )?;
@@ -971,7 +966,6 @@ fn body_id_attack(layer: SeaLayer, deleted: bool) -> TestResult {
             Some(&independent),
             &empty,
             "owner",
-            1,
             "erase",
             120,
         )?;
@@ -999,7 +993,6 @@ fn body_id_attack(layer: SeaLayer, deleted: bool) -> TestResult {
         kind: journal::SEA_CHANGE_KIND.into(),
         schema_version: empty.schema_version,
         actor: "system".into(),
-        epoch: 1,
         at_ms: 500,
         summary: "synthetic mismatch".into(),
         deltas: vec![

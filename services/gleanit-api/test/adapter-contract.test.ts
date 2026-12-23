@@ -271,19 +271,13 @@ describe.each(['workerd', 'node'] as const)('%s metadata contract', adapter => {
     });
     expect(status).toBe(413);
   });
-  it('serializes same-tip roster and lease CAS and isolates another account', async () => {
+  it('serializes same-tip roster CAS and isolates another account', async () => {
     await db.prepare('INSERT INTO registry_anchors VALUES (?,?,?)').bind(vector.sub_hash, vector.agent_id, vector.root).run();
     const headers = await auth();
     const post = (action: string, body: unknown) => call(`/api/agents/${vector.agent_id}/${action}`, { method: 'POST', headers, body: JSON.stringify(body) });
     const genesis = vector.entries[0]!;
     expect((await Promise.all([post('roster', genesis), post('roster', genesis)])).map(r => r.status).sort()).toEqual([200, 409]);
     expect((await call(`/api/agents/${vector.agent_id}/roster`, { headers: await auth('bystander') })).status).toBe(403);
-    const tip = vector.entries[1]!.parent;
-    const device_id = genesis.change.device_id;
-    const expires_at = Date.now() + 20000;
-    const signature = bytesToHex(ed25519.sign(utf8ToBytes(['gleanit/lease/v1', vector.sub_hash, vector.agent_id, device_id, tip, 0, expires_at].join(':')), seed('device1')));
-    const lease = { device_id, tip, expected_witness: 0, expires_at, signature };
-    expect((await Promise.all([post('lease', lease), post('lease', lease)])).map(r => r.status).sort()).toEqual([200, 409]);
   });
   it('rolls back deletion batch on failure and retries only the target account', async () => {
     for (const sub of ['contract-target', 'contract-other']) {

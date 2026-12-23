@@ -15,7 +15,7 @@ use crate::{
     product_tokens::{
         ProductConnectionId, ProductTarget, ProductToken, ProductTokenFamily, ProductTokenVault,
     },
-    registry_lease::LocalPins,
+    registry_pins::LocalPins,
 };
 
 pub use crate::product_tokens::ProductTokenPurpose as Purpose;

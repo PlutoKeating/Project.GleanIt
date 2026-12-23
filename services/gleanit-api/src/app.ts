@@ -135,7 +135,6 @@ export function makeApp(env: Env): Hono<AppEnv> {
     app.post('/api/agents/:agent/pairings/:pairing', requireAuth, requireScope('gleanit.devices.write'), onboardingRoute);
     app.get("/api/agents/:agent/roster", requireAuth, requireScope("gleanit.devices.read"), registryRoute);
     app.post("/api/agents/:agent/roster", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
-    app.post("/api/agents/:agent/lease", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
     app.post("/api/agents/:agent/discovery", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
     app.post("/api/agents/:agent/rendezvous", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
     app.get("/api/devices", requireAuth, requireScope("gleanit.devices.read"), accountMetadataRoute);

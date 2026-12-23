@@ -18,7 +18,7 @@ use gleanit_crypto::{
 };
 use gleanit_fabric::{
     FabricNode, FabricNodeConfig, FabricRpcHandler, FabricRpcRequest, FabricRpcResponse,
-    PeerPathKind, SpineSyncActor,
+    PeerPathKind,
 };
 use gleanit_spine::MaterializedStore;
 use gleanit_types::{AgentId, DeviceId, Epoch, GleanItError, Result};
@@ -237,12 +237,9 @@ pub struct FabricStatus {
     pub last_direct_sync_ms: Option<u64>,
     pub enabled: bool,
     pub logged_in: bool,
-    pub hub_url: Option<String>,
+    pub cloud_url: Option<String>,
     pub peer_count: usize,
-    pub lease: String,
-    pub witness_epoch: Option<u64>,
     pub endpoint_id_hex: Option<String>,
-    pub qad_port: Option<u16>,
 }
 
 impl FabricStatus {
@@ -254,12 +251,9 @@ impl FabricStatus {
             last_direct_sync_ms: None,
             enabled: false,
             logged_in: false,
-            hub_url: None,
+            cloud_url: None,
             peer_count: 0,
-            lease: String::from("disabled"),
-            witness_epoch: None,
             endpoint_id_hex: None,
-            qad_port: None,
         }
     }
 }
@@ -273,25 +267,15 @@ pub struct FabricPeerRow {
     pub authorized: bool,
     pub path_kind: String,
     pub path_detail: String,
-    pub capability_tags: Vec<String>,
-    pub available_harnesses: Vec<String>,
-    pub os: String,
-    pub arch: String,
-    pub sandbox_available: bool,
-    pub active_workers: u32,
-    pub max_workers: u32,
 }
 
 /// `glit nodes` 汇总视图。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FabricNodesReport {
     pub enabled: bool,
-    pub hub_url: Option<String>,
+    pub cloud_url: Option<String>,
     pub local_device_id: Option<DeviceId>,
     pub local_endpoint_id_hex: Option<String>,
-    pub router_holder: Option<DeviceId>,
-    pub witness_epoch: u64,
-    pub lease: String,
     pub peers: Vec<FabricPeerRow>,
 }
 
@@ -300,12 +284,9 @@ impl FabricNodesReport {
     pub fn disabled() -> Self {
         Self {
             enabled: false,
-            hub_url: None,
+            cloud_url: None,
             local_device_id: None,
             local_endpoint_id_hex: None,
-            router_holder: None,
-            witness_epoch: 0,
-            lease: String::from("disabled"),
             peers: Vec::new(),
         }
     }
@@ -325,7 +306,6 @@ impl From<gleanit_fabric::PeerStatusSnapshot> for FabricPeerRow {
             }
             PeerPathKind::Disconnected => (String::from("disconnected"), String::new()),
         };
-        let cap = peer.capabilities.as_ref();
         Self {
             device_id: peer.device_id.to_string(),
             endpoint_id_hex: peer.endpoint_id_hex,
@@ -333,30 +313,12 @@ impl From<gleanit_fabric::PeerStatusSnapshot> for FabricPeerRow {
             authorized: peer.authorized,
             path_kind: kind,
             path_detail: detail,
-            capability_tags: cap
-                .map(|c| c.capability_tags.iter().cloned().collect())
-                .unwrap_or_default(),
-            available_harnesses: cap
-                .map(|c| c.available_harnesses.clone())
-                .unwrap_or_default(),
-            os: cap.map(|c| c.os.clone()).unwrap_or_default(),
-            arch: cap.map(|c| c.arch.clone()).unwrap_or_default(),
-            sandbox_available: cap.is_some_and(|c| c.sandbox_available),
-            active_workers: cap.map_or(0, |c| c.active_workers),
-            max_workers: cap.map_or(0, |c| c.max_workers),
         }
     }
 }
 
 struct DaemonFabricRpcHandler {
     core_slot: SharedCoreSlot,
-    wake: Option<Arc<DirectWake>>,
-}
-
-#[derive(Default)]
-struct DirectWake {
-    seen: Mutex<BTreeMap<DeviceId, (Epoch, u64)>>,
-    signal: tokio::sync::Notify,
 }
 
 impl DaemonFabricRpcHandler {
@@ -381,7 +343,7 @@ impl FabricRpcHandler for DaemonFabricRpcHandler {
         sender: DeviceId,
         heads: Vec<(DeviceId, u64)>,
     ) -> Result<(Vec<SealedPackfile>, u64)> {
-        if self.wake.is_none() || heads.len() > 4096 {
+        if heads.len() > 4096 {
             return Err(history_error("history request outside registry scope"));
         }
         let core = self
@@ -415,94 +377,18 @@ impl FabricRpcHandler for DaemonFabricRpcHandler {
         let packs = history_page_from_store(&core.config.gleanit_home, heads, agent_id)?;
         Ok((packs, seen))
     }
-    fn receive_notice(&self, peer: DeviceId, frame: &[u8; 72]) -> bool {
-        let (Some(core), Some(wake)) = (self.core(), &self.wake) else {
-            return false;
-        };
-        let Ok(state) = core.state.try_lock() else {
-            return false;
-        };
-        let ring = state.kernel.spine().epoch_ring();
-        let Ok(mut seen) = wake.seen.lock() else {
-            return false;
-        };
-        let epoch = ring.current_epoch();
-        let floor = seen.get(&peer).filter(|s| s.0 == epoch).map_or(0, |s| s.1);
-        let Ok(head) = gleanit_fabric::notify::verify(ring, peer, 0, frame) else {
-            return false;
-        };
-        if head <= floor {
-            return true;
-        }
-        seen.insert(peer, (epoch, head));
-        wake.signal.notify_one();
-        true
-    }
     fn handle_rpc(
         &self,
         authenticated_peer_device: DeviceId,
         req: FabricRpcRequest,
     ) -> FabricRpcResponse {
-        let Some(core) = self.core() else {
-            return FabricRpcResponse::Error {
-                code: String::from("STORAGE_ERROR"),
-                detail: String::from("守护进程内核尚未就绪"),
-            };
-        };
         match req {
             FabricRpcRequest::Ping { .. } => FabricRpcResponse::Pong {
                 responder_device_id: authenticated_peer_device,
-                capability: None,
             },
-            FabricRpcRequest::PushPackfiles { packs, .. } => {
-                if self.wake.is_some() {
-                    return Self::error_response(&history_error("registry requires paged history"));
-                }
-                let Ok(mut state) = core.state.lock() else {
-                    return FabricRpcResponse::Error {
-                        code: String::from("STORAGE_ERROR"),
-                        detail: String::from("daemon lock poisoned"),
-                    };
-                };
-                match SpineSyncActor::ingest_packfiles_and_rehydrate(
-                    &mut state.kernel,
-                    &packs,
-                    now_unix_ms(),
-                ) {
-                    Ok((ingested, _)) => FabricRpcResponse::PackfilesAck {
-                        ingested_events: ingested,
-                    },
-                    Err(e) => Self::error_response(&e),
-                }
+            FabricRpcRequest::PullPackfiles { .. } => {
+                Self::error_response(&history_error("history is served in pages"))
             }
-            FabricRpcRequest::PullPackfiles { known_heads, .. } => {
-                if self.wake.is_some() {
-                    return Self::error_response(&history_error("registry requires paged history"));
-                }
-                let Ok(state) = core.state.lock() else {
-                    return FabricRpcResponse::Error {
-                        code: String::from("STORAGE_ERROR"),
-                        detail: String::from("daemon lock poisoned"),
-                    };
-                };
-                let heads: BTreeMap<DeviceId, u64> = known_heads.into_iter().collect();
-                let available = match state.kernel.spine().store().list_packfiles() {
-                    Ok(packs) => packs,
-                    Err(error) => return Self::error_response(&error),
-                };
-                let packs = available
-                    .into_iter()
-                    .filter(|p| {
-                        let peer_seq = heads.get(&p.aad.device_id).copied().unwrap_or(0);
-                        p.aad.last_seq > peer_seq
-                    })
-                    .collect();
-                FabricRpcResponse::PackfilesBatch { packs }
-            }
-            _ => FabricRpcResponse::Error {
-                code: String::from("PERMISSION_DENIED"),
-                detail: String::from("legacy fabric control disabled"),
-            },
         }
     }
 }
@@ -601,15 +487,12 @@ impl RegistryDirect {
                 bind_ipv4: None,
                 enable_mdns: true,
                 discover_overlay_interfaces: true,
-                local_capabilities: None,
             }
         };
         let expected_peers = config.epoch_ring.active_devices().len().saturating_sub(1);
         let weak = Arc::downgrade(core);
-        let wake = Arc::new(DirectWake::default());
         let handler = Arc::new(DaemonFabricRpcHandler {
             core_slot: Arc::new(Mutex::new(Some(weak.clone()))),
-            wake: Some(wake.clone()),
         });
         let node = tokio::time::timeout(
             Duration::from_secs(3),
@@ -698,10 +581,7 @@ mod membership_restore_tests {
     }
 
     fn offline_config(home: &Path) -> DaemonConfig {
-        let mut config = DaemonConfig::new_with_witness_mode(
-            home.to_path_buf(),
-            crate::registry_lease::WitnessMode::Disabled,
-        );
+        let mut config = DaemonConfig::new(home.to_path_buf());
         config.discovery_search_paths = Some(Vec::new());
         config
     }

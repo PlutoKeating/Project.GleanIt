@@ -44,7 +44,7 @@ async fn signed_heartbeat_moves_and_only_verified_peer_hints_leave_client() -> R
     let message = |p: &Value| {
         json!([
             "gleanit/presence/v2",
-            hex_encode(&sub),
+            gleanit_crypto::hex_encode(&sub),
             agent,
             p["device_id"],
             p["tip"],
@@ -86,7 +86,7 @@ async fn signed_heartbeat_moves_and_only_verified_peer_hints_leave_client() -> R
             let q: Value = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
             let msg = json!([
                 "gleanit/meet/v1",
-                hex_encode(&sub),
+                gleanit_crypto::hex_encode(&sub),
                 agent,
                 local["device_id"],
                 peer.device_id(),
@@ -103,7 +103,9 @@ async fn signed_heartbeat_moves_and_only_verified_peer_hints_leave_client() -> R
             let mut other = local.clone();
             other["device_id"] = json!(peer.device_id());
             other["nonce"] = json!(uuid::Uuid::new_v4());
-            other["signature"] = json!(hex_encode(&peer.sign_bytes(message(&other).as_bytes())?));
+            other["signature"] = json!(gleanit_crypto::hex_encode(
+                &peer.sign_bytes(message(&other).as_bytes())?
+            ));
             if tamper {
                 other["port_step"] = json!(7);
             }

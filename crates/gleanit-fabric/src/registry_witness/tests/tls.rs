@@ -117,7 +117,6 @@ async fn explicit_leaf_anchor_never_bypasses_san_or_reaches_mutation() -> TestRe
                 RegistrySnapshot {
                     entries: f.entries.into(),
                     verified: Arc::clone(&verified),
-                    witness_epoch: 0,
                     membership: LocalMembership::Active,
                 },
             ));

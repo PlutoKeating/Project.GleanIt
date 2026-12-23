@@ -156,7 +156,6 @@ async fn node_with_ring(
             bind_ipv4: Some(([127, 0, 0, 1], 0).into()),
             enable_mdns: false,
             discover_overlay_interfaces: false,
-            local_capabilities: None,
         },
         None,
     )
@@ -464,24 +463,10 @@ async fn independent_agent_needs_verified_pairing_evidence_for_members_and_epoch
                 sender_device_id: from.device_id(),
                 known_heads: vec![],
             },
-            gleanit_fabric::FabricRpcRequest::ExecuteRemoteWorkerTask {
-                agent_id: from.agent_id(),
-                requester_device_id: from.device_id(),
-                witness_epoch: 1,
-                task: gleanit_fabric::RemoteWorkerTaskSpec {
-                    run_id: gleanit_types::RunId::new_v4(),
-                    title: "synthetic denied task".into(),
-                    required_tags: vec![],
-                    worker_shell_script: ":".into(),
-                    workspace_files: std::collections::BTreeMap::new(),
-                    verifier_suite_files: std::collections::BTreeMap::new(),
-                    verifier_shell_cmd: None,
-                },
-            },
         ] {
             assert!(
                 from.send_rpc(to.endpoint_addr()?, &request).await.is_err(),
-                "pairing evidence must not authorize payload or worker RPC"
+                "pairing evidence must not authorize payload RPC"
             );
         }
     }
@@ -720,7 +705,6 @@ async fn node(agent_id: AgentId, device: &DeviceIdentity) -> Result<FabricNode> 
             })?),
             enable_mdns: false,
             discover_overlay_interfaces: false,
-            local_capabilities: None,
         },
         None,
     )
@@ -2068,7 +2052,7 @@ async fn registry_lifecycle(expire_freshness: bool) -> TestResult {
         cp = verify_prefix(&sub, agent, &root.verifying_key_bytes()?, &cp, &entries)?.checkpoint;
     }
     let body = Arc::new(std::sync::Mutex::new(
-        serde_json::json!({"height":cp.height,"tip":cp.tip,"witness_epoch":0,"entries":entries,"freshness":"global_latest_unknown"}),
+        serde_json::json!({"height":cp.height,"tip":cp.tip,"entries":entries,"freshness":"global_latest_unknown"}),
     ));
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
@@ -2158,7 +2142,7 @@ async fn registry_lifecycle(expire_freshness: bool) -> TestResult {
     };
     let wa = make_witness(&a)?;
     let wb = make_witness(&b)?;
-    // Refresh the actual pinned roster without requesting or holding a lease.
+    // Refresh the actual pinned roster before serving history.
     wa.refresh_roster().await?;
     wb.refresh_roster().await?;
     assert_eq!(served.load(Ordering::SeqCst), 2);
@@ -2169,7 +2153,6 @@ async fn registry_lifecycle(expire_freshness: bool) -> TestResult {
         bind_ipv4: Some(([127, 0, 0, 1], 0).into()),
         enable_mdns: false,
         discover_overlay_interfaces: false,
-        local_capabilities: None,
     };
     let na =
         FabricNode::bind_with_membership(config(&a, ring.clone()), None, Some(wa.verified_peers()))
@@ -2300,7 +2283,7 @@ async fn registry_lifecycle(expire_freshness: bool) -> TestResult {
             ring.membership_log().last().ok_or("change")?.clone(),
         )?);
         cp = verify_prefix(&sub, agent, &root.verifying_key_bytes()?, &cp, &entries)?.checkpoint;
-        *body.lock().map_err(|_| "body lock")? = serde_json::json!({"height":cp.height,"tip":cp.tip,"witness_epoch":0,"entries":entries,"freshness":"global_latest_unknown"});
+        *body.lock().map_err(|_| "body lock")? = serde_json::json!({"height":cp.height,"tip":cp.tip,"entries":entries,"freshness":"global_latest_unknown"});
         wa.refresh_roster().await?;
         // Observe closure before attempting any new connection or key request.
         assert_remote_authorization_close(&idle_conn, Duration::from_secs(2)).await?;

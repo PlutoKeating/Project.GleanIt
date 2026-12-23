@@ -24,7 +24,7 @@ pub mod platform_crypto;
 pub mod product_connections;
 pub mod product_tokens;
 pub mod reflection;
-pub mod registry_lease;
+pub mod registry_pins;
 pub mod sayit_pull;
 pub mod sea_archive;
 pub mod sea_governance;

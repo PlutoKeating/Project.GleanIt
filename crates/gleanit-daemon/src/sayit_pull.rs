@@ -20,7 +20,7 @@ use gleanit_fabric::{
     product_connections::ResourceScope,
     sayit::{SayItChange, SayItClient, SayItReadError},
 };
-use gleanit_types::{Epoch, GleanItError, Result};
+use gleanit_types::{GleanItError, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::daemon::{
@@ -380,7 +380,6 @@ impl SharedDaemonCore {
         let mut target_head = me.head_rev;
         // fresh 连接或远端 head 落后于本地游标时从零重建，
         // 不能被这个比较卡死，也不能用旧游标去请求一个已经不存在的区间。
-        let epoch = self.sea_epoch();
         let mut old_projections = state.projections.clone();
         {
             let mut guard = self
@@ -476,7 +475,6 @@ impl SharedDaemonCore {
                 &client,
                 &rt,
                 &context,
-                epoch,
                 &key,
                 &change,
                 &mut staged_projections,
@@ -510,7 +508,6 @@ impl SharedDaemonCore {
                     &dependency,
                     Some(key),
                     SayItTombstoneKind::ScopeExcluded,
-                    epoch,
                     now_unix_ms(),
                 )?;
                 report.deletion.absorb(&outcome);
@@ -565,7 +562,6 @@ impl SharedDaemonCore {
         client: &SayItClient,
         rt: &tokio::runtime::Runtime,
         context: &SayItContext,
-        epoch: Epoch,
         key: &SayItSourceKey,
         change: &SayItChange,
         staged_projections: &mut BTreeMap<SayItSourceKey, SayItProjectionState>,
@@ -589,7 +585,6 @@ impl SharedDaemonCore {
                 client,
                 rt,
                 context,
-                epoch,
                 key,
                 *rev,
                 snapshot_sha256,
@@ -618,7 +613,6 @@ impl SharedDaemonCore {
                     &dependency,
                     Some(key),
                     SayItTombstoneKind::SourceDeleted,
-                    epoch,
                     now_unix_ms(),
                 )?;
                 report.deletion.absorb(&outcome);
@@ -684,7 +678,6 @@ impl SharedDaemonCore {
         client: &SayItClient,
         rt: &tokio::runtime::Runtime,
         binding: &SayItContext,
-        epoch: Epoch,
         key: &SayItSourceKey,
         rev: u64,
         snapshot_sha256: &str,
@@ -730,7 +723,6 @@ impl SharedDaemonCore {
                     client,
                     rt,
                     binding,
-                    epoch,
                     key,
                     &newer,
                     staged_projections,

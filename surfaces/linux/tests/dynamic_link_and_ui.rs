@@ -1831,7 +1831,6 @@ fn contract_devices(revoked: bool) -> DevicesView {
         name: String::from("这台测试机"),
         added_ms: 1,
         last_seen_ms: Some(2),
-        holds_control: true,
     };
     let mut devices = vec![this.clone()];
     if !revoked {
@@ -1840,7 +1839,6 @@ fn contract_devices(revoked: bool) -> DevicesView {
             name: String::from("待吊销设备"),
             added_ms: 1,
             last_seen_ms: Some(1),
-            holds_control: false,
         });
     }
     DevicesView {

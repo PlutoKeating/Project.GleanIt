@@ -1261,7 +1261,7 @@ impl Actor {
 }
 
 /// Pending out-of-band trust exists only for the restricted pairing read. It is
-/// never installed in AccountPinStore and cannot authorize ordinary data/lease.
+/// never installed in AccountPinStore and cannot authorize ordinary data.
 struct PairPins {
     subject: [u8; 32],
     agent: AgentId,

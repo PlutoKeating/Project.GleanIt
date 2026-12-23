@@ -12,7 +12,6 @@ import { accountMetadata } from './account-metadata';
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const error = (detail: string, status: number) => json({ detail }, status);
-interface Lease { device_id: string; witness_epoch: number; expires_at: number }
 
 export async function registryRoute(c: Context<AppEnv>) {
   const agent = c.req.param("agent");
@@ -84,11 +83,9 @@ export class Registry {
       const after = Number(url.searchParams.get("after") ?? 0);
       const log = prefix + "log:";
       const entries = await store.list({ prefix: log, startAfter: log + index(after), limit: 64 });
-      const fence = await store.get<Lease>(prefix + "lease");
       return json({
         height: head.height,
         tip: head.tip,
-        witness_epoch: fence?.witness_epoch ?? 0,
         entries: [...entries.values()],
         freshness: "global_latest_unknown",
       });
@@ -109,37 +106,6 @@ export class Registry {
       await store.put(change.writes);
       return json({ height: e.height, tip: e.tip, freshness: "global_latest_unknown" });
     }
-    if (action !== "lease") return error("not found", 404);
-    if (!fields(body, "device_id", "tip", "expected_witness", "expires_at", "signature"))
-      return error("invalid proof", 400);
-    const { device_id, tip, expected_witness, expires_at, signature } = body;
-    if (
-      !uuid(device_id) ||
-      !hex(tip, 32) ||
-      !uint(expected_witness) ||
-      !uint(expires_at) ||
-      !hex(signature, 64)
-    )
-      return error("invalid proof", 400);
-    const member = await store.get<Member>(prefix + "member:" + device_id);
-    const msg = ["gleanit/lease/v1", owner, agent, device_id, tip, expected_witness, expires_at].join(":");
-    if (!member?.active || !checkSignature(signature, new TextEncoder().encode(msg), member.key))
-      return error("active device proof required", 403);
-    const leaseKey = prefix + "lease";
-    const lease = await store.get<Lease>(leaseKey);
-    const now = Date.now();
-    if (
-      head.tip !== tip ||
-      expires_at <= now ||
-      expires_at > now + 30_000 ||
-      expected_witness !== (lease?.witness_epoch ?? 0) ||
-      !uint(expected_witness + 1)
-    )
-      return error("stale proof", 409);
-    if (lease && lease.expires_at > now && (lease.device_id !== device_id || expires_at < lease.expires_at))
-      return error("lease held", 409);
-    const next: Lease = { device_id, witness_epoch: expected_witness + 1, expires_at };
-    await store.put({ [leaseKey]: next });
-    return json({ device_id, witness_epoch: next.witness_epoch, expires_at, tip, witness_at: now, freshness: "witness_local_only" });
+    return error("not found", 404);
   }
 }

@@ -294,7 +294,7 @@ GleanIt 是 PlutoKeating 个人维护的源码可见项目。自 3.0.0 起，项
 cargo deny check licenses bans sources
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo test --workspace --features gleanit-daemon/product-test-support
 cargo test -p gleanit-daemon --features product-test-support --test sayit_pull --test sayit_structural_e2e --test product_connection_lifecycle
 cargo test -p gleanit-fabric --features product-test-support --test sayit_read_contract
 bash scripts/tests/docs_links.test.sh

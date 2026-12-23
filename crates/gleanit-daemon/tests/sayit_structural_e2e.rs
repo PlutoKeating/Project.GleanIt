@@ -17,13 +17,14 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use gleanit_crypto::{AccountRootKey, hex_encode};
-use gleanit_daemon::{DaemonHandle, IpcClient, IpcRequest};
+use gleanit_crypto::{AccountRootKey, DeviceIdentity, EpochKey, EpochKeyRing, hex_decode_fixed};
+use gleanit_daemon::{DaemonConfig, DaemonHandle, GleanItDaemon, IpcClient, IpcRequest};
 use gleanit_ewave::{
-    Authority, Conscience, ConscienceManifest, FocusConfig, GraphOptions, MemoryEntry, MemoryKind,
-    Mutability, ObserveOptions, ProvenanceRecord, SerpentineGraph, SourceDependency,
+    Authority, GraphOptions, MemoryEntry, MemoryKind, Mutability, ObserveOptions, ProvenanceRecord,
+    SerpentineGraph, SourceDependency,
 };
-use gleanit_types::{AgentId, DeviceId};
+use gleanit_spine::{MaterializedStore, RusqliteWalStore, SpineEngine};
+use gleanit_types::AgentId;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -270,88 +271,71 @@ fn memory(
     }
 }
 
-fn seed_conscience() -> Result<Conscience, Box<dyn Error>> {
-    let root = AccountRootKey::from_bytes([0x42u8; 32]);
-    let manifest = ConscienceManifest::sign_with_root(&root, &[], &[], NOW_MS)?;
-    Ok(Conscience {
-        schema_version: String::from("ewave-conscience/v1"),
-        root_directives: Vec::new(),
-        operator_directives: Vec::new(),
-        manifest,
-        identity: Vec::new(),
-        values: Vec::new(),
-        relationships: Vec::new(),
-        memories: vec![
-            memory(
-                "owner-note",
-                OWNER_NOTE_TEXT,
-                "owner",
-                &["host:claude-code/one"],
-                None,
-                Vec::new(),
-            ),
-            memory(
-                "sys-alpha",
-                SYS_ALPHA_TEXT,
-                "agent_reflection",
-                &["arbiter:alpha"],
-                None,
-                vec![sayit_dependency(SESSION)],
-            ),
-            memory(
-                "user-alpha",
-                USER_ALPHA_TEXT,
-                "owner",
-                &["host:claude-code/two"],
-                None,
-                vec![sayit_dependency(SESSION)],
-            ),
-            memory(
-                "sys-other",
-                SYS_OTHER_TEXT,
-                "agent_reflection",
-                &["arbiter:other"],
-                None,
-                vec![SourceDependency {
-                    product: String::from("notes"),
-                    account_hash: None,
-                    object_id: String::from("note-1"),
-                    revision: 1,
-                    snapshot_sha256: None,
-                }],
-            ),
-            memory(
-                "sys-mem-only",
-                SYS_MEM_ONLY_TEXT,
-                "agent_reflection",
-                &["arbiter:mem-only"],
-                None,
-                vec![sayit_dependency("ses_mem_only")],
-            ),
-            memory(
-                "sys-cross-a",
-                SYS_CROSS_A_TEXT,
-                "agent_reflection",
-                &["arbiter:cross-a"],
-                None,
-                vec![sayit_dependency("ses_cross_a")],
-            ),
-            memory(
-                "sys-cross-b",
-                SYS_CROSS_B_TEXT,
-                "agent_reflection",
-                &["arbiter:cross-b"],
-                None,
-                vec![sayit_dependency("ses_cross_b")],
-            ),
-        ],
-        focus: FocusConfig::default(),
-        grants_given: Vec::new(),
-        grants_received: Vec::new(),
-        episodes: Vec::new(),
-        peer_links: BTreeMap::new(),
-        pending_disclosures: Vec::new(),
-    })
+fn seed_memories() -> Vec<MemoryEntry> {
+    vec![
+        memory(
+            "owner-note",
+            OWNER_NOTE_TEXT,
+            "owner",
+            &["host:claude-code/one"],
+            None,
+            Vec::new(),
+        ),
+        memory(
+            "sys-alpha",
+            SYS_ALPHA_TEXT,
+            "agent_reflection",
+            &["arbiter:alpha"],
+            None,
+            vec![sayit_dependency(SESSION)],
+        ),
+        memory(
+            "user-alpha",
+            USER_ALPHA_TEXT,
+            "owner",
+            &["host:claude-code/two"],
+            None,
+            vec![sayit_dependency(SESSION)],
+        ),
+        memory(
+            "sys-other",
+            SYS_OTHER_TEXT,
+            "agent_reflection",
+            &["arbiter:other"],
+            None,
+            vec![SourceDependency {
+                product: String::from("notes"),
+                account_hash: None,
+                object_id: String::from("note-1"),
+                revision: 1,
+                snapshot_sha256: None,
+            }],
+        ),
+        memory(
+            "sys-mem-only",
+            SYS_MEM_ONLY_TEXT,
+            "agent_reflection",
+            &["arbiter:mem-only"],
+            None,
+            vec![sayit_dependency("ses_mem_only")],
+        ),
+        memory(
+            "sys-cross-a",
+            SYS_CROSS_A_TEXT,
+            "agent_reflection",
+            &["arbiter:cross-a"],
+            None,
+            vec![sayit_dependency("ses_cross_a")],
+        ),
+        memory(
+            "sys-cross-b",
+            SYS_CROSS_B_TEXT,
+            "agent_reflection",
+            &["arbiter:cross-b"],
+            None,
+            vec![sayit_dependency("ses_cross_b")],
+        ),
+    ]
 }
 
 fn seed_graph() -> Result<SerpentineGraph, Box<dyn Error>> {
@@ -371,33 +355,52 @@ fn seed_graph() -> Result<SerpentineGraph, Box<dyn Error>> {
     Ok(graph)
 }
 
-/// Synthetic current provenance and independent annotations; no Product credentials.
+/// 身份由守护进程自己创世；合成往事作为签名事件写进它的脊柱，不含任何产品凭据。
 fn seed_home(home: &Path) -> TestResult {
-    fs::create_dir_all(home.join("identity"))?;
-    let conscience = seed_conscience()?;
-    let graph_json = seed_graph()?.to_json_v2()?;
-    let keys = json!({
-        "root_key_hex": hex_encode(&[0x42u8; 32]),
-        "root_key_sealed": null,
-        "root_pubkey_hex": null,
-        "ed25519_seed_hex": hex_encode(&[0x07u8; 32]),
-        "xwing_seed_hex": hex_encode(&[0x09u8; 32]),
-        "epoch1_key_hex": hex_encode(&[0x0bu8; 32]),
-    });
-    let state = json!({
-        "agent_id": AgentId::new_v4(),
-        "device_id": DeviceId::new_v4(),
-        "graph_json_v2": graph_json,
-        "conscience": conscience,
-    });
-    fs::write(
-        home.join("identity/keys.json"),
-        serde_json::to_vec_pretty(&keys)?,
+    GleanItDaemon::start(DaemonConfig::new(home.to_path_buf()))?.shutdown()?;
+    let path = home.join("identity/sovereign_state.json");
+    let mut state: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    let keys: Value = serde_json::from_slice(&fs::read(home.join("identity/keys.json"))?)?;
+    let key = |name: &'static str| -> Result<[u8; 32], Box<dyn Error>> {
+        Ok(hex_decode_fixed::<32>(
+            name,
+            keys[name].as_str().ok_or(name)?,
+        )?)
+    };
+    let agent: AgentId = serde_json::from_value(state["agent_id"].clone())?;
+    let device = DeviceIdentity::from_seeds(
+        serde_json::from_value(state["device_id"].clone())?,
+        key("ed25519_seed_hex")?,
+        key("xwing_seed_hex")?,
     )?;
-    fs::write(
-        home.join("identity/sovereign_state.json"),
-        serde_json::to_vec_pretty(&state)?,
+    let ring = EpochKeyRing::new_genesis_with_key(
+        agent,
+        &AccountRootKey::from_bytes(key("root_key_hex")?),
+        device.public_record(),
+        EpochKey::from_bytes(key("epoch1_key_hex")?),
     )?;
+    let store = RusqliteWalStore::open(&home.join("spine/spine.sqlite"))?;
+    let head = store
+        .list_device_events(device.device_id())?
+        .last()
+        .map(|event| event.header.hlc)
+        .ok_or("创世后脊柱不该是空的")?;
+    let now_ms = head.wall_ms() + 1;
+    let mut spine = SpineEngine::new(agent, device, ring, head, store)?;
+    let base = gleanit_ewave::journal::replay(&mut spine)?.ok_or("创世后应有良知基线")?;
+    let mut seeded = base.clone();
+    seeded.memories = seed_memories();
+    gleanit_ewave::journal::commit(
+        &mut spine,
+        Some(&base),
+        &seeded,
+        "system",
+        "合成往事",
+        now_ms,
+    )?;
+    drop(spine);
+    state["graph_json_v2"] = json!(seed_graph()?.to_json_v2()?);
+    fs::write(&path, serde_json::to_vec_pretty(&state)?)?;
     Ok(())
 }
 

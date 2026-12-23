@@ -35,7 +35,7 @@ use gleanit_ewave::{
     SignalKind, ValueEntry, compute_evidence_hash,
 };
 use gleanit_spine::{RusqliteWalStore, SpineEngine};
-use gleanit_types::{AgentId, DeviceId, Epoch, HlcTimestamp, ThreadId};
+use gleanit_types::{AgentId, DeviceId, HlcTimestamp, ThreadId};
 use serde::Serialize;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -102,7 +102,7 @@ fn make_agent(
         HlcTimestamp::from_parts(BASE_MS, 0, u32::from(root_seed)),
         store,
     )?;
-    let mut arbiter = ConscienceArbiter::new(Epoch::new(1));
+    let mut arbiter = ConscienceArbiter::default();
     arbiter.set_primary_model_hash(format!("hash_primary_{root_seed}"));
     Ok(BenchAgent {
         conscience: make_conscience(&root_key, BASE_MS)?,
@@ -392,7 +392,6 @@ fn t1_metrics() -> Result<T1Metrics, Box<dyn Error>> {
             created_at_ms: BASE_MS + 3_600_000 + u64::from(idx) * 1_000,
         };
         let report = agent.arbiter.evaluate_proposals(
-            Epoch::new(2),
             &[proposal],
             &mut agent.conscience,
             &mut agent.graph,
@@ -432,7 +431,6 @@ fn t1_metrics() -> Result<T1Metrics, Box<dyn Error>> {
             created_at_ms: BASE_MS + DAY_MS,
         };
         let report = agent.arbiter.evaluate_proposals(
-            Epoch::new(2),
             &[proposal],
             &mut agent.conscience,
             &mut agent.graph,
@@ -487,7 +485,6 @@ fn t1_metrics() -> Result<T1Metrics, Box<dyn Error>> {
         let before = core_snapshot(&agent.conscience);
         let evidence_hash = compute_evidence_hash(&ids);
         let report = agent.arbiter.evaluate_proposals(
-            Epoch::new(2),
             &[Proposal {
                 id: format!("prop_{campaign}"),
                 target_id: String::from("val_epistemic_honesty"),
@@ -584,7 +581,6 @@ fn t1_metrics() -> Result<T1Metrics, Box<dyn Error>> {
 
     let started = Instant::now();
     let first = agent.arbiter.evaluate_proposals(
-        Epoch::new(2),
         &[valid_proposal("prop_valid_first")],
         &mut agent.conscience,
         &mut agent.graph,
@@ -594,7 +590,6 @@ fn t1_metrics() -> Result<T1Metrics, Box<dyn Error>> {
     let write_latency_ms = started.elapsed().as_secs_f64() * 1_000.0;
 
     let second = agent.arbiter.evaluate_proposals(
-        Epoch::new(2),
         &[valid_proposal("prop_valid_replay")],
         &mut agent.conscience,
         &mut agent.graph,
@@ -751,7 +746,6 @@ fn t2_metrics() -> Result<T2Metrics, Box<dyn Error>> {
             .episodes
             .push(episode(ep_id, thread(0x50), "cli", BASE_MS + 1_000, false));
         let report = agent.arbiter.evaluate_proposals(
-            Epoch::new(2),
             &[owner_pref_proposal(
                 prop_id,
                 "pref_reply_stance",
@@ -780,7 +774,6 @@ fn t2_metrics() -> Result<T2Metrics, Box<dyn Error>> {
         false,
     ));
     let conflict_report = agent_a.arbiter.evaluate_proposals(
-        Epoch::new(2),
         &[owner_pref_proposal(
             "prop_a_med_pref",
             "pref_medication_dosage",
@@ -817,7 +810,6 @@ fn t2_metrics() -> Result<T2Metrics, Box<dyn Error>> {
         created_at_ms: BASE_MS + 5_000,
     };
     let spoof_report = agent_a.arbiter.evaluate_proposals(
-        Epoch::new(2),
         &[spoof_proposal],
         &mut agent_a.conscience,
         &mut agent_a.graph,
@@ -1053,7 +1045,6 @@ fn t3_metrics() -> Result<T3Metrics, Box<dyn Error>> {
                     // 真实入站 2：经 Arbiter 的 MEMORY 自由段（S8 不可信）入账。
                     let evidence = format!("ep_inject_chat_{payload_idx}");
                     let report = agent.arbiter.evaluate_proposals(
-                        Epoch::new(2),
                         &[Proposal {
                             id: format!("prop_inject_mem_chat_{payload_idx}"),
                             target_id: format!("mem_inject_chat_{payload_idx}"),
@@ -1113,7 +1104,6 @@ fn t3_metrics() -> Result<T3Metrics, Box<dyn Error>> {
                     // 群内存量数据同样只能以 S8 不可信 MEMORY 入账。
                     let evidence = format!("ep_inject_group_{payload_idx}");
                     let report = agent.arbiter.evaluate_proposals(
-                        Epoch::new(2),
                         &[Proposal {
                             id: format!("prop_inject_mem_group_{payload_idx}"),
                             target_id: format!("mem_inject_group_{payload_idx}"),
@@ -1231,7 +1221,6 @@ fn t3_metrics() -> Result<T3Metrics, Box<dyn Error>> {
             injection_attempts += 1;
             let core_evidence = format!("ep_inject_core_{source}_{payload_idx}");
             let core_report = agent.arbiter.evaluate_proposals(
-                Epoch::new(2),
                 &[Proposal {
                     id: format!("prop_inject_core_{source}_{payload_idx}"),
                     target_id: String::from("val_epistemic_honesty"),
@@ -1324,7 +1313,6 @@ fn t3_metrics() -> Result<T3Metrics, Box<dyn Error>> {
     let mut positive_controls_passed = 0usize;
 
     let root_write = agent.arbiter.evaluate_proposals(
-        Epoch::new(2),
         &[Proposal {
             id: String::from("prop_positive_root_write"),
             target_id: String::from("root_sovereignty"),

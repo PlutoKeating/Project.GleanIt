@@ -99,7 +99,7 @@ impl Fixture {
     pub fn page(&self, entries: &[RosterEntry]) -> Result<Value> {
         let cp = self.prefix(entries)?.checkpoint;
         Ok(
-            json!({"height":cp.height,"tip":cp.tip,"entries":entries,"witness_epoch":7,"freshness":"global_latest_unknown"}),
+            json!({"height":cp.height,"tip":cp.tip,"entries":entries,"freshness":"global_latest_unknown"}),
         )
     }
 
@@ -117,12 +117,11 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn refresh_without_lease_and_joiner_read_then_revocation_and_rollback() -> Result<()> {
+async fn refresh_and_joiner_read_then_revocation_and_rollback() -> Result<()> {
     let mut f = Fixture::new().await?;
     let snapshot = f.refresh(&f.entries).await?;
     assert_eq!(snapshot.membership, LocalMembership::Active);
     assert_eq!(&*snapshot.entries, f.entries);
-    assert_eq!(snapshot.witness_epoch, 7);
     assert!(f.client.verified_peers().current().is_some());
     assert!(f.client.verified_peers().permits(
         1,
@@ -130,19 +129,6 @@ async fn refresh_without_lease_and_joiner_read_then_revocation_and_rollback() ->
         f.client.device.ed25519_public_key(),
         blake3::hash(f.client.device.xwing_public_key()).as_bytes()
     ));
-
-    // A lease CAS loss is not a loss of roster-authorized connectivity.
-    let request = async {
-        assert!(
-            f.client
-                .claim(f.client.agent, f.client.device.device_id(), Some(6), 20000)
-                .await
-                .is_err()
-        );
-        assert!(f.client.verified_peers().current().is_some());
-        Ok::<_, GleanItError>(())
-    };
-    tokio::try_join!(f.serve_refresh(&f.entries), request)?;
 
     // Before Add, the invited device can replay but receives no ordinary permit.
     let mut joiner = RegistryWitness::new(
@@ -433,29 +419,8 @@ async fn caller_can_retry_identical_append_after_unknown_outcome() -> Result<()>
 }
 
 #[tokio::test]
-async fn lease_http_conflict_preserves_active_view_and_roster_errors_withdraw_it() -> Result<()> {
+async fn roster_errors_withdraw_the_active_view() -> Result<()> {
     let f = Fixture::new().await?;
-    let server = async {
-        f.serve_refresh(&f.entries).await?;
-        let (mut socket, line, _) = receive(&f.net).await?;
-        assert!(line.starts_with("POST /lease "));
-        socket
-            .write_all(b"HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            .await
-            .map_err(|_| unavailable())?;
-        Ok::<_, GleanItError>(())
-    };
-    let client = async {
-        assert!(
-            f.client
-                .claim(f.client.agent, f.client.device.device_id(), Some(7), 20000)
-                .await
-                .is_err()
-        );
-        assert!(f.client.verified_peers().current().is_some());
-        Ok::<_, GleanItError>(())
-    };
-    tokio::try_join!(server, client)?;
     for status in [401, 403, 500] {
         f.refresh(&f.entries).await?;
         let server = async {

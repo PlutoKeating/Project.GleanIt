@@ -1,13 +1,11 @@
-//! Independent metadata witness. Neither provision nor refresh can instantiate a Hub client.
+//! 本机确认过的账号与签名根：不从网络响应里建立信任。
 use gleanit_crypto::{hex_decode_fixed, hex_encode, roster::Checkpoint};
-use gleanit_fabric::{LeaseWitnessRecord, registry_witness::RegistryPinStore};
+use gleanit_fabric::registry_witness::RegistryPinStore;
 use gleanit_types::{AgentId, GleanItError, Result};
 use rusqlite::{Connection, OpenFlags, params};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
 };
 
 fn denied(s: &str) -> GleanItError {
@@ -18,20 +16,6 @@ fn db_err(_: rusqlite::Error) -> GleanItError {
 }
 fn sql_height(height: u64) -> Result<i64> {
     i64::try_from(height).map_err(|_| denied("checkpoint height exceeds SQLite INTEGER range"))
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum WitnessMode {
-    Disabled,
-    Registry,
-}
-impl WitnessMode {
-    pub fn parse(value: Option<&str>) -> Self {
-        match value {
-            Some("registry") => Self::Registry,
-            _ => Self::Disabled,
-        }
-    }
 }
 
 pub struct LocalPins(PathBuf);
@@ -130,42 +114,5 @@ impl RegistryPinStore for LocalPins {
             return Err(denied("registry checkpoint changed"));
         }
         Ok(())
-    }
-}
-
-struct Live {
-    grant: LeaseWitnessRecord,
-    deadline: Instant,
-}
-impl Live {
-    fn current(&self) -> bool {
-        Instant::now() < self.deadline
-            && (self.grant.expires_at_ms as u64) > crate::daemon::now_unix_ms()
-    }
-}
-/// The lease thread cannot access the core, packfiles, root key or other network paths.
-#[derive(Clone, Default)]
-pub(crate) struct RegistryView(Arc<Mutex<Option<Live>>>);
-impl RegistryView {
-    pub(crate) fn clear(&self) {
-        if let Ok(mut live) = self.0.lock() {
-            *live = None;
-        }
-    }
-    pub(crate) fn set(&self, grant: LeaseWitnessRecord, start: Instant) {
-        if let Ok(mut live) = self.0.lock() {
-            *live = Some(Live {
-                grant,
-                deadline: start + Duration::from_secs(20),
-            });
-        }
-    }
-    pub(crate) fn active(&self) -> Option<(u64, String)> {
-        self.0
-            .lock()
-            .ok()?
-            .as_ref()
-            .filter(|l| l.current())
-            .map(|l| (l.grant.witness_epoch, l.grant.holder_device_id.clone()))
     }
 }

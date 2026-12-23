@@ -163,15 +163,7 @@ fn a_baseline_and_later_changes_replay_to_exactly_the_same_conscience() -> TestR
     );
 
     let baseline = sample()?;
-    let seq = journal::commit(
-        &mut spine,
-        None,
-        &baseline,
-        "system",
-        1,
-        "收编为基线",
-        BASE_MS,
-    )?;
+    let seq = journal::commit(&mut spine, None, &baseline, "system", "收编为基线", BASE_MS)?;
     assert!(seq.is_some());
     assert_eq!(journal::replay(&mut spine)?, Some(baseline.clone()));
 
@@ -191,7 +183,6 @@ fn a_baseline_and_later_changes_replay_to_exactly_the_same_conscience() -> TestR
         Some(&baseline),
         &changed,
         "owner",
-        1,
         "新增一条、静默一条、让一条过期",
         BASE_MS + 5_000,
     )?;
@@ -203,7 +194,6 @@ fn a_baseline_and_later_changes_replay_to_exactly_the_same_conscience() -> TestR
         Some(&changed),
         &changed,
         "owner",
-        1,
         "没有改动",
         BASE_MS + 6_000,
     )?;
@@ -215,15 +205,7 @@ fn a_baseline_and_later_changes_replay_to_exactly_the_same_conscience() -> TestR
 fn entry_text_never_enters_the_signed_chain_in_the_clear() -> TestResult {
     let (mut spine, _guard) = test_spine("sealed")?;
     let baseline = sample()?;
-    let _ = journal::commit(
-        &mut spine,
-        None,
-        &baseline,
-        "system",
-        1,
-        "收编为基线",
-        BASE_MS,
-    )?;
+    let _ = journal::commit(&mut spine, None, &baseline, "system", "收编为基线", BASE_MS)?;
     let payloads = all_payloads(&spine)?;
     for secret in ["青霉素", "双写", "青羽", "诚实披露"] {
         assert!(
@@ -246,15 +228,7 @@ fn entry_text_never_enters_the_signed_chain_in_the_clear() -> TestResult {
 fn erasing_an_entry_destroys_its_key_and_every_earlier_version_with_it() -> TestResult {
     let (mut spine, _guard) = test_spine("erase")?;
     let baseline = sample()?;
-    let _ = journal::commit(
-        &mut spine,
-        None,
-        &baseline,
-        "system",
-        1,
-        "收编为基线",
-        BASE_MS,
-    )?;
+    let _ = journal::commit(&mut spine, None, &baseline, "system", "收编为基线", BASE_MS)?;
 
     // 先改一次，让链里有这一条的两个版本。
     let mut revised = baseline.clone();
@@ -266,7 +240,6 @@ fn erasing_an_entry_destroys_its_key_and_every_earlier_version_with_it() -> Test
         Some(&baseline),
         &revised,
         "owner",
-        1,
         "纠正",
         BASE_MS + 1,
     )?;
@@ -278,7 +251,6 @@ fn erasing_an_entry_destroys_its_key_and_every_earlier_version_with_it() -> Test
         Some(&revised),
         &erased,
         "owner",
-        1,
         "抹除",
         BASE_MS + 2,
     )?;
@@ -305,15 +277,7 @@ fn erasing_an_entry_destroys_its_key_and_every_earlier_version_with_it() -> Test
 fn a_destroyed_key_alone_is_enough_for_replay_to_treat_the_entry_as_erased() -> TestResult {
     let (mut spine, _guard) = test_spine("crash")?;
     let baseline = sample()?;
-    let _ = journal::commit(
-        &mut spine,
-        None,
-        &baseline,
-        "system",
-        1,
-        "收编为基线",
-        BASE_MS,
-    )?;
+    let _ = journal::commit(&mut spine, None, &baseline, "system", "收编为基线", BASE_MS)?;
 
     // 模拟「钥匙已销毁、抹除事件还没来得及写」就崩溃。
     StoreEntryKeys(spine.store_mut()).destroy_key(SeaLayer::Memory, "mem-db")?;

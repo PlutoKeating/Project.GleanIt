@@ -50,43 +50,21 @@ pub(super) trait Message {
 
 impl Message for FabricRpcRequest {
     fn packs(&mut self) -> Option<&mut Vec<SealedPackfile>> {
-        match self {
-            Self::PushPackfiles { packs, .. }
-            | Self::VoluntaryLeaseHandoff {
-                latest_packs: packs,
-                ..
-            } => Some(packs),
-            Self::Ping { .. }
-            | Self::AnnounceCapabilities { .. }
-            | Self::PullPackfiles { .. }
-            | Self::ExecuteRemoteWorkerTask { .. } => None,
-        }
+        None
     }
     fn requires_objects(&self) -> bool {
-        !matches!(self, Self::Ping { .. } | Self::AnnounceCapabilities { .. })
+        !matches!(self, Self::Ping { .. })
     }
 }
 impl Message for FabricRpcResponse {
     fn packs(&mut self) -> Option<&mut Vec<SealedPackfile>> {
         match self {
-            Self::PackfilesBatch { packs } | Self::HistoryPage { packs, .. } => Some(packs),
-            Self::RemoteWorkerTaskCompleted { result } => Some(&mut result.sealed_packfiles),
-            Self::PackfilesAck { .. }
-            | Self::LeaseHandoffAccepted { .. }
-            | Self::Error { .. }
-            | Self::Pong { .. }
-            | Self::CapabilityAck => None,
+            Self::HistoryPage { packs, .. } => Some(packs),
+            Self::Pong { .. } | Self::Error { .. } => None,
         }
     }
     fn requires_objects(&self) -> bool {
-        matches!(
-            self,
-            Self::PackfilesBatch { .. }
-                | Self::HistoryPage { .. }
-                | Self::RemoteWorkerTaskCompleted { .. }
-                | Self::PackfilesAck { .. }
-                | Self::LeaseHandoffAccepted { .. }
-        )
+        matches!(self, Self::HistoryPage { .. })
     }
 }
 

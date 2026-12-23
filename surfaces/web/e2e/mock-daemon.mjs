@@ -391,10 +391,10 @@ function buildFull(now) {
 
   const thisDevice = { id: "dev-7f3a91c2", name: "书房的台式机", added_ms: since };
   const devices = [
-    { ...thisDevice, last_seen_ms: now, holds_control: true },
-    { id: "dev-2b8e04d7", name: "随身的笔记本", added_ms: now - 150 * DAY, last_seen_ms: now - 2 * HOUR, holds_control: true },
-    { id: "dev-9e6f1b35", name: "客厅的小主机", added_ms: now - 30 * DAY, last_seen_ms: now - 3 * DAY, holds_control: false },
-    { id: "dev-c41d9a60", name: "旧笔记本", added_ms: now - 200 * DAY, last_seen_ms: now - 47 * DAY, holds_control: false },
+    { ...thisDevice, last_seen_ms: now },
+    { id: "dev-2b8e04d7", name: "随身的笔记本", added_ms: now - 150 * DAY, last_seen_ms: now - 2 * HOUR },
+    { id: "dev-9e6f1b35", name: "客厅的小主机", added_ms: now - 30 * DAY, last_seen_ms: now - 3 * DAY },
+    { id: "dev-c41d9a60", name: "旧笔记本", added_ms: now - 200 * DAY, last_seen_ms: now - 47 * DAY },
   ];
   for (const device of devices) {
     record(device.added_ms, "device_added", device.name, "owner");
@@ -550,7 +550,7 @@ function buildFresh(now) {
     baseline: { signed: false, signed_at_ms: null, directives: [], deployment: DEPLOYMENT },
     hosts: [],
     thisDevice,
-    devices: [{ ...thisDevice, last_seen_ms: now, holds_control: true }],
+    devices: [{ ...thisDevice, last_seen_ms: now }],
     hub: { url: null, connected: false },
     sync: { state: "local-only", last_synced_ms: null },
     pendingApprovals: 0,
@@ -668,7 +668,7 @@ const METHODS = {
         })),
       sync: {
         state: state.sync.state,
-        hub_url: state.hub.url,
+        cloud_url: state.hub.url,
         devices: state.devices.length,
         last_synced_ms: state.sync.last_synced_ms,
       },

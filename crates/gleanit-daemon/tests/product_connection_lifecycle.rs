@@ -96,7 +96,7 @@ fn personal_token_connect_is_hard_stopped_before_any_business_request() {
 mod lifecycle {
     use super::*;
     use gleanit_crypto::{AccountRootKey, hex_decode_fixed, roster::Checkpoint};
-    use gleanit_daemon::{DaemonHandle, registry_lease::LocalPins};
+    use gleanit_daemon::{DaemonHandle, registry_pins::LocalPins};
     use sha2::{Digest, Sha256};
     use std::{
         io::{Read, Write},

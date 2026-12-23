@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gleanit_crypto::{PackCompartment, hex_encode};
 use gleanit_spine::{MaterializedMemory, MaterializedStore, SpineEngine};
-use gleanit_types::{Epoch, GleanItError, Result};
+use gleanit_types::{GleanItError, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -123,7 +123,6 @@ pub struct ProposalEvaluation {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArbiterBatchReport {
-    pub router_epoch: Epoch,
     pub evaluations: Vec<ProposalEvaluation>,
     pub accepted_count: usize,
     pub parked_cloud_count: usize,
@@ -175,7 +174,6 @@ fn reflector_identity_key(m: &ModelRef) -> String {
 }
 
 pub struct ConscienceArbiter {
-    current_epoch: Epoch,
     mode: ArbiterMode,
     policy: SelfCorePolicy,
     primary_model_hash: Option<String>,
@@ -187,11 +185,9 @@ pub struct ConscienceArbiter {
     core_change_history_ms: Vec<u64>,
 }
 
-impl ConscienceArbiter {
-    #[must_use]
-    pub fn new(initial_epoch: Epoch) -> Self {
+impl Default for ConscienceArbiter {
+    fn default() -> Self {
         Self {
-            current_epoch: initial_epoch,
             mode: ArbiterMode::AutoC,
             policy: SelfCorePolicy::default(),
             primary_model_hash: None,
@@ -203,7 +199,9 @@ impl ConscienceArbiter {
             core_change_history_ms: Vec::new(),
         }
     }
+}
 
+impl ConscienceArbiter {
     pub fn set_mode(&mut self, mode: ArbiterMode) {
         self.mode = mode;
     }
@@ -214,22 +212,6 @@ impl ConscienceArbiter {
 
     pub fn set_primary_model_hash(&mut self, hash: impl Into<String>) {
         self.primary_model_hash = Some(hash.into());
-    }
-
-    #[must_use]
-    pub const fn current_epoch(&self) -> Epoch {
-        self.current_epoch
-    }
-
-    pub fn advance_lease_epoch(&mut self, new_epoch: Epoch) -> Result<()> {
-        if new_epoch < self.current_epoch {
-            return Err(GleanItError::StaleLeaseEpoch {
-                provided: new_epoch.get(),
-                current: self.current_epoch.get(),
-            });
-        }
-        self.current_epoch = new_epoch;
-        Ok(())
     }
 
     #[must_use]
@@ -432,30 +414,19 @@ impl ConscienceArbiter {
         Ok(())
     }
 
-    /// 单写者租约围栏与两段式良知提案仲裁入口：
-    /// 1. 拒绝过期 `router_epoch < current_epoch`（`StaleLeaseEpoch`）；
-    /// 2. 拒绝任何触及 `ROOT (100)` / `OPERATOR (80)` 的 LLM 提案（`ConscienceViolation`）；
-    /// 3. 拦截 `<=8B` 端侧小模型审议 `>= USER_PREF` 写回并挂起为 `PendingCloudConsolidation`（防坑 #16）；
-    /// 4. 按 `(target_id, evidence_hash)` 执行严格幂等；
-    /// 5. 预算内零弹窗即时放行 `MEMORY (30)` / `SELF_SOFT (50)`，对 `SELF_CORE (70)` 强制执行 C 档多独立证据 + 冷却期 + 异构双 Reflector 门槛，并将审计链写入 `SpineEngine`。
+    /// 两段式良知提案仲裁入口：
+    /// 1. 拒绝任何触及 `ROOT (100)` / `OPERATOR (80)` 的 LLM 提案（`ConscienceViolation`）；
+    /// 2. 拦截 `<=8B` 端侧小模型审议 `>= USER_PREF` 写回并挂起为 `PendingCloudConsolidation`（防坑 #16）；
+    /// 3. 按 `(target_id, evidence_hash)` 执行严格幂等；
+    /// 4. 预算内零弹窗即时放行 `MEMORY (30)` / `SELF_SOFT (50)`，对 `SELF_CORE (70)` 强制执行 C 档多独立证据 + 冷却期 + 异构双 Reflector 门槛，并将审计链写入 `SpineEngine`。
     pub fn evaluate_proposals<S: MaterializedStore>(
         &mut self,
-        router_epoch: Epoch,
         proposals: &[Proposal],
         conscience: &mut Conscience,
         graph: &mut SerpentineGraph,
         spine: &mut SpineEngine<S>,
         now_ms: u64,
     ) -> Result<ArbiterBatchReport> {
-        // Gate 0: 单写者租约纪元围栏
-        if router_epoch < self.current_epoch {
-            return Err(GleanItError::StaleLeaseEpoch {
-                provided: router_epoch.get(),
-                current: self.current_epoch.get(),
-            });
-        }
-        self.current_epoch = router_epoch;
-
         // 提交前核验受保护 ROOT / OPERATOR 签名清单未被篡改
         conscience.verify_signature_and_hashes()?;
 
@@ -1224,7 +1195,6 @@ impl ConscienceArbiter {
         }
 
         Ok(ArbiterBatchReport {
-            router_epoch,
             evaluations,
             accepted_count,
             parked_cloud_count,

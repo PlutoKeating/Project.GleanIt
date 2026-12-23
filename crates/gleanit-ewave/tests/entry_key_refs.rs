@@ -51,7 +51,6 @@ fn append(spine: &mut SpineEngine<RusqliteWalStore>, deltas: Vec<SeaDelta>) -> T
         kind: SEA_CHANGE_KIND.into(),
         schema_version: "ewave-conscience/v1".into(),
         actor: "system".into(),
-        epoch: 1,
         at_ms: 200,
         summary: "synthetic".into(),
         deltas,

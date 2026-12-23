@@ -11,8 +11,8 @@ const { generateKeyPair, exportJWK, SignJWT } = await import(pathToFileURL(servi
 const pair = await generateKeyPair('RS256');
 const jwk = { ...await exportJWK(pair.publicKey), kid: 'fixture', alg: 'RS256', use: 'sig' };
 const codes = new Map();
-const counts = { token: 0, refresh: 0, enroll: 0, roster: 0, browser: 0, leases: 0, appendPosts: 0, errors: [] };
-let origin, upstream, child;
+const counts = { token: 0, refresh: 0, enroll: 0, roster: 0, browser: 0, appendPosts: 0, errors: [] };
+let origin, upstream, child, heldRosters = 0;
 function settings() { try { return JSON.parse(readFileSync(home + '/settings.json')); } catch { return {}; } }
 function save() { writeFileSync(home + '/counts.json', JSON.stringify(counts)); }
 function json(res, value, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); }
@@ -57,18 +57,14 @@ const server = https.createServer({ key: readFileSync(home + '/key.pem'), cert: 
   if (!upstream) return json(res, {}, 503);
   if (config.rejectFirstToken && req.headers.authorization?.startsWith('Bearer ') && JSON.parse(Buffer.from(req.headers.authorization.split('.')[1], 'base64url')).serial === 1) return json(res, {}, 401);
   if (config.forbidden) return json(res, {}, 403);
-  let heldBody;
-  if (req.method === 'POST' && url.pathname.endsWith('/lease') && config.holdLeaseDevice) {
-    const chunks = []; for await (const chunk of req) chunks.push(chunk);
-    heldBody = Buffer.concat(chunks);
-    if (JSON.parse(heldBody).device_id === config.holdLeaseDevice) {
-      writeFileSync(home + '/lease-held', 'held');
-      while (!existsSync(home + '/release-lease') && !res.destroyed) await new Promise(resolve => setTimeout(resolve, 10));
-      if (res.destroyed) return;
-    }
+  // 每次名册读取都先扣住，由测试进程核对真实状态后按序号放行。
+  if (req.method === 'GET' && url.pathname.endsWith('/roster') && config.stepRoster) {
+    const turn = ++heldRosters;
+    writeFileSync(home + '/roster-held', String(turn));
+    while (!(existsSync(home + '/roster-released') && Number(readFileSync(home + '/roster-released', 'utf8')) >= turn) && !res.destroyed) await new Promise(resolve => setTimeout(resolve, 10));
+    if (res.destroyed) return;
   }
   if (req.method === 'POST' && url.pathname.endsWith('/roster')) { counts.appendPosts++; save(); }
-  if (req.method === 'POST' && url.pathname.endsWith('/lease')) { counts.leases++; save(); }
   if (config.holdDefault && url.pathname === '/api/agents/default' && req.method === 'GET') {
     res.once('close', () => {
       if (!res.writableEnded) writeFileSync(home + '/default-response-closed', 'closed');
@@ -109,7 +105,7 @@ const server = https.createServer({ key: readFileSync(home + '/key.pem'), cert: 
     res.writeHead(upstreamResponse.statusCode, upstreamResponse.headers); upstreamResponse.pipe(res);
   });
   remote.on('error', () => res.destroy());
-  if (heldBody) remote.end(heldBody); else req.pipe(remote);
+  req.pipe(remote);
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 origin = `https://127.0.0.1:${server.address().port}`;

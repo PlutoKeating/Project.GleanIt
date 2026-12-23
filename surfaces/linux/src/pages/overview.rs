@@ -186,7 +186,7 @@ impl OverviewPage {
                 .last_synced_ms
                 .map_or_else(|| String::from("还没有过"), |ms| format_ago(ms, now));
             list.append(&signal_row(Tone::Quiet, "上次同步", Some(&last)));
-            if let Some(url) = &sync.hub_url {
+            if let Some(url) = &sync.cloud_url {
                 list.append(&signal_row(Tone::Quiet, "经由", Some(&hub_host(url))));
             }
         }

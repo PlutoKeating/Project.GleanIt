@@ -110,11 +110,7 @@ impl PeerSpine for crate::daemon::SharedDaemonCore {
     }
     fn ingest(&self, packs: &[gleanit_crypto::SealedPackfile], now_ms: u64) -> Result<()> {
         let mut state = super::lock_or_storage(&self.state)?;
-        gleanit_fabric::SpineSyncActor::ingest_packfiles_and_rehydrate(
-            &mut state.kernel,
-            packs,
-            now_ms,
-        )?;
+        gleanit_fabric::ingest_packfiles_and_rehydrate(&mut state.kernel, packs, now_ms)?;
         Ok(())
     }
 }

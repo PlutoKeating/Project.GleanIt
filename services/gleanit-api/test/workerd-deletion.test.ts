@@ -128,7 +128,7 @@ describe("workerd + D1 账号删除", () => {
     await fake?.close();
   });
 
-  it("anchored log, fenced device leases, cap, and physical purge", async () => {
+  it("anchored log, device cap, and physical purge", async () => {
     const token = await fake.signAccess("fixture-user");
     const call = (action: string, body?: unknown, bearer = token) =>
       mf.dispatchFetch(`${ORIGIN}/api/agents/${vector.agent_id}/${action}`, {
@@ -147,7 +147,6 @@ describe("workerd + D1 账号删除", () => {
     await pin();
     for (const credential of ["p", "w", "g"].map(c => c.repeat(43))) {
       expect((await call("roster", genesis, credential)).status).toBe(401);
-      expect((await call("lease", {}, credential)).status).toBe(401);
     }
     expect((await call("roster", genesis, await fake.signAccess("other-user"))).status).toBe(403);
     expect((await call("roster", genesis)).status).toBe(200);
@@ -294,44 +293,9 @@ describe("workerd + D1 账号删除", () => {
     expect((await call("discovery", beat(0, Date.now(), 7843))).status).toBe(200);
     expect((await call("rendezvous", other)).status).toBe(409);
     expect((await call("discovery", a)).status).toBe(409);
-    const claim = (d: number, tip: string, expected_witness: number, expires_at = Date.now() + 25000) => {
-      const device_id = d === 1 ? genesis.change.device_id : add.change.device_id;
-      const msg = utf8ToBytes(
-        [
-          "gleanit/lease/v1",
-          vector.sub_hash,
-          vector.agent_id,
-          device_id,
-          tip,
-          expected_witness,
-          expires_at,
-        ].join(":"),
-      );
-      return {
-        device_id,
-        tip,
-        expected_witness,
-        expires_at,
-        signature: bytesToHex(ed25519.sign(msg, seed("device" + d))),
-      };
-    };
-    const first = claim(1, revoke.parent, 0, Date.now() + 5000);
-    expect((await call("lease", { ...first, signature: "00".repeat(64) })).status).toBe(403);
-    const twins = await Promise.all([call("lease", first), call("lease", first)]);
-    expect(twins.map((r) => r.status).sort()).toEqual([200, 409]);
-    const receipt = await twins.find((r) => r.ok)?.json() as {witness_at: number; expires_at: number};
-    expect(receipt.expires_at).toBe(first.expires_at);
-    expect(receipt.witness_at).toBeLessThan(receipt.expires_at);
-    expect(receipt.expires_at - receipt.witness_at).toBeLessThanOrEqual(30000);
-    expect((await call("lease", claim(2, revoke.parent, 1))).status).toBe(409);
-    expect((await call("lease", claim(1, revoke.parent, 1, first.expires_at - 1000))).status).toBe(409);
-    expect((await call("lease", claim(1, revoke.parent, 1, Date.now() - 1))).status).toBe(409);
-    const renewalEnd = first.expires_at + 2000;
-    expect((await call("lease", claim(1, revoke.parent, 1, renewalEnd))).status).toBe(200);
     expect((await call("roster", revoke)).status).toBe(200);
     expect((await call("discovery", a)).status).toBe(403);
     expect((await call("rendezvous", other)).status).toBe(403);
-    expect((await call("lease", claim(1, vector.tip, 2))).status).toBe(403);
     expect((await call("roster")).status).toBe(200);
     const log = await (await call("roster")).json();
     expect(log).toMatchObject({
@@ -339,7 +303,6 @@ describe("workerd + D1 账号删除", () => {
       tip: vector.tip,
       entries: vector.entries,
       freshness: "global_latest_unknown",
-      witness_epoch: 2,
     });
 
     let parent = vector.tip;
@@ -370,8 +333,6 @@ describe("workerd + D1 账号删除", () => {
       if (n === 16) expect(await appended.json()).toEqual({ detail: "device_limit_reached" });
       if (appended.ok) parent = bytesToHex(sha256(hexToBytes(entry.signature)));
     }
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, renewalEnd - Date.now() + 10)));
-    expect((await call("lease", claim(2, parent, 2))).status).toBe(200);
     const removed = await mf.dispatchFetch(`${ORIGIN}/api/auth/events`, {
       method: "POST",
       body: await fake.signEvent({ sub: "fixture-user" }),
@@ -382,7 +343,7 @@ describe("workerd + D1 账号删除", () => {
     // inspect the same DO. A no-op purge hidden behind a D1 tombstone now fails.
     await db.prepare("DELETE FROM deleted_subs WHERE sub_hash=?").bind(vector.sub_hash).run();
     await pin();
-    expect(await (await call("roster")).json()).toMatchObject({ height: 0, entries: [], witness_epoch: 0 });
+    expect(await (await call("roster")).json()).toMatchObject({ height: 0, entries: [] });
     expect((await call("roster", genesis)).status).toBe(200);
     expect((await call("roster", add)).status).toBe(200);
     expect((await call("rendezvous", meet(1))).status).toBe(409);

@@ -65,7 +65,7 @@ export async function onboardingCrashContract(scope: RegistryScope, enrollStep: 
   const fresh = new Registry(runtime(scope));
   const pending = await (await call(fresh, 'default')).json() as { state: string };
   assert(pending.state === (enrollStep === 'registered' ? 'registered' : 'pending'), 'durable enrollment state');
-  if (enrollStep !== 'registered') assert((await call(fresh, request.agent_id + '/lease', 'POST', {})).status === 409, 'pending must not grant lease');
+  if (enrollStep !== 'registered') assert((await call(fresh, request.agent_id + '/discovery', 'POST', {})).status === 409, 'pending must not accept discovery');
   if (deleteStep === null) {
     assert((await call(fresh, 'default', 'POST', request)).status === 200, 'exact retry recovers');
     assert((await call(fresh, 'default', 'POST', request)).status === 200, 'lost success reply is idempotent');

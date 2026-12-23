@@ -99,7 +99,6 @@ pub struct DaemonConfig {
     pub sandbox_exec_override: Option<PathBuf>,
     pub upstream_bearer_token: Option<String>,
     pub discovery_search_paths: Option<Vec<PathBuf>>,
-    pub witness_mode: crate::registry_lease::WitnessMode,
     /// 同源 Web 控制台静态资源目录（`GLEANIT_WEB_DIR` 或可执行文件旁 `web/`）。
     pub web_dir: Option<PathBuf>,
     /// 要你拍板时发桌面通知（默认关；常驻的 `gleanitd` 打开，`GLEANIT_NOTIFY=0` 关掉）。
@@ -109,17 +108,6 @@ pub struct DaemonConfig {
 impl DaemonConfig {
     #[must_use]
     pub fn new(gleanit_home: PathBuf) -> Self {
-        let mode = crate::registry_lease::WitnessMode::parse(
-            std::env::var("GLEANIT_LEASE_WITNESS").ok().as_deref(),
-        );
-        Self::new_with_witness_mode(gleanit_home, mode)
-    }
-
-    #[must_use]
-    pub fn new_with_witness_mode(
-        gleanit_home: PathBuf,
-        witness_mode: crate::registry_lease::WitnessMode,
-    ) -> Self {
         let mut endpoints = GatewayUpstreamEndpoints::default();
         if let Ok(base) = std::env::var("GLEANIT_UPSTREAM_BASE_URL")
             && !base.trim().is_empty()
@@ -151,7 +139,6 @@ impl DaemonConfig {
                 .ok()
                 .filter(|token| !token.trim().is_empty()),
             discovery_search_paths: None,
-            witness_mode,
             web_dir,
             desktop_notifications: false,
         }
@@ -813,7 +800,6 @@ fn load_or_init_sovereign_bundle(
                 None,
                 &baseline,
                 SEA_ACTOR_SYSTEM,
-                1,
                 "收编为基线",
                 now_ms,
             )?;
@@ -995,10 +981,7 @@ mod peer_identity_seam_tests {
         let home = Home(
             PathBuf::from("/tmp/opencode").join(format!("retained-core-{}", uuid::Uuid::new_v4())),
         );
-        let mut config = DaemonConfig::new_with_witness_mode(
-            home.0.clone(),
-            crate::registry_lease::WitnessMode::Disabled,
-        );
+        let mut config = DaemonConfig::new(home.0.clone());
         config.discovery_search_paths = Some(vec![]);
         let mut handle = GleanItDaemon::start(config.clone())?;
         let held = handle.core.as_ref().ok_or("core")?.clone();
@@ -1027,10 +1010,7 @@ mod peer_identity_seam_tests {
         let home = Home(
             PathBuf::from("/tmp/opencode").join(format!("cleanup-retry-{}", uuid::Uuid::new_v4())),
         );
-        let mut config = DaemonConfig::new_with_witness_mode(
-            home.0.clone(),
-            crate::registry_lease::WitnessMode::Disabled,
-        );
+        let mut config = DaemonConfig::new(home.0.clone());
         config.discovery_search_paths = Some(vec![]);
         let mut handle = GleanItDaemon::start(config)?;
         let token = home.0.join("run/daemon.token");
@@ -1418,7 +1398,6 @@ impl DaemonMutableState {
         &mut self,
         before: Conscience,
         actor: &str,
-        epoch: Epoch,
         summary: &str,
         now_ms: u64,
     ) -> Result<Option<u64>> {
@@ -1427,7 +1406,6 @@ impl DaemonMutableState {
             Some(&before),
             &self.conscience,
             actor,
-            epoch.get(),
             summary,
             now_ms,
         ) {
@@ -1454,7 +1432,6 @@ pub(crate) struct SharedDaemonCore {
     /// 用户自己的宿主会话登记表（有自己的锁，读它不需要全局状态锁）。
     pub(crate) host_sessions: crate::host_sessions::HostSessionRegistry,
     pub(crate) approvals: crate::approvals::ApprovalQueue,
-    registry: Option<crate::registry_lease::RegistryView>,
     pub(crate) account: std::sync::OnceLock<crate::network_account::Controller>,
     direct: std::sync::OnceLock<Arc<crate::fabric::RegistryDirect>>,
     // Last: a retained core must close its kernel/SQLite and all other fields
@@ -1655,33 +1632,11 @@ impl SharedDaemonCore {
         let mut report = crate::fabric::FabricNodesReport::disabled();
         report.local_device_id = Some(self.runtime_info.device_id);
         let account = self.account.get().and_then(|account| account.status().ok());
-        report.hub_url = account.as_ref().and_then(|status| status.origin.clone());
+        report.cloud_url = account.as_ref().and_then(|status| status.origin.clone());
         if let Some(direct) = self.direct.get() {
             direct.fill_nodes(&mut report);
         }
-        if let Some((fence, _)) = self.registry.as_ref().and_then(|r| r.active()) {
-            report.router_holder = report.local_device_id;
-            report.witness_epoch = fence;
-            report.lease = String::from("registry_witness_local_only");
-        } else if self.config.witness_mode == crate::registry_lease::WitnessMode::Registry
-            || self.direct.get().is_some()
-        {
-            report.lease =
-                Self::lease_label(None, account.as_ref().map(|status| status.state.as_str()))
-                    .into();
-        }
         report
-    }
-
-    /// 外部通道租约标签：持租约、已验名册的待命成员、未验证。
-    fn lease_label(witness_epoch: Option<u64>, account_state: Option<&str>) -> &'static str {
-        if witness_epoch.is_some() {
-            "registry_witness_local_only"
-        } else if account_state.is_some_and(|state| state.starts_with("registry_")) {
-            "registry_standby"
-        } else {
-            "registry_unverified"
-        }
     }
 
     /// 账号网络最近的同步健康度：`(最后一次完整同步时刻, 是否完整性失败)`。
@@ -1693,20 +1648,6 @@ impl SharedDaemonCore {
         ))
     }
 
-    /// 通道长连接所有权锚点：联网时跟随 Registry `witness_epoch` 与 Router 持有者，
-    /// 单机时由本机守护进程独占。
-    /// 写良知时用的纪元：联网时是 Registry 见证的租约纪元，单机时为 1。
-    /// 多设备下用它丢弃过期纪元写下的变更。
-    pub(crate) fn sea_epoch(&self) -> Epoch {
-        Epoch::new(self.channel_lease_anchor().0.max(1))
-    }
-
-    fn channel_lease_anchor(&self) -> (u64, String) {
-        if let Some(registry) = &self.registry {
-            return registry.active().unwrap_or_default();
-        }
-        (0, String::new())
-    }
     /// 查找 `gleanit-sandbox-exec` 包装器并校验宿主沙箱后端可用性；缺失时严格 fail-closed 报错 `SandboxViolation`，绝不回退 `/bin/sh`。
     fn resolve_sandbox_exec_path(&self) -> Result<PathBuf> {
         let probe = self.worker_sandbox.probe()?;
@@ -2127,7 +2068,6 @@ impl SharedDaemonCore {
                 let account_network_state = account_status.as_ref().and_then(|status| {
                     status.network.as_ref().map(|network| network.state.clone())
                 });
-                let account_state = account_status.as_ref().map(|status| status.state.clone());
                 let Ok(guard) = self.state.lock() else {
                     return (
                         IpcResponse::Error {
@@ -2159,23 +2099,14 @@ impl SharedDaemonCore {
                     sleep_phase: guard.kernel.heart().phase(),
                     fabric: {
                         let mut status = FabricStatus::disabled();
-                        if self.config.witness_mode == crate::registry_lease::WitnessMode::Registry
-                            || self.direct.get().is_some()
-                        {
+                        if let Some(direct) = self.direct.get() {
                             status.data_sync = "waiting_direct".into();
-                            if let Some(direct) = self.direct.get() {
-                                direct.fill_status(&mut status);
-                            }
+                            direct.fill_status(&mut status);
                             // 账号网络视图是本机同步状态的唯一来源；Direct 段落只在
                             // 没有账号视图时兜底。
                             if let Some(state) = &account_network_state {
                                 status.data_sync.clone_from(state);
                             }
-                            status.witness_epoch =
-                                self.registry.as_ref().and_then(|r| r.active()).map(|g| g.0);
-                            status.lease =
-                                Self::lease_label(status.witness_epoch, account_state.as_deref())
-                                    .into();
                         }
                         status
                     },
@@ -2275,7 +2206,7 @@ impl SharedDaemonCore {
                                 .persisted
                                 .root_pubkey()?;
                             Some(
-                                crate::registry_lease::LocalPins::at(&self.config.gleanit_home)
+                                crate::registry_pins::LocalPins::at(&self.config.gleanit_home)
                                     .owner_hash(binding.agent_id, &root)?,
                             )
                         }
@@ -2461,13 +2392,9 @@ impl SharedDaemonCore {
                             ..
                         } = *guard;
                         absorb_imported_sea(conscience, graph, kernel.spine(), now_ms);
-                        if let Err(err) = guard.commit_sea(
-                            before,
-                            SEA_ACTOR_IMPORT,
-                            self.sea_epoch(),
-                            "导入 V1 灵魂",
-                            now_ms,
-                        ) {
+                        if let Err(err) =
+                            guard.commit_sea(before, SEA_ACTOR_IMPORT, "导入 V1 灵魂", now_ms)
+                        {
                             return (
                                 IpcResponse::Error {
                                     code: String::from(err.code().as_str()),
@@ -2494,9 +2421,7 @@ impl SharedDaemonCore {
                 }
             }
             IpcRequest::FabricNodes => {
-                if self.config.witness_mode == crate::registry_lease::WitnessMode::Registry
-                    || self.direct.get().is_some()
-                {
+                if self.direct.get().is_some() {
                     return (
                         IpcResponse::FabricNodes(Box::new(self.fabric_nodes_report())),
                         false,
@@ -2947,8 +2872,6 @@ impl GleanItDaemon {
             _home_lock: home_lock,
         });
 
-        let registry = crate::registry_lease::RegistryView::default();
-
         let kernel_sandbox = SandboxManager::new(SandboxConfig::new(&config.gleanit_home));
         let worker_sandbox = Arc::new(SandboxManager::new(SandboxConfig::new(
             &config.gleanit_home,
@@ -3015,7 +2938,7 @@ impl GleanItDaemon {
             started_ms,
         };
 
-        let arbiter = ConscienceArbiter::new(Epoch::new(1));
+        let arbiter = ConscienceArbiter::default();
         let core_holder: Arc<Mutex<Option<Arc<SharedDaemonCore>>>> = Arc::new(Mutex::new(None));
 
         struct DeferredHandler {
@@ -3055,7 +2978,6 @@ impl GleanItDaemon {
             ..placeholder_info
         };
 
-        let registry_view = Some(registry.clone());
         let shared_core = Arc::new(SharedDaemonCore {
             config,
             runtime_info: runtime_info.clone(),
@@ -3074,14 +2996,12 @@ impl GleanItDaemon {
             sayit_pull: Mutex::new(()),
             product_operations: std::array::from_fn(|_| Mutex::new(())),
             jellit: Mutex::default(),
-            registry: registry_view,
             account: Default::default(),
             direct: Default::default(),
             _lifetime: lifetime.clone(),
         });
 
-        let (account, account_runtime) =
-            crate::network_account::start(&shared_core, registry, adoption)?;
+        let (account, account_runtime) = crate::network_account::start(&shared_core, adoption)?;
         let _ = shared_core.account.set(account);
 
         if let Ok(mut guard) = core_holder.lock() {
@@ -3240,7 +3160,6 @@ pub fn import_v1_offline_or_via_ipc(
         Some(&before),
         &conscience,
         SEA_ACTOR_IMPORT,
-        1,
         "导入 V1 灵魂",
         now_ms,
     )?;
@@ -3355,7 +3274,7 @@ mod product_token_recovery_boundary_tests {
                 state.persisted.root_pubkey()?,
             )
         };
-        crate::registry_lease::LocalPins::at(&home.0).confirm(
+        crate::registry_pins::LocalPins::at(&home.0).confirm(
             &[42; 32],
             agent_id,
             &root,

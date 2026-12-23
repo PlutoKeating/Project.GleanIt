@@ -90,9 +90,6 @@ impl DevicesPage {
             &format!("{} 加入", format_date(device.added_ms)),
             &["gleanit-meta"],
         ));
-        if device.holds_control {
-            meta.append(&state_word(Tone::Quiet, "可以管理别的设备"));
-        }
         content.append(&meta);
         let button = pick(&content, current, true);
         let weak = self.me.clone();
@@ -310,11 +307,7 @@ impl DevicesPage {
         };
         Provenance {
             title: Some(device.name.clone()),
-            lead: if device.holds_control {
-                String::from("这台设备可以管理别的设备：批准配对，也可以吊销。")
-            } else {
-                String::from("这台设备可以读取和同步他，但不能管理别的设备。")
-            },
+            lead: String::from("这台设备和其他设备共同维护同一片海。"),
             facts: vec![
                 Fact::new("加入", format_date_time(device.added_ms)),
                 Fact::new(

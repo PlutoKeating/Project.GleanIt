@@ -19,7 +19,7 @@ use gleanit_ewave::{
     compute_evidence_hash, search_memories,
 };
 use gleanit_harness::{MANAGED_RUN_ENV, find_host_program, host_search_paths};
-use gleanit_types::{Epoch, GleanItError, Result};
+use gleanit_types::{GleanItError, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::daemon::{DaemonMutableState, SharedDaemonCore, now_unix_ms};
@@ -464,7 +464,6 @@ impl DaemonMutableState {
         user_text: Option<&str>,
         episode_id: &str,
         reflector: &ModelRef,
-        epoch: Epoch,
         now_ms: u64,
     ) -> Result<(usize, usize, usize)> {
         let mut proposals = Vec::new();
@@ -557,7 +556,6 @@ impl DaemonMutableState {
                 ..
             } = *self;
             let report = arbiter.evaluate_proposals(
-                epoch,
                 &[proposal],
                 conscience,
                 graph,
@@ -578,7 +576,6 @@ impl DaemonMutableState {
                         glit_home,
                         before,
                         crate::sea_ops::SEA_ACTOR_ARBITER,
-                        epoch,
                         "回想相处时沉淀了一条",
                         now_ms,
                     )?;
@@ -592,7 +589,6 @@ impl DaemonMutableState {
                         glit_home,
                         before,
                         crate::sea_ops::SEA_ACTOR_ARBITER,
-                        epoch,
                         "回想相处时记下一条待沉淀的证据",
                         now_ms,
                     )?;
@@ -741,7 +737,6 @@ impl SharedDaemonCore {
             .and_then(|(a, b)| notes.get(a..=b))
             .and_then(|json| serde_json::from_str(json).ok())
             .unwrap_or_default();
-        let epoch = self.sea_epoch();
         let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
             detail: String::from("守护进程状态锁中毒"),
         })?;
@@ -760,7 +755,7 @@ impl SharedDaemonCore {
                 )
             };
             if guard
-                .model_remember(&glit_home, &with_source, "explore", epoch, now_unix_ms())?
+                .model_remember(&glit_home, &with_source, "explore", now_unix_ms())?
                 .is_some()
             {
                 accepted += 1;
@@ -975,7 +970,6 @@ impl SharedDaemonCore {
             params_b: None,
             is_on_device_small: false,
         };
-        let epoch = self.sea_epoch();
         let (proposed, accepted, pending) = {
             let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
                 detail: String::from("守护进程状态锁中毒"),
@@ -986,7 +980,6 @@ impl SharedDaemonCore {
                 Some(chunk.user_text.as_str()),
                 &episode_id,
                 &reflector,
-                epoch,
                 now_unix_ms(),
             )?
         };

@@ -1,56 +1,13 @@
 //! 在本机记录钥匙撤销，并在重放脊柱时销毁已抹除条目的钥匙与正文。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
 
 use gleanit_ewave::journal::{self, entry_key_blob_name};
 use gleanit_spine::MaterializedStore;
 use gleanit_types::{GleanItError, Result};
-use serde::{Deserialize, Serialize};
 
 use crate::daemon::{SharedDaemonCore, now_unix_ms};
-
-/// 已经寄给哪台设备哪些钥匙（只在本机）。
-const SENT_FILE: &str = "fabric/sealed_keys_sent.json";
-/// 本机持久化的待撤销钥匙名。
-const PENDING_DELETES_FILE: &str = "fabric/sealed_keys_pending_deletes.json";
-/// 纪元钥匙在这条路上的名字前缀。
-#[allow(dead_code)]
-pub(crate) const EPOCH_KEY_PREFIX: &str = "epoch-key/";
-
-#[derive(Default, Serialize, Deserialize)]
-struct SentLedger {
-    #[serde(default)]
-    sent: BTreeMap<String, BTreeSet<String>>,
-}
-
-fn load<T: Default + for<'de> Deserialize<'de>>(glit_home: &Path, rel: &str) -> T {
-    fs::read(glit_home.join(rel))
-        .ok()
-        .and_then(|raw| serde_json::from_slice(&raw).ok())
-        .unwrap_or_default()
-}
-
-fn save<T: Serialize>(glit_home: &Path, rel: &str, value: &T) -> Result<()> {
-    let bytes = serde_json::to_vec_pretty(value).map_err(|e| GleanItError::StorageError {
-        detail: format!("无法写出 {rel}: {e}"),
-    })?;
-    crate::daemon::write_private_file(&glit_home.join(rel), &bytes)
-}
-
-/// 抹除时更新本机撤销队列与寄送记录。
-pub(crate) fn queue_remote_key_delete(glit_home: &Path, name: &str) {
-    let mut pending: BTreeSet<String> = load(glit_home, PENDING_DELETES_FILE);
-    pending.insert(String::from(name));
-    let _ = save(glit_home, PENDING_DELETES_FILE, &pending);
-    // 也从「已寄出」里拿掉，免得以后误以为对方还有。
-    let mut ledger: SentLedger = load(glit_home, SENT_FILE);
-    for names in ledger.sent.values_mut() {
-        names.remove(name);
-    }
-    let _ = save(glit_home, SENT_FILE, &ledger);
-}
 
 impl SharedDaemonCore {
     /// 别的设备的变更合进来之后：由事件重放出良知；对方抹除过的，本机也销毁钥匙与正文。

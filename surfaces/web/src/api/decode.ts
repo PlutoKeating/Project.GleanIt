@@ -89,7 +89,7 @@ const overview: Decoder<SeaOverview> = obj<SeaOverview>({
   hosts: arr(obj({ host: str, name: str, connected: bool, last_seen_ms: nullable(num) })),
   sync: obj({
     state: oneOf(["local-only", "synced", "behind"]),
-    hub_url: nullable(str),
+    cloud_url: nullable(str),
     devices: num,
     last_synced_ms: nullable(num),
   }),
@@ -197,7 +197,6 @@ const device: Decoder<Device> = obj<Device>({
   name: str,
   added_ms: num,
   last_seen_ms: nullable(num),
-  holds_control: bool,
 });
 
 const devices: Decoder<DevicesView> = obj<DevicesView>({

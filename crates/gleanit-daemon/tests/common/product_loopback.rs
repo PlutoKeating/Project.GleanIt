@@ -4,7 +4,7 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use gleanit_crypto::{AccountRootKey, hex_decode_fixed, hex_encode, roster::Checkpoint};
 use gleanit_daemon::{
-    DaemonConfig, DaemonHandle, GleanItDaemon, IpcClient, IpcRequest, registry_lease::LocalPins,
+    DaemonConfig, DaemonHandle, GleanItDaemon, IpcClient, IpcRequest, registry_pins::LocalPins,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

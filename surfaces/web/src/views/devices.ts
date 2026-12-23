@@ -178,7 +178,6 @@ export class DevicesView extends BaseView<DevicesPayload> {
             device.last_seen_ms === null ? "从没在线过" : `最近在线 ${formatAgo(device.last_seen_ms, now)}`,
           ),
           h("span", { class: "gleanit-meta" }, `${formatDate(device.added_ms)} 加入`),
-          device.holds_control ? stateWord("neutral", "可以管理别的设备") : null,
         ),
       ),
       this.ctx.guard(
@@ -268,9 +267,7 @@ export class DevicesView extends BaseView<DevicesPayload> {
     this.ctx.provenance(
       {
         title: device.name,
-        lead: device.holds_control
-          ? "这台设备可以管理别的设备：批准配对，也可以吊销。"
-          : "这台设备可以读取和同步他，但不能管理别的设备。",
+        lead: "这台设备和其他设备共同维护同一片海。",
         facts: [
           { term: "加入", value: formatDateTime(device.added_ms) },
           {

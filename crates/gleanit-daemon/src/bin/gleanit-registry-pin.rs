@@ -1,6 +1,6 @@
 //! One-time offline provisioning. Takes public material only; never reads or calls the registry.
 use gleanit_crypto::{hex_decode_fixed, roster::Checkpoint};
-use gleanit_daemon::registry_lease::LocalPins;
+use gleanit_daemon::registry_pins::LocalPins;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [flag, sub, agent, root, height, tip] = args.as_slice() else {

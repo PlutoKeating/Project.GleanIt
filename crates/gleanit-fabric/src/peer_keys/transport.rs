@@ -365,16 +365,6 @@ impl KeyService {
         }
         Ok(())
     }
-    pub(crate) fn revoke_device(&self, dev: DeviceId) {
-        if let Ok(mut s) = self.state.write() {
-            s.revoked.insert(dev);
-            s.permits.retain(|_, p| p.peer.device_id != dev);
-            s.evidence.clear();
-            // Closing all key connections is conservative and also covers a
-            // registry-only peer which is not yet present in the local epoch ring.
-            Self::close(&mut s, None);
-        }
-    }
     fn close(s: &mut State, pk: Option<[u8; 32]>) {
         s.connections.retain(|w| {
             let Some(c) = w.upgrade() else {

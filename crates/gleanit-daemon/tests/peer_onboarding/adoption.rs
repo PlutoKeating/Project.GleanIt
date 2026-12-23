@@ -11,10 +11,7 @@ use gleanit_types::Epoch;
 use std::collections::BTreeMap;
 
 fn offline_config(home: &std::path::Path) -> gleanit_daemon::DaemonConfig {
-    let mut config = gleanit_daemon::DaemonConfig::new_with_witness_mode(
-        home.to_path_buf(),
-        gleanit_daemon::registry_lease::WitnessMode::Disabled,
-    );
+    let mut config = gleanit_daemon::DaemonConfig::new(home.to_path_buf());
     config.discovery_search_paths = Some(Vec::new());
     config
 }
@@ -573,7 +570,7 @@ fn actual_daemon_restart_keeps_pin_without_committed_journal_network_restricted(
         let confirmed = ConfirmedPair::verify(f.approval.clone(), access.authority(), access.subject_hash(), now)?;
         let home = &f._b_home.0;
         *issuer.default_agent.lock().map_err(|_| "default")? = Some(serde_json::json!({"state":"registered","agent_id":f.a.agent_id(),"root_key_hex":gleanit_crypto::hex_encode(&f.root.verifying_key_bytes()?),"checkpoint":f.approval.checkpoint}));
-        *issuer.body.lock().map_err(|_| "body")? = serde_json::json!({"height":f.approval.checkpoint.height,"tip":f.approval.checkpoint.tip,"witness_epoch":0,"entries":f.approval.entries,"freshness":"global_latest_unknown"});
+        *issuer.body.lock().map_err(|_| "body")? = serde_json::json!({"height":f.approval.checkpoint.height,"tip":f.approval.checkpoint.tip,"entries":f.approval.entries,"freshness":"global_latest_unknown"});
         prepare_adoption(home, &confirmed, f.pages.clone())?;
         drop(f.b);
         resume_adoption(home)?;
@@ -587,10 +584,9 @@ fn actual_daemon_restart_keeps_pin_without_committed_journal_network_restricted(
         assert!(account_status.membership.is_none());
         assert!(!status.fabric.enabled);
         assert!(status.fabric.endpoint_id_hex.is_none());
-        assert!(status.fabric.witness_epoch.is_none());
         let requests = issuer.requests.lock().map_err(|_| "requests")?.clone();
         assert!(requests.iter().any(|path| path == "/api/agents/default"));
-        assert!(!requests.iter().any(|path| path.contains("/roster") || path.contains("/lease")), "pending gate admitted Registry/lease: {requests:?}");
+        assert!(!requests.iter().any(|path| path.contains("/roster")), "pending gate admitted Registry: {requests:?}");
         let lock = lock_home(home)?;
         assert!(!adoption_gate(home)?.permits_normal_network());
         let account = AccountSession::reopen(home, f.a.agent_id(), device)?.ok_or("account")?;

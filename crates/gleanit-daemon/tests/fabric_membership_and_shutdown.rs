@@ -120,10 +120,7 @@ fn revoke_of_unknown_device_is_a_typed_error_not_a_silent_ack() -> TestResult {
 }
 
 fn offline_config(glit_home: &Path) -> DaemonConfig {
-    let mut cfg = DaemonConfig::new_with_witness_mode(
-        glit_home.to_path_buf(),
-        gleanit_daemon::registry_lease::WitnessMode::Disabled,
-    );
+    let mut cfg = DaemonConfig::new(glit_home.to_path_buf());
     cfg.discovery_search_paths = Some(Vec::new());
     cfg
 }

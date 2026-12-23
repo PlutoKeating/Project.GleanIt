@@ -15,7 +15,7 @@ export interface SeaOverview {
   counts: { core_values: number; about_user: number; memories: number; muted: number };
   pending: { disclosures: number; approvals: number };
   hosts: OverviewHost[];
-  sync: { state: SyncState; hub_url: string | null; devices: number; last_synced_ms: number | null };
+  sync: { state: SyncState; cloud_url: string | null; devices: number; last_synced_ms: number | null };
 }
 
 export interface IdentityItem {
@@ -193,7 +193,6 @@ export interface DeviceSummary {
 
 export interface Device extends DeviceSummary {
   last_seen_ms: number | null;
-  holds_control: boolean;
 }
 
 export interface DevicesView {

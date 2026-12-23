@@ -11,7 +11,7 @@ GleanIt（CLI `glit`）：把 Agent 的人格、价值、关系与记忆存成�
 ## 命令
 
 - 安装：`cargo build --workspace --release`。Linux 需 `libgtk-4-dev`（>= 4.14）、`libadwaita-1-dev`（>= 1.9）、`xvfb`、`dbus`、`cargo-deny`。终端用户安装走 `curl -fsSL https://gleanit.plutokeating.beer/install | bash`。
-- 验证：`cargo deny check licenses bans sources && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && xvfb-run -a cargo test --workspace`；文档链接 `bash scripts/tests/docs_links.test.sh`；Web 治理面 `cd surfaces/web && npm ci && npm run build && npm test`。
+- 验证：`cargo deny check licenses bans sources && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --features gleanit-daemon/product-test-support -- -D warnings && xvfb-run -a cargo test --workspace --features gleanit-daemon/product-test-support`；文档链接 `bash scripts/tests/docs_links.test.sh`；Web 治理面 `cd surfaces/web && npm ci && npm run build && npm test`。
 - 本地运行：`cargo run -p gleanit-daemon --bin glit -- up` 启动本机 `gleanitd`，再用同一路径的 `open` 子命令打开治理面（`glit open`）。
 
 ## 目录
@@ -43,8 +43,8 @@ GleanIt（CLI `glit`）：把 Agent 的人格、价值、关系与记忆存成�
 
 ## 本地硬约束
 
-- 验证机是 Linux（Ubuntu 26.04）：GTK4 >= 4.14、libadwaita >= 1.9、`xvfb` 缺一不可；`cargo test --workspace` 覆盖 `surfaces/linux`，要套 `xvfb-run`。
-- 提交前四道门禁全过：`cargo deny`（`deny.toml` 阻断 GPL/AGPL 进 `MITNC-1.0` 工作区）、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test --workspace`。
+- 验证机是 Linux（Ubuntu 26.04）：GTK4 >= 4.14、libadwaita >= 1.9、`xvfb` 缺一不可；`cargo test --workspace --features gleanit-daemon/product-test-support` 覆盖 `surfaces/linux`，要套 `xvfb-run`。
+- 提交前四道门禁全过：`cargo deny`（`deny.toml` 阻断 GPL/AGPL 进 `MITNC-1.0` 工作区）、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test --workspace --features gleanit-daemon/product-test-support`。
 - 命名：仓库 `Project.GleanIt`，项目 `GleanIt`，CLI `glit`；运行时与 crate 前缀 `gleanit-*`，守护进程 `gleanitd`。全新环境直接采用新名称，不提供旧命令别名、旧目录回退或命名迁移。
 - 不做自己的对话客户端（000 号铁律）：自有界面只看和签，`gleanitd` 自身不调模型。
 - 运行态数据只写 `GLEANIT_HOME`；仓库零密钥、零真实个人记忆样本。
@@ -118,7 +118,7 @@ GleanIt 由 PlutoKeating 个人维护。自 3.0.0 起，项目自有代码、文
 1. **Rust（`edition = "2024"`, `rust-version = "1.99"`）**：
    - 覆盖范围：盲微内核、密码学与签名 HLC 脊柱、`gleanit-ewave`、设备间传输（WebRTC 数据通道 `str0m`、公共 STUN 探测与打洞、`mdns-sd` 局域网发现）、OS 沙箱与零凭据代理、桌面通用双模 Harness 宿主、`glit` CLI 及 Linux 原生 `gtk4-rs` 治理面。
    - **强制门禁**：`[workspace.lints]` 全局开启 `unsafe_code = "forbid"` 与 `clippy::{unwrap_used, expect_used, panic, todo} = "deny"`，所有业务 crate 必须声明 `lints.workspace = true`（仅极少数底层 OS FFI 垫片可在独立受控边界内经显式审计豁免，核心业务 crate 一律 `#![forbid(unsafe_code)]`）。
-   - 每次提交前必跑：`cargo deny check licenses bans sources && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`。
+   - 每次提交前必跑：`cargo deny check licenses bans sources && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --features gleanit-daemon/product-test-support -- -D warnings && cargo test --workspace --features gleanit-daemon/product-test-support`。
    - 全量 `cargo clippy/test --workspace` 现已覆盖 `surfaces/linux`（`gtk4-rs` + 动态 `libadwaita`），因此 Linux 开发机器必须预装 `libgtk-4-dev`（>= 4.14）、`libadwaita-1-dev`（>= 1.9）与无头测试所需的 `xvfb`。
 2. **Swift（Swift 6.2+）**：
    - 覆盖范围：`surfaces/macos`（macOS 14+ `SwiftUI`）。iOS 对话端与内嵌引擎（`SwiftAgent` / `FoundationModels`）已按 000 号铁律撤销；手机上的治理面与推送另行审批。

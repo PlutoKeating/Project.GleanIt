@@ -703,7 +703,7 @@ fn enrollment_receipt_is_not_membership_and_signed_revocation_is_distinct() -> T
     fs::write(
         fixture.home.0.join("signed-roster.json"),
         serde_json::to_vec(
-            &serde_json::json!({"height":head.height,"tip":head.tip,"witness_epoch":0,"freshness":"global_latest_unknown","entries":chain}),
+            &serde_json::json!({"height":head.height,"tip":head.tip,"freshness":"global_latest_unknown","entries":chain}),
         )?,
     )?;
     fixture.settings(serde_json::json!({"signedRoster": true}))?;

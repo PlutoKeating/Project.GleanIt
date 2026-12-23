@@ -9,14 +9,12 @@ mod revocation;
 use crate::{
     account_session::{AccountSession, SessionAuthorization, SessionError},
     daemon::SharedDaemonCore,
-    registry_lease::RegistryView,
 };
 use gleanit_crypto::{
     DeviceIdentity, hex_encode,
     roster::{Checkpoint, verify_prefix},
 };
 use gleanit_fabric::{
-    LeaseWitnessBackend,
     metadata::{AccountAccess, DefaultAgent, EnrollmentRequest, MetadataClient, MetadataError},
     registry_witness::{LocalMembership, RegistryPinStore, RegistryWitness},
 };
@@ -48,7 +46,6 @@ struct Actor {
     operation: Operation,
     adoption: crate::pair_adopt::AdoptionGate,
     core: Weak<SharedDaemonCore>,
-    view: RegistryView,
     registry: Option<Arc<RegistryWitness>>,
     status: Arc<Mutex<Status>>,
     network: Option<node::Network>,
@@ -56,7 +53,6 @@ struct Actor {
 }
 pub(crate) fn start(
     core: &Arc<SharedDaemonCore>,
-    view: RegistryView,
     adoption: crate::pair_adopt::AdoptionGate,
 ) -> Result<(Controller, Runtime)> {
     let (agent, device, root, epoch) = {
@@ -106,7 +102,6 @@ pub(crate) fn start(
         operation,
         adoption,
         core: Arc::downgrade(core),
-        view,
         registry: None,
         status: status.clone(),
         network: None,
@@ -167,7 +162,6 @@ pub(crate) fn start(
             // Dropping work cancels in-flight HTTP, then LocalSet and runtime are dropped
             // on this same thread. No detached account tasks survive shutdown.
             tokio::select! { _ = stopped => {}, _ = work => {} }
-            actor.view.clear();
             if let Some(mut network) = actor.network.take() && let Err(e) = network.stop().await { eprintln!("gleanitd peer shutdown: {e}"); }
         });
     }).map_err(|_| error("thread unavailable"))?;
@@ -243,7 +237,6 @@ impl Actor {
         }
     }
     fn failed(&self, e: &GleanItError) {
-        self.view.clear();
         if let Ok(mut status) = self.status.lock() {
             status.error = Some(e.code().as_str().into());
             if let Some(cancelled) = self.operation.status() {
@@ -270,7 +263,6 @@ impl Actor {
     }
     fn cancel(&mut self) -> Result<Reply> {
         self.attempt = None;
-        self.view.clear();
         let saved = self.operation.cancel();
         let state = self.operation.status().unwrap_or("cancelled");
         self.publish(state);
@@ -481,7 +473,6 @@ impl Actor {
         }
         self.adoption = gate;
         if !self.adoption.permits_normal_network() {
-            self.view.clear();
             self.registry = None;
             self.publish("adoption_awaiting_pin");
             if mutation {
@@ -533,7 +524,6 @@ impl Actor {
             } => {
                 if *agent_id != self.agent || *root_key_hex != hex_encode(&self.root) {
                     self.registry = None;
-                    self.view.clear();
                     self.publish("pairing_required");
                     self.restore_receiver().await?;
                     return Ok(());
@@ -642,9 +632,6 @@ impl Actor {
             s.roster_height = Some(snapshot.verified.checkpoint.height);
             s.membership = Some(state.into());
         }
-        // Every peer reads the roster before the lease attempt. Lease refusal does
-        // not turn a verified standby member into an unverified or empty roster.
-        self.view.clear();
         if snapshot.membership == LocalMembership::Active {
             let registry = registry.clone();
             let mut network = match self.network.take() {
@@ -655,25 +642,6 @@ impl Actor {
             self.network = Some(network);
             refreshed?;
             self.restore_offer(&snapshot).await?;
-            let session = self.session.clone().ok_or_else(|| error("auth_required"))?;
-            let access = session.access().await.map_err(session_error)?;
-            registry.update_access(access.metadata(), access.access_token())?;
-            let start = Instant::now();
-            match registry
-                .acquire_lease(self.agent, self.device.device_id(), 0, 20_000)
-                .await
-            {
-                Ok(grant) => {
-                    self.view.set(grant.clone(), start);
-                }
-                Err(GleanItError::CredentialRejected { .. }) => {
-                    let _ = session
-                        .refresh_rejected(access.generation())
-                        .await
-                        .map_err(session_error)?;
-                }
-                Err(_) => {} // actual lease refusal fences source I/O
-            }
         } else {
             if let Some(mut network) = self.network.take() {
                 network.stop().await?;

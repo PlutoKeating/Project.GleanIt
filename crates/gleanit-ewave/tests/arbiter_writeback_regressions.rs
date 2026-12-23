@@ -17,7 +17,7 @@ use gleanit_ewave::{
     SerpentineGraph, SignalKind,
 };
 use gleanit_spine::{RusqliteWalStore, SpineEngine};
-use gleanit_types::{AgentId, DeviceId, Epoch, HlcTimestamp, ThreadId};
+use gleanit_types::{AgentId, DeviceId, HlcTimestamp, ThreadId};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -129,16 +129,10 @@ fn proposal(
 #[test]
 fn proposals_without_evidence_are_deduplicated_by_content_not_by_an_empty_digest() -> TestResult {
     let (mut spine, mut conscience, mut graph, _guard) = rig("dedupe")?;
-    let mut arbiter = ConscienceArbiter::new(Epoch::new(1));
+    let mut arbiter = ConscienceArbiter::default();
     let mut status_of = |prop: Proposal, at_ms: u64| -> Result<ProposalStatus, Box<dyn Error>> {
-        let report = arbiter.evaluate_proposals(
-            Epoch::new(1),
-            &[prop],
-            &mut conscience,
-            &mut graph,
-            &mut spine,
-            at_ms,
-        )?;
+        let report =
+            arbiter.evaluate_proposals(&[prop], &mut conscience, &mut graph, &mut spine, at_ms)?;
         Ok(report.evaluations[0].status)
     };
 
@@ -194,7 +188,7 @@ fn bounded_budget_refills_after_the_entry_has_been_stable_for_a_consolidation_wi
             pending_cloud_consolidation: false,
         });
     }
-    let mut arbiter = ConscienceArbiter::new(Epoch::new(1));
+    let mut arbiter = ConscienceArbiter::default();
     let mut change = |idx: u64, at_ms: u64| -> Result<ProposalStatus, Box<dyn Error>> {
         let evidence = format!("ep-{idx}");
         let prop = proposal(
@@ -206,14 +200,8 @@ fn bounded_budget_refills_after_the_entry_has_been_stable_for_a_consolidation_wi
             &[evidence.as_str()],
             at_ms,
         );
-        let report = arbiter.evaluate_proposals(
-            Epoch::new(1),
-            &[prop],
-            &mut conscience,
-            &mut graph,
-            &mut spine,
-            at_ms,
-        )?;
+        let report =
+            arbiter.evaluate_proposals(&[prop], &mut conscience, &mut graph, &mut spine, at_ms)?;
         Ok(report.evaluations[0].status)
     };
 

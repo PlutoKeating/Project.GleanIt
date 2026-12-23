@@ -985,7 +985,6 @@ impl SharedDaemonCore {
             let _ = guard.commit_sea(
                 before,
                 SEA_ACTOR_SYSTEM,
-                self.sea_epoch(),
                 "核心的变化已在会话开场告知",
                 now_ms,
             );
@@ -1185,7 +1184,6 @@ impl SharedDaemonCore {
         let mut kept: Vec<TurnWrite> = Vec::new();
         if let Some(mut guard) = self.host_state_guard(TOOL_LOCK_BUDGET) {
             let home = self.config.gleanit_home.clone();
-            let epoch = self.sea_epoch();
             let source = format!("host:{host}/{session_id}");
             for write in &turn.writes {
                 if claim == OwnerClaim::Demote {
@@ -1196,7 +1194,7 @@ impl SharedDaemonCore {
                     // 先把内容按低权威留下，再撤掉以本人名义的那一条：中途失败宁可多一条，不能少一条。
                     if let TurnWrite::Added { text, .. } | TurnWrite::Corrected { text, .. } = write
                     {
-                        match guard.model_remember(&home, text, &source, epoch, now_ms) {
+                        match guard.model_remember(&home, text, &source, now_ms) {
                             Ok(Some(entry)) => kept.push(TurnWrite::Added {
                                 id: entry.id,
                                 text: entry.text,
@@ -1212,15 +1210,13 @@ impl SharedDaemonCore {
                     }
                 }
                 let undone = match write {
-                    TurnWrite::Added { id, .. } => {
-                        guard.owner_erase(&home, id, epoch, now_ms).map(|_| ())
-                    }
+                    TurnWrite::Added { id, .. } => guard.owner_erase(&home, id, now_ms).map(|_| ()),
                     TurnWrite::Corrected { old_id, new_id, .. } => guard
-                        .owner_erase(&home, new_id, epoch, now_ms)
-                        .and_then(|_| guard.restore_superseded(&home, old_id, epoch, now_ms)),
-                    TurnWrite::Muted { id, .. } => guard
-                        .owner_set_muted(&home, id, false, epoch, now_ms)
-                        .map(|_| ()),
+                        .owner_erase(&home, new_id, now_ms)
+                        .and_then(|_| guard.restore_superseded(&home, old_id, now_ms)),
+                    TurnWrite::Muted { id, .. } => {
+                        guard.owner_set_muted(&home, id, false, now_ms).map(|_| ())
+                    }
                 };
                 if let Err(error) = undone {
                     eprintln!("gleanitd: 撤回一处改动失败: {error}");
@@ -1273,13 +1269,7 @@ impl SharedDaemonCore {
                 pending_cloud_consolidation: false,
             });
         }
-        let _ = guard.commit_sea(
-            before,
-            SEA_ACTOR_SYSTEM,
-            self.sea_epoch(),
-            "登记了一段相处",
-            now_ms,
-        );
+        let _ = guard.commit_sea(before, SEA_ACTOR_SYSTEM, "登记了一段相处", now_ms);
     }
 
     /// 宿主即将执行我们的一个工具：登记这次调用属于哪个会话。
@@ -1405,20 +1395,18 @@ impl SharedDaemonCore {
         };
         let home = self.config.gleanit_home.clone();
         let source = format!("host:{}/{}", active.host, active.session_id);
-        let epoch = self.sea_epoch();
         let written: Option<WrittenEntry> = if owner_asked {
             let result = if owner_evidence {
-                guard
-                    .owner_evidence_remember(&home, text, about_user, topic, &source, epoch, now_ms)
+                guard.owner_evidence_remember(&home, text, about_user, topic, &source, now_ms)
             } else {
-                guard.owner_remember(&home, text, about_user, topic, &source, epoch, now_ms)
+                guard.owner_remember(&home, text, about_user, topic, &source, now_ms)
             };
             match result {
                 Ok(entry) => Some(entry),
                 Err(err) => return tool_error(err.detail().unwrap_or("没有记下。").to_owned()),
             }
         } else {
-            match guard.model_remember(&home, text, &source, epoch, now_ms) {
+            match guard.model_remember(&home, text, &source, now_ms) {
                 Ok(entry) => entry,
                 Err(err) => return tool_error(err.detail().unwrap_or("没有记下。").to_owned()),
             }
@@ -1494,9 +1482,9 @@ impl SharedDaemonCore {
         let home = self.config.gleanit_home.clone();
         let source = format!("host:{}/{}", active.host, active.session_id);
         let result = if owner_evidence {
-            guard.owner_evidence_correct(&home, id, text, &source, self.sea_epoch(), now_ms)
+            guard.owner_evidence_correct(&home, id, text, &source, now_ms)
         } else {
-            guard.owner_correct(&home, id, text, &source, self.sea_epoch(), now_ms)
+            guard.owner_correct(&home, id, text, &source, now_ms)
         };
         let entry = match result {
             Ok(entry) => entry,
@@ -1559,9 +1547,9 @@ impl SharedDaemonCore {
         };
         let home = self.config.gleanit_home.clone();
         let result = if owner_evidence {
-            guard.owner_evidence_set_muted(&home, id, true, self.sea_epoch(), now_ms)
+            guard.owner_evidence_set_muted(&home, id, true, now_ms)
         } else {
-            guard.owner_set_muted(&home, id, true, self.sea_epoch(), now_ms)
+            guard.owner_set_muted(&home, id, true, now_ms)
         };
         let entry = match result {
             Ok(entry) => entry,
@@ -1611,7 +1599,7 @@ impl SharedDaemonCore {
             return tool_error(BUSY_NOTICE);
         };
         let home = self.config.gleanit_home.clone();
-        if let Err(err) = guard.owner_erase(&home, id, self.sea_epoch(), now_ms) {
+        if let Err(err) = guard.owner_erase(&home, id, now_ms) {
             return tool_error(err.detail().unwrap_or("没有抹除。").to_owned());
         }
         tool_ok(format!("[{id}] 已抹除：从这台设备上消失，不可恢复。"))

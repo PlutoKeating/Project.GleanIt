@@ -1,11 +1,11 @@
 //! Two-process fixture driven by direct_only_netns.sh. No account, DNS, Hub or actual user identity.
 use gleanit_crypto::{
-    AccountRootKey, DeviceIdentity, EpochKey, EpochKeyRing, PackCompartment, open_packfile,
-    seal_packfile, verify_ed25519_signature,
+    AccountRootKey, DeviceIdentity, EpochKey, EpochKeyRing, PackCompartment, SealedPackfile,
+    open_packfile, seal_packfile, verify_ed25519_signature,
 };
 use gleanit_fabric::{
     EndpointAddr, EndpointId, FabricNode, FabricNodeConfig, FabricRpcHandler, FabricRpcRequest,
-    FabricRpcResponse,
+    FabricRpcResponse, PeerPathKind,
 };
 use gleanit_types::{AgentId, DeviceId, Epoch, HlcTimestamp};
 use std::{
@@ -21,27 +21,24 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-struct Receive {
-    key: EpochKey,
-    peer_key: [u8; 32],
-    received: AtomicUsize,
+/// 每一侧都供出自己签过名的一包历史，由对端按分页拉走。
+struct Serve {
+    pack: SealedPackfile,
+    served: AtomicUsize,
 }
-impl FabricRpcHandler for Receive {
-    fn handle_rpc(&self, peer: DeviceId, req: FabricRpcRequest) -> FabricRpcResponse {
-        if let FabricRpcRequest::PushPackfiles { packs, .. } = req
-            && let [pack] = &packs[..]
-            && pack.aad.device_id == peer
-            && let Ok(data) = open_packfile(pack, &self.key)
-            && let Some((sig, body)) = data.split_first_chunk::<64>()
-            && body == b"direct-only-punch"
-            && verify_ed25519_signature(&self.peer_key, body, sig).is_ok()
-        {
-            self.received.fetch_add(1, Ordering::SeqCst);
-            return FabricRpcResponse::PackfilesAck { ingested_events: 1 };
-        }
+impl FabricRpcHandler for Serve {
+    fn history_page(
+        &self,
+        _: DeviceId,
+        _: Vec<(DeviceId, u64)>,
+    ) -> gleanit_types::Result<(Vec<SealedPackfile>, u64)> {
+        self.served.fetch_add(1, Ordering::SeqCst);
+        Ok((vec![self.pack.clone()], 0))
+    }
+    fn handle_rpc(&self, _: DeviceId, _: FabricRpcRequest) -> FabricRpcResponse {
         FabricRpcResponse::Error {
             code: "rejected".into(),
-            detail: "invalid synthetic pack".into(),
+            detail: "history only".into(),
         }
     }
 }
@@ -89,28 +86,6 @@ async fn namespace_device() -> Result<(), Box<dyn Error>> {
         epoch_key.clone(),
     )?;
     ring.add_device(&root, dev(2)?.public_record())?;
-    let seen = Arc::new(Receive {
-        key: epoch_key.clone(),
-        peer_key: *remote.ed25519_public_key(),
-        received: AtomicUsize::new(0),
-    });
-    let node = FabricNode::bind(
-        FabricNodeConfig {
-            agent_id: agent,
-            device: local.clone(),
-            epoch_ring: ring,
-            bind_ipv4: Some(env::var("FABRIC_BIND")?.parse()?),
-            enable_mdns: false,
-            discover_overlay_interfaces: false,
-            local_capabilities: None,
-        },
-        Some(seen.clone()),
-    )
-    .await?;
-    assert!(node.direct_objects_enabled());
-    let remote_id = EndpointId::from_bytes(remote.ed25519_public_key())?;
-    let candidate: SocketAddr = env::var("FABRIC_PEER")?.parse()?;
-    let addr = EndpointAddr::new(remote_id).with_ip_addr(candidate);
     let hlc = HlcTimestamp::from_parts(1, 0, local.device_id().hlc_node_tag());
     let body = b"direct-only-punch";
     let signed = [local.sign_bytes(body)?.as_slice(), body].concat();
@@ -126,6 +101,26 @@ async fn namespace_device() -> Result<(), Box<dyn Error>> {
         hlc,
         &signed,
     )?;
+    let seen = Arc::new(Serve {
+        pack,
+        served: AtomicUsize::new(0),
+    });
+    let node = FabricNode::bind(
+        FabricNodeConfig {
+            agent_id: agent,
+            device: local.clone(),
+            epoch_ring: ring,
+            bind_ipv4: Some(env::var("FABRIC_BIND")?.parse()?),
+            enable_mdns: false,
+            discover_overlay_interfaces: false,
+        },
+        Some(seen.clone()),
+    )
+    .await?;
+    assert!(node.direct_objects_enabled());
+    let remote_id = EndpointId::from_bytes(remote.ed25519_public_key())?;
+    let candidate: SocketAddr = env::var("FABRIC_PEER")?.parse()?;
+    let addr = EndpointAddr::new(remote_id).with_ip_addr(candidate);
     barrier(&dir, "ready", &side, other).await?;
     // Both roles get the same round time, independent of process start latency.
     if side == "a" {
@@ -143,33 +138,33 @@ async fn namespace_device() -> Result<(), Box<dyn Error>> {
     let begin = Instant::now();
     let reply = tokio::time::timeout(
         Duration::from_secs(12),
-        node.send_rpc(
-            addr,
-            &FabricRpcRequest::PushPackfiles {
-                agent_id: agent,
-                sender_device_id: local.device_id(),
-                packs: vec![pack],
-            },
-        ),
+        node.pull_history_page(addr, Vec::new()),
     )
     .await?;
     let elapsed = begin.elapsed().as_millis();
     barrier(&dir, "done", &side, other).await?;
     if env::var("FABRIC_BLOCKED")? == "1" {
         assert!(reply.is_err());
-        assert_eq!(seen.received.load(Ordering::SeqCst), 0);
+        assert_eq!(seen.served.load(Ordering::SeqCst), 0);
         println!("side={side} selected=none result=waiting_direct elapsed_ms={elapsed}");
     } else {
-        assert!(matches!(
-            reply?,
-            FabricRpcResponse::PackfilesAck { ingested_events: 1 }
-        ));
-        assert_eq!(
-            node.wait_for_direct_path(remote_id, Duration::from_secs(1))
-                .await?,
-            candidate
-        );
-        assert_eq!(seen.received.load(Ordering::SeqCst), 1);
+        let (packs, _) = reply?;
+        let [pack] = &packs[..] else {
+            return Err("expected exactly one pack".into());
+        };
+        assert_eq!(pack.aad.device_id, remote.device_id());
+        let data = open_packfile(pack, &epoch_key)?;
+        let (sig, received) = data.split_first_chunk::<64>().ok_or("short pack")?;
+        assert_eq!(received, body);
+        verify_ed25519_signature(remote.ed25519_public_key(), received, sig)?;
+        let path = node
+            .peer_statuses()
+            .into_iter()
+            .find(|peer| peer.device_id == remote.device_id())
+            .ok_or("peer missing")?
+            .path;
+        assert!(matches!(path, PeerPathKind::DirectIp { addr, .. } if addr == candidate));
+        assert_eq!(seen.served.load(Ordering::SeqCst), 1);
         println!("side={side} selected=DirectIp result=verified_pack elapsed_ms={elapsed}");
     }
     barrier(&dir, "observed", &side, other).await?;

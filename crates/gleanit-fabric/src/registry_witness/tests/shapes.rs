@@ -78,10 +78,7 @@ async fn positional_page_and_nested_roster_objects_are_rejected() -> Result<()> 
     let mut change_array = page.clone();
     change_array["entries"][0]["change"] = positional(&page["entries"][0]["change"], CHANGE);
     for body in [
-        positional(
-            &page,
-            &["height", "tip", "witness_epoch", "entries", "freshness"],
-        ),
+        positional(&page, &["height", "tip", "entries", "freshness"]),
         entry_array,
         change_array,
     ] {

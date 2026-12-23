@@ -70,7 +70,7 @@ pub struct OverviewHost {
 pub struct SyncSummary {
     /// `local-only` / `synced` / `behind`。
     pub state: String,
-    pub hub_url: Option<String>,
+    pub cloud_url: Option<String>,
     pub devices: usize,
     pub last_synced_ms: Option<u64>,
 }
@@ -324,7 +324,6 @@ pub struct Device {
     pub name: String,
     pub added_ms: u64,
     pub last_seen_ms: Option<u64>,
-    pub holds_control: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -951,13 +950,7 @@ impl DaemonMutableState {
 // ---------------------------------------------------------------- 写
 
 impl DaemonMutableState {
-    fn sea_set_focus(
-        &mut self,
-        glit_home: &Path,
-        self_weight: f64,
-        epoch: gleanit_types::Epoch,
-        now_ms: u64,
-    ) -> Result<()> {
+    fn sea_set_focus(&mut self, glit_home: &Path, self_weight: f64, now_ms: u64) -> Result<()> {
         if !self_weight.is_finite() {
             return Err(GleanItError::PermissionDenied {
                 detail: String::from("迎合的取值无效。"),
@@ -982,7 +975,7 @@ impl DaemonMutableState {
             }
         }
         focus.weights.insert(String::from("self"), target);
-        self.finish_owner_write(glit_home, before, epoch, "本人调整了迎合", now_ms)
+        self.finish_owner_write(glit_home, before, "本人调整了迎合", now_ms)
             .map(|_| ())
     }
 
@@ -991,7 +984,6 @@ impl DaemonMutableState {
         glit_home: &Path,
         directives: &[(String, String)],
         passphrase: &str,
-        epoch: gleanit_types::Epoch,
         now_ms: u64,
     ) -> Result<u64> {
         let root_key = self.persisted.root_key(Some(passphrase))?;
@@ -1015,7 +1007,7 @@ impl DaemonMutableState {
         let before = self.conscience.clone();
         self.conscience.root_directives = root_directives;
         self.conscience.manifest = manifest;
-        self.finish_owner_write(glit_home, before, epoch, "本人签署了底线", now_ms)?;
+        self.finish_owner_write(glit_home, before, "本人签署了底线", now_ms)?;
         Ok(now_ms)
     }
 }
@@ -1086,7 +1078,7 @@ impl SharedDaemonCore {
                         }
                         (Some(_), _) => "synced",
                     }),
-                    hub_url: devices.hub.url.clone(),
+                    cloud_url: devices.hub.url.clone(),
                     devices: devices.devices.len().max(1),
                     last_synced_ms: sync_health.and_then(|(last_ok, _)| last_ok),
                 },
@@ -1204,10 +1196,9 @@ impl SharedDaemonCore {
 
     pub(crate) fn sea_entry_update(&self, id: &str, text: &str) -> IpcResponse {
         let home = self.config.gleanit_home.clone();
-        let epoch = self.sea_epoch();
         let now_ms = now_unix_ms();
         match self.with_state(|state| {
-            let entry = state.owner_correct(&home, id, text, "governance", epoch, now_ms)?;
+            let entry = state.owner_correct(&home, id, text, "governance", now_ms)?;
             Ok::<_, GleanItError>(EntryWrite {
                 audit_seq: entry.audit_seq.unwrap_or_default(),
                 id: entry.id,
@@ -1221,9 +1212,8 @@ impl SharedDaemonCore {
 
     pub(crate) fn sea_entry_mute(&self, id: &str, muted: bool) -> IpcResponse {
         let home = self.config.gleanit_home.clone();
-        let epoch = self.sea_epoch();
         let now_ms = now_unix_ms();
-        match self.with_state(|state| state.owner_set_muted(&home, id, muted, epoch, now_ms)) {
+        match self.with_state(|state| state.owner_set_muted(&home, id, muted, now_ms)) {
             Some(Ok(entry)) => IpcResponse::SeaEntryMute(EntryWrite {
                 audit_seq: entry.audit_seq.unwrap_or_default(),
                 id: entry.id,
@@ -1235,9 +1225,8 @@ impl SharedDaemonCore {
 
     pub(crate) fn sea_entry_erase(&self, id: &str) -> IpcResponse {
         let home = self.config.gleanit_home.clone();
-        let epoch = self.sea_epoch();
         let now_ms = now_unix_ms();
-        match self.with_state(|state| state.owner_erase(&home, id, epoch, now_ms)) {
+        match self.with_state(|state| state.owner_erase(&home, id, now_ms)) {
             Some(Ok(seq)) => IpcResponse::SeaEntryErase(EntryWrite {
                 id: String::from(id),
                 audit_seq: seq.unwrap_or_default(),
@@ -1260,10 +1249,9 @@ impl SharedDaemonCore {
         if let Err(rejected) = check_passphrase(&home, passphrase, true) {
             return *rejected;
         }
-        let epoch = self.sea_epoch();
         let now_ms = now_unix_ms();
         match self.with_state(|state| {
-            let signed = state.sea_sign_baseline(&home, &cleaned, passphrase, epoch, now_ms)?;
+            let signed = state.sea_sign_baseline(&home, &cleaned, passphrase, now_ms)?;
             // 口令有了：根私钥从此用它封存。
             state.seal_root_with(&home, passphrase)?;
             Ok::<_, GleanItError>(signed)
@@ -1276,10 +1264,9 @@ impl SharedDaemonCore {
 
     pub(crate) fn sea_focus_set(&self, self_weight: f64) -> IpcResponse {
         let home = self.config.gleanit_home.clone();
-        let epoch = self.sea_epoch();
         let now_ms = now_unix_ms();
         match self.with_state(|state| {
-            state.sea_set_focus(&home, self_weight, epoch, now_ms)?;
+            state.sea_set_focus(&home, self_weight, now_ms)?;
             Ok::<_, GleanItError>(us_of(&state.conscience))
         }) {
             Some(Ok(us)) => IpcResponse::SeaFocusSet(us),
@@ -1395,13 +1382,11 @@ impl SharedDaemonCore {
             added_ms: self.runtime_info.started_ms,
         };
         let report = self.fabric_nodes_report();
-        let holder = report.router_holder.map(|d| d.to_string());
         let mut devices = vec![Device {
             id: this_id.clone(),
             name: String::from("这台设备"),
             added_ms: this_device.added_ms,
             last_seen_ms: Some(now_unix_ms()),
-            holds_control: holder.as_deref().is_none_or(|h| h == this_id),
         }];
         for peer in &report.peers {
             if peer.device_id == this_id {
@@ -1409,18 +1394,20 @@ impl SharedDaemonCore {
             }
             devices.push(Device {
                 id: peer.device_id.clone(),
-                name: format!("{} · {}", peer.os, peer.arch),
+                name: format!(
+                    "另一台设备 · {}",
+                    peer.device_id.chars().take(8).collect::<String>()
+                ),
                 added_ms: 0,
                 last_seen_ms: None,
-                holds_control: holder.as_deref() == Some(peer.device_id.as_str()),
             });
         }
         DevicesView {
             this_device,
             devices,
             hub: HubSummary {
-                connected: report.enabled && report.hub_url.is_some(),
-                url: report.hub_url,
+                connected: report.enabled && report.cloud_url.is_some(),
+                url: report.cloud_url,
             },
         }
     }

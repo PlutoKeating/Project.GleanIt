@@ -70,10 +70,7 @@ fn run_glit(glit_home: &Path, args: &[&str]) -> Result<GlitOutput, Box<dyn Error
 }
 
 fn offline_config(glit_home: &Path) -> DaemonConfig {
-    let mut cfg = DaemonConfig::new_with_witness_mode(
-        glit_home.to_path_buf(),
-        gleanit_daemon::registry_lease::WitnessMode::Disabled,
-    );
+    let mut cfg = DaemonConfig::new(glit_home.to_path_buf());
     cfg.discovery_search_paths = Some(Vec::new());
     cfg
 }
@@ -91,8 +88,7 @@ fn default_offline_start_preserves_membership_without_creating_network_sessions(
             assert!(st.pid > 0);
             assert_eq!(st.agent_id, daemon.runtime_info().agent_id);
             assert!(!st.fabric.enabled);
-            assert_eq!(st.fabric.lease, "disabled");
-            assert!(st.fabric.hub_url.is_none());
+            assert!(st.fabric.cloud_url.is_none());
             assert!(st.fabric.peer_count == 0);
         }
         other => return Err(format!("expected status, got {other:?}").into()),
@@ -164,7 +160,6 @@ fn default_offline_start_preserves_membership_without_creating_network_sessions(
     );
     let status_json: serde_json::Value = serde_json::from_str(&status.stdout)?;
     assert_eq!(status_json["fabric"]["enabled"], false);
-    assert_eq!(status_json["fabric"]["lease"], "disabled");
 
     let nodes = run_glit(&glit_home, &["nodes"])?;
     assert!(!nodes.success, "fabric 未启用时 glit nodes 必须非零退出");

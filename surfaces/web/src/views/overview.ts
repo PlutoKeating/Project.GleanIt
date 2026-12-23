@@ -218,13 +218,13 @@ export class OverviewView extends BaseView<SeaOverview> {
           ),
         ),
       );
-      if (sync.hub_url !== null) {
+      if (sync.cloud_url !== null) {
         lines.push(
           h(
             "li",
             { class: "gleanit-signal" },
             h("span", null, "经由"),
-            h("span", { class: "gleanit-meta", dir: "ltr" }, hubHost(sync.hub_url)),
+            h("span", { class: "gleanit-meta", dir: "ltr" }, hubHost(sync.cloud_url)),
           ),
         );
       }

@@ -57,7 +57,7 @@ Commands:
   import-v1   Idempotently migrate legacy V1 soul repo and SQLite sessions
   login       Sign in with your browser; register this Agent or report pairing_required
   pair        Signed invitation pairing (start | join | approve | status | resume | cancel | revoke)
-  nodes       List fabric peers, path kind, Router holder and witness_epoch
+  nodes       List this Agent's devices and how each is connected
   sayit       Product: connect --projects id,id (or --all-projects) | reauthorize | status | disconnect | cancel | pull [--home DIR]
   jellit      Product: connect | reauthorize | status | disconnect | cancel; --purpose behavior|feedback
               Product data pull is not connected in this build.
@@ -526,9 +526,6 @@ fn run_status(args: &[String]) -> Result<()> {
 fn print_fabric_status_text(fabric: &gleanit_daemon::FabricStatus) {
     if !fabric.enabled {
         println!("fabric: disabled");
-        if fabric.lease.starts_with("registry_") {
-            println!("metadata_lease: {}", fabric.lease);
-        }
         return;
     }
     println!("fabric: enabled");
@@ -539,12 +536,6 @@ fn print_fabric_status_text(fabric: &gleanit_daemon::FabricStatus) {
     println!("fabric_data_sync: {}", fabric.data_sync);
     if let Some(ms) = fabric.last_direct_sync_ms {
         println!("fabric_last_direct_sync_ms: {ms}");
-    }
-    if !fabric.lease.is_empty() {
-        println!("fabric_lease: {}", fabric.lease);
-    }
-    if let Some(epoch) = fabric.witness_epoch {
-        println!("fabric_witness_epoch: {epoch}");
     }
 }
 
@@ -879,21 +870,12 @@ fn run_nodes(args: &[String]) -> Result<()> {
                 return Ok(());
             }
             if !report.enabled {
-                println!(
-                    "fabric: disabled\nmetadata_lease: {}\nwitness_epoch: {}",
-                    report.lease, report.witness_epoch
-                );
+                println!("fabric: disabled");
                 return Ok(());
             }
-            let hub = report.hub_url.as_deref().unwrap_or("(unknown)");
-            let holder = report
-                .router_holder
-                .map(|d| d.to_string())
-                .unwrap_or_else(|| String::from("(none)"));
             println!(
-                "fabric: enabled\nhub: {hub}\nrouter_holder: {holder}\nwitness_epoch: {}\nlease: {}\npeers: {}",
-                report.witness_epoch,
-                report.lease,
+                "fabric: enabled\ncloud: {}\npeers: {}",
+                report.cloud_url.as_deref().unwrap_or("(unknown)"),
                 report.peers.len()
             );
             for p in &report.peers {
@@ -903,15 +885,8 @@ fn run_nodes(args: &[String]) -> Result<()> {
                     format!("{}({})", p.path_kind, p.path_detail)
                 };
                 println!(
-                    "  - [{}] {} endpoint={} path={} tags=[{}] harnesses=[{}] {}/{} workers",
-                    p.role,
-                    p.device_id,
-                    p.endpoint_id_hex,
-                    path,
-                    p.capability_tags.join(","),
-                    p.available_harnesses.join(","),
-                    p.active_workers,
-                    p.max_workers
+                    "  - [{}] {} endpoint={} path={}",
+                    p.role, p.device_id, p.endpoint_id_hex, path
                 );
             }
             Ok(())

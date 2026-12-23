@@ -130,7 +130,7 @@ async fn verified_replica_serves_offline_author_without_reauthoring_or_relaxing_
         .register_device_pubkey(revoked.device_id(), revoked.ed25519_public_key())?;
     drop(author); // Original author has no node or reachable endpoint.
     scope.authority = registry.config.authority_binding_digest();
-    *registry.body.lock().map_err(|_| "body")? = serde_json::json!({"height":scope.checkpoint.height,"tip":scope.checkpoint.tip,"witness_epoch":0,"entries":entries,"freshness":"global_latest_unknown"});
+    *registry.body.lock().map_err(|_| "body")? = serde_json::json!({"height":scope.checkpoint.height,"tip":scope.checkpoint.tip,"entries":entries,"freshness":"global_latest_unknown"});
     let wc = registry.witness(scope.agent_id, root.verifying_key_bytes()?, &replica)?;
     let wt = registry.witness(scope.agent_id, root.verifying_key_bytes()?, &receiver)?;
     wc.refresh_roster().await?;
@@ -264,7 +264,7 @@ async fn verified_replica_serves_offline_author_without_reauthoring_or_relaxing_
         &entries,
     )?
     .checkpoint;
-    *registry.body.lock().map_err(|_| "body")? = serde_json::json!({"height":scope.checkpoint.height,"tip":scope.checkpoint.tip,"witness_epoch":0,"entries":entries,"freshness":"global_latest_unknown"});
+    *registry.body.lock().map_err(|_| "body")? = serde_json::json!({"height":scope.checkpoint.height,"tip":scope.checkpoint.tip,"entries":entries,"freshness":"global_latest_unknown"});
     wt.refresh_roster().await?;
     wc.refresh_roster().await?;
     et.refresh(scope, entries)?;

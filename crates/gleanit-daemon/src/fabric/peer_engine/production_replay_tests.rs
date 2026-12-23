@@ -1,5 +1,5 @@
 use crate as gleanit_daemon;
-use crate::{DaemonConfig, GleanItDaemon, registry_lease::WitnessMode};
+use crate::{DaemonConfig, GleanItDaemon};
 use gleanit_crypto::{DeviceIdentity, roster::Checkpoint};
 use gleanit_crypto::{EntryKey, PackCompartment};
 use gleanit_ewave::journal::{self, SeaChangeEvent, SeaDelta, SeaLayer};
@@ -24,7 +24,7 @@ fn actual_core_retries_memory_and_fts_erasure_after_key_was_already_deleted()
 -> Result<(), Box<dyn Error>> {
     let home =
         Home(std::env::temp_dir().join(format!("peer-replay-retry-{}", uuid::Uuid::new_v4())));
-    let mut config = DaemonConfig::new_with_witness_mode(home.0.clone(), WitnessMode::Disabled);
+    let mut config = DaemonConfig::new(home.0.clone());
     config.discovery_search_paths = Some(Vec::new());
     let mut daemon = GleanItDaemon::start(config)?;
     let core = daemon.test_core().ok_or("actual daemon core")?;
@@ -49,7 +49,6 @@ fn actual_core_retries_memory_and_fts_erasure_after_key_was_already_deleted()
             kind: journal::SEA_CHANGE_KIND.into(),
             schema_version: "ewave-conscience/v1".into(),
             actor: "system".into(),
-            epoch: spine.epoch_ring().current_epoch().get(),
             at_ms: now,
             summary: "synthetic erasure".into(),
             deltas: vec![SeaDelta::EntryRemove {
@@ -131,7 +130,7 @@ impl super::PeerSpine for Provider {
         now: u64,
     ) -> gleanit_types::Result<()> {
         let mut kernel = self.0.lock().map_err(|_| super::invalid("provider lock"))?;
-        gleanit_fabric::SpineSyncActor::ingest_packfiles_and_rehydrate(&mut kernel, packs, now)?;
+        gleanit_fabric::ingest_packfiles_and_rehydrate(&mut kernel, packs, now)?;
         Ok(())
     }
 }
@@ -230,7 +229,7 @@ fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
     let home = Home(
         std::env::temp_dir().join(format!("peer-budgeted-tombstone-{}", uuid::Uuid::new_v4())),
     );
-    let mut config = DaemonConfig::new_with_witness_mode(home.0.clone(), WitnessMode::Disabled);
+    let mut config = DaemonConfig::new(home.0.clone());
     config.discovery_search_paths = Some(Vec::new());
     let mut daemon = GleanItDaemon::start(config)?;
     let core = daemon.test_core().ok_or("real core")?;
@@ -270,13 +269,11 @@ fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
                 dependencies: vec![],
             },
         });
-        let epoch = state.kernel.spine().epoch_ring().current_epoch();
         journal::commit(
             state.kernel.spine_mut(),
             Some(&before),
             &after,
             "owner",
-            epoch.get(),
             "synthetic memory",
             now,
         )?;
@@ -342,7 +339,6 @@ fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
         kind: journal::SEA_CHANGE_KIND.into(),
         schema_version: "ewave-conscience/v1".into(),
         actor: "system".into(),
-        epoch: ring.current_epoch().get(),
         at_ms: now,
         summary: "synthetic erasure".into(),
         deltas: vec![SeaDelta::EntryRemove {
@@ -371,12 +367,12 @@ fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
         .build()?;
     runtime.block_on(async {
         let registry = registry_fixture::Registry::new()?;
-        *registry.body.lock().map_err(|_| "body")? = serde_json::json!({"height":checkpoint.height,"tip":checkpoint.tip,"witness_epoch":0,"entries":entries,"freshness":"global_latest_unknown"});
+        *registry.body.lock().map_err(|_| "body")? = serde_json::json!({"height":checkpoint.height,"tip":checkpoint.tip,"entries":entries,"freshness":"global_latest_unknown"});
         let wl = registry.witness(ring.agent_id(), root.verifying_key_bytes()?, &local)?;
         let wr = registry.witness(ring.agent_id(), root.verifying_key_bytes()?, &remote)?;
         wl.refresh_roster().await?; wr.refresh_roster().await?;
         let scope = KeyScope {authority:registry.config.authority_binding_digest(),subject:[2;32],agent_id:ring.agent_id(),checkpoint};
-        let cfg = |device: DeviceIdentity, ring: EpochKeyRing| FabricNodeConfig {agent_id:ring.agent_id(), device, epoch_ring:ring, bind_ipv4:Some(([127,0,0,1],0).into()), enable_mdns:false, discover_overlay_interfaces:false, local_capabilities:None};
+        let cfg = |device: DeviceIdentity, ring: EpochKeyRing| FabricNodeConfig {agent_id:ring.agent_id(), device, epoch_ring:ring, bind_ipv4:Some(([127,0,0,1],0).into()), enable_mdns:false, discover_overlay_interfaces:false, };
         let pn = FabricNode::bind_with_membership(cfg(remote.clone(), ring.clone()), Some(provider.clone()), Some(wr.verified_peers())).await?;
         let ln = FabricNode::bind_with_membership(cfg(local.clone(), ring), None, Some(wl.verified_peers())).await?;
         let sender = Arc::new(PeerEngine::new(home.0.clone(), provider.clone(), scope.clone(), entries.clone())?);

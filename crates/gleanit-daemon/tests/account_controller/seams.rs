@@ -72,10 +72,7 @@ fn independent_daemons_contend_on_one_private_home_lock() -> TestResult {
 #[test]
 fn repeated_shutdown_and_drop_cannot_remove_successor_runtime_files() -> TestResult {
     let home = Home::new()?;
-    let mut config = gleanit_daemon::DaemonConfig::new_with_witness_mode(
-        home.0.clone(),
-        gleanit_daemon::registry_lease::WitnessMode::Disabled,
-    );
+    let mut config = gleanit_daemon::DaemonConfig::new(home.0.clone());
     config.discovery_search_paths = Some(vec![]);
     let mut old = gleanit_daemon::GleanItDaemon::start(config)?;
     old.shutdown()?;
@@ -104,10 +101,7 @@ fn shutdown_drains_incomplete_ipc_and_gateway_connections_before_releasing_home(
         net::TcpStream,
     };
     let home = Home::new()?;
-    let mut config = gleanit_daemon::DaemonConfig::new_with_witness_mode(
-        home.0.clone(),
-        gleanit_daemon::registry_lease::WitnessMode::Disabled,
-    );
+    let mut config = gleanit_daemon::DaemonConfig::new(home.0.clone());
     config.discovery_search_paths = Some(vec![]);
     let mut handle = gleanit_daemon::GleanItDaemon::start(config)?;
     let mut ipc = TcpStream::connect(handle.runtime_info().ipc_http_addr)?;
@@ -490,13 +484,13 @@ fn durable_adoption_commit_gates_existing_pin_on_real_daemon_restart_and_explici
     ));
     drop(account);
     drop(lock);
-    let leases = service.counts()?["leases"].as_u64().ok_or("leases")?;
+    let rosters = service.counts()?["roster"].as_u64().ok_or("roster")?;
     assert!(recipient.cli(&["up"])?.status.success());
     let blocked = successful(recipient.cli(&["login", "--refresh", "--json"])?)?;
     std::thread::sleep(Duration::from_millis(5500));
     assert_eq!(
-        service.counts()?["leases"],
-        leases,
+        service.counts()?["roster"],
+        rosters,
         "a persisted pin bypassed the uncommitted adoption journal"
     );
     assert_eq!(blocked["state"], "adoption_awaiting_pin");
@@ -510,7 +504,7 @@ fn durable_adoption_commit_gates_existing_pin_on_real_daemon_restart_and_explici
         adoption_gate(&recipient.0)?,
         AdoptionGate::Committed(_)
     ));
-    assert!(service.counts()?["leases"].as_u64().ok_or("leases")? > leases);
+    assert!(service.counts()?["roster"].as_u64().ok_or("roster")? > rosters);
     assert_eq!(
         service.counts()?["enroll"],
         1,

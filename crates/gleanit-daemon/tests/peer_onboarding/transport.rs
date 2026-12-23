@@ -201,7 +201,7 @@ async fn stalled_first_history_peer_cannot_starve_a_later_complementary_peer() -
         spine.ingest_remote_packfiles(&packs, &epoch, devices[2].ed25519_public_key(), 300)?;
     }
     scope.authority = registry.config.authority_binding_digest();
-    *registry.body.lock().map_err(|_| "body")? = serde_json::json!({"height":scope.checkpoint.height,"tip":scope.checkpoint.tip,"witness_epoch":0,"entries":entries,"freshness":"global_latest_unknown"});
+    *registry.body.lock().map_err(|_| "body")? = serde_json::json!({"height":scope.checkpoint.height,"tip":scope.checkpoint.tip,"entries":entries,"freshness":"global_latest_unknown"});
     let hosts = spines
         .into_iter()
         .map(|s| Arc::new(Host::new(s)))
@@ -345,7 +345,6 @@ pub(super) fn put(spine: &mut Spine, id: &str) -> GResult<String> {
         kind: journal::SEA_CHANGE_KIND.into(),
         schema_version: "ewave-conscience/v1".into(),
         actor: "system".into(),
-        epoch: spine.epoch_ring().current_epoch().get(),
         at_ms: 200,
         summary: "synthetic".into(),
         deltas: vec![SeaDelta::EntryPut {
@@ -426,7 +425,7 @@ async fn registry_sync_scenario(bounded: bool) -> TestResult {
     )?
     .checkpoint;
     scope.authority = registry.config.authority_binding_digest();
-    *registry.body.lock().map_err(|_| "body")? = serde_json::json!({"height":scope.checkpoint.height,"tip":scope.checkpoint.tip,"witness_epoch":0,"entries":entries,"freshness":"global_latest_unknown"});
+    *registry.body.lock().map_err(|_| "body")? = serde_json::json!({"height":scope.checkpoint.height,"tip":scope.checkpoint.tip,"entries":entries,"freshness":"global_latest_unknown"});
     let wa = registry.witness(a.agent_id(), root.verifying_key_bytes()?, &ad)?;
     let wb = registry.witness(a.agent_id(), root.verifying_key_bytes()?, &bd)?;
     wa.refresh_roster().await?;
@@ -456,7 +455,6 @@ async fn registry_sync_scenario(bounded: bool) -> TestResult {
             kind: SEA_CHANGE_KIND.into(),
             schema_version: "ewave-conscience/v1".into(),
             actor: "system".into(),
-            epoch: 1,
             at_ms: 100,
             summary: "synthetic baseline".into(),
             deltas: vec![SeaDelta::DirectivesSigned {
@@ -692,7 +690,6 @@ async fn registry_sync_scenario(bounded: bool) -> TestResult {
             kind: SEA_CHANGE_KIND.into(),
             schema_version: "ewave-conscience/v1".into(),
             actor: "system".into(),
-            epoch: 1,
             at_ms: 201,
             summary: "erase synthetic late entry".into(),
             deltas: vec![SeaDelta::EntryRemove {
@@ -748,7 +745,6 @@ pub(super) fn config(spine: &Spine) -> FabricNodeConfig {
         bind_ipv4: Some(([127, 0, 0, 1], 0).into()),
         enable_mdns: false,
         discover_overlay_interfaces: false,
-        local_capabilities: None,
     }
 }
 
@@ -808,7 +804,7 @@ async fn authorized_missing_historical_epoch_stays_keys_pending_until_a_peer_sup
         RusqliteWalStore::open(&bh.0.join("spine.sqlite"))?,
     )?;
     scope.authority = registry.config.authority_binding_digest();
-    *registry.body.lock().map_err(|_| "body")? = serde_json::json!({"height":scope.checkpoint.height,"tip":scope.checkpoint.tip,"witness_epoch":0,"entries":entries,"freshness":"global_latest_unknown"});
+    *registry.body.lock().map_err(|_| "body")? = serde_json::json!({"height":scope.checkpoint.height,"tip":scope.checkpoint.tip,"entries":entries,"freshness":"global_latest_unknown"});
     let wa = registry.witness(a.agent_id(), root.verifying_key_bytes()?, &ad)?;
     let wb = registry.witness(a.agent_id(), root.verifying_key_bytes()?, &bd)?;
     wa.refresh_roster().await?;
@@ -933,7 +929,7 @@ async fn mesh_case(size: usize) -> TestResult {
         .checkpoint;
     }
     scope.authority = registry.config.authority_binding_digest();
-    *registry.body.lock().map_err(|_| "body")? = serde_json::json!({"height":scope.checkpoint.height,"tip":scope.checkpoint.tip,"witness_epoch":0,"entries":entries,"freshness":"global_latest_unknown"});
+    *registry.body.lock().map_err(|_| "body")? = serde_json::json!({"height":scope.checkpoint.height,"tip":scope.checkpoint.tip,"entries":entries,"freshness":"global_latest_unknown"});
     {
         use gleanit_ewave::journal::{SEA_CHANGE_KIND, SeaChangeEvent, SeaDelta};
         let manifest = gleanit_ewave::ConscienceManifest::sign_with_root(&root, &[], &[], 100)?;
@@ -941,7 +937,6 @@ async fn mesh_case(size: usize) -> TestResult {
             kind: SEA_CHANGE_KIND.into(),
             schema_version: "ewave-conscience/v1".into(),
             actor: "system".into(),
-            epoch: 1,
             at_ms: 100,
             summary: "synthetic baseline".into(),
             deltas: vec![SeaDelta::DirectivesSigned {
@@ -1358,7 +1353,6 @@ async fn real_quic_delivers_root_members_epochs_without_exporting_original_agent
             kind: SEA_CHANGE_KIND.into(),
             schema_version: "ewave-conscience/v1".into(),
             actor: "system".into(),
-            epoch: 1,
             at_ms: 201,
             summary: "erase synthetic".into(),
             deltas: vec![SeaDelta::EntryRemove {

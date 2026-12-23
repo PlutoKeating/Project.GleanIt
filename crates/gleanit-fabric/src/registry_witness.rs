@@ -2,18 +2,16 @@
 mod append;
 pub mod discovery;
 mod object;
+use crate::ControlPlaneConfig;
 use crate::account::AccountMetadata;
-use crate::{ControlPlaneConfig, LeaseWitnessBackend, LeaseWitnessRecord};
 pub use append::AppendReceipt;
 use gleanit_crypto::{
-    DeviceIdentity, hex_encode,
+    DeviceIdentity,
     roster::{Checkpoint, RosterEntry, VerifiedRosterPrefix, verify_prefix},
 };
 use gleanit_types::{AgentId, DeviceId, GleanItError, Result};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
-    future::Future,
-    pin::Pin,
     sync::{Arc, RwLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -39,7 +37,7 @@ pub(crate) fn now() -> Result<u64> {
 /// A local owner-confirmed external anchor, never initialized from an HTTP response.
 pub trait RegistryPinStore: Send + Sync {
     fn load(&self, sub: &[u8; 32], agent: AgentId) -> Result<([u8; 32], Checkpoint)>;
-    /// Compare-and-swap the old root AND checkpoint before signing any lease request.
+    /// Compare-and-swap the old root AND checkpoint before trusting the new head.
     fn advance(
         &self,
         sub: &[u8; 32],
@@ -64,12 +62,10 @@ pub enum LocalMembership {
 pub struct RegistrySnapshot {
     pub entries: Arc<[RosterEntry]>,
     pub verified: Arc<VerifiedRosterPrefix>,
-    pub witness_epoch: u64,
     pub membership: LocalMembership,
 }
 
-/// A short-lived read-only view of a pinned, replayed roster. A lease grant alone
-/// never authorizes payload, and a standby device need not acquire the writer lease.
+/// A short-lived read-only view of a pinned, replayed roster.
 #[derive(Clone, Default)]
 pub struct VerifiedPeers(Arc<RwLock<Option<ExpiringRoster>>>);
 
@@ -123,21 +119,10 @@ struct AccessToken {
 struct Page {
     height: u64,
     tip: String,
-    witness_epoch: u64,
     entries: Vec<append::WireEntry>,
     freshness: String,
 }
 object::object_deserialize!(Page);
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Grant {
-    witness_at: u64,
-    device_id: DeviceId,
-    tip: String,
-    witness_epoch: u64,
-    expires_at: u64,
-    freshness: String,
-}
 
 async fn metadata<T: DeserializeOwned>(
     request: reqwest::RequestBuilder,
@@ -369,7 +354,7 @@ impl RegistryWitness {
         issued.as_ref().unwrap_or(config).stun_servers().to_vec()
     }
 
-    /// Refresh independently of any lease. Retain the verified floor even when
+    /// Refresh the pinned roster. Retain the verified floor even when
     /// this device was removed, but publish ordinary peer authority only if active.
     pub async fn refresh_roster(&self) -> Result<RegistrySnapshot> {
         let _guard = self.refresh_lock.lock().await;
@@ -399,7 +384,7 @@ impl RegistryWitness {
         }
         let mut log = Vec::new();
         let mut target = None;
-        let (checkpoint, witness) = loop {
+        let checkpoint = loop {
             let page: Page = self
                 .request(
                     self.http
@@ -418,10 +403,7 @@ impl RegistryWitness {
                 || head.height > 4096
                 || head.height < old.height
                 || head.tip.len() != 64
-                || page.witness_epoch > 9_007_199_254_740_991
-                || target
-                    .as_ref()
-                    .is_some_and(|(t, w)| t != &head || *w != page.witness_epoch)
+                || target.as_ref().is_some_and(|t| t != &head)
                 || page.entries.iter().any(|e| {
                     e.parent.len() != 64
                         || e.signature.len() != 128
@@ -435,9 +417,9 @@ impl RegistryWitness {
                 return Err(denied("invalid registry page"));
             }
             if log.len() as u64 == head.height {
-                break (head, page.witness_epoch);
+                break head;
             }
-            target = Some((head, page.witness_epoch));
+            target = Some(head);
         };
         let verified = verify_prefix(&self.sub, agent, &root, &old, &log)?;
         if verified.checkpoint != checkpoint || verified.epoch.get() < self.local_epoch {
@@ -464,94 +446,7 @@ impl RegistryWitness {
         Ok(RegistrySnapshot {
             entries: log.into(),
             verified: Arc::new(verified),
-            witness_epoch: witness,
             membership,
-        })
-    }
-
-    async fn claim(
-        &self,
-        agent: AgentId,
-        device: DeviceId,
-        expected: Option<u64>,
-        ttl: u64,
-    ) -> Result<LeaseWitnessRecord> {
-        if agent != self.agent || device != self.device.device_id() || !(1..=30000).contains(&ttl) {
-            return Err(denied("invalid lease request"));
-        }
-        let snapshot = self.refresh_roster().await?;
-        if snapshot.membership != LocalMembership::Active {
-            return Err(denied("device not active"));
-        }
-        let witness = snapshot.witness_epoch;
-        let checkpoint = &snapshot.verified.checkpoint;
-        if expected.is_some_and(|e| e != witness) {
-            return Err(denied("lease fence changed"));
-        }
-        let expires = now()?.checked_add(ttl).ok_or_else(unavailable)?;
-        let msg = format!(
-            "gleanit/lease/v1:{}:{agent}:{device}:{}:{witness}:{expires}",
-            hex_encode(&self.sub),
-            checkpoint.tip
-        );
-        let proof = hex_encode(&self.device.sign_bytes(msg.as_bytes())?);
-        let before_request = Instant::now();
-        let request = self
-            .http
-            .post(format!("{}/lease", self.base))
-            .bearer_auth(self.access()?.as_str())
-            .json(&serde_json::json!({
-                "device_id": device, "tip": checkpoint.tip, "expected_witness": witness,
-                "expires_at": expires, "signature": proof
-            }));
-        let grant: Grant = self.request(request, 4096).await?;
-        let at = now()?;
-        if grant.device_id != device
-            || grant.tip != checkpoint.tip
-            || grant.expires_at != expires
-            || before_request.elapsed()
-                >= Duration::from_millis(expires.saturating_sub(grant.witness_at).min(ttl))
-            || at >= expires
-            || Some(grant.witness_epoch) != witness.checked_add(1)
-            || grant.freshness != "witness_local_only"
-        {
-            self.withdraw()?;
-            return Err(denied("invalid lease receipt"));
-        }
-        Ok(LeaseWitnessRecord {
-            agent_id: agent,
-            holder_device_id: device.to_string(),
-            witness_epoch: grant.witness_epoch,
-            expires_at_ms: expires.try_into().map_err(|_| unavailable())?,
-            updated_at_ms: grant.witness_at.try_into().map_err(|_| unavailable())?,
-        })
-    }
-}
-type WitnessFuture<'a> = Pin<Box<dyn Future<Output = Result<LeaseWitnessRecord>> + Send + 'a>>;
-impl LeaseWitnessBackend for RegistryWitness {
-    fn acquire_lease<'a>(
-        &'a self,
-        agent: AgentId,
-        device: DeviceId,
-        expected: u64,
-        ttl: u64,
-    ) -> WitnessFuture<'a> {
-        Box::pin(self.claim(agent, device, (expected != 0).then_some(expected), ttl))
-    }
-    fn renew_lease<'a>(
-        &'a self,
-        agent: AgentId,
-        device: DeviceId,
-        witness: u64,
-        ttl: u64,
-    ) -> WitnessFuture<'a> {
-        Box::pin(self.claim(agent, device, Some(witness), ttl))
-    }
-    fn release_lease<'a>(&'a self, _: AgentId, _: DeviceId, _: u64) -> WitnessFuture<'a> {
-        Box::pin(async {
-            Err(denied(
-                "registry grants expire; no early release or Hub handoff",
-            ))
         })
     }
 }
@@ -643,8 +538,6 @@ mod tests {
         let agent = AgentId::new_v4();
         let dev = DeviceIdentity::generate(DeviceId::new_v4())?;
         let peer = DeviceIdentity::generate(DeviceId::new_v4())?;
-        let id = dev.device_id();
-        let pk = *dev.ed25519_public_key();
         let root = AccountRootKey::generate()?;
         let vk = root.verifying_key_bytes()?;
         let sub = [3; 32];
@@ -689,53 +582,30 @@ mod tests {
             net.local_addr().map_err(|_| unavailable())?
         );
         let server = async {
-            // Two successful calls, then signed revocation and a stale (otherwise valid) prefix.
-            for (i, height) in [1usize, 2, 3, 2].into_iter().enumerate() {
+            // Two growing prefixes, then signed revocation and a stale (otherwise valid) prefix.
+            for height in [1usize, 2, 3, 2] {
                 let (socket, line, empty) = receive(&net).await?;
                 assert!(line.starts_with(&format!("GET /api/agents/{agent}/roster?after=0 ")));
                 assert!(empty.is_empty());
                 let tip = &heads[height - 1].tip;
-                send(socket,json!({"height":height,"tip":tip,"witness_epoch":i,"freshness":"global_latest_unknown","entries":&chain[..height]})).await?;
-                if i < 2 {
-                    let (socket, line, data) = receive(&net).await?;
-                    assert!(line.starts_with(&format!("POST /api/agents/{agent}/lease ")));
-                    let p: Value = serde_json::from_slice(&data).map_err(|_| unavailable())?;
-                    assert_eq!(p.as_object().map(|o| o.len()), Some(5));
-                    assert_eq!(p["device_id"], json!(id));
-                    assert_eq!(p["tip"], json!(tip));
-                    assert_eq!(p["expected_witness"], json!(i));
-                    let expires = p["expires_at"].as_u64().ok_or_else(unavailable)?;
-                    let msg = format!(
-                        "gleanit/lease/v1:{}:{agent}:{id}:{tip}:{i}:{expires}",
-                        hex_encode(&sub)
-                    );
-                    verify_ed25519_signature(
-                        &pk,
-                        msg.as_bytes(),
-                        &hex_decode_fixed(
-                            "proof",
-                            p["signature"].as_str().ok_or_else(unavailable)?,
-                        )?,
-                    )?;
-                    send(socket,json!({"device_id":id,"tip":tip,"witness_epoch":i+1,"witness_at":now()?,"expires_at":expires,"freshness":"witness_local_only"})).await?;
-                }
+                send(socket,json!({"height":height,"tip":tip,"freshness":"global_latest_unknown","entries":&chain[..height]})).await?;
             }
             Ok::<(), GleanItError>(())
         };
         let requests = async {
             assert_eq!(
-                client
-                    .acquire_lease(agent, id, 0, 20000)
-                    .await?
-                    .witness_epoch,
-                1
+                client.refresh_roster().await?.membership,
+                LocalMembership::Active
             );
             assert_eq!(
-                client.renew_lease(agent, id, 1, 20000).await?.witness_epoch,
-                2
+                client.refresh_roster().await?.membership,
+                LocalMembership::Active
             );
-            assert!(client.renew_lease(agent, id, 2, 20000).await.is_err());
-            assert!(client.acquire_lease(agent, id, 0, 20000).await.is_err());
+            assert_eq!(
+                client.refresh_roster().await?.membership,
+                LocalMembership::Revoked
+            );
+            assert!(client.refresh_roster().await.is_err());
             assert_eq!(pins.load(&sub, agent)?.1, head);
             Ok::<(), GleanItError>(())
         };

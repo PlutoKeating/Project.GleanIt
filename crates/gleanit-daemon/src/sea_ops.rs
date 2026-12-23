@@ -17,7 +17,7 @@ use gleanit_ewave::{
     SerpentineGraph, SignalKind, SourceDeletionPlan, SourceDependency,
 };
 use gleanit_spine::{MaterializedMemory, MaterializedStore};
-use gleanit_types::{Epoch, GleanItError, Result};
+use gleanit_types::{GleanItError, Result};
 use uuid::Uuid;
 
 use crate::daemon::{DaemonMutableState, SEA_ACTOR_SYSTEM, save_graph_snapshot};
@@ -153,12 +153,11 @@ impl DaemonMutableState {
         glit_home: &Path,
         before: Conscience,
         actor: &str,
-        epoch: Epoch,
         summary: &str,
         now_ms: u64,
     ) -> Result<Option<u64>> {
         give_superseded_versions_their_own_ids(&mut self.conscience);
-        let seq = self.commit_sea(before, actor, epoch, summary, now_ms)?;
+        let seq = self.commit_sea(before, actor, summary, now_ms)?;
         let DaemonMutableState {
             ref mut persisted,
             ref graph,
@@ -174,11 +173,10 @@ impl DaemonMutableState {
         &mut self,
         glit_home: &Path,
         before: Conscience,
-        epoch: Epoch,
         summary: &str,
         now_ms: u64,
     ) -> Result<Option<u64>> {
-        self.finish_sea_write(glit_home, before, SEA_ACTOR_OWNER, epoch, summary, now_ms)
+        self.finish_sea_write(glit_home, before, SEA_ACTOR_OWNER, summary, now_ms)
     }
 
     fn insert_memory(&mut self, entry: MemoryEntry) -> Result<()> {
@@ -215,7 +213,6 @@ impl DaemonMutableState {
         about_user: bool,
         topic: Option<&str>,
         source: &str,
-        epoch: Epoch,
         now_ms: u64,
     ) -> Result<WrittenEntry> {
         self.remember_written_by(
@@ -225,7 +222,6 @@ impl DaemonMutableState {
             topic,
             source,
             SEA_ACTOR_OWNER,
-            epoch,
             now_ms,
         )
     }
@@ -239,7 +235,6 @@ impl DaemonMutableState {
         about_user: bool,
         topic: Option<&str>,
         source: &str,
-        epoch: Epoch,
         now_ms: u64,
     ) -> Result<WrittenEntry> {
         self.remember_written_by(
@@ -249,7 +244,6 @@ impl DaemonMutableState {
             topic,
             source,
             SEA_ACTOR_OWNER_EVIDENCE,
-            epoch,
             now_ms,
         )
     }
@@ -264,7 +258,6 @@ impl DaemonMutableState {
         topic: Option<&str>,
         source: &str,
         written_by: &str,
-        epoch: Epoch,
         now_ms: u64,
     ) -> Result<WrittenEntry> {
         let text = clean_text(text)?;
@@ -323,7 +316,7 @@ impl DaemonMutableState {
         }
         let mut written = written;
         written.audit_seq =
-            self.finish_sea_write(glit_home, before, written_by, epoch, "记下一条", now_ms)?;
+            self.finish_sea_write(glit_home, before, written_by, "记下一条", now_ms)?;
         Ok(written)
     }
 
@@ -334,10 +327,9 @@ impl DaemonMutableState {
         id: &str,
         text: &str,
         source: &str,
-        epoch: Epoch,
         now_ms: u64,
     ) -> Result<WrittenEntry> {
-        self.correct_written_by(glit_home, id, text, source, SEA_ACTOR_OWNER, epoch, now_ms)
+        self.correct_written_by(glit_home, id, text, source, SEA_ACTOR_OWNER, now_ms)
     }
 
     /// 用户原话提供了逐字证据，Agent 据此纠正并接替旧条目。
@@ -347,7 +339,6 @@ impl DaemonMutableState {
         id: &str,
         text: &str,
         source: &str,
-        epoch: Epoch,
         now_ms: u64,
     ) -> Result<WrittenEntry> {
         self.correct_written_by(
@@ -356,7 +347,6 @@ impl DaemonMutableState {
             text,
             source,
             SEA_ACTOR_OWNER_EVIDENCE,
-            epoch,
             now_ms,
         )
     }
@@ -369,7 +359,6 @@ impl DaemonMutableState {
         text: &str,
         source: &str,
         written_by: &str,
-        epoch: Epoch,
         now_ms: u64,
     ) -> Result<WrittenEntry> {
         let text = clean_text(text)?;
@@ -414,7 +403,7 @@ impl DaemonMutableState {
         }
         let mut written = written;
         written.audit_seq =
-            self.finish_sea_write(glit_home, before, written_by, epoch, "纠正一条", now_ms)?;
+            self.finish_sea_write(glit_home, before, written_by, "纠正一条", now_ms)?;
         Ok(written)
     }
 
@@ -424,10 +413,9 @@ impl DaemonMutableState {
         glit_home: &Path,
         id: &str,
         muted: bool,
-        epoch: Epoch,
         now_ms: u64,
     ) -> Result<WrittenEntry> {
-        self.set_muted_written_by(glit_home, id, muted, SEA_ACTOR_OWNER, epoch, now_ms)
+        self.set_muted_written_by(glit_home, id, muted, SEA_ACTOR_OWNER, now_ms)
     }
 
     /// 用户原话提供了逐字证据，Agent 据此停止或恢复主动召回。
@@ -436,17 +424,9 @@ impl DaemonMutableState {
         glit_home: &Path,
         id: &str,
         muted: bool,
-        epoch: Epoch,
         now_ms: u64,
     ) -> Result<WrittenEntry> {
-        self.set_muted_written_by(
-            glit_home,
-            id,
-            muted,
-            SEA_ACTOR_OWNER_EVIDENCE,
-            epoch,
-            now_ms,
-        )
+        self.set_muted_written_by(glit_home, id, muted, SEA_ACTOR_OWNER_EVIDENCE, now_ms)
     }
 
     fn set_muted_written_by(
@@ -455,7 +435,6 @@ impl DaemonMutableState {
         id: &str,
         muted: bool,
         written_by: &str,
-        epoch: Epoch,
         now_ms: u64,
     ) -> Result<WrittenEntry> {
         let before = self.conscience.clone();
@@ -476,7 +455,7 @@ impl DaemonMutableState {
         };
         let mut written = written;
         written.audit_seq =
-            self.finish_sea_write(glit_home, before, written_by, epoch, summary, now_ms)?;
+            self.finish_sea_write(glit_home, before, written_by, summary, now_ms)?;
         Ok(written)
     }
 
@@ -485,7 +464,6 @@ impl DaemonMutableState {
         &mut self,
         glit_home: &Path,
         id: &str,
-        epoch: Epoch,
         now_ms: u64,
     ) -> Result<Option<u64>> {
         if !self.conscience.memories.iter().any(|m| m.id == id) {
@@ -495,22 +473,7 @@ impl DaemonMutableState {
         self.conscience.memories.retain(|m| m.id != id);
         self.kernel.spine_mut().store_mut().delete_memory(id)?;
         let _ = self.graph.redact_entry(id, now_ms);
-        // 别的设备上的那一把钥匙也要删：记下来，下次联网时在 Hub 上删掉寄给所有设备的那一份。
-        crate::sea_sync::queue_remote_key_delete(
-            glit_home,
-            &gleanit_ewave::journal::entry_key_blob_name(
-                gleanit_ewave::journal::SeaLayer::Memory,
-                id,
-            ),
-        );
-        self.finish_sea_write(
-            glit_home,
-            before,
-            SEA_ACTOR_OWNER,
-            epoch,
-            "本人抹除了一条",
-            now_ms,
-        )
+        self.finish_sea_write(glit_home, before, SEA_ACTOR_OWNER, "本人抹除了一条", now_ms)
     }
 
     /// 按外部来源删除派生内容：先规划，再清往事，再清图，最后一次性落盘。
@@ -526,7 +489,6 @@ impl DaemonMutableState {
         source: &SourceDependency,
         sayit_key: Option<&SayItSourceKey>,
         removal: SayItTombstoneKind,
-        epoch: Epoch,
         now_ms: u64,
     ) -> Result<SourceEraseOutcome> {
         let plan = self.conscience.plan_source_deletion(source);
@@ -602,10 +564,7 @@ impl DaemonMutableState {
         }
         self.conscience = staged_conscience;
         outcome.audit_seq =
-            self.commit_sea(before, SEA_ACTOR_OWNER, epoch, "按来源删除派生内容", now_ms)?;
-        for blob in key_blobs {
-            crate::sea_sync::queue_remote_key_delete(glit_home, &blob);
-        }
+            self.commit_sea(before, SEA_ACTOR_OWNER, "按来源删除派生内容", now_ms)?;
         Ok(outcome)
     }
 
@@ -614,7 +573,6 @@ impl DaemonMutableState {
         &mut self,
         glit_home: &Path,
         id: &str,
-        epoch: Epoch,
         now_ms: u64,
     ) -> Result<()> {
         let before = self.conscience.clone();
@@ -640,7 +598,6 @@ impl DaemonMutableState {
             glit_home,
             before,
             SEA_ACTOR_SYSTEM,
-            epoch,
             "撤回了一次无法核对的纠正",
             now_ms,
         )
@@ -653,7 +610,6 @@ impl DaemonMutableState {
         glit_home: &Path,
         text: &str,
         source: &str,
-        epoch: Epoch,
         now_ms: u64,
     ) -> Result<Option<WrittenEntry>> {
         let text = clean_text(text)?;
@@ -684,7 +640,6 @@ impl DaemonMutableState {
             ..
         } = *self;
         let report = match arbiter.evaluate_proposals(
-            epoch,
             &[proposal],
             conscience,
             graph,
@@ -709,7 +664,6 @@ impl DaemonMutableState {
             glit_home,
             before,
             SEA_ACTOR_ARBITER,
-            epoch,
             "模型提出的一条低权威记忆",
             now_ms,
         )?;

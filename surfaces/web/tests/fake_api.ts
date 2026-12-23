@@ -79,7 +79,7 @@ export function fullFixture(): Fixture {
         { host: "claude-code", name: "Claude Code", connected: true, last_seen_ms: NOW },
         { host: "codex", name: "Codex", connected: false, last_seen_ms: NOW - 3 * DAY },
       ],
-      sync: { state: "synced", hub_url: "https://hub.example.invalid", devices: 3, last_synced_ms: NOW - 120_000 },
+      sync: { state: "synced", cloud_url: "https://hub.example.invalid", devices: 3, last_synced_ms: NOW - 120_000 },
     },
     self: {
       identity: [{ id: "id-name", label: "名字", text: "Ehecatl", layer: "ROOT", since_ms: NOW - 213 * DAY }],
@@ -195,9 +195,9 @@ export function fullFixture(): Fixture {
     devices: {
       this_device: { id: "dev-this", name: "书房的台式机", added_ms: NOW - 213 * DAY },
       devices: [
-        { id: "dev-this", name: "书房的台式机", added_ms: NOW - 213 * DAY, last_seen_ms: NOW, holds_control: true },
-        { id: "dev-old", name: "旧笔记本", added_ms: NOW - 200 * DAY, last_seen_ms: NOW - 47 * DAY, holds_control: false },
-        { id: "dev-laptop", name: "随身的笔记本", added_ms: NOW - 150 * DAY, last_seen_ms: NOW - 2 * HOUR, holds_control: true },
+        { id: "dev-this", name: "书房的台式机", added_ms: NOW - 213 * DAY, last_seen_ms: NOW },
+        { id: "dev-old", name: "旧笔记本", added_ms: NOW - 200 * DAY, last_seen_ms: NOW - 47 * DAY },
+        { id: "dev-laptop", name: "随身的笔记本", added_ms: NOW - 150 * DAY, last_seen_ms: NOW - 2 * HOUR },
       ],
       hub: { url: "https://hub.example.invalid", connected: true },
     },
@@ -221,7 +221,7 @@ export function freshFixture(): Fixture {
       counts: { core_values: 0, about_user: 0, memories: 0, muted: 0 },
       pending: { disclosures: 0, approvals: 0 },
       hosts: [],
-      sync: { state: "local-only", hub_url: null, devices: 1, last_synced_ms: null },
+      sync: { state: "local-only", cloud_url: null, devices: 1, last_synced_ms: null },
     },
     self: {
       identity: [],
@@ -251,7 +251,7 @@ export function freshFixture(): Fixture {
     hosts: { hosts: [] },
     devices: {
       this_device: { id: "dev-this", name: "书房的台式机", added_ms: NOW - HOUR },
-      devices: [{ id: "dev-this", name: "书房的台式机", added_ms: NOW - HOUR, last_seen_ms: NOW, holds_control: true }],
+      devices: [{ id: "dev-this", name: "书房的台式机", added_ms: NOW - HOUR, last_seen_ms: NOW }],
       hub: { url: null, connected: false },
     },
     audit: [],
