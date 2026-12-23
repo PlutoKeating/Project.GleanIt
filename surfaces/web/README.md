@@ -1,12 +1,12 @@
-# `surfaces/web` — 治理面（Web）
+# `surfaces/web`：网页版管理页
 
-GleanIt 唯一的自有界面在浏览器里的落地。它只做两件事：**看**和**签**。没有输入框，没有「和他聊聊」——想聊，去宿主。
+用来看他是谁、他记得什么，也能改往事、管设备。想和他聊天，打开编程工具。
 
-规范在 [`docs/GOVERNANCE_SURFACE.md`](../../docs/GOVERNANCE_SURFACE.md)：用户来这里要什么、三栏版面、每一页的结构、与守护进程的接口。视觉语言只有一份，在 [`packages/design-system`](../../packages/design-system)；这里不带任何样式，也不重述数值。
+规范在 [`docs/GOVERNANCE_SURFACE.md`](../../docs/GOVERNANCE_SURFACE.md)：用户来这里要什么、三栏版面、每一页的结构、与后台程序的接口。视觉语言只有一份，在 [`packages/design-system`](../../packages/design-system)；这里不带任何样式，也不重述数值。
 
 TypeScript（`strict`、`noUncheckedIndexedAccess`、无裸 `any`），原生 DOM，无框架，无远程依赖。页面由本机 `gleanitd` 同源托管，`glit open` 打开。
 
-导航旁的日月图标按钮在原页切换 `dark | morning`，默认深色；选择只保存在回环治理面的浏览器来源下，和官网互不影响。首屏脚本 `assets/theme.js` 在样式前恢复选择，并把旧命名空间里的 `light` 首次读取后迁移为 `morning`。晨光只替换调色变量，版式与控件几何保持不变；系统外观不会覆盖显式选择。字体与许可随包离线提供；背景是纯底色，没有光效层。
+导航旁的日月图标按钮在原页切换 `dark | morning`，默认深色；选择只保存在管理页的浏览器来源下，和官网互不影响。首屏脚本 `assets/theme.js` 在样式前恢复选择，并把旧命名空间里的 `light` 首次读取后迁移为 `morning`。晨光只替换调色变量，版式与控件几何保持不变；系统外观不会覆盖显式选择。字体与许可随包离线提供；背景是纯底色，没有光效层。
 
 配色、字体与字标按 eWave 产品家族定稿（见设计系统 README 的「产品家族统一」）：深色底 `#161827`、身份色 `#9097F5`，晨光底 `#F6F5F1`、身份色 `#4950C2`；Sora 加 Noto Sans SC（中文用系统里的 Noto）。导航顶上的品牌是「标志＋字标」：标志来自仓库根的 `design/brand/`，字标「Glean」身份色、「It」文字色。
 
@@ -16,9 +16,9 @@ TypeScript（`strict`、`noUncheckedIndexedAccess`、无裸 `any`），原生 DO
 npm --prefix surfaces/web ci
 npm --prefix surfaces/web run typecheck
 npm --prefix surfaces/web run test:unit   # vitest + jsdom
-npm --prefix surfaces/web run test:e2e    # Playwright：假守护进程 + 真 gleanitd 冒烟
+npm --prefix surfaces/web run test:e2e    # Playwright：假后台程序 + 真 gleanitd 冒烟
 npm --prefix surfaces/web run build       # → dist/
-npm --prefix surfaces/web run preview     # 构建并起假守护进程：http://127.0.0.1:43117
+npm --prefix surfaces/web run preview     # 构建并起假后台程序：http://127.0.0.1:43117
 ```
 
 - `build`：esbuild 打出 `dist/assets/app.js`；设计系统的 `styles.css` 连同字体打成 `dist/assets/styles.css` 与 `dist/assets/fonts/*`，构建时从 `morning` token 提取晨光调色变量；内部 CSS 选择器保留 `light` 渲染别名，持久化合同仍只有 `dark | morning`。`scripts/optics.js` 原样复制为 `dist/assets/optics.js`。`design/brand/gleanit-rounded.svg` 复制为 `dist/assets/favicon.svg`，页头标志与标签页图标共用。产物是纯静态文件，无内联脚本、无内联样式。
@@ -31,7 +31,7 @@ npm --prefix surfaces/web run preview     # 构建并起假守护进程：http:/
 
 | 栏 | 内容 |
 | --- | --- |
-| 左：导航 | 品牌名（回到总览）与八页的入口；有事在等的那一页旁有一个琥珀色信号词（「待签署」「未接上」「落后」或「N 处」），不用圆点。守护进程联系不上时，上方多一行状态词与下一步 |
+| 左：导航 | 品牌名（回到总览）与八页的入口；有事在等的那一页旁有一个琥珀色信号词（「N 处」「未接上」「落后」），不用圆点。后台程序联系不上时，上方多一行状态词与下一步 |
 | 中：正文 | 当前页。透明，与两侧栏用 1px 分隔线分开 |
 | 右：出处 | 当前选中条目的来历；没有选中时是这一页的一句话说明，永不留空 |
 
@@ -39,19 +39,19 @@ npm --prefix surfaces/web run preview     # 构建并起假守护进程：http:/
 
 | 视图 | 地址 | 结构 |
 | --- | --- | --- |
-| 总览 | `#/` | 居中的名字与「相处第 N 天」，其下三格：宿主、等你的事、同步 |
-| 他 | `#/self` | 核心价值的编号栅格、性情（小一级）、可展开证据链的变化时间线 |
+| 总览 | `#/` | 居中的名字与「相处第 N 天」，其下三格：工具、等你的事、同步 |
+| 他 | `#/self` | 名字与自述、核心价值的编号栅格、性情（小一级）、可展开证据链的变化时间线 |
 | 我 | `#/user` | 偏好与事实两栏对照；选中的一条就地展开三个动作 |
 | 我们 | `#/us` | 承诺的编号栅格；一根带下限线的横向刻度（全站唯一的滑杆） |
 | 往事 | `#/memories` | 主从：搜索、分段、分页的列表，和选中条目的全文、来历、生效时间与动作 |
-| 底线 | `#/baseline` | 编号的条款清单、签署条（全站唯一的白色主按钮）、只读的部署约束 |
-| 宿主 | `#/hosts` | 每个宿主一行四格：送核心、送往事、收信号、压缩后不丢 |
+| 底线 | `#/baseline` | 全部只读：他给自己立的，选中一条看何时立下、为什么；下面是自带的约束 |
+| 工具 | `#/hosts` | 每个编程工具一行四格：送核心、送往事、收信号、压缩后不丢 |
 | 设备 | `#/devices` | 这台设备与同步并排在最上；其余按最近在线排序，行末是吊销 |
 | 记录 | `#/audit` | 按天分组的时间线，每条一行：时间、动作、对象 |
 
-全站仅有的文本输入：往事搜索、改一条时的文本、底线的短题与短句、口令。
+全站仅有的文本输入：往事搜索、改一条时的文本、口令。没有白色主按钮。
 
-## 与守护进程的接口
+## 与后台程序的接口
 
 握手沿用本机会话：`POST /auth/local`（浏览器自带同源 `Origin`）取得会话令牌；之后每次调用是一次 `POST /rpc`，带 `Authorization: Bearer <token>`。
 
@@ -61,7 +61,7 @@ npm --prefix surfaces/web run preview     # 构建并起假守护进程：http:/
 // 成功
 {"kind": "sea_memories", "data": {"items": [], "next_cursor": null, "total": 0}}
 // 失败
-{"kind": "error", "data": {"code": "PASSPHRASE_REJECTED", "detail": "口令不对。"}}
+{"kind": "error", "data": {"code": "PASSPHRASE_MISMATCH", "detail": "口令不对。"}}
 ```
 
 十六个方法（十个读、六个写）的参数与载荷类型在 `src/api/types.ts`，类型化客户端在 `src/api/client.ts`。答复在进入界面之前逐字段解码（`src/api/decode.ts`）；形状不符时指出是哪个字段，界面显示「读取失败」而不是在渲染中途崩溃。会话令牌作废（401）时重新握手并重试一次。
@@ -87,7 +87,7 @@ npm --prefix surfaces/web run preview     # 构建并起假守护进程：http:/
 - 抹除与吊销用原生 `<dialog>`：焦点圈在里面，Esc 取消，关闭后回到触发它的按钮。
 - 颜色从不是唯一信号：身份色（沿用名冰蓝，已生效、已验证、通）与琥珀（需要你、是你说的、不通）总带着文字。
 
-## 假守护进程
+## 假后台程序
 
 `e2e/mock-daemon.mjs` 按契约应答十六个方法，静态托管 `dist`，供预览与 Playwright 使用。数据全部是合成的。写操作真的改变它内存里的数据并追加一条记录。
 
@@ -115,5 +115,5 @@ surfaces/web/
 │   ├── ui/{dom,format,marks,situation,dialog,announcer}.ts
 │   ├── views/{base,entry,overview,self,user,us,memories,baseline,hosts,devices,audit}.ts
 ├── tests/                  # vitest
-└── e2e/                    # Playwright、假守护进程、真守护进程冒烟
+└── e2e/                    # Playwright、假后台程序、真后台程序冒烟
 ```

@@ -1,45 +1,44 @@
-# Linux 治理面（`surfaces/linux`）
+# Linux 桌面版管理页（`surfaces/linux`）
 
-`gleanit-desktop` 是 GleanIt 在 Linux 上的原生治理面：GTK4 + 动态链接 `libadwaita-1`。
-它只做治理，不做聊天：没有对话输入框，也没有自建 agent 循环。
+`gleanit-desktop` 是管理页的 Linux 原生版本：GTK4 + 动态链接 `libadwaita-1`。页、动作与状态和网页版一致，规范见 [`docs/GOVERNANCE_SURFACE.md`](../../docs/GOVERNANCE_SURFACE.md)。
+
+它目前不在安装包里，需要从源码构建。平时用 `glit open` 打开网页版就够了。
 
 ## 1. 九页
 
 | 页 | 回答 |
 | --- | --- |
-| 总览 | 他在不在、在哪些宿主里、有没有事等你 |
-| 他 | 核心价值、性情、最近变化与独处时 |
+| 总览 | 有没有在运行、接了哪些编程工具、有没有事等你 |
+| 他 | 名字、自述、核心价值、性情、最近变化与独处时 |
 | 我 | 他记下的偏好与事实 |
-| 我们 | 共同承诺与迎合刻度 |
+| 我们 | 共同承诺，他更迎合谁 |
 | 往事 | 搜索、看来历、改、不主动提、抹除 |
-| 底线 | 写短句并输口令签署 |
-| 宿主 | Claude Code / Codex / OpenCode / DeepSeek Harness 四项接入检查 |
-| 设备 | 本机与其它设备、同步状态、吊销 |
+| 底线 | 只看：他给自己立的，和自带的约束 |
+| 工具 | Claude Code / Codex / OpenCode / DeepSeek Harness 四项接入检查 |
+| 设备 | 本机与其他设备、同步状态、吊销 |
 | 记录 | 按时间看每次写入 |
 
-页、动作与状态与 Web 治理面同构；视觉 token 来自 `packages/design-system`。左栏顶上的字标按产品家族规则：「Glean」身份色（深底 `#9097F5`、晨光 `#4950C2`）、「It」文字色，Sora 500，字距 -0.02em。
+`Ctrl+1` 到 `Ctrl+9` 切换页面，`Ctrl+R` 重读。
 
-标题栏的「晨光主题」改变本进程所有窗口（含 GTK 托盘菜单与对话框），选择以 `dark | morning` 保存在独立的桌面外观配置中，系统外观不会覆盖；旧 `light` 首次读取后改写为 `morning`。独立 StatusNotifier 项的菜单由系统面板绘制。
+视觉 token 来自 `packages/design-system`。标题栏的「晨光主题」改变本进程所有窗口，选择以 `dark | morning` 保存在独立的桌面外观配置中，不跟随系统外观。
 
-## 2. 数据路径
+## 2. 数据
 
-- 只经本机认证 IPC 调用守护进程的 `sea_*` 方法，绝不直接打开 `spine.sqlite`。
-- 守护进程在线时是薄客户端；离线时保留上次内容并停用写动作。
-- 窗口尺寸、最大化状态与上次停留页写在 `$XDG_CONFIG_HOME/gleanit-desktop/desktop.json`；
-  位置交给 Wayland/合成器，客户端不指定绝对坐标。
+- 只经本机认证通道调用后台程序的 `sea_*` 方法，不直接打开 `spine.sqlite`。
+- 联系不上后台程序时保留上次内容，停用写动作。
+- 窗口尺寸、最大化状态与上次停留页写在 `$XDG_CONFIG_HOME/gleanit-desktop/desktop.json`。
 
-## 3. 安装、构建与运行
+## 3. 构建与运行
 
-官方 Linux 安装器（install）会把桌面端放到 `~/.local/bin`，并写入 `.desktop` 桌面入口（`Icon=org.gleanit.Desktop`、`StartupWMClass=org.gleanit.Desktop`）；应用图标按 freedesktop hicolor 惯例装进 `${XDG_DATA_HOME:-~/.local/share}/icons/hicolor`：`scalable/apps/org.gleanit.Desktop.svg` 加 16/32/48/64/128/256/512 档 PNG（源在 `resources/icons/hicolor/`，由 `design/brand/build-icons.mjs` 生成并入库）。`--no-desktop` 两样都不写；`--uninstall` 一并删除。
 系统依赖：GTK 4.14+、动态链接 `libadwaita-1`（LGPL-2.1）。
 
 ```bash
 cargo build -p gleanit-desktop --release
-cargo install --path surfaces/linux --locked   # 可选：安装到 ~/.cargo/bin
 ./target/release/gleanit-desktop
+cargo install --path surfaces/linux --locked   # 可选：安装到 ~/.cargo/bin
 ```
 
-九页快捷键：`Ctrl+1` 到 `Ctrl+9` 切换页面，`Ctrl+R` 重读。
+桌面入口文件在 `resources/org.gleanit.Desktop.desktop`，图标在 `resources/icons/hicolor/`（由 `design/brand/build-icons.mjs` 生成并入库）。
 
 无头自检：
 
@@ -52,7 +51,7 @@ xvfb-run -a ./target/release/gleanit-desktop --self-test --home /tmp/gleanit-lin
 - 原生控件带 `GtkAccessible` 标签；颜色之外总有文字。
 - 抹除与吊销需要再次确认，并写明不可恢复。
 - 320px 窄窗与 200% 字号不裁切；键盘可达。
-- 屏幕阅读器实机走查（Orca/AT-SPI）仍待执行，见 `docs/ACCESSIBILITY_CHECKLIST.md`。
+- 屏幕阅读器实机走查（Orca/AT-SPI）还没有做，见 `docs/ACCESSIBILITY_CHECKLIST.md`。
 
 ## 5. 测试
 
@@ -60,4 +59,4 @@ xvfb-run -a ./target/release/gleanit-desktop --self-test --home /tmp/gleanit-lin
 xvfb-run -a cargo test -p gleanit-desktop
 ```
 
-覆盖 ELF 动态链接合规（`libadwaita-1` 必须动态链接以满足 LGPL-2.1）与无头 UI 契约。
+覆盖动态链接（`libadwaita-1` 必须动态链接以满足 LGPL-2.1）与无头 UI 契约。

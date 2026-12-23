@@ -1,17 +1,14 @@
-# GleanIt macOS 端（SwiftUI，最小治理外壳）
+# GleanIt macOS 端（SwiftUI）
 
-按 000 号铁律（不做自己的 agent harness），macOS 端不再有对话、输入框、三档窗口或流式泵。
-它只是一个说明窗口：「治理面在 Web 与 Linux 上；在终端运行 `glit open`」，外加一个
-「打开本机治理面」按钮（经 `PATH` 调用 `glit open`，失败时提示在终端运行）。
+一个说明窗口：写着「管理页在 Web 与 Linux 上；在终端运行 glit open」，有一个「打开本机管理页」按钮。按钮经 `PATH` 调用 `glit open`，找不到时提示在终端运行。它不读写任何数据，也不在发布的安装包里。
 
-- `Swift 6`（严格并发）+ `SwiftUI`，macOS 14+，无 WebView 套壳；
-- 不持有任何数据库或 IPC 句柄。
-- 外观取自 GleanIt 设计系统（`packages/design-system/tokens`）：默认深色，勾选「晨光主题」切换为暖白底与深墨色主按钮；重启保留在本应用内的选择。
+- Swift 6（严格并发）+ SwiftUI，macOS 14+。
+- 外观取自 `packages/design-system/tokens`：默认深色，可切换「晨光主题」，重启后保留选择。
+
+在 macOS 上构建和运行：
 
 ```bash
 cd surfaces/macos
 swift build
 swift run GleanItMac
 ```
-
-本端只在 CI 的 macOS 任务里编译验证。

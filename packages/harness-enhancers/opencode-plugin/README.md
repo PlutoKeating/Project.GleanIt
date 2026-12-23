@@ -14,14 +14,14 @@ OpenCode 会自己加载这个目录（入口是 TypeScript，由它直接运行
 | 会话里的第一次 `prompt` | `SessionStart` | 取回要送进去的核心 |
 | 每次 `prompt` | `UserPromptSubmit` | 取回相关往事，并把当前原话作为可引用的改动证据 |
 | 每次 `context`（含压缩） | — | 把核心与这一轮的往事放进 `system`，压缩丢不了 |
-| `tool.execute.before` | `PreToolUse` | 给我们的工具登记所属会话；拦下模型在命令行里调用 `glit hook` / `glit mcp` |
+| `execute.before` | `PreToolUse` | 给我们的工具登记所属会话；拦下模型在命令行里调用 `glit hook` / `glit mcp` |
 | `experimental.idle` | `Stop` | 回合结束 |
 
-工具经 `glit mcp --host opencode`。任何失败都放行；守护进程停了，OpenCode 照常能用，只是什么都不带。
-子代理会话与受管运行（带 `GLEANIT_MANAGED_RUN`）里插件什么都不做。
+工具经 `glit mcp --host opencode`。任何失败都放行；后台程序停了，OpenCode 照常能用，只是什么都不带。
+子代理会话与后台任务（带 `GLEANIT_MANAGED_RUN`）里插件什么都不做。
 
 OpenCode 的对话记录在 SQLite 里，回合结束时没有可核对的文件：以你名义的改动无法与对话记录核对时按「核对不了」处理（不撤回），
-仍然只能写到「关于我」这一层，并且模型在命令行里冒充宿主的调用已被拦下。
+仍然只能写到「关于我」这一层，并且模型在命令行里冒充 OpenCode 的调用已被拦下。
 
 ## 模板占位符
 

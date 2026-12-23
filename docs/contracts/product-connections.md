@@ -1,12 +1,11 @@
 # Product 连接管理与设备封存
 
-`gleanit-fabric::product_connections` 服务于持有 Agent 与设备令牌库的本机 daemon。
+`gleanit-fabric::product_connections` 服务于持有 Agent 与设备令牌库的本机后台程序。
 它用调用方交入的新鲜 Bearer 与持久化 operation key 管理产品连接，返回经过核对的元数据与独立的
 `Zeroizing` Product token。典型用途是超时后保留同一操作，向目标取回同一 generation 的结果。
 
 管理入口已经接到 CLI → master IPC → 独立 owner/业务 PKCE → 目标 HTTP → 本设备 vault。
 SayIt Product 数据 pull 已接 CLI、现有后台调度与 master IPC；JellIt 数据消费仍未接通。
-原 PAT / 专用 reader 入口硬停，不回退或迁移旧连接文件。
 
 ```sh
 glit sayit connect --projects project-a,project-b # 或显式 --all-projects
@@ -22,24 +21,24 @@ glit jellit disconnect --purpose behavior
 glit jellit cancel --purpose behavior
 ```
 
-daemon 必须已经运行，当前 Agent/root 必须有唯一已确认 owner pin。命令不接收 Agent 切换参数、
+后台程序 必须已经运行，当前 Agent/root 必须有唯一已确认 owner pin。命令不接收 Agent 切换参数、
 token 或 callback 参数。CLI 打开系统浏览器并从隐藏输入接收准确 callback；无浏览器则明确阻塞。
 交给平台启动器的 URL 只有一次性 loopback 地址；含 PKCE state 的授权 URL 经内存 redirect 发送，
 不进入 argv、stdout/stderr 或文件。没有安装系统 URI handler，授权者需要能取得该准确原生 callback。
 
 ## 本机管理状态
 
-- 每个 Agent 的三个用途分别有一个操作 gate；网络期间释放 daemon 全局 state 锁。
+- 每个 Agent 的三个用途分别有一个操作 gate；网络期间释放 后台程序 全局 state 锁。
 - `begin` 先设备密封 intent：Agent、root、owner hash、stable local ID、operation key、动作、
   prior ID/generation 和资源范围。待完成操作不能换 key、动作或范围。
 - 新 intent 的密封 `target_attempt` 为 `not_attempted`。浏览器不可用、用户否决或 OAuth 核身失败时，
   若尚未向产品目标尝试请求，`cancel` 可明确取消该新连接，再用正确范围重新 connect。
   cancel 经 master IPC 核对当前 pin 与完整 operation 引用，持久化 cancelled，保留 stable local ID；
   新 connect 才产生新 key。它不取消 rotate/revoke，也不删除 payload 或 token family。
-- 兑换业务 grant 并完成本地校验后，daemon **先提交** `may_have_reached_target`，然后才调用目标。
+- 兑换业务 grant 并完成本地校验后，后台程序 **先提交** `may_have_reached_target`，然后才调用目标。
   marker 提交失败时目标请求数为零。该 marker 表示可能触达目标，不表示已成功提交；进程中断、
   超时、丢响应和任何 HTTP 错误都不能把它降回 not_attempted，恢复必须继续原 key/intent。
-  当前 transport 的 403 分类不足以证明没有远端效果，因此本片不提供 HTTP 拒绝后的取消。
+  当前 transport 的 403 分类不足以证明没有远端效果，因此不提供 HTTP 拒绝后的取消。
 - owner 请求 `openid` 并经固定 `/userinfo` 核身；独立业务 PKCE 仅请求精确 purpose scopes，
   两者使用 `gleanit-runtime` 与 `xyz.causally.gleanit://auth`。不请求 audience/offline_access，
   不持久化 code/verifier/access/refresh。decoded 业务 claims 只用于拒绝不同 subject 或 scope。
@@ -131,7 +130,7 @@ token 或 callback 参数。CLI 打开系统浏览器并从隐藏输入接收准
 SayIt gone 必须精确为 `{error:"connection_gone",message:"Connection gone"}`；
 JellIt 必须精确为 `{detail:"connection_gone"}`，不能带未知字段。
 它们只在固定目标的管理操作响应上识别，依赖目标在返回该代码之前验证 Bearer。
-`ConnectionGone` 不触发数据删除或自动 replacement create；daemon 停用并清理精确 token family。
+`ConnectionGone` 不触发数据删除或自动 replacement create；后台程序 停用并清理精确 token family。
 所有错误只有静态分类，不保存或格式化 reqwest/serde 原始错误、URL 或原始 body。
 
 ## 验证入口
@@ -150,7 +149,7 @@ bash scripts/tests/docs_links.test.sh
 单测用真实 reqwest 与 loopback TCP 捕获请求、返回 producer-shaped JSON 和 chunked/截断响应。
 负例覆盖错字段、缺失 null 范围、错代次、过期/单位错、跨 key replay、redirect 不泄露凭据、超限、超时重试保留 key。
 rustdoc compile-fail 覆盖全部四种 secret-bearing 类型的 Debug / Clone / Serialize / Deserialize 禁用。
-daemon 集成测试使用真实 IPC/reqwest/SQLite、PTY 隐藏输入及浏览器启动器替身，覆盖 CLI deny/accept、
+后台程序 集成测试使用真实 IPC/reqwest/SQLite、PTY 隐藏输入及浏览器启动器替身，覆盖 CLI deny/accept、
 同 key 重启恢复、事务中断、精确撤销及 canary 扫描。浏览器/issuer/Product 均为隔离合成 fixture；
 没有连接生产服务，没有实际用户账号授权或真实桌面浏览器验收。
 
@@ -184,8 +183,7 @@ UP 的非 loopback veth。按 `-j 1` 串行构建并监控空间。默认构建�
 - me/changes/snapshot/ack 的 401/403 都持久标记当前代 needs_reauth、保留已提交数据；旧结果不能污染新 binding。
   重新授权方可继续，不能以授权失败伪报拉取成功。
 
-两组原 29 项测试中，23 项数据/结构行为保留、2 项按新 owner/provenance 合同改写、4 项纯历史迁移取消，
-取消不计通过。所有 Product E2E 凭据均经真实 Begin/Authorize、HTTP 和 vault 发布，未伪造 Active 或直接写 token。
+所有 Product E2E 凭据均经真实 Begin/Authorize、HTTP 和 vault 发布，未伪造 Active 或直接写 token。
 测试入口必须显式启用 feature（默认 workspace 不包含这些 required-feature 目标）：
 
 ```sh
@@ -193,9 +191,9 @@ cargo test -p gleanit-daemon --features product-test-support --test sayit_pull -
 cargo test -p gleanit-fabric --features product-test-support --test sayit_read_contract
 ```
 
-CI 分别核对 suite 最小计数，禁止隐藏成零测试成功。真实 Worker/D1/JWT issuer、生产账号与桌面授权未在合成 loopback 验收内。
+运行后核对实际执行的测试数，零个测试不算通过。真实 Worker/D1/JWT issuer、生产账号与桌面授权未在合成 loopback 验收内。
 
-CLI `glit sayit pull [--home DIR]` 只向选定的已运行 daemon 发送 SayItPull，不接收 token、origin 或项目参数。
+CLI `glit sayit pull [--home DIR]` 只向选定的已运行 后台程序 发送 SayItPull，不接收 token、origin 或项目参数。
 成功输出 connected/added/updated/erased/cursor/rebuilt/needs_confirmation 计数摘要；错误映射 IPC code，
 非零退出且不打印成功摘要。真实 glit 子进程测试覆盖显式 --home 优先于隔离环境、无 --home 使用环境、
 实际 graph/cursor/ack、四类接口的 401/403、needs_reauth 零追加请求、非法参数与 JellIt pull 零请求。

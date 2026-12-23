@@ -2,7 +2,7 @@
 
 GleanIt 的静态官网。Pages 提供官网和安装脚本；发行接口由 release-kit 服务提供。用户命令统一为 `glit`，发行资产为 `gleanit-*`。
 
-首页先说明接入现有 AI 工具的收益，以标明的示例展示偏好与项目背景如何在下次对话中使用；下载与安装页按“选频道 → 安装 → 确认工具接入”组织。安装命令默认 stable，preview 需明确切换；平台验证范围单列，不把 CI 产物当作实机或所有工具接入验收。
+首页先说明接入现有 AI 工具的收益，以标明的示例展示偏好与项目背景如何在下次对话中使用；下载与安装页按“选频道 → 安装 → 确认工具接入”组织。安装命令默认 stable，preview 需明确切换；各平台验证到什么程度单独列出。
 
 ## 结构
 
@@ -21,7 +21,7 @@ GleanIt 的静态官网。Pages 提供官网和安装脚本；发行接口由 re
 
 唯一的视觉语言是 `../packages/design-system`，配色、字体与字标按 eWave 产品家族定稿：深色底 `#161827`、文字 `#E9E7F2`、身份色 `#9097F5`；晨光底 `#F6F5F1`、墨 `#1B1A17`、身份色 `#4950C2`；Sora 加 Noto Sans SC。官网不另存副本：
 
-所有页面共用页首的亮点、下载、语言直链和日/月按钮。官网默认深色，按钮原地切换 `dark | morning`；中英文页面共享 `gleanit.website.theme` 下的选择，与回环治理面和 GTK 配置互不影响，系统外观不覆盖显式选择。`vite.config.ts` 仅取共享晨光样式的调色变量，保留深色版式，不影响其他应用。页脚的 About Us、Terms & Conditions、Privacy Policy 分别指向本语言的 `/about`、`/terms`、`/privacy` 页面。
+所有页面共用页首的亮点、下载、语言直链和日/月按钮。官网默认深色，按钮原地切换 `dark | morning`；中英文页面共享 `gleanit.website.theme` 下的选择，与管理页和 GTK 配置互不影响，系统外观不覆盖显式选择。`vite.config.ts` 仅取共享晨光样式的调色变量，保留深色版式，不影响其他应用。页脚的 About Us、Terms & Conditions、Privacy Policy 分别指向本语言的 `/about`、`/terms`、`/privacy` 页面。
 
 - 样式：`app/root.tsx` 直接引入设计系统的 `styles.css`（tokens 与全部 `.gleanit-*` 组件）。
 - 字体与光学脚本：构建时由 Vite 从设计系统目录取进产物，`postbuild` 逐字节比对。
@@ -72,7 +72,7 @@ npm run test:pages
 
 本地检查 Pages 响应头与跨域下载时，从仓库外的空目录运行 `npx wrangler@4.170.0 pages dev /绝对路径/website/pages-build/client`。
 
-下载页、安装命令与 canonical 均使用 `gleanit.plutokeating.beer`。页面只读该域的 `/api/version`（选 preview 时加 `?channel=preview`），默认 stable；stable 缺某个架构的包时由服务端补位 preview，页面显示补位原因和实际版本。每个包显示版本、日期、大小、截短的 SHA-256（完整值在 title）与 `/dl/gleanit-<版本>.SHA256SUMS[.sig]` 链接；下载链接只接受同源 `/dl/<文件名>`。失败显示重试，不访问其他发行源。正式域的 `/install` 由 Pages 提供：`postbuild.mjs` 从 `../scripts/install.sh` 直接复制到 `pages-build/client/install`，无需提交生成文件。上线前须完成[发行联合验收](../docs/RELEASE.md#发行联合验收)，确保 `glit` 安装包、安装器和发行 reader 同时可用；本地构建不表示已切换线上服务。
+下载页、安装命令与 canonical 均使用 `gleanit.plutokeating.beer`。页面只读该域的 `/api/version`（选 preview 时加 `?channel=preview`），默认 stable；stable 缺某个架构的包时由服务端补位 preview，页面显示补位原因和实际版本。每个包显示版本、日期、大小、截短的 SHA-256（完整值在 title）与 `/dl/gleanit-<版本>.SHA256SUMS[.sig]` 链接；下载链接只接受同源 `/dl/<文件名>`。失败显示重试，不访问其他发行源。正式域的 `/install` 由 Pages 提供：`postbuild.mjs` 从 `../scripts/install.sh` 直接复制到 `pages-build/client/install`，无需提交生成文件。上线前按[发版手册](../docs/RELEASE.md)验收，确保 `glit` 安装包、安装器和发行 reader 同时可用；本地构建不表示已切换线上服务。
 
 ### 构建参数
 

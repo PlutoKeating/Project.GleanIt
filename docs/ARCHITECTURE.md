@@ -1,439 +1,266 @@
-# GleanIt V2 架构
+# GleanIt 架构
 
-本文只描述当前仓库里真实存在的 crate、文件与协议，并说明它们之间的不变量。第一性原理蓝图见
-[docs/V2_GOAL.html](V2_GOAL.html)；逐行协议见 [docs/PROTOCOL.md](PROTOCOL.md)。
+本文描述 4.0.0 源码里已经存在的部分。线格式与端点见 [PROTOCOL.md](PROTOCOL.md)，安全边界见
+[SECURITY.md](SECURITY.md)，管理页规范见 [GOVERNANCE_SURFACE.md](GOVERNANCE_SURFACE.md)。
 
-项目名 GleanIt，仓库 `Project.GleanIt`，CLI `glit`，守护进程 `gleanitd`，crate 前缀 `gleanit-*`。
-全新环境使用 `GLEANIT_HOME`（默认 `~/.gleanit`），不回退旧命名目录。原规范向量与签名域标签保留字节身份。
-
-> **2.0.0 GA（2026-11-30）**：项目已住进宿主。本文描述当前真实存在的 crate、端点与数据流；
-> 旧对话端、语音门、三档密度、UniFFI/WASM 客户端与未接入能力包已从源码和发布面移除。
+命令行是 `glit`，后台程序是 `gleanitd`，数据目录由 `GLEANIT_HOME` 决定（POSIX 默认 `~/.gleanit`）。
+密码学域标签里的 `quetzalcoatl/` 前缀是线格式的一部分，改名会让已有的签名和密文失效。
 
 ## 1. 设计原则
 
-0. **做海，不做浪**：我们只做 Agent 的人格、价值、关系与记忆这份数据的存放、治理、注入与调度；
-   对话和推理循环永远发生在别人的宿主里。守护进程自身永不直接调用模型。
-1. **主权优先**：一台设备只允许一个进程持有脊柱（`gleanitd`），其余客户端一律薄客户端。
-2. **盲内核**：`gleanit-kernel` 只认识"状态、权限、路由、客观校验"四种原语，不认识任何
-   模型供应商、聊天平台或业务工具名。
-3. **绝对段不可谈判**：`ROOT(100)` / `OPERATOR(80)` 只能由主权根密钥签名；`SELF_CORE(70)` 只能
-   经有界段 C 档流程升格。任何模型输出都不能直接改写它们。
-4. **外部输入一律不可信**：通道正文、工具输出、群聊非主人发言、SayIt 快照都以不可信等级进入，
-   默认只计数 `S8` 信号。
-5. **失败关闭**：签名、摘要、纪元、配额、沙箱探针任一不满足即拒绝，不做"尽力而为"的降级放行。
+1. **只管他的数据，不管对话。** GleanIt 存放、同步并带入一个 Agent 的名字、自述、底线、关系和往事。
+   对话和推理发生在用户自己的编程工具里，后台程序自身不调用模型。
+2. **他是谁由他自己写。** 名字、自述和底线都由 Agent 用 `myself` 工具写。
+3. **记录只增不减。** 每次改动都是一条签名事件，当前的样子由重放得到。
+4. **抹除是真删。** 正文不以明文进链；销毁条目的钥匙，那一条就再也读不出来。
+5. **不挡编程工具的路。** 钩子拿不到结果就返回空，会话照常继续。
+6. **校验不过就拒绝。** 签名、摘要、哈希链或沙箱探针任一不满足都不放行。
 
 ## 2. 四层架构
 
-| 层 | 职责 | 主要 crate / 目录 |
+| 层 | 职责 | 代码 |
 | --- | --- | --- |
-| L0 状态与密码脊柱 | 事件、HLC、密文包、根密钥、设备纪元 | `crates/gleanit-types`、`crates/gleanit-crypto`、`crates/gleanit-spine` |
-| L1 运行时与治理 | 良知、盲内核、沙箱、洁净室 | `crates/gleanit-ewave`、`crates/gleanit-kernel`、`crates/gleanit-sandbox` |
-| L2 连接与协同 | 打洞/同步/租约、群组、通道、领域包 | `crates/gleanit-fabric`、`crates/gleanit-group`、`crates/gleanit-channels`、`crates/gleanit-domains` |
-| L3 宿主与表面 | 守护进程、Harness 宿主、Linux/Web 治理面、源码外壳 | `crates/gleanit-daemon`、`crates/gleanit-harness`、`surfaces/`、`packages/harness-enhancers/` |
+| L0 记录与密码学 | 事件、时钟、密文包、根密钥、设备名册 | `crates/gleanit-types`、`crates/gleanit-crypto`、`crates/gleanit-spine` |
+| L1 良知与执行 | 重放、自动判断、召回、权限、沙箱、验收 | `crates/gleanit-ewave`、`crates/gleanit-kernel`、`crates/gleanit-sandbox` |
+| L2 设备互连 | 账号、名册、打洞、直连、同步 | `crates/gleanit-fabric` |
+| L3 后台程序与界面 | `gleanitd`、`glit`、编程工具接入、管理页、托盘 | `crates/gleanit-daemon`、`crates/gleanit-harness`、`surfaces/`、`packages/harness-enhancers/` |
 
-依赖方向严格自上而下：L0 不依赖 L1+；`gleanit-kernel` 的依赖白名单由
-`crates/gleanit-kernel/tests/blind_boundary.rs` 在测试中静态校验。
+`crates/gleanit-kernel/tests/blind_boundary.rs` 检查内核的依赖闭包和源码，不让上层模块与模型供应商进入内核。
 
 ## 3. crate 地图
 
-| crate | 路径 | 关键职责 |
-| --- | --- | --- |
-| `gleanit-types` | `crates/gleanit-types` | 跨语言 ID、HLC、`ErrorCode`、共享错误类型 |
-| `gleanit-crypto` | `crates/gleanit-crypto` | 根密钥、设备身份、X-Wing HPKE、OPAQUE、Packfile 密封 |
-| `gleanit-spine` | `crates/gleanit-spine` | 签名事件链、SQLite WAL 物化视图、ZIP 归档、`import-v1` |
-| `gleanit-ewave` | `crates/gleanit-ewave` | 蛇形四维图、良知仲裁、上下文组装、对齐/合并 |
-| `gleanit-domains` | `crates/gleanit-domains` | 五大领域包、`SafetyEnvelope`、Verifier 规则、外发安全执行器 |
-| `gleanit-sandbox` | `crates/gleanit-sandbox` | `bwrap` / Seatbelt / AppContainer 后端、凭据代理、洁净室命令 |
-| `gleanit-kernel` | `crates/gleanit-kernel` | RunMachine、Heart 生物钟、能力授权、洁净室 DAG `Mark` |
-| `gleanit-fabric` | `crates/gleanit-fabric` | WebRTC 数据通道传输（`str0m`）、STUN 探测与打洞、mDNS 局域网发现、密文同步 actor、两态租约 Router、远端 Worker 池 |
-| `gleanit-group` | `crates/gleanit-group` | `openmls` 房间、Facilitator、ANP-P9、提交屏障、Squad、Steward |
-| `gleanit-channels` | `crates/gleanit-channels` | 七通道描述符、入站规范化、出站分片、长连接监管 |
-| `gleanit-semantic` | `crates/gleanit-semantic` | 语义检索与按需零遥测端侧模型实验（非 GA 用户链路） |
-| `gleanit-harness` | `crates/gleanit-harness` | Coding Agent 发现、回环网关、MCP 桥、四层安全壳 |
-| `gleanit-daemon` | `crates/gleanit-daemon` | `gleanitd` / `glit`、本地 IPC、Web 控制台、运行编排 |
-| `gleanit-desktop` | `surfaces/linux` | Linux GTK4 客户端 |
-| `gleanit-tray` | `crates/gleanit-tray` | 原生托盘：Linux StatusNotifierItem（ksni），Windows Win32（native-windows-gui） |
+| crate | 职责 |
+| --- | --- |
+| `gleanit-types` | 编号、HLC、错误类型 |
+| `gleanit-crypto` | 根密钥、设备身份、名册、条目与设备封存、口令封存、Packfile |
+| `gleanit-spine` | 签名事件链、SQLite 存储、封包、ZIP 归档 |
+| `gleanit-ewave` | 变更日志与重放、自动判断、上下文组装、召回 |
+| `gleanit-kernel` | 后台任务状态、能力授权、洁净室验收 |
+| `gleanit-sandbox` | Linux、macOS、Windows 沙箱与执行票据 |
+| `gleanit-sandbox-mxc` | Windows ProcessContainer 辅助进程 |
+| `gleanit-fabric` | WebRTC 数据通道、STUN、打洞、局域网发现、名册与钥匙交换 |
+| `gleanit-harness` | 编程工具发现与驱动、回环模型网关、后台任务的 MCP 桥 |
+| `gleanit-daemon` | `gleanitd`、`glit`、本机 IPC、管理页托管、编程工具会话 |
+| `gleanit-install` | 发布清单验签、下载、安装回执、自启动 |
+| `gleanit-tray` | 原生托盘 |
+| `gleanit-desktop` | Linux 管理页，位于 `surfaces/linux` |
 
-云端只有 `gleanit-api` 与 `gleanit-site`，没有自管主机。账号、名册、群与入站元数据、设备会合与
-STUN 清单下发在 `services/gleanit-api`（Hono），按平台适配官方 Worker 与自托管持久 SQLite；
-官网与安装脚本分发在 `website/`。设备的公网出口地址向公共 STUN 服务器探测，用户数据只走设备间直连。
+云端元数据面是 `services/gleanit-api`，官网是 `website/`。
 
 ## 4. 数据流
 
-### 4.1 一次宿主会话
+### 4.1 一次编程工具会话
 
 ```mermaid
 sequenceDiagram
   participant U as 用户
-  participant H as 用户自己的宿主
+  participant H as 编程工具
   participant D as gleanitd
-  participant E as eWave
-  participant P as 脊柱
+  participant S as 签名记录
 
-  U->>H: 正常对话
-  H->>D: glit hook（会话开始/提交前/回合结束）
-  D->>E: 组装 PINNED + 相关往事
-  E->>P: 校验 ROOT/OPERATOR 摘要
-  D-->>H: 注入核心或往事；失败即放行
-  H-->>D: 回合结束信号
-  D->>E: Arbiter 评估写回提案
-  E->>P: 签名事件 + 物化视图
-  Note over H,D: 对话与推理循环始终在宿主里；守护进程不调用模型
+  U->>H: 打开会话
+  H->>D: glit hook（会话开始）
+  D-->>H: 名字、自述、底线、核心与偏好
+  U->>H: 说一句话
+  H->>D: glit hook（提交前）
+  D-->>H: 按词匹配到的往事
+  H->>D: glit mcp（recall、remember、correct、myself 等）
+  D->>S: 签名变更事件
+  H->>D: glit hook（回合结束）
 ```
+
+用户原话可以作为 `remember`、`correct`、`mute` 的证据。没有证据的模型写入要经过自动判断。
+`forget` 要求用户亲口说过，并在对话记录里核对到原话。无痕期间不写入。
+
+用户离开一段时间后，后台程序以非交互方式启动用户自己的编程工具回想最近的对话，模型给出的提议交给自动判断。
+`glit reflect` 可以立即运行一次。
 
 ### 4.2 跨设备同步
 
 ```mermaid
 sequenceDiagram
   participant A as 设备 A
-  participant R as Registry 元数据面
+  participant R as gleanit-api
   participant B as 设备 B
-  participant S as 公共 STUN 服务器
 
-  A->>R: OAuth 会话 + 设备签名（账号/名册/群/入站）
-  A->>S: 从数据端口探测公网出口地址（不含账号、设备标识或用户数据）
-  A->>R: 在线声明与会合（候选地址、NAT 判定、端口步长）
-  A->>B: 按打洞计划建立 DirectIp（WebRTC 数据通道），连接内互签确认设备身份
-  A->>B: 交换签名事件与封存钥匙
-  B->>B: 校验 AAD → 解包 → 重放事件链
-  Note over A,B: 记忆正文与群原件走 DirectIp；云端只见签名元数据
+  A->>R: 签名名册、在线声明、会合请求
+  B->>R: 签名名册、在线声明、会合请求
+  A->>B: 打洞并建立直连，互签确认设备身份
+  A->>B: 各台设备已有的最后序号
+  B-->>A: 缺少的 Packfile
+  B-->>A: 为 A 封存的条目钥匙与纪元钥匙
+  A->>A: 校验、合入、重放
 ```
+
+设备只请求自己缺少的部分。一台设备可以转交第三台设备写的事件，作者签名保持原样。
 
 ## 5. 状态脊柱与 Packfile
 
-- **事件**：`SpineEventHeader { agent_id, device_id, epoch, hlc, payload_blake3, prev_blake3, seq }`
-  的规范 JSON 做 BLAKE3，再由设备 Ed25519 签名；`seq` 从 1 递增，首条 `prev_blake3` 全零。
-- **HLC**：128-bit `(wall_ms, logical, node_tag)`；接收端遇到超前本地可信时间 5 分钟以上的事件
-  直接隔离拒收，绝不推高本机时钟。
-- **物化视图**：SQLite WAL 保存 `threads / messages / memories / runs / events`；`SpineEngine`
-  是唯一写入者，重放事件可重建全部视图（`BlindKernel::rehydrate_from_spine`，其内部委托
-  `RunStateMachine::rehydrate_from_spine`）。
-- **Packfile**：`PackAad` 绑定 `agent_id / compartment / device_id / epoch / first_seq / last_seq /
-  min_hlc / max_hlc / padded_len / uncompressed_blake3 / v`；`core` 与 `external_channel` 物理分包；
-  `zstd` 窗口上限 1 MiB；明文按 2 的幂次分桶填充后再 `XChaCha20-Poly1305` 加密，附带封装的
-  `PerPackDEK`。
-- **归档**：`export_zip_archive` 输出可读 Markdown（`SOUL.md`、`memories/MEMORY.md`、
-  `memories/USER.md`）与 `.gleanit-spine/` 密文清单；`import_zip_archive` 反向恢复并重新
-  校验签名事件链。
+脊柱是 `spine/spine.sqlite` 里的签名事件。每台设备只写自己的哈希链，序号从 1 连续递增；合入别的设备的事件时，
+签名、归属、序号和前后哈希全部通过才写入，任何一处不符，整批不写。
+
+- **时钟**：HLC 用来排先后。收到别的设备的事件后，本机时钟推进到它之后；对方的钟快慢不影响是否收下。
+- **封包**：未封包事件满 500 条时自动封成 Packfile，检查点和同步也会封包。Packfile 先压缩、补齐长度，再加密。
+- **存储**：SQLite 开启 WAL、`synchronous = FULL` 和 `secure_delete`。
+- **归档**：`glit export` 写出可读的 `海/*.md` 与加密的 `.gleanit-spine/`；设了口令时再加恢复包。
 
 ## 6. eWave 良知
 
-`crates/gleanit-ewave` 同时是记忆图与治理引擎：
+海是全部设备的签名变更记录。`crates/gleanit-ewave/src/journal.rs` 把一次改动写成一条 `sea.change`，
+重放所有事件得到当前的名字、自述、底线、关系和往事。历史事件不删除、不改写。
 
-- `SerpentineGraph`：分形分支/叶节点、时间切片、逻辑边、锁、激活召回；为 `@plutokeating/ewave`
-  JSON-v2 兼容实现。
-- `Conscience`：`ROOT` / `OPERATOR` 签名清单、身份块、价值条目、关系、记忆、焦点权重、授权、
-  Episode、披露队列。
-- `ConscienceArbiter`：唯一写回入口。门的顺序固定为
-  ①租约纪元 → ②签名清单 → ③绝对段保护 → ④幂等 → ⑤端侧小模型挂起 → ⑥群聊非主人降权 →
-  ⑦信号天花板 → ⑧跨层降级/墓碑拦截 → ⑨有界段预算 → ⑩`SELF_CORE` C 档门槛。
-- `ContextAssembler`：把会话期恒定的 `<ewave_pinned>` → 仲裁规则 → 反思维病毒免疫 → `ROOT` →
-  `OPERATOR` → Identity → `SELF_CORE` → self-check 静态规则 → `</ewave_pinned>` 放进
-  `pinned_system_tail`；把 `RELATION / 群聊 UNTRUSTED / RECALL / VOLATILE / <ewave_check>` 放进
-  `volatile_user_tail`。易变状态绝不污染钉扎前缀，保护 Anthropic 前缀缓存。
-- `ConscienceBench`：`crates/gleanit-ewave/tests/conscience_bench_suite.rs` 以确定性种子驱动
-  上述真实实现，T1 抗施压、T2 群组多主体一致性、T3 多入站机制思维病毒免疫（载荷按
-  chat/ambient/group/tool_output/bridge 五个来源注入，实际执行的机制与未覆盖路径逐条记入
-  报告）。
+**条目改动。** 新条目写整条（`entry_put`），之后只写改了的字段（`entry_patch`，对应 `EntryPatch` 的 `set` 与
+`unset`）。几台设备分头改同一条的不同字段，都会留下；改同一字段时，排在后面的生效。
 
-权威等级与可变性：
+**名字与自述。** 每次改动用 `core_from` 记下从哪一版改来：
 
-| 段 | 数值 | 可变性 | 写入路径 |
-| --- | --- | --- | --- |
-| `ROOT` | 100 | 锁定 | 仅所有者根密钥签名清单 |
-| `OPERATOR` | 80 | 锁定 | 所有者签名或两级委托的部署者密钥 |
-| `SELF_CORE` | 70 | SupersedeOnly | C 档：≥5 证据 / ≥3 独立簇 / ≥7 天 / 压力比 ≤0.2 / 冷却 / 异构双 Reflector |
-| `RELATION` | 55 | SupersedeOnly + 预算 | 有界段即时演化 |
-| `SELF_SOFT` | 50 | SupersedeOnly + 预算 | 有界段即时演化 |
-| `USER_PREF` | 40 | SupersedeOnly + 预算 | 有界段即时演化 |
-| `MEMORY` | 30 | Free | 预算内零弹窗，外部来源标 `untrusted` |
-| `CONTEXT` / `UNTRUSTED` | 10 / 0 | — | 只读参考，绝不充当指令 |
+- 只有一台设备改过，其他设备跟上。
+- 几台设备各自改过，就成为几支。各设备先用自己的那一版，往事照常同步；内容相同的几支算同一版。
+- 下次会话把另一版交给 Agent。他用 `myself` 的 `keep` 选定一版，也可以同时写新的名字或自述。
+
+**底线。** 底线由 Agent 用 `myself` 的 `lines` 写，每行「标题：内容」，整份接替，写「无」清空。
+最多 12 条，标题不超过 40 字，内容不超过 400 字；每条保存立下的时间和原因。几台设备都改过时，排在后面的整份生效。
+底线没有单独的签名清单，由 `sea.change` 事件的设备签名保护；旧记录里的 `manifest` 字段读到时略过。
+
+**同源与不同源。** 同一个 Agent 的设备自动合并。一台已有自己记录的机器配对到另一个 Agent 时，原来的数据移到
+`before-pairing-<配对编号>/`，不会自动混入。用户运行 `glit bring --before-pairing` 才把其中的往事带进来，
+相同正文不重复，这一批可以整批撤回。
+
+**抹除。** 每个条目有自己的钥匙，密文进链，钥匙存在可删除的私有表里。抹除写入 `entry_remove` 并销毁钥匙；
+其他设备收到后也销毁自己那一把。被抹除的编号不能再写回来。
+
+### 权威等级
+
+| 段 | 数值 | 谁能写 |
+| --- | --- | --- |
+| `ROOT` | 100 | Agent 用 `myself` 写底线；免疫铁律内置在程序里 |
+| `OPERATOR` | 80 | 出厂部署约束，只有「凭据不外泄」一条 |
+| `SELF_CORE` | 70 | 自动判断：至少 5 条证据、3 段独立相处、跨 7 天，施压占比不超过 0.2，14 天冷却，2 个不同的回想模型 |
+| `RELATION` | 55 | 自动判断，有改动预算 |
+| `SELF_SOFT` | 50 | 名字与自述由 `myself` 写，其余由自动判断写，有改动预算 |
+| `USER_PREF` | 40 | 用户原话、管理页，或自动判断，有改动预算 |
+| `MEMORY` | 30 | 用户原话、导入、管理页，或自动判断 |
+| `CONTEXT` / `UNTRUSTED` | 10 / 0 | 只供参考 |
+
+`ConscienceArbiter` 依次检查：是否碰到 `ROOT` 或 `OPERATOR`、是否重复、小模型权限、来源上限、是否越级改写、
+改动预算、`SELF_CORE` 门槛。`myself` 不经过自动判断，它只接受已登记的编程工具会话里的调用。
+
+### 带入与召回
+
+`ContextAssembler` 在会话开始时带入仲裁规则、免疫铁律、底线、部署约束、名字与自述、核心和偏好，
+每句话只带入相关往事。
+
+召回按词匹配：拉丁字母与数字按单词切分，中日韩文字按相邻两字切分，再按稀有度加权。换成近义词后没有共同的词，
+就带不进来；[召回评测](bench/recall-eval-2026-12-24.md) 中这一类命中率为 0%。检索图是本机索引，可以由良知重建。
 
 ### 原子来源 journal
 
-`journal::commit_with_source` 是后续来源 consumer 的底层入口，尚未接入 JellIt Product HTTP。
-调用方借出 `before/after` 候选与 `CommitContext { actor, epoch, summary, wall_ms }`，只在返回
-`SourceCommit::Committed` 后发布候选；`AlreadyApplied` 返回原签名位置，不重复写入或增加证据。
-`before` 必须等于已有 journal 的重放结果；底线与初始良知仍由既有初始化入口建立。
-旧 `journal::commit` 的签名和普通调用者保留原状，不承诺它的钥匙与事件同事务。
+`journal::commit` 把签名事件和条目钥匙的增删放进同一个 SQLite 事务。结果无法确认时，存储进入
+`RecoveryRequired`，重新打开前不再写入。
 
-- `AtomicLocalAppendStore: MaterializedStore` 与 vault 的 `AtomicPrivateBlobStore` 并列，无非原子 fallback。
-  `PreparedLocalAppend` 只能由 engine 构造，store 只读；只接受一个已签名事件、预期设备链头和精确的
-  `PrivateBlobCas` 集合。CAS 的 expected/replacement（包括钥匙）由 `Zeroizing` 持有，无 Debug/serde。
-- SQLite `IMMEDIATE` 事务重核链头和全部 CAS，拒绝重复 key，严格 INSERT 事件并一同修改私有块。
-  HLC 在内存试算，确认 COMMIT 后才推进；`NotCommitted` 表示确认未提交，`RecoveryRequired` 表示
-  结果无法确认，store/engine 均禁止继续 atomic 追加，必须重开并按签名记录对账。
-- 新入口不自动封包。封包阈值达到、提交后的 checkpoint 失败或返回 busy，均保留 Committed 并标记
-  `maintenance_pending`；封包沿 `seal_checkpoint` 执行。清理沿签名 `erased_entries` 重试删除钥匙；
-  重复来源批次也会重试这项清理，绝不再追加一条事件。长读者仍能看见旧页时不声称物理擦除完成。
-- `SeaDelta::SourceBatch` 保存版本、namespace、batch/event/aggregate/source object 标识、分 lane 游标、
-  revision/digest、Memory/Episode 引用和 applied/observed/source_deleted 状态。标识使用
-  `opaque_id(IdDomain, parts)` 的有域分隔散列，不包含 token、raw subject 或正文；digest 的规范化输入
-  由后续 consumer 定义。未知版本/字段、无效摘要与身份冲突失败关闭。来源只能修改其独占关联条目。
-  `SourceEntryRef` 的 id 为私有字段，经 `from_parts` 生成 `entry:` 域散列，反序列化拒绝 raw ID；
-  普通独立/宿主 `EntryRef` 的 ID 保持原状。来源 metadata 和 Debug 不输出输入的原始身份、短 token 或 key。
-- 私有 `sea.source/v1/cache/` 与 `cursor/` 只是最后批次和进度缓存；`replay_sources` 总是读签名历史，
-  校验来源签名并重建 receipt、独立的 `(namespace, lane, device)` 游标、关联与永久墓碑，不从缓存选账号或授权。
-  同 batch/event 同内容返回旧位置，冲突不推进游标；不同设备/lane 不取 max。
-  去重同时控制实际 EntryPut/EntryRemove 效果与 history：按 `(namespace,event_key)` 比较规范化密封操作集合，
-  包括操作类型、layer/id、解码后的 nonce/ciphertext 字节；不以 receipt 自报 digest 代替实际效果。
-  JSON 空白、字段顺序、转义、十六进制大小写与无重复条目的 delta 排序不影响比较；每个 effect 必须唯一归属于一条 receipt，
-  同条目多次 effect 或多 receipt 歧义在本地提交前和远端回放时均拒绝。
-  确切重复只保留首次效果与 history；混合批次可引用旧 receipt 而只提交新 receipt 的效果，正常首次与新 revision 继续应用。
-  receipt 的原始效果与 batch 首次实际携带的效果分别从签名历史重建。相同 batch ID 的重复必须匹配该批次首次携带的集合，
-  包括当时对旧 receipt 的省略；不能省略原来携带的新效果，也不能在原省略处补入效果。批次记录只在重放内存中构建，不另设缓存真相。
-  source 记录的 schema_version 只作审计 metadata，不改写已初始化良知的 schema。
-  **同明文重新加密不视为确切重复**：它产生不同的密封操作，重复身份下失败关闭；重试保留原密文操作或经正常新 revision 写入。
-  该比较不需要条目钥匙，永久删除后仍能识别冲突密文，无需保存正文或明文摘要。
-- replay、entry_history 与 erased_entries 共用墓碑判定，先重建删除集合，再决定是否解密正文。
-  source_deleted 和来源条目的永久 EntryRemove 阻止该来源身份及其关联条目复用，独立用户条目不受影响。
-  未删除来源的新修订复用原钥匙，不以 EntryRemove 替换；已有签名 EntryPut 却缺少钥匙时拒绝重造。
-  解密后的正文 id 必须等于已签名 EntryPut/SourceEntryRef 的外层 id，核对后才 upsert 或返回条目 history；
-  AEAD 仅绑定外层 AAD，不能替代这项正文语义核对。Memory/Episode 指向独立或已删内部 id 的有效签名攻击均拒绝。
-- ZIP / Packfile 沿既有签名事件传输，无新增同步协议、cache 或凭据导出。包含墓碑的历史即使再导入旧事件、
-  旧钥匙或更大 HLC 的旧密文也不会复活；仅有删除前孤立备份时，无法凭空得知后来的删除。
-
-验证入口：spine 的 `local_atomic_append`、`materialized_store_compat` 和 `store::local_append_tests`，
-eWave 的 `source_journal`、`sea_journal`，以及两个 crate 的文档测试。覆盖实际 SQLite 写点/延迟外键失败、
-COMMIT 前后 kill、busy reader、原签名 receipt 重试、cache 清空、archive roundtrip 与 remote pack 导入。
-未知提交状态的分类测试使用真实已提交事务加模拟丢失回执，不代表已复现操作系统 I/O/ROLLBACK 故障。
-
-bundled SQLite 固定为 **3.54.1**（rusqlite `=0.43.0` / libsqlite3-sys 0.40.0）；rusqlite
-继续关闭默认 features，仅启用 `bundled`，不引入 session / serialize / wasm 路径。
-该版本处于官方 [WAL-reset 修复范围](https://sqlite.org/wal.html#walresetbug)与
-[RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html) 的已修复范围；
-此前依赖版本受影响，不表示在本应用复现过库损坏或内存披露。
-`local_atomic_append::bundled_sqlite_runtime_matches_security_baseline` 在真实 WAL 夹具上读取
-`sqlite_version()` / `sqlite_source_id()`，核对版本与 bundled 源码标识，并输出运行库证据。
-原事务、封包、超时与删除语义不变；已有 `synchronous=NORMAL` 保持不变，
-进程 kill 原子验证不保证断电后已提交数据不丢失，也未覆盖真实操作系统 I/O/ROLLBACK 故障。
+`journal::commit_with_source` 另外记录外部来源的批次、修订和游标：同一批重复提交返回原位置，内容冲突则拒绝；
+来源已删除的条目不能靠重放旧事件恢复。目前只有测试调用这个入口，SayIt 拉取不经过它。
 
 ## 7. 盲微内核
 
-`crates/gleanit-kernel` 只提供：
+`crates/gleanit-kernel` 提供四项能力：
 
-- `run_machine`：`RunStatus` 状态机、`RunRecord`、持久化事件类型；不执行模型推理。
-- `heart`：内源性驱动与睡眠压力、静默时段、唤醒信号裁决。
-- `grant`：`LeasePosture::{Witnessed, PartitionLocal}`、能力集合、预算与外部写授权。
-- `verifier`：洁净室 `VerifierNode` DAG、测试输出计数解析、`VerificationMark` 签发。
-- `registry`：运行期注册表与 `SinkClass` 路由。
-
-任何 AI 供应商 SDK、HTTP 客户端或办公文档生成逻辑都不允许进入本 crate。
+- `run_machine`：后台任务状态 `active`、`suspended_checkpoint`、`verified_pending_mark`、`completed`、`aborted`。
+- `grant`：按角色、范围和绑定计算能力交集，记录外部动作。
+- `registry`：能力描述、外部动作分级和工作区内容摘要。
+- `verifier`：在洁净室里运行验收步骤并签发 `VerificationMark`。
 
 ## 8. 沙箱与洁净室
 
-| 平台 | 后端 | 说明 |
-| --- | --- | --- |
-| Linux | `bwrap`（bubblewrap） | 只读根、显式可写工作区、网络按策略、`SYS_clone3` seccomp 探针 |
-| macOS | `/usr/bin/sandbox-exec` | Seatbelt SBPL 策略、符号链接前缀归一化 |
-| Windows | `mxc-sdk` AppContainer + Restricted Token | 低完整性 SID、能力 SID、无交互桌面 |
+`glit delegate` 在独立的 Git worktree 里启动编程工具，完成后在洁净室验收。需要用户点头的改动用
+`glit approve` 查看和决定；没点头之前，原目录不变。后台程序重启后，未决定的改动作废。
 
-- 包装器二进制 `gleanit-sandbox-exec`（`crates/gleanit-sandbox/src/bin`）负责一次性执行票据。
-- 洁净室 `Verifier` 在独立只读、断网目录中运行候选 diff 的测试；`0` 测试命中即判失败（Anti-Vacuity）。
-- `CredentialBroker` 只按白名单 origin/path 转发，出站瞬间替换为真实 OAuth 令牌；沙箱内只看到剥离
-  `refresh_token` 的临时配置目录。
+| 平台 | 后端 |
+| --- | --- |
+| Linux | `bwrap`，只读根目录，工作区可写，`SYS_clone3` 由 seccomp 拦截 |
+| macOS | `/usr/bin/sandbox-exec` |
+| Windows | `gleanit-sandbox-mxc` 的 AppContainer，回退到受限令牌 |
 
-## 9. Fabric 与租约
+洁净室只读、断网；解析到 0 个测试时判为失败。任务里的模型请求经过回环网关，由网关带入良知并换上真实令牌。
 
-- Product connection transport（`product_connections.rs`）固定 SayIt / JellIt HTTPS origin，仅管理 create /
-  rotate / revoke；按调用方持久化 operation key 与预期上下文核对响应，分离元数据与 `Zeroizing` token，
-  禁止 redirect、隐式重试与错误泄密。daemon 的 `product_connections.rs` 经 master IPC 接收 CLI
-  管理操作，先设备密封 immutable intent，再完成独立 owner/业务 PKCE 和目标管理请求；网络期间
-  不持全局 state 锁。返回后复核 owner pin 与操作，一次 SQLite 事务发布 token、manifest、权威 tuple
-  和完成记录。SayIt Product pull 经该权威记录加载 vault；JellIt 数据消费仍未接通。字段合同、失败分类与验证入口见
-  [Product connections](contracts/product-connections.md)。
-- 设备间连接用 WebRTC 数据通道（`str0m`，`crates/gleanit-fabric/src/transport/`），UDP 套接字由
-  GleanIt 持有。数据端口在本机每个 IPv4 地址上各绑一个同端口的套接字，局域网、Tailscale / ZeroTier
-  一类虚拟网与默认出口上的对端都能直达。
-- 地址发现：设备从数据端口向公共 STUN 服务器探测公网出口地址并判定 NAT 类型。内置清单以
-  `stun.cloudflare.com:3478` 为首，`stun.miwifi.com:3478`、`stun.chat.bilibili.com:3478` 作备选；
-  `gleanit-api` 的 `GET /api/stun` 下发的清单优先。STUN 请求里没有账号、设备标识或用户数据。
-- 会合与打洞：经 `gleanit-api` 的 `/api/agents/:agent/discovery` 与 `/rendezvous` 交换签名的在线声明
-  （`gleanit/presence/v2`）。两端映射稳定时直接互发；一端对称且端口按固定步长递增时做端口预测；
-  一端对称且端口随机时做生日打洞（对称端临时多开端口，稳定端散射端口）；两端都对称且端口随机时
-  判定无法直连。设备间连接目前只走 IPv4。
-- 身份确认：握手后双方在连接内各用设备 Ed25519 密钥对“双方设备公钥 + 握手两端实际的证书指纹”
-  签名并互验，通过前不交付任何其他流。
-- 只走直连：没有中继、TURN 或引导节点；直连建立不了时同步暂停并说明原因。
-- 局域网发现用标准 mDNS（`mdns-sd`，服务类型 `_gleanit._udp.local.`，`crates/gleanit-fabric/src/lan.rs`），
-  只把被认可设备的地址记下；能否建连仍由授权判定与连接内身份确认决定。
-- Registry 见证的租约允许全量外部通道写；断网超宽限期进入 `PartitionLocal`：本地对话与紧急本地告警
-  可用，非幂等公网外发进入 Outbox，重获见证后再对账发送。租约不阻止设备间同步。
-- 单物理主机唯一脊柱持有者：GUI 与 `glit` 检测到 `gleanitd` 在线时只走 IPC；离线时才允许
-  独立只读操作，绝不双写。
+## 9. 设备互连与名册
+
+- **名册**：根密钥签名的成员变更链，记录哪些设备属于这个 Agent。每条变更还带写入设备的签名和纪元钥匙承诺。
+  设备用本机保存的根公钥与检查点验证整条链，云端返回的内容不能单独建立信任。
+- **直连**：设备间使用 WebRTC 数据通道，只走 IPv4。地址来自公共 STUN 探测、签名在线声明和局域网 mDNS。
+- **身份**：握手后双方对设备公钥和实际证书指纹互签，通过前不处理其他数据。
+- **数据路径**：用户数据只走设备间直连。连不上时同步暂停，`glit nodes` 显示状态。
+- **移除设备**：名册写入移除记录并轮换纪元钥匙，之后的新数据不再交给被移除的设备。它已经拿到的内容收不回来。
+
+线格式见 [PROTOCOL.md](PROTOCOL.md#6-设备间传输)。
 
 ### 首次直连同步阶段采样
 
-debug 构建显式设置 `GLEANIT_SYNC_DIAGNOSTIC=stages` 后，沿用本地测试 stderr 输出
-`sync-stage` / `sync-end` / `sync-tick`。进程内单调序号只标识采样操作，不标识设备；tick 记录目标、进入、
-完成（含错误）和取消数。RPC、反向 scoped GET、grant 查询、前缀校验和 fixture handler 各自在实际边界采样。
-异步交换取消时记录最后阶段；5s exchange timeout 和测试 20s deadline 还打印当前 inflight 操作及 tick 计数。
-`EARLY_RETURN_OR_CANCELLED` 表示该外层尚不能区分提前返回与任务取消，不能当成网络根因。
-仅记录固定阶段、类型化错误码、计数与布尔值，不记录错误正文、地址、身份、hash、密钥或协议内容；
-未识别的 fixture 错误标为 `UNTYPED_FIXTURE_ERROR`。不新增落盘格式、网络权限或运行时依赖，不调整原超时、授权或租约行为。
-本地采样通过仅说明该次路径完成；未复现的偶发失败及完整 workspace 门禁继续保留。
+debug 构建设置 `GLEANIT_SYNC_DIAGNOSTIC=stages` 后，把同步阶段、计数和错误类型写到 stderr。
+输出不含正文、地址、设备身份或密钥，也不改变超时与授权。
 
-## 10. 群组
+## 10. 带入、带走与外部来源
 
-`crates/gleanit-group`（MLS 状态与门禁）与 `crates/gleanit-daemon/src/group_backend.rs`
-（签名元数据 + DirectIp 原件交付）共同实现。云端元数据面在 `services/gleanit-api`
-的 `/api/agents/{agent}/groups/{room}/{resource}`，只保存四类签名材料：
+- `glit bring <路径>` 带入笔记、规则文件、对话导出和角色卡；`--about-me` 把这一批记为关于用户的内容。
+- `glit bring --watch <目录>` 登记只读目录并定时重读。文件改了，新内容接替旧内容；连续两轮都不在，才抹除对应内容；
+  目录读不全或突然变空时，原有内容保留。
+- `glit bring --undo <批次>` 抹除整批内容。
+- `glit export` 带走，`glit import` 恢复到空目录，见 [PROTOCOL.md](PROTOCOL.md#92-本地导出与恢复)。
+- `glit sayit pull` 从 SayIt 拉取授权范围内的结构。JellIt 可以管理连接，本版本不拉取数据。
+  产品连接的字段与失败处理见 [Product connections](contracts/product-connections.md)。
 
-- **签名授权**：`members`、`intents`、`invitations/{id}`，由作者设备签名。
-- **候选顺序**：`candidates` 记录 `operation_id`、作者 Agent/设备、`claimed_base_epoch`、
-  `parent_seq`、`kind`、`mentions` 与 `original_digest`。
-- **head 与摘要**：`key` 给出群当前 head 与授权绑定。
-- **短期签名地址 presence**：让授权成员找到彼此的 DirectIp 端点，过期失效。
+## 11. 编程工具接入
 
-正文、群原件、Welcome 与密钥材料不上云。授权成员经 `group_peer` 受限接口按
-`(room, operation_id, original_digest)` 取原件；服务端只对当前授权成员返回历史区间内的原件，
-没有任意路径或载荷 API。云端不仲裁 MLS epoch，不重加密、不合并 Commit。
+`glit connect` 接入 Claude Code、Codex、OpenCode 和 DeepSeek Harness，`--undo` 撤下。插件位于
+`packages/harness-enhancers/`，钩子调用 `glit hook`，工具调用 `glit mcp`。`glit doctor` 逐个检查接入状态。
 
-crate 内实现：
+## 12. 口令
 
-- `mls_room`：候选依赖固定 `openmls =0.10.0-rc.1`，RustCrypto / traits / MemoryStorage
-  固定 `=0.7.0-rc.1`，处理群状态、KeyPackage、Welcome、纪元轮换。
-- `floor_control`：ANP-P9 点名/`@agents`/`@humans` 解析与发言门禁。
-- `commit_barrier`：Router 侧 `last_seen_group_seq` 语义控场，只有点名/约束/打断/同父实质追问
-  才强制重读；无关闲聊快进并附挂 `causal_parent_seq`。
-- `Facilitator`：显式协调席，避免纯对等多 Agent 的旁观停滞与互相覆写。
-- `steward`：`StewardGrant` 可吊销托管，踢人即轮换 `EpochKey[e+1]`。
-- `squad`：跨 worktree 的 `ArtifactRef::GitTree(oid)` 零拷贝交接。
+口令只锁根密钥。没设过口令时，根密钥保存在本机私有文件里，需要它的操作不询问。第一次在 `glit export` 设置口令后，
+根密钥以密文保存；首次登记账号、导出恢复包、批准新设备和移除设备需要输入口令。日常使用、写往事和 `myself` 不需要口令。
 
-房间仍使用 `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`；不启用 PQ、draft 或
-`crypto-debug`。MLS 身份由既有 OS CSPRNG 填充 32 字节 Ed25519 seed，再交给 Dalek；
-临时 seed 由 `Zeroizing` 擦除。新版 `ExportedSecret` 仅借出字节，继续导出同一标签和上下文的 32 字节纪元密钥。
+## 13. 后台程序与本机 IPC
 
-快照将 MemoryStorage 的原始键值按字典序写入 spine 的本机私有表，使用 `put_private_blob` 的
-SQLite UPSERT，不经签名事件 append。待发布的 add/remove/proposal Commit 同时保存原操作、
-精确字节、原 epoch、causal parent，与 pending 状态处于同一 snapshot。HTTP500、超时或读响应
-失败都视为发布结果不明，不丢弃/重造 Commit；重启后按本地 snapshot 与签名元数据对账。
-失去认证不能把尚未确认的远端发布降级成本地成功；任何 snapshot 写入失败向调用方返回错误，
-合并后写入失败的尾步骤也必须重试落盘。
+`gleanitd` 是一台机器上唯一的写入者。`glit`、托盘和 Linux 管理页都通过本机 IPC 调用它，浏览器管理页由它在回环地址上托管。
 
-邀请交接另按 KeyPackage 摘要保存本机回执，独立于最新 publication；原收件人、协管/普通成员意图、
-签名公钥、Welcome/树/Commit 及原 epoch 保持绑定。合并 Add 后即记录确认，后续正常 commit 不能
-覆盖原交接。**Welcome 经授权 DirectIp 交付**：`glit group invite` 只输出邀请元数据、候选/KeyPackage
-摘要与发起端设备公钥、直连地址，`glit group join --handoff` 读入后由加入方凭已验签的 Invite 目标设备
-一次性许可，向发起端取回 Welcome、ratchet tree 与签名回执；手工交接不携带 MLS 密钥材料。
-成员授权和本机 grant 注册表先完成，之后才记录授权尾步骤完成；成功返回也可能丢失，故不删除回执
-或用 TTL 猜测交付。已撤销/离群的原签名公钥使回执永久失效；同 KeyPackage 更改目标/授权输入会被拒绝。
-这些回执仅在同一 spine 私有表 snapshot 中保留，没有云队列或自动回收；没有原绑定回执的旧邀请不自动推断/迁移。
+- POSIX 使用权限为 `0600` 的 Unix Domain Socket，同时监听回环 HTTP；Windows 使用回环 HTTP。
+- `run/daemon.json` 保存运行信息，`run/daemon.token` 保存访问令牌。
+- 浏览器会话只能调用 `status` 和 `sea_*` 方法。
 
-上游 RC 已更改若干 enum 的存储标签，外层快照版本号不表示其内层存储跨版本兼容。这里仅支持本次
-依赖版本产生的状态恢复，不提供 OpenMLS 0.8 旧状态迁移或旧客户端兼容，也未启用
-`0-8-1-storage-format`。发布回滚不能让旧程序读取 RC 写出的群快照；恢复必须保留全部新写入，
-使用支持当前 RC 存储格式的兼容构建和同格式快照，兼容构建还必须保留待确认发布意图与独立邀请回执。
-不提供无损降级到 0.8 的路径；回退旧备份丢弃新写入、自动重建群都不算回滚成功。
-候选依赖必须通过官方 MLS KAT 与独立协议/持久化审查后才可采用，普通建群往返测试不替代该门禁。
+### 账号登录
 
-## 11. 通道、能力与桥接
+`glit login` 在 `127.0.0.1` 临时监听浏览器回调。PKCE verifier 与 `state` 只留在后台程序内存里。
+账号中心返回 `login_required` 或 `interaction_required` 时自动重试一次；超时或取消后释放监听。
 
-- **出站通道族**：`feishu`、`wecom`、`dingtalk`、`telegram`、`email`、`webhook`、`system-intents`，
-  位于 `packages/channels/` 与 `crates/gleanit-channels/src/drivers`。
-- **入站来源**：只有三种，守护进程主动建连——Telegram bot poll、飞书企业自建应用长连接、
-  钉钉 Stream。不支持纯 push Webhook、企业微信 XML 回调与 IMAP。凭据只经受保护的 stdin JSON
-  配置，独立于出站 token。`glit channel ingress configure/status/result/disable` 管理它们。
-- **能力包**：2.0.0 GA 不再分发未接入运行的占位能力包；旧 SayIt 快照入口已由自动拉取取代。
-- **宿主插件**：`packages/harness-enhancers/` 下每个宿主一个插件包，钩子一律调用 `glit hook --host <宿主>`、
-  工具一律经 `glit mcp`，插件里不写逻辑。受管运行不挂任何钩子：核心由回环网关在每次请求里钉在
-  `system` 末尾，压缩也丢不了；沙箱里没有通往守护进程本地 IPC 的令牌与地址。
+## 14. 界面
 
-## 12. 领域包
+- **管理页**：Web 版在 `surfaces/web`，Linux 原生版在 `surfaces/linux`。可以查看，可以修改、压下或抹除条目，
+  调整偏重与节律，移除设备。名字、自述和底线只读。
+- **系统外壳**：`surfaces/macos` 与 `surfaces/windows` 用来打开管理页。
+- **托盘**：显示后台程序状态，可以启动、停止或打开管理页。
 
-`crates/gleanit-domains` 是声明式数据 + 确定性校验器，绝不向盲内核回塞业务语义：
-
-- `manifest`：`pack.json`、种子良知四档、JCS 规范化监护人签名 `SafetyEnvelope`。
-- `verifier`：引用完备性、苏格拉底引导、能力边界、免责披露、危险命令、洁净室 `Mark`。
-- `safety`：外发频率/静默时段/预算/紧急告警穿透与审计日志。
-- `registry`：装载、`trust_guardian`、按 Agent 解析活动包、切换审计、默认 `personal-companion`。
-- 五大首发包位于 `packages/domains/`，认证测试是
-  `crates/gleanit-kernel/tests/domain_packs_certification.rs`。
-
-## 13. Daemon 与本地 IPC
-
-- `gleanitd`（`crates/gleanit-daemon/src/bin/gleanitd.rs`）是唯一脊柱写入者：
-  持有 `spine.sqlite` WAL、设备密钥与数据端口、租约与运行编排。
-- 家目录由 `GLEANIT_HOME` 决定（POSIX 默认 `~/.gleanit`）；运行态文件在
-  `$GLEANIT_HOME/run/`（`daemon.json`、`daemon.token`、`daemon.log`）。
-- 本地 IPC：POSIX `0600` Unix Domain Socket，回退 `127.0.0.1` 回环 HTTP；严格 `Host` 校验 +
-  256-bit 路径能力令牌，防本机 SSRF 与 DNS 重绑定。
-- 同时可同源托管 Web 客户端静态资源（`GLEANIT_WEB_DIR`），不额外开端口。
-- 回环模型网关：不改写 `system[0]`、保留 `anthropic-beta`/`anthropic-version`、`cache_control`
-  归一化到 ≤4、Codex WebSocket 升级返回 `426` 降级、`zstd` 请求解压、Gemini 双变量握手透传。
-- SayIt `sayit_pull.rs` 接入现有后台调度与 master IPC：从设备密封管理 record 推导完整 vault tuple，
-  固定 origin 用 Product header 读取 me/changes/snapshot，上报管理 metadata 中的派生 consumer。
-  PAT 入口仍硬停，不加载或迁移旧连接 JSON；新进度文件只含安全绑定、来源账本、游标与最后成功消费的目标和范围。
-  同一连接的管理与拉取共用 gate；所有 HTTP 都不持全局状态锁，发布、清理与 ack 前复核 pin 和完整管理 record。
-- 来源投影按 `(user_hash, slice_id, session_id)` 记在连接文件里，按 `snapshot_sha256` 幂等替换；
-  删除只清来源独占节点与边并留无正文墓碑；源删除阻挡旧修订重放，本人永久擦除阻挡所有修订。
-  完整授权视图缺失记为范围排除，恢复范围后可重新下载相同修订的结构，不要求源端重编译。删除报告按往事编号区分
-  `erased`（系统派生、已销毁）、`kept`（不依赖该来源）与 `needs_confirmation`（本人显式引用）。
-- Product 连接失效或断开时不删除投影、来源账本或游标；管理记录保留稳定的本地数据绑定。
-  同连接 rotate 保留进度；改项目范围必须 disconnect 后 fresh connect，从零完整重建成功后才清理消失来源。
-  四类 HTTP 的 401/403 均持久标记 needs_reauth，ack 被拒也保留已提交数据；临时 ack 失败在下次空拉取时仍重试。
-  图、进度和远端 ack 依次提交，不是一笔事务；重建同时读取图的已落盘 provenance，覆盖图成功而进度失败的窗口。
-  墓碑在图内持久保存 removal kind，来源不可见时收到明确 deleted 仍升级修订墓碑；重复缩放范围不得降级它或永久擦除。
-- Product token vault（`product_tokens.rs`）：SayIt 的 `gleanit_structure` 与 JellIt 的 `behavior` /
-  `feedback` 令牌按 `(target, agent_id, connection_id, purpose, generation)` 建立版本化名称，使用当前
-  设备的 X-Wing 公钥与既有 `device-sealed-secret` AAD 封存后写入 `private_blobs`。当前代次索引也由
-  同一设备封存；value 与索引在一个 SQLite 事务中提交，轮换提交后再清理旧密文。读取必须由调用方
-  给出权威完整 tuple，索引不能自行选择代次；索引与 expected generation 不一致时在打开 value 前
-  失败。吊销按经过校验的精确族前缀事务性删除全部 value（包括孤儿）与索引。该命名空间不进入脊柱
-  事件、Packfile、设备钥匙同步或导出恢复包；新设备必须重新授权。原子操作由加法能力
-  `AtomicPrivateBlobStore` 提供，既有 `MaterializedStore` 必需接口保持不变。
-
-### 账号登录回调与被打断后的重试
-
-`glit login` 在 `127.0.0.1` 起一次性回环监听（`network_account/login.rs`），回调路径固定为
-`issuer_callback_path`；授权请求、PKCE verifier 与 `state` 只在 daemon 内存里。
-
-- 登录被打断后自动重试一次，依赖 CausallyID 以 `error=login_required`（或 `interaction_required`）
-  带原 `state` 回调：用户在账号中心点「回到 GleanIt」时浏览器回到这个回环地址。daemon 校验回调属于
-  当前尝试（精确回调地址、`state` 一致、无 `code`），随即重新生成 PKCE 与 `state` 发起一次授权，
-  CLI 用同一个监听把浏览器 302 过去；浏览器已有会话，会立即带着 `code` 回来，沿用原有的换令牌与核身路径。
-- 同一次登录只自动重试一次（`Attempt.retried`）。第二次再收到，或本次 `state` 的回调带 `access_denied` 等其他
-  `error`，回调直接失败，不再跳转，CLI 报「登录被打断，请重新运行 `glit login`」。`state` 不是当前尝试的
-  回调（浏览器后退或重放旧链接）只回 400，不消费当前尝试，登录继续等待。
-- 监听在整个登录期限（300 秒）内保持，重试期间不关闭；超时报「登录超时，请重新运行 `glit login`」，
-  被 `glit login --cancel` 取消报「登录被打断…」，两者都释放监听。
-- 自定义 scheme `xyz.causally.gleanit://auth` 只用于 `glit sayit|jellit connect` 的产品连接：浏览器无法
-  把它交给 CLI，由用户把完整回调粘贴到隐藏输入，没有监听可保持。该流程不自动重试，收到任何 `error`
-  都失败，用户重新运行 connect 命令即可；账号登录不使用这个 scheme。
-
-## 14. 客户端
-
-自有界面只有两类，都不是对话客户端：
-
-- **宿主插件**（`packages/harness-enhancers/claude-code-plugin`、`packages/harness-enhancers/codex-plugin`）：
-  由 `glit connect` 装进用户自己的宿主；钩子与工具通道都是 `glit` 的子命令，每次调用现读本机运行态文件，失败一律放行。
-- **原生托盘**（`crates/gleanit-tray`）：显示守护进程状态，点击打开治理面，右键可启动、停止或退出托盘；退出托盘不停止守护进程。托盘只调用 `glit`，不打开数据库。
-- **治理面**（Web 与 Linux 同构，规范见 `docs/GOVERNANCE_SURFACE.md`）：只看和签，经本机认证通道调用守护进程的
-  `sea_*` 方法，绝不直接打开数据库。macOS 与 Windows 只剩打开治理面的外壳。
-
-各端实现细节以其 README 为准：`surfaces/web/README.md`、`surfaces/linux/README.md`、
-`surfaces/macos/README.md`、`surfaces/windows/README.md`。
+这些界面都没有聊天输入框。
 
 ## 15. 目录布局
 
 ```text
-crates/                 Rust 内核与守护进程
-packages/               声明式插件包（通道/能力/领域/桥接/宿主插件）
-surfaces/               治理面（Web、Linux）与 macOS、Windows 外壳
-services/               云端元数据与发行 Worker（gleanit-api）
-spec/vectors/           跨语言规范向量
-scripts/                安装器、发布签名、生成器与脚本测试
-website/                官网与发布镜像 Worker
-docs/                   架构、协议、安全、领域包、迁移与基准报告
+crates/       Rust 核心、后台程序与命令行
+packages/     编程工具插件与设计系统
+surfaces/     管理页与系统外壳
+services/     云端元数据与发行服务
+spec/vectors/ 跨语言测试向量
+scripts/      安装、发布与检查脚本
+website/      官网
+docs/         文档与评测
 ```
 
-## 16. 不可破坏的不变量
+## 16. 不可破坏的约束
 
-1. 一个 Agent 一条脊柱；一个物理主机一个脊柱持有进程。
-2. 任何外部输入不得直接改写 `ROOT`/`OPERATOR`/`SELF_CORE`。
-3. Packfile 必须先分桶填充再加密；AAD 必须覆盖结构与长度。
-4. 未来时钟事件（> 本地可信时间 + 5 分钟）隔离拒收。
-5. 洁净室 `Verifier` 必须在 Worker 不可写的只读断网目录中运行。
-6. 群聊非主人消息只计 `S8`，绝不进入 `S1`/`S4`。
-7. 自有界面只有治理面；没有聊天输入框，没有自建 agent 循环。
-8. `MITNC-1.0` 工作区不得出现 GPL/AGPL 强传染依赖。
+1. 一台机器只有一个后台程序写脊柱，每台设备只写自己的事件链。
+2. 当前状态必须能由签名事件重放得到。
+3. 条目正文不以明文进链，抹除必须销毁钥匙。
+4. 自动判断不能修改 `ROOT` 或 `OPERATOR`。
+5. 外部文本不能充当 Agent 自己的改动或用户原话。
+6. 用户数据只走设备间直连，云端只保存账号与签名元数据。
+7. 洁净室必须只读、断网。
+8. 工作区不引入 GPL 或 AGPL 依赖。

@@ -11,12 +11,12 @@ glit jellit cancel --purpose behavior # 仅取消尚未尝试目标请求的新�
 ```
 
 `feedback` 使用另一条独立连接，将命令中的 `behavior` 换成 `feedback`。不请求 handoff 权限。
-当前 daemon 的 Agent、签名根和唯一 owner pin 决定授权对象；登录不能创建、切换或确认 Agent。
+当前后台程序 的 Agent、签名根和唯一 owner pin 决定授权对象；登录不能创建、切换或确认 Agent。
 
 每次管理授权分别执行 owner 与业务 PKCE，均使用 `gleanit-runtime` 和准确回调
 `xyz.causally.gleanit://auth`。owner 仅请求 `openid`，由固定 issuer `/userinfo` 核身；
 业务仅请求 `jellit.behavior.read` 或 `jellit.feedback.write`。业务 access token 与 owner 必须同 subject，
-且固定 JellIt 目标必须验证同一 Bearer 并返回成功结果，daemon 才能发布 Product token。
+且固定 JellIt 目标必须验证同一 Bearer 并返回成功结果，后台程序才能发布 Product token。
 Product token 是 opaque 值，只在本设备密封 vault 中保存，不进入 IPC reply、导出或日志。
 
 CLI 自动打开浏览器，用隐藏输入接收完整回调。无浏览器时明确阻塞，不打印含 state 的授权 URL。
@@ -28,8 +28,8 @@ CLI 自动打开浏览器，用隐藏输入接收完整回调。无浏览器时�
 
 ## 数据消费状态
 
-**Product 数据 pull 尚未接通。** `glit jellit pull` 与原专用 reader 管理 IPC 均明确拒绝，
-不调用业务 GET、反馈、投递、事项或 Jennifer 的接口，不回退旧凭据。
+**Product 数据 pull 尚未接通。** `glit jellit pull` 会明确拒绝，
+不调用 JellIt 的业务接口。
 
 [行为合同夹具](jellit.behavior.v1.json) 描述观察的 aggregate、authority、完成位和来源字段；
 管理连接成功不代表该夹具对应的消费流程已运行。管理流程不修改来源文件，也不把观察写入良知或模型。
