@@ -67,6 +67,8 @@ struct IssuerState {
     userinfo_fails: bool,
     userinfo_unauthorized: bool,
     lose_refresh: bool,
+    /// 轮换后短时间内仍接受旧令牌。
+    replay_grace: bool,
     invalid_grant: bool,
     slow: bool,
     other_subject: bool,
@@ -219,7 +221,10 @@ fn serve(
                 if refresh && s.lose_refresh {
                     return Ok(());
                 }
-                if refresh && (s.invalid_grant || (s.refreshes > 1 && request.contains(REFRESH))) {
+                if refresh
+                    && (s.invalid_grant
+                        || (s.refreshes > 1 && !s.replay_grace && request.contains(REFRESH)))
+                {
                     (400, json!({"error":"invalid_grant"}), false)
                 } else {
                     let mut body = json!({"access_token":ACCESS,"refresh_token":if refresh { ROTATED } else { REFRESH },"token_type":"Bearer","scope":"openid gleanit.devices.read gleanit.devices.write offline_access","expires_in":s.expires});
@@ -477,26 +482,34 @@ async fn concurrent_401_refreshes_once_and_status_never_waits_for_http() -> Test
 }
 
 #[tokio::test]
-async fn unknown_refresh_window_and_invalid_grant_require_new_login() -> TestResult {
-    for lost in [true, false] {
-        let (home, server, device, agent) =
-            (Home::new()?, Issuer::new()?, device()?, AgentId::new_v4());
-        let session = server.open(&home, agent, &device)?;
-        let first = login(&session).await?;
-        server.edit(|s| {
-            s.lose_refresh = lost;
-            s.invalid_grant = !lost;
-        })?;
-        assert!(session.refresh_rejected(first.generation()).await.is_err());
-        assert_eq!(session.status()?.state, SessionState::AuthRequired);
-        drop(session);
-        let session = server.open(&home, agent, &device)?;
-        assert!(matches!(
-            session.access().await,
-            Err(SessionError::AuthRequired)
-        ));
-        assert_eq!(server.counts()?, (2, 1, 1));
-    }
+async fn a_lost_refresh_is_retried_and_only_a_refusal_requires_new_login() -> TestResult {
+    let (home, server, device, agent) =
+        (Home::new()?, Issuer::new()?, device()?, AgentId::new_v4());
+    let session = server.open(&home, agent, &device)?;
+    let first = login(&session).await?;
+    server.edit(|s| {
+        s.lose_refresh = true;
+        s.replay_grace = true;
+    })?;
+    assert!(session.refresh_rejected(first.generation()).await.is_err());
+    assert_eq!(session.status()?.state, SessionState::Ready);
+    // 进程在这时退出再起来，授权也还在。
+    drop(session);
+    let session = server.open(&home, agent, &device)?;
+    assert_eq!(session.status()?.state, SessionState::Ready);
+    server.edit(|s| s.lose_refresh = false)?;
+    let second = session.refresh_rejected(first.generation()).await?;
+    assert!(second.generation() != first.generation());
+    server.edit(|s| s.invalid_grant = true)?;
+    assert!(session.refresh_rejected(second.generation()).await.is_err());
+    assert_eq!(session.status()?.state, SessionState::AuthRequired);
+    drop(session);
+    let session = server.open(&home, agent, &device)?;
+    assert!(matches!(
+        session.access().await,
+        Err(SessionError::AuthRequired)
+    ));
+    assert_eq!(server.counts()?, (4, 3, 2));
     Ok(())
 }
 
@@ -647,20 +660,19 @@ async fn initial_pending_and_stage_failure_have_different_recovery_paths() -> Te
         "never verify before durable stage"
     );
     assert_eq!(session.status()?.state, SessionState::RefreshInFlight);
+    db.execute_batch("DROP TRIGGER fail_stage")?;
     drop(db);
     drop(session);
+    server.edit(|s| s.replay_grace = true)?;
     let session = server.open(&home, agent, &device)?;
-    assert_eq!(session.status()?.state, SessionState::AuthRequired);
-    assert!(matches!(
-        session.access().await,
-        Err(SessionError::AuthRequired)
-    ));
-    assert_eq!(server.counts()?, (2, 1, 2));
+    assert_eq!(session.status()?.state, SessionState::Ready);
+    session.refresh_rejected(access.generation()).await?;
+    assert_eq!(server.counts()?, (3, 2, 3));
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cancellation_with_durable_inflight_marker_never_reuses_refresh() -> TestResult {
+async fn a_refresh_cancelled_in_flight_keeps_the_grant_for_the_next_try() -> TestResult {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (home, server, device, agent) =
@@ -669,8 +681,9 @@ async fn cancellation_with_durable_inflight_marker_never_reuses_refresh() -> Tes
             let first = login(&session).await?;
             server.edit(|s| s.slow = true)?;
             let worker_session = session.clone();
+            let generation = first.generation();
             let worker = tokio::task::spawn_local(async move {
-                worker_session.refresh_rejected(first.generation()).await
+                worker_session.refresh_rejected(generation).await
             });
             tokio::time::timeout(Duration::from_secs(3), async {
                 while server.counts()?.1 == 0 {
@@ -684,9 +697,13 @@ async fn cancellation_with_durable_inflight_marker_never_reuses_refresh() -> Tes
             assert!(worker.await.is_err());
             drop(session);
             let session = server.open(&home, agent, &device)?;
-            assert_eq!(session.status()?.state, SessionState::AuthRequired);
-            assert!(session.access().await.is_err());
-            assert_eq!(server.counts()?, (2, 1, 1));
+            assert_eq!(session.status()?.state, SessionState::Ready);
+            server.edit(|s| {
+                s.slow = false;
+                s.replay_grace = true;
+            })?;
+            let next = session.refresh_rejected(generation).await?;
+            assert!(next.generation() != generation);
             Ok(())
         })
         .await

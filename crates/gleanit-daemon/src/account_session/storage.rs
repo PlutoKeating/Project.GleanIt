@@ -384,7 +384,8 @@ impl Store {
             store.pending()?;
         }
         // Authenticate the selected profile even with no account tokens, then
-        // recover an unknown refresh outcome without issuing any network request.
+        // settle an operation the previous process left unfinished.
+        store.keep_grant()?;
         store
             .db
             .execute("UPDATE session SET state=0 WHERE state=2", [])?;
@@ -499,8 +500,22 @@ impl Store {
             seal_agent_id: self.seal_agent,
         })
     }
-    pub(super) fn start_operation(&mut self) -> SessionResult<String> {
-        let op = uuid::Uuid::new_v4().to_string();
+    pub(super) fn start_login(&mut self) -> SessionResult<String> {
+        self.start_operation(uuid::Uuid::new_v4().to_string())
+    }
+    pub(super) fn start_refresh(&mut self) -> SessionResult<String> {
+        self.start_operation(format!("refresh-{}", uuid::Uuid::new_v4()))
+    }
+    /// 换新令牌没有得到明确答复（断网、超时、进程退出）：手里的授权照旧，之后再试。
+    /// 账号服务在轮换后的短时间内接受旧令牌并给出同一组新令牌；真失效时它会明确拒绝。
+    pub(super) fn keep_grant(&self) -> SessionResult<()> {
+        self.db.execute(
+            "UPDATE session SET state=1 WHERE state=2 AND current IS NOT NULL AND operation LIKE 'refresh-%'",
+            [],
+        )?;
+        Ok(())
+    }
+    fn start_operation(&mut self, op: String) -> SessionResult<String> {
         let tx = self.db.transaction()?;
         tx.execute(
             "UPDATE session SET state=2,operation=?1,pending=NULL WHERE id=1",
@@ -509,7 +524,7 @@ impl Store {
         tx.commit()?;
         Ok(op)
     }
-    pub(super) fn require_auth(&mut self) -> SessionResult<()> {
+    pub(super) fn require_auth(&self) -> SessionResult<()> {
         self.db
             .execute("UPDATE session SET state=0 WHERE id=1", [])?;
         Ok(())

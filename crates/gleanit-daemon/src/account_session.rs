@@ -276,7 +276,7 @@ impl AccountSession {
         }
         let client = self.client(&mut operation).await?;
         // Also fence a cancelled code exchange: a prior session is not silently reused.
-        let op = self.inner.store()?.start_operation()?;
+        let op = self.inner.store()?.start_login()?;
         let pending = match client.finish(attempt.pending, callback).await {
             Ok(p) => p,
             Err(e) => {
@@ -317,6 +317,8 @@ impl AccountSession {
         let mut operation = self.operation.lock().await;
         let (state, current) = {
             let store = self.inner.store()?;
+            // 独占着操作锁还看到“进行中”，只能是上一次被中途取消了。
+            store.keep_grant()?;
             (store.status()?.state, store.current()?)
         };
         if let Some(stamp) = rejected {
@@ -361,11 +363,15 @@ impl AccountSession {
         };
         let client = self.client(&mut operation).await?;
         // Committed before the request, including when this future gets cancelled.
-        let op = self.inner.store()?.start_operation()?;
+        let op = self.inner.store()?.start_refresh()?;
         let pending = match client.refresh(&credential).await {
             Ok(p) => p,
             Err(e) => {
-                self.inner.store()?.require_auth()?;
+                let store = self.inner.store()?;
+                match e {
+                    AccountError::Transport | AccountError::TokenRejected => store.keep_grant()?,
+                    _ => store.require_auth()?,
+                }
                 return Err(e.into());
             }
         };
