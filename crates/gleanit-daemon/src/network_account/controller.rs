@@ -134,6 +134,8 @@ pub(crate) fn start(
             let work = async {
                 let mut interval = tokio::time::interval(Duration::from_secs(5));
                 interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                // 连不上时逐次放慢，最多一分钟一次；成功一次就恢复原来的节奏。
+                let (mut failures, mut retry_at) = (0u32, Instant::now());
                 loop {
                     tokio::select! {
                         biased;
@@ -146,11 +148,15 @@ pub(crate) fn start(
                         _ = interval.tick() => {
                             actor.expire();
                             if let Err(e) = actor.refresh_pair_view() { actor.failed(&e); }
-                            if actor.session.is_some() && actor.attempt.is_none() && actor.operation.status().is_none() {
+                            if actor.session.is_some() && actor.attempt.is_none() && actor.operation.status().is_none() && Instant::now() >= retry_at {
                                 match perform(&mut actor, Command::Refresh, &mut cancellations).await {
-                                    Outcome::Done(Err(e)) => actor.failed(&e),
+                                    Outcome::Done(Err(e)) => {
+                                        actor.failed(&e);
+                                        failures = (failures + 1).min(4);
+                                        retry_at = Instant::now() + Duration::from_secs(4 << failures).min(Duration::from_secs(60));
+                                    }
                                     Outcome::Cancelled(cancel) => finish_cancel(&mut actor, &mut rx, cancel),
-                                    Outcome::Done(Ok(_)) => {},
+                                    Outcome::Done(Ok(_)) => failures = 0,
                                 }
                             }
                         }
@@ -158,7 +164,10 @@ pub(crate) fn start(
                             let Some(request) = request else { break };
                             let result = match perform(&mut actor, request.command, &mut cancellations).await {
                                 Outcome::Done(result) => {
-                                    if let Err(ref e) = result { actor.failed(e); }
+                                    match &result {
+                                        Err(e) => actor.failed(e),
+                                        Ok(_) => (failures, retry_at) = (0, Instant::now()),
+                                    }
                                     result
                                 }
                                 Outcome::Cancelled(cancel) => {

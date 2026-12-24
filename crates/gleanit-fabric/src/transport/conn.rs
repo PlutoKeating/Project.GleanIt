@@ -119,6 +119,9 @@ enum Cmd {
         reply: oneshot::Sender<Vec<Observation>>,
     },
     Forget([u8; 32]),
+    /// 不道别直接停下，模拟进程被杀。
+    #[cfg(test)]
+    Vanish,
     /// 停止驱动并释放全部套接字；释放完成后应答。
     Stop(oneshot::Sender<()>),
     /// 生日打洞的散射方：向一批端口发探测帧，并等对端的探测帧或应答到达数据端口。
@@ -325,6 +328,11 @@ impl Transport {
     /// 断开与该对端的现有连接。之后是否还接受它，由判定函数决定。
     pub fn forget(&self, peer: [u8; 32]) {
         let _ = self.tx.send(Cmd::Forget(peer));
+    }
+
+    #[cfg(test)]
+    pub fn vanish(&self) {
+        let _ = self.tx.send(Cmd::Vanish);
     }
 
     /// 等待下一条由对端发起并已连通的连接。
@@ -853,6 +861,8 @@ impl Driver {
                     }
                 }
                 cmd = self.rx.recv() => match cmd {
+                    #[cfg(test)]
+                    Some(Cmd::Vanish) => return,
                     Some(cmd) => self.command(cmd).await,
                     // 所有句柄都已释放。
                     None => return,
@@ -1463,6 +1473,8 @@ impl Driver {
                     None => {}
                 }
             }
+            #[cfg(test)]
+            Cmd::Vanish => {}
             Cmd::CloseConn { conn, reason } => {
                 if self.live(conn).is_some() {
                     self.close_conn(conn.peer, &reason);

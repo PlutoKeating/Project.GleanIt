@@ -1097,6 +1097,10 @@ impl Actor {
             self.save_intent(&intent)?;
             return Ok(Reply::Pair(Box::new(intent.view())));
         }
+        // 加入请求还没送到云端：原样再发一次。
+        if intent.state == "join_pending" {
+            return self.pair_join(intent.invitation).await;
+        }
         intent.response = self.pair_response(&intent).await?;
         let access = self.pair_access(Some(&intent.invitation)).await?;
         let profile = self

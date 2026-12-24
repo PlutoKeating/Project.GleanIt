@@ -46,6 +46,8 @@ async fn farewell(conn: Connection, reason: String) {
     let _ = tokio::time::timeout(FAREWELL_WAIT, notice).await;
     conn.close(&reason);
 }
+/// 开一条流只需一次往返；等过这么久还没开成，说明对端那一头已经不在了。
+const OPEN_WAIT: Duration = Duration::from_secs(3);
 const AUTH_WAIT: Duration = Duration::from_secs(15);
 /// 生日打洞执行阶段的等待上限。
 const BIRTHDAY_WAIT: Duration = Duration::from_secs(5);
@@ -208,7 +210,16 @@ impl AlpnConnection {
         if let Some(reason) = self.close_reason() {
             return Err(closed_error(&reason));
         }
-        self.0.session.conn.open_bi(&self.0.session.label).await
+        let conn = &self.0.session.conn;
+        // ICE 口令由两台设备的公钥算出，每次都一样：对端进程重启后，它的探测包会让旧连接
+        // 一直显示连通，加密通道却已经不在。这里断开整条连接，好让下一次拨号重新建立。
+        match tokio::time::timeout(OPEN_WAIT, conn.open_bi(&self.0.session.label)).await {
+            Ok(opened) => opened,
+            Err(_) => {
+                conn.close("peer not responding");
+                Err(io::ErrorKind::TimedOut.into())
+            }
+        }
     }
 
     pub async fn accept_bi(&self) -> io::Result<Streams> {
@@ -968,6 +979,72 @@ mod tests {
             served?;
             assert_eq!(reply?, body, "round {round}");
         }
+        Ok(())
+    }
+
+    /// 对端进程没有道别就没了（断电、被杀），又用同一把密钥从新端口回来：两边都要能重新连上。
+    #[tokio::test]
+    async fn a_peer_that_vanished_and_restarted_is_reached_again() -> io::Result<()> {
+        let (a, b) = pair().await?;
+        let old = a
+            .endpoint
+            .connect(b.key, &[b.endpoint.local_addr()], ECHO, WAIT)
+            .await?;
+        let (reply, served) = tokio::join!(ask(&old, b"before"), async {
+            let s = b
+                .endpoint
+                .accept()
+                .await
+                .ok_or_else(|| closed_error("none"))?;
+            echo_once(&s).await
+        });
+        served?;
+        assert_eq!(reply?, b"before");
+        b.endpoint.0.transport.vanish();
+        let again = node(2, &[ECHO, OTHER]).await?;
+        again.allow(a.key, "");
+        let (to_a, to_b) = ([a.endpoint.local_addr()], [again.endpoint.local_addr()]);
+        // 重启的一端不停拨号，它的探测包会让旧连接看起来仍然连通。
+        let dialer = again.endpoint.clone();
+        let key = a.key;
+        let dialing = tokio::spawn(async move {
+            loop {
+                let _held = dialer
+                    .connect(key, &to_a, OTHER, Duration::from_secs(4))
+                    .await;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        });
+        let started = tokio::time::Instant::now();
+        let reached = tokio::time::timeout(Duration::from_secs(40), async {
+            loop {
+                let Ok(conn) = a
+                    .endpoint
+                    .connect(again.key, &to_b, ECHO, Duration::from_secs(4))
+                    .await
+                else {
+                    continue;
+                };
+                let echo = async {
+                    let s = again
+                        .endpoint
+                        .accept()
+                        .await
+                        .ok_or_else(|| closed_error("none"))?;
+                    echo_once(&s).await
+                };
+                let round = async { tokio::try_join!(ask(&conn, b"after"), echo) };
+                if let Ok(Ok((reply, ()))) =
+                    tokio::time::timeout(Duration::from_secs(4), round).await
+                {
+                    return reply;
+                }
+            }
+        })
+        .await;
+        dialing.abort();
+        println!("reached after {:?}", started.elapsed());
+        assert_eq!(reached.ok().as_deref(), Some(&b"after"[..]));
         Ok(())
     }
 }
