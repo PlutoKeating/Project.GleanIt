@@ -247,32 +247,13 @@ impl Network {
         shutdown_elapsed("bootstrap_data_endpoints_close", started);
         disabled.map(|_| ())
     }
-    pub fn candidates(&self) -> Result<Vec<String>> {
-        Ok(self
-            .direct
+    pub fn candidates(&self) -> Vec<String> {
+        self.direct
             .node
-            .endpoint_addr()?
-            .ip_addrs()
-            .copied()
-            .filter(|a| {
-                a.port() > 0
-                    && match a {
-                        std::net::SocketAddr::V4(v) => {
-                            matches!(v.ip().octets()[0], 1..=126 | 128..=223)
-                        }
-                        std::net::SocketAddr::V6(v) => {
-                            v.scope_id() == 0
-                                && !v.ip().is_loopback()
-                                && !v.ip().is_unspecified()
-                                && !v.ip().is_multicast()
-                                && !v.ip().is_unicast_link_local()
-                                && v.ip().to_ipv4_mapped().is_none()
-                        }
-                    }
-            })
-            .take(8)
-            .map(|a| a.to_string())
-            .collect())
+            .candidates()
+            .iter()
+            .map(ToString::to_string)
+            .collect()
     }
 }
 pub(super) fn address(key: &str, candidates: &[String]) -> Result<EndpointAddr> {

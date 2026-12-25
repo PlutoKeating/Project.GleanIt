@@ -491,11 +491,17 @@ impl Actor {
                 hex_encode(&nonce),
             )
             .map_err(metadata_error)?;
-            let now = crate::daemon::now_unix_ms();
             let network = self
                 .network
                 .as_ref()
                 .ok_or_else(|| error("waiting_direct"))?;
+            // 后台程序刚启动时，协调任务的首次探测可能还没有结果。
+            network
+                .direct
+                .node
+                .probe_public(profile.config.stun_servers())
+                .await;
+            let now = crate::daemon::now_unix_ms();
             let start = PairStart::new(
                 &scope,
                 &self.device,
@@ -504,7 +510,7 @@ impl Actor {
                 &snapshot.entries,
                 now,
                 now + 600_000,
-                network.candidates()?,
+                network.candidates(),
                 now,
             )
             .map_err(metadata_error)?;
@@ -596,7 +602,7 @@ impl Actor {
                 &self.device,
                 &invitation.start,
                 crate::daemon::now_unix_ms(),
-                network.candidates()?,
+                network.candidates(),
                 crate::daemon::now_unix_ms(),
             )
             .map_err(metadata_error)?;
@@ -796,18 +802,7 @@ impl Actor {
                 join.device.clone(),
                 intent.invitation.start.expires_at,
             )?;
-            if !matches!(
-                tokio::time::timeout(
-                    Duration::from_secs(3),
-                    crate::fabric::peer_engine::prove_pair_direct(
-                        &network.direct.node,
-                        peer,
-                        &join.device
-                    )
-                )
-                .await,
-                Ok(Ok(_))
-            ) {
+            if !reach(&network.direct.node, &peer, &join.device).await {
                 intent.state = "waiting_direct".into();
                 self.save_intent(&intent)?;
                 return Ok(Reply::Pair(Box::new(intent.view())));
@@ -1184,8 +1179,11 @@ impl Actor {
             &hex_encode(&intent.invitation.start.device.ed25519_pubkey),
             &intent.invitation.start.candidates,
         )?;
+        if !reach(&network.direct.node, &peer, &intent.invitation.start.device).await {
+            return Ok(Reply::Pair(Box::new(intent.view())));
+        }
         let received = match tokio::time::timeout(
-            Duration::from_secs(3),
+            TRANSFER_WAIT,
             Box::pin(crate::fabric::peer_engine::receive_pair(
                 &network.direct.node,
                 peer,
@@ -1246,6 +1244,11 @@ impl Actor {
             &hex_encode(&pair.sender().ed25519_pubkey),
             &intent.invitation.start.candidates,
         )?;
+        if !reach(&network.direct.node, &peer, pair.sender()).await {
+            intent.state = "ack_pending".into();
+            self.save_intent(&intent)?;
+            return Ok(Reply::Pair(Box::new(intent.view())));
+        }
         let future = async {
             let mut channel = network.direct.node.open_peer_keys(peer).await?;
             let root = channel
@@ -1274,7 +1277,7 @@ impl Actor {
             .await?;
             Ok::<(), GleanItError>(())
         };
-        match tokio::time::timeout(Duration::from_secs(3), future).await {
+        match tokio::time::timeout(TRANSFER_WAIT, future).await {
             Ok(Ok(())) => intent.state = "paired".into(),
             Ok(Err(e)) => return Err(e),
             Err(_) => intent.state = "ack_pending".into(),
@@ -1282,6 +1285,29 @@ impl Actor {
         self.save_intent(&intent)?;
         Ok(Reply::Pair(Box::new(intent.view())))
     }
+}
+
+/// 等直连接通的时限：够走完一轮会合（10 秒时隙）和握手。
+const REACH_WAIT: Duration = Duration::from_secs(20);
+/// 接通之后交付钥匙的时限。要来回二十趟左右，跨洲线路上一趟就要几百毫秒。
+const TRANSFER_WAIT: Duration = Duration::from_secs(30);
+
+/// 反复拨到直连接通为止；时限内没接通返回 `false`。两端打通的先后不一，第一次拨不通很常见。
+async fn reach(
+    node: &gleanit_fabric::FabricNode,
+    peer: &gleanit_fabric::EndpointAddr,
+    device: &DevicePublicRecord,
+) -> bool {
+    tokio::time::timeout(REACH_WAIT, async {
+        while crate::fabric::peer_engine::prove_pair_direct(node, peer.clone(), device)
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await
+    .is_ok()
 }
 
 /// Pending out-of-band trust exists only for the restricted pairing read. It is
