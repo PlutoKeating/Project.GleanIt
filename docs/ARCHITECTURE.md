@@ -1,6 +1,6 @@
 # GleanIt 架构
 
-本文描述 4.1.1 源码里已经存在的部分。线格式与端点见 [PROTOCOL.md](PROTOCOL.md)，安全边界见
+本文描述 4.2.0 源码里已经存在的部分。线格式与端点见 [PROTOCOL.md](PROTOCOL.md)，安全边界见
 [SECURITY.md](SECURITY.md)，管理页规范见 [GOVERNANCE_SURFACE.md](GOVERNANCE_SURFACE.md)。
 
 命令行是 `glit`，后台程序是 `gleanitd`，数据目录由 `GLEANIT_HOME` 决定（POSIX 默认 `~/.gleanit`）。
