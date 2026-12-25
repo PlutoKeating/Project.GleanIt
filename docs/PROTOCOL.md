@@ -172,6 +172,7 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
 5. 新设备接管同一个 Agent。它原来的数据移到 `before-pairing-<配对编号>/`。
 
 `glit pair status`、`glit pair resume` 与 `glit pair cancel` 用来查看、继续或取消配对。
+批准或接收正在进行时，取消要等它结束才生效；设备若已经加入，用 `glit pair revoke` 移除。
 `glit pair revoke --device UUID` 移除设备并轮换纪元钥匙。设过口令时，批准与移除要输入口令。
 
 配对时两台设备还没有共同名册，不走会合。新设备从加入起、已有设备从批准起，每 5 秒从数据端口向对方登记的候选地址

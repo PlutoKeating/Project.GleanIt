@@ -807,6 +807,11 @@ impl Actor {
                 self.save_intent(&intent)?;
                 return Ok(Reply::Pair(Box::new(intent.view())));
             }
+            // 名册快照只有 20 秒有效，等直连可能已经用完；写入前重新读一次。
+            snapshot = registry.refresh_roster().await?;
+            if snapshot.verified.checkpoint != intent.invitation.start.checkpoint {
+                return Err(error("checkpoint_conflict"));
+            }
             let core = self.core.upgrade().ok_or_else(|| error("stopped"))?;
             let root = core.account_root(passphrase.as_deref())?;
             let add = core.sign_account_add(&access, &snapshot, &join.device, &root)?;
