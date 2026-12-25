@@ -429,7 +429,8 @@ impl Actor {
             }
             PairCommand::Cancel => {
                 let mut intent = self.load_intent()?.ok_or_else(|| error("no pairing"))?;
-                if let Some(network) = &self.network {
+                if let Some(network) = &mut self.network {
+                    network.stop_pairing();
                     if let Some(engine) = &network.engine {
                         engine.revoke_pairing(
                             &network.direct.node,
@@ -490,11 +491,17 @@ impl Actor {
                 hex_encode(&nonce),
             )
             .map_err(metadata_error)?;
-            let now = crate::daemon::now_unix_ms();
             let network = self
                 .network
                 .as_ref()
                 .ok_or_else(|| error("waiting_direct"))?;
+            // 后台程序刚启动时，协调任务的首次探测可能还没有结果。
+            network
+                .direct
+                .node
+                .probe_public(profile.config.stun_servers())
+                .await;
+            let now = crate::daemon::now_unix_ms();
             let start = PairStart::new(
                 &scope,
                 &self.device,
@@ -503,7 +510,7 @@ impl Actor {
                 &snapshot.entries,
                 now,
                 now + 600_000,
-                network.candidates()?,
+                network.candidates(),
                 now,
             )
             .map_err(metadata_error)?;
@@ -580,15 +587,22 @@ impl Actor {
             }
             saved
         } else {
+            // 还没入册的设备没有协调任务替它探测，公网地址要在登记前自己问到。
+            let network = self
+                .network
+                .as_ref()
+                .ok_or_else(|| error("waiting_direct"))?;
+            network
+                .direct
+                .node
+                .probe_public(&invitation.deployment.stun_servers)
+                .await;
             let join = PairJoin::new(
                 &invitation.scope,
                 &self.device,
                 &invitation.start,
                 crate::daemon::now_unix_ms(),
-                self.network
-                    .as_ref()
-                    .ok_or_else(|| error("waiting_direct"))?
-                    .candidates()?,
+                network.candidates(),
                 crate::daemon::now_unix_ms(),
             )
             .map_err(metadata_error)?;
@@ -649,15 +663,22 @@ impl Actor {
         Ok(Reply::Pair(Box::new(intent.view())))
     }
     fn install_receiver(
-        &self,
+        &mut self,
         intent: &Intent,
         checkpoint: Checkpoint,
         entries: Option<&[RosterEntry]>,
     ) -> Result<()> {
         let network = self
             .network
-            .as_ref()
+            .as_mut()
             .ok_or_else(|| error("waiting_direct"))?;
+        network.keep_open_for_pairing(
+            node::address(
+                &hex_encode(&intent.invitation.start.device.ed25519_pubkey),
+                &intent.invitation.start.candidates,
+            )?,
+            intent.invitation.start.expires_at,
+        );
         let scope = KeyScope {
             authority: intent.invitation.scope.authority_digest,
             subject: intent.invitation.scope.subject_hash,
@@ -751,6 +772,11 @@ impl Actor {
             .as_ref()
             .ok_or_else(|| error("approval_pending"))?
             .clone();
+        let peer = node::address(&hex_encode(&join.device.ed25519_pubkey), &join.candidates)?;
+        self.network
+            .as_mut()
+            .ok_or_else(|| error("waiting_direct"))?
+            .keep_open_for_pairing(peer.clone(), intent.invitation.start.expires_at);
         if intent.add.is_none() {
             if snapshot.verified.checkpoint != intent.invitation.start.checkpoint {
                 return Err(error("checkpoint_conflict"));
@@ -776,22 +802,15 @@ impl Actor {
                 join.device.clone(),
                 intent.invitation.start.expires_at,
             )?;
-            let peer = node::address(&hex_encode(&join.device.ed25519_pubkey), &join.candidates)?;
-            if !matches!(
-                tokio::time::timeout(
-                    Duration::from_secs(3),
-                    crate::fabric::peer_engine::prove_pair_direct(
-                        &network.direct.node,
-                        peer,
-                        &join.device
-                    )
-                )
-                .await,
-                Ok(Ok(_))
-            ) {
+            if !reach(&network.direct.node, &peer, &join.device).await {
                 intent.state = "waiting_direct".into();
                 self.save_intent(&intent)?;
                 return Ok(Reply::Pair(Box::new(intent.view())));
+            }
+            // 名册快照只有 20 秒有效，等直连可能已经用完；写入前重新读一次。
+            snapshot = registry.refresh_roster().await?;
+            if snapshot.verified.checkpoint != intent.invitation.start.checkpoint {
+                return Err(error("checkpoint_conflict"));
             }
             let core = self.core.upgrade().ok_or_else(|| error("stopped"))?;
             let root = core.account_root(passphrase.as_deref())?;
@@ -1165,8 +1184,11 @@ impl Actor {
             &hex_encode(&intent.invitation.start.device.ed25519_pubkey),
             &intent.invitation.start.candidates,
         )?;
+        if !reach(&network.direct.node, &peer, &intent.invitation.start.device).await {
+            return Ok(Reply::Pair(Box::new(intent.view())));
+        }
         let received = match tokio::time::timeout(
-            Duration::from_secs(3),
+            TRANSFER_WAIT,
             Box::pin(crate::fabric::peer_engine::receive_pair(
                 &network.direct.node,
                 peer,
@@ -1227,6 +1249,11 @@ impl Actor {
             &hex_encode(&pair.sender().ed25519_pubkey),
             &intent.invitation.start.candidates,
         )?;
+        if !reach(&network.direct.node, &peer, pair.sender()).await {
+            intent.state = "ack_pending".into();
+            self.save_intent(&intent)?;
+            return Ok(Reply::Pair(Box::new(intent.view())));
+        }
         let future = async {
             let mut channel = network.direct.node.open_peer_keys(peer).await?;
             let root = channel
@@ -1255,7 +1282,7 @@ impl Actor {
             .await?;
             Ok::<(), GleanItError>(())
         };
-        match tokio::time::timeout(Duration::from_secs(3), future).await {
+        match tokio::time::timeout(TRANSFER_WAIT, future).await {
             Ok(Ok(())) => intent.state = "paired".into(),
             Ok(Err(e)) => return Err(e),
             Err(_) => intent.state = "ack_pending".into(),
@@ -1263,6 +1290,29 @@ impl Actor {
         self.save_intent(&intent)?;
         Ok(Reply::Pair(Box::new(intent.view())))
     }
+}
+
+/// 等直连接通的时限：够走完一轮会合（10 秒时隙）和握手。
+const REACH_WAIT: Duration = Duration::from_secs(20);
+/// 接通之后交付钥匙的时限。要来回二十趟左右，跨洲线路上一趟就要几百毫秒。
+const TRANSFER_WAIT: Duration = Duration::from_secs(30);
+
+/// 反复拨到直连接通为止；时限内没接通返回 `false`。两端打通的先后不一，第一次拨不通很常见。
+async fn reach(
+    node: &gleanit_fabric::FabricNode,
+    peer: &gleanit_fabric::EndpointAddr,
+    device: &DevicePublicRecord,
+) -> bool {
+    tokio::time::timeout(REACH_WAIT, async {
+        while crate::fabric::peer_engine::prove_pair_direct(node, peer.clone(), device)
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await
+    .is_ok()
 }
 
 /// Pending out-of-band trust exists only for the restricted pairing read. It is

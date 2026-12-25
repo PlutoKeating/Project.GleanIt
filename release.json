@@ -1,26 +1,24 @@
 {
   "_note": "发行声明（release-kit 规范 §3，平台、文件名与包身份见 release-kit.json）：version 等于 Cargo.toml 的 workspace 版本，versionCode 为 主×10000+次×100+修订（scripts/releases/check.mjs 核对）；包的大小与摘要只在封存批次里。",
   "linuxx64": {
-    "version": "4.1.0",
-    "versionCode": 40100,
+    "version": "4.1.1",
+    "versionCode": 40101,
     "minSupportedCode": 20304,
-    "date": "2026-12-24",
+    "date": "2026-12-26",
     "notes": [
-      "DeepSeek Harness 接得完整了：不再需要 pnpm，有斜杠命令，在里面聊的事也会被回想和沉淀（需要 dsh 0.3）。",
-      "本机没有 Claude Code 时，回想改借 DeepSeek Harness。",
-        "修好了登录不上的问题；要用多台设备同步，请升到这一版。"
+      "修好了两台不在同一个网络里的设备配不上对的问题；延迟高的线路也能一次配上。",
+      "网卡很多的机器不会再漏掉自己的公网地址。"
     ],
     "minGlibc": "2.35"
   },
   "linuxarm64": {
-    "version": "4.1.0",
-    "versionCode": 40100,
+    "version": "4.1.1",
+    "versionCode": 40101,
     "minSupportedCode": 20304,
-    "date": "2026-12-24",
+    "date": "2026-12-26",
     "notes": [
-      "DeepSeek Harness 接得完整了：不再需要 pnpm，有斜杠命令，在里面聊的事也会被回想和沉淀（需要 dsh 0.3）。",
-      "本机没有 Claude Code 时，回想改借 DeepSeek Harness。",
-        "修好了登录不上的问题；要用多台设备同步，请升到这一版。"
+      "修好了两台不在同一个网络里的设备配不上对的问题；延迟高的线路也能一次配上。",
+      "网卡很多的机器不会再漏掉自己的公网地址。"
     ],
     "minGlibc": "2.35"
   }

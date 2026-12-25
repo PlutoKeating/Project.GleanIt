@@ -190,7 +190,7 @@ fn glit_login_pair_nodes_and_status_via_public_registry() -> TestResult {
     for (index, home) in [&a, &b].iter().enumerate() {
         assert!(home.cli(&["up"])?.status.success());
         assert_eq!(
-            public_pair::json(fixture.login(home)?)?["state"],
+            public_pair::json(fixture.login_with_stun(home)?)?["state"],
             if index == 0 {
                 "registry_active"
             } else {
@@ -211,7 +211,7 @@ fn glit_login_pair_nodes_and_status_via_public_registry() -> TestResult {
     assert_eq!(reopened["state"], "registry_active");
     assert_eq!(reopened["origin"], fixture.origin);
     assert_eq!(fixture.counts().map_err(|e| e.to_string())?["token"], 2);
-    public_pair::complete(&a, &b)?;
+    public_pair::complete(&fixture, &a, &b)?;
     let a_id = public_pair::json(a.cli(&["status", "--json"])?)?["device_id"].clone();
     let b_id = public_pair::json(b.cli(&["status", "--json"])?)?["device_id"].clone();
     assert!(a_id != b_id);

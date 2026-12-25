@@ -1,6 +1,6 @@
 # GleanIt 协议
 
-本文描述 4.1.0 跨进程、跨设备和跨语言使用的格式。实现位于 `crates/gleanit-spine`、`crates/gleanit-crypto`、
+本文描述 4.1.1 跨进程、跨设备和跨语言使用的格式。实现位于 `crates/gleanit-spine`、`crates/gleanit-crypto`、
 `crates/gleanit-ewave`、`crates/gleanit-fabric`、`crates/gleanit-daemon` 和 `services/gleanit-api`，
 测试向量位于 `spec/vectors/`。
 
@@ -166,13 +166,17 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
 ## 9. 设备邀请配对
 
 1. 已有设备运行 `glit pair start [--out FILE]`，生成 10 分钟内有效的签名邀请。
-2. 新设备运行 `glit pair join --invitation FILE|-`，提交自己的公钥。
+2. 新设备运行 `glit pair join --invitation FILE|-`，先向邀请里的 STUN 清单探测自己的公网地址，再提交公钥与候选地址。
 3. 用户在两台设备上核对完整指纹，在已有设备运行 `glit pair approve --fingerprint FULL_HEX`。
 4. 已有设备通过直连交付根密钥、成员公钥、纪元钥匙和条目钥匙，每份秘密都为新设备单独封存。
 5. 新设备接管同一个 Agent。它原来的数据移到 `before-pairing-<配对编号>/`。
 
 `glit pair status`、`glit pair resume` 与 `glit pair cancel` 用来查看、继续或取消配对。
+批准或接收正在进行时，取消要等它结束才生效；设备若已经加入，用 `glit pair revoke` 移除。
 `glit pair revoke --device UUID` 移除设备并轮换纪元钥匙。设过口令时，批准与移除要输入口令。
+
+配对时两台设备还没有共同名册，不走会合。新设备从加入起、已有设备从批准起，每 5 秒从数据端口向对方登记的候选地址
+各发一个小包，让自己这边的 NAT 与防火墙放行对方的来包，到配对取消或邀请过期为止。
 
 邀请含部署信息、账号范围、根公钥、名册检查点、设备公钥与候选地址，不含私钥。云端只保存公开的配对材料。
 
