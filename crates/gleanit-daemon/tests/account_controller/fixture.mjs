@@ -120,6 +120,7 @@ stun.on('message', (_bytes, remote) => {
   writeFileSync(home + '/stun-sources.json', JSON.stringify([...stunSources]));
 });
 await new Promise(resolve => stun.bind(0, '127.0.0.1', resolve));
+writeFileSync(home + '/stun-address', `127.0.0.1:${stun.address().port}`);
 save();
 child = spawn(process.execPath, [service + '/dist/node/main.mjs'], { env: {
   PATH: process.env.PATH, APP_ENV: 'production', GLEANIT_HOME: home + '/metadata',

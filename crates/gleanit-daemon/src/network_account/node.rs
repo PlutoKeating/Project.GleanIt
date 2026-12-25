@@ -27,7 +27,11 @@ pub(super) struct Network {
     checkpoint: Option<Checkpoint>,
     targets: Arc<Mutex<(u64, BTreeMap<gleanit_types::DeviceId, EndpointAddr>)>>,
     jobs: tokio::task::JoinSet<()>,
+    /// 配对期间为对端保持通路的任务，最多一个。
+    pairing: tokio::task::JoinSet<()>,
 }
+/// NAT 与防火墙的 UDP 放行通常只留 30 秒。
+const KEEP_OPEN_EVERY: Duration = Duration::from_secs(5);
 impl Network {
     pub async fn bind(actor: &Actor, registry: Option<&Arc<RegistryWitness>>) -> Result<Self> {
         // 没有登录会话就不绑定直连节点。
@@ -54,6 +58,7 @@ impl Network {
             checkpoint: None,
             targets: Arc::new(Mutex::new((0, BTreeMap::new()))),
             jobs: tokio::task::JoinSet::new(),
+            pairing: tokio::task::JoinSet::new(),
         })
     }
     pub fn refresh(
@@ -210,8 +215,24 @@ impl Network {
         }
         Ok(())
     }
+    /// 配对的两台设备还没有共同名册，走不了会合；各自持续向对方登记的地址发包，
+    /// 隔着 NAT 也能互相拨通。到邀请过期为止，新的一次取代旧的。
+    pub fn keep_open_for_pairing(&mut self, peer: EndpointAddr, expires_at: u64) {
+        self.pairing.abort_all();
+        let node = self.direct.node.clone();
+        self.pairing.spawn_local(async move {
+            while crate::daemon::now_unix_ms() < expires_at {
+                node.open_path(&peer);
+                tokio::time::sleep(KEEP_OPEN_EVERY).await;
+            }
+        });
+    }
+    pub fn stop_pairing(&mut self) {
+        self.pairing.abort_all();
+    }
     pub async fn stop(&mut self) -> Result<()> {
         let started = Instant::now();
+        self.pairing.shutdown().await;
         self.jobs.shutdown().await;
         shutdown_elapsed("peer_sync_discovery_join", started);
         let started = Instant::now();

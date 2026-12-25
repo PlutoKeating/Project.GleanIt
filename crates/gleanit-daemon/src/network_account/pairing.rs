@@ -429,7 +429,8 @@ impl Actor {
             }
             PairCommand::Cancel => {
                 let mut intent = self.load_intent()?.ok_or_else(|| error("no pairing"))?;
-                if let Some(network) = &self.network {
+                if let Some(network) = &mut self.network {
+                    network.stop_pairing();
                     if let Some(engine) = &network.engine {
                         engine.revoke_pairing(
                             &network.direct.node,
@@ -580,15 +581,22 @@ impl Actor {
             }
             saved
         } else {
+            // 还没入册的设备没有协调任务替它探测，公网地址要在登记前自己问到。
+            let network = self
+                .network
+                .as_ref()
+                .ok_or_else(|| error("waiting_direct"))?;
+            network
+                .direct
+                .node
+                .probe_public(&invitation.deployment.stun_servers)
+                .await;
             let join = PairJoin::new(
                 &invitation.scope,
                 &self.device,
                 &invitation.start,
                 crate::daemon::now_unix_ms(),
-                self.network
-                    .as_ref()
-                    .ok_or_else(|| error("waiting_direct"))?
-                    .candidates()?,
+                network.candidates()?,
                 crate::daemon::now_unix_ms(),
             )
             .map_err(metadata_error)?;
@@ -649,15 +657,22 @@ impl Actor {
         Ok(Reply::Pair(Box::new(intent.view())))
     }
     fn install_receiver(
-        &self,
+        &mut self,
         intent: &Intent,
         checkpoint: Checkpoint,
         entries: Option<&[RosterEntry]>,
     ) -> Result<()> {
         let network = self
             .network
-            .as_ref()
+            .as_mut()
             .ok_or_else(|| error("waiting_direct"))?;
+        network.keep_open_for_pairing(
+            node::address(
+                &hex_encode(&intent.invitation.start.device.ed25519_pubkey),
+                &intent.invitation.start.candidates,
+            )?,
+            intent.invitation.start.expires_at,
+        );
         let scope = KeyScope {
             authority: intent.invitation.scope.authority_digest,
             subject: intent.invitation.scope.subject_hash,
@@ -751,6 +766,11 @@ impl Actor {
             .as_ref()
             .ok_or_else(|| error("approval_pending"))?
             .clone();
+        let peer = node::address(&hex_encode(&join.device.ed25519_pubkey), &join.candidates)?;
+        self.network
+            .as_mut()
+            .ok_or_else(|| error("waiting_direct"))?
+            .keep_open_for_pairing(peer.clone(), intent.invitation.start.expires_at);
         if intent.add.is_none() {
             if snapshot.verified.checkpoint != intent.invitation.start.checkpoint {
                 return Err(error("checkpoint_conflict"));
@@ -776,7 +796,6 @@ impl Actor {
                 join.device.clone(),
                 intent.invitation.start.expires_at,
             )?;
-            let peer = node::address(&hex_encode(&join.device.ed25519_pubkey), &join.candidates)?;
             if !matches!(
                 tokio::time::timeout(
                     Duration::from_secs(3),

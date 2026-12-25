@@ -29,6 +29,20 @@ async fn resolve(servers: &[String]) -> Vec<SocketAddr> {
 }
 
 impl FabricNode {
+    /// 解析公共 STUN 清单并探测一次外侧地址。清单为空或都解析不了时不探测。
+    pub async fn probe_public(&self, servers: &[String]) {
+        let servers = resolve(servers).await;
+        if !servers.is_empty() {
+            self.probe_reflexive(&servers, PROBE_WAIT).await;
+        }
+    }
+
+    /// 从数据端口向这台设备登记的地址各发一个小包，让本端的 NAT 与防火墙放行它的来包。
+    pub fn open_path(&self, peer: &EndpointAddr) {
+        self.endpoint
+            .open(&peer.ip_addrs().copied().collect::<Vec<_>>());
+    }
+
     /// 本端当前可公布的网络状况：数据端口的候选地址，加上最近一次探测得到的 NAT 判定。
     fn network(&self) -> Network {
         let candidates = self
@@ -187,10 +201,7 @@ impl FabricNode {
                 });
             }
             if probed.is_none_or(|at| at.elapsed() >= PROBE_EVERY) {
-                let servers = resolve(&registry.stun_servers().await).await;
-                if !servers.is_empty() {
-                    self.probe_reflexive(&servers, PROBE_WAIT).await;
-                }
+                self.probe_public(&registry.stun_servers().await).await;
                 probed = Some(Instant::now());
             }
             let local = self.network();

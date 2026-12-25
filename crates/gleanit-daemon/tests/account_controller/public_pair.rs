@@ -1,5 +1,5 @@
 //! Public pairing for the migrated integration tests; uses the one account fixture.
-use super::account_fixture::Home;
+use super::account_fixture::{Fixture, Home};
 use std::{
     fs,
     process::Output,
@@ -11,7 +11,31 @@ pub fn json(output: Output) -> PairResult<serde_json::Value> {
     super::account_fixture::successful(output).map_err(|error| error.to_string().into())
 }
 
-pub fn complete(source: &Home, receiver: &Home) -> PairResult {
+/// 加入端登记的地址所用的数据端口，必须先向 STUN 清单探测过；它此时还没有入册。
+fn assert_probed_before_join(fixture: &Fixture, receiver: &Home) -> PairResult {
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(receiver.0.join("fabric/pairing-operation.json"))?)?;
+    let ports = |list: &serde_json::Value| -> Vec<u16> {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a.as_str()?.parse::<std::net::SocketAddr>().ok())
+            .map(|a| a.port())
+            .collect()
+    };
+    let published = ports(&saved["intent"]["response"]["join"]["candidates"]);
+    let probed = ports(&serde_json::from_slice(&fs::read(
+        fixture.home.0.join("stun-sources.json"),
+    )?)?);
+    assert!(!published.is_empty());
+    assert!(
+        published.iter().all(|port| probed.contains(port)),
+        "joiner published {published:?} without probing (probed: {probed:?})"
+    );
+    Ok(())
+}
+
+pub fn complete(fixture: &Fixture, source: &Home, receiver: &Home) -> PairResult {
     let before: serde_json::Value =
         serde_json::from_slice(&fs::read(receiver.0.join("identity/keys.json"))?)?;
     let started = json(source.cli(&["pair", "start", "--json"])?)?;
@@ -38,6 +62,7 @@ pub fn complete(source: &Home, receiver: &Home) -> PairResult {
             .arg(&path)
             .output()?,
     )?;
+    assert_probed_before_join(fixture, receiver)?;
     let fingerprint = joined["fingerprint"]
         .as_str()
         .ok_or("receiver fingerprint missing")?;

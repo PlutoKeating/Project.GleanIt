@@ -118,6 +118,8 @@ enum Cmd {
         timeout: Duration,
         reply: oneshot::Sender<Vec<Observation>>,
     },
+    /// 向这些地址各发一个小包，让本端的 NAT 与防火墙放行它们的来包。
+    Knock(Vec<SocketAddr>),
     Forget([u8; 32]),
     /// 不道别直接停下，模拟进程被杀。
     #[cfg(test)]
@@ -352,6 +354,11 @@ impl Transport {
             Ok(()) => rx.await.unwrap_or_default(),
             Err(_) => Vec::new(),
         }
+    }
+
+    /// 从数据端口向这些地址各发一个小包，不等应答。本端的 NAT 与防火墙此后放行它们的来包。
+    pub fn open(&self, targets: &[SocketAddr]) {
+        let _ = self.tx.send(Cmd::Knock(targets.to_vec()));
     }
 
     /// 停止传输并释放它的全部套接字；返回时端口已可重新绑定。之后这个句柄上的操作都失败。
@@ -1370,6 +1377,14 @@ impl Driver {
                     },
                 );
             }
+            Cmd::Knock(targets) => {
+                for target in targets {
+                    let _ = self
+                        .socket
+                        .send_to(&stun::binding_request(&stun::transaction_id()), target)
+                        .await;
+                }
+            }
             Cmd::Forget(peer) => self.close_conn(peer, "peer forgotten"),
             Cmd::Stop(done) => self.stopping = Some(done),
             Cmd::Scatter {
@@ -1831,6 +1846,18 @@ mod tests {
                 mapped: SocketAddr::from(([203, 0, 113, 7], 4000)),
             }]
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn opening_a_path_sends_from_the_data_port() -> io::Result<()> {
+        let a = bind().await?;
+        let peer = UdpSocket::bind("127.0.0.1:0").await?;
+        a.open(&[peer.local_addr()?]);
+        let mut buf = [0u8; 64];
+        let (len, from) = tokio::time::timeout(WAIT, peer.recv_from(&mut buf)).await??;
+        assert_eq!(from, a.local_addr());
+        assert!(stun::is_stun(&buf[..len]));
         Ok(())
     }
 

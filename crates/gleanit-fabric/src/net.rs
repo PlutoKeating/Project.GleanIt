@@ -421,6 +421,10 @@ impl Endpoint {
             .unwrap_or_default()
     }
 
+    pub fn open(&self, targets: &[SocketAddr]) {
+        self.0.inner.open(targets);
+    }
+
     pub async fn probe(&self, servers: &[SocketAddr], timeout: Duration) -> Vec<Observation> {
         self.0.inner.probe(servers, timeout).await
     }

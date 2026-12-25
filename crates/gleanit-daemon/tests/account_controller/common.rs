@@ -188,6 +188,18 @@ impl Fixture {
         )?;
         self.wait_login(child)
     }
+    /// Same login, with the fixture's own STUN endpoint in the deployment.
+    #[allow(dead_code)]
+    pub fn login_with_stun(&self, home: &Home) -> std::io::Result<Output> {
+        let stun = fs::read_to_string(self.home.0.join("stun-address"))?;
+        let child = self
+            .login_command(home)
+            .args(["--stun", &stun])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        self.wait_login(child)
+    }
     /// Test-only fixture variant for cross-account scenarios. Ordinary tests keep
     /// the single fixture subject so pairing/device behavior is unchanged.
     #[allow(dead_code)]

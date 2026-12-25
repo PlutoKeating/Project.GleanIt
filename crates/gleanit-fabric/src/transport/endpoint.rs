@@ -431,6 +431,11 @@ impl Endpoint {
         seen
     }
 
+    /// 从数据端口向这些地址各发一个小包，让本端的 NAT 与防火墙放行它们的来包。
+    pub fn open(&self, targets: &[SocketAddr]) {
+        self.0.transport.open(targets);
+    }
+
     /// 生日打洞的执行阶段：按计划找出一对可达地址，返回对端的可达地址供随后的建连使用。
     pub async fn birthday(
         &self,
