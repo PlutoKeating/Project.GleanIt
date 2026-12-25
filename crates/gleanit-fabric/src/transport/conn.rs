@@ -34,6 +34,8 @@ const FIN: u8 = 1;
 const RST: u8 = 2;
 /// 单条消息的载荷上限；加上首字节后不超过各实现都接受的 16KiB。
 const CHUNK: usize = 16 * 1024 - 1;
+/// 在途与待发的字节上限，与 SCTP 默认的 1 MiB 接收窗口一致。再小，跨公网时每个往返只能送出这么多。
+const SEND_WINDOW: usize = 1 << 20;
 const HASH: &str = "sha-256";
 
 fn lost(reason: &str) -> io::Error {
@@ -1534,6 +1536,7 @@ impl Driver {
         let mut rtc = RtcConfig::new()
             .set_crypto_provider(self.provider.clone())
             .set_dtls_cert(self.cert.clone())
+            .set_sctp_max_buffered_amount(SEND_WINDOW)
             .set_local_ice_credentials(creds(&pairing.local_ice))
             // 这一层不预先比对指纹，见下方 `set_remote_fingerprint` 处的说明。
             .set_fingerprint_verification(false)

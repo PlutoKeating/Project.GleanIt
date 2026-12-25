@@ -232,8 +232,6 @@ pub struct FabricStatus {
     #[serde(default)]
     pub data_sync: String,
     #[serde(default)]
-    pub direct_objects_enabled: bool,
-    #[serde(default)]
     pub last_direct_sync_ms: Option<u64>,
     pub enabled: bool,
     pub logged_in: bool,
@@ -247,7 +245,6 @@ impl FabricStatus {
     pub fn disabled() -> Self {
         Self {
             data_sync: String::from("disabled"),
-            direct_objects_enabled: false,
             last_direct_sync_ms: None,
             enabled: false,
             logged_in: false,
@@ -342,14 +339,14 @@ impl FabricRpcHandler for DaemonFabricRpcHandler {
         &self,
         sender: DeviceId,
         heads: Vec<(DeviceId, u64)>,
-    ) -> Result<(Vec<SealedPackfile>, u64)> {
+    ) -> Result<(Vec<Vec<SealedPackfile>>, u64)> {
         if heads.len() > 4096 {
             return Err(history_error("history request outside registry scope"));
         }
         let core = self
             .core()
             .ok_or_else(|| history_error("daemon unavailable"))?;
-        let (seen, agent_id) = {
+        let (seen, agent_id, local) = {
             let mut state = lock_or_storage(&core.state)?;
             let spine = state.kernel.spine_mut();
             let local_device = spine.local_device().device_id();
@@ -372,10 +369,11 @@ impl FabricRpcHandler for DaemonFabricRpcHandler {
             (
                 spine.store().device_chain_head(sender)?.map_or(0, |v| v.0),
                 spine.agent_id(),
+                local_device,
             )
         };
-        let packs = history_page_from_store(&core.config.gleanit_home, heads, agent_id)?;
-        Ok((packs, seen))
+        let page = history_page_from_store(&core.config.gleanit_home, heads, agent_id, local)?;
+        Ok((page, seen))
     }
     fn handle_rpc(
         &self,
@@ -387,7 +385,7 @@ impl FabricRpcHandler for DaemonFabricRpcHandler {
                 responder_device_id: authenticated_peer_device,
             },
             FabricRpcRequest::PullPackfiles { .. } => {
-                Self::error_response(&history_error("history is served in pages"))
+                Self::error_response(&history_error("history is served by history_page"))
             }
         }
     }
@@ -401,14 +399,18 @@ fn history_error(detail: &str) -> GleanItError {
 
 /// 一页装到这么多就不再接下一组。小包因此一趟带走一批，大包仍然一趟一个。
 const PAGE_BYTES: usize = 4 << 20;
-const PAGE_PACKS: usize = 64;
+/// 一组重叠的包加起来的上限，留在传输层一页的上限之内。
+const GROUP_BYTES: usize = 63 << 20;
 
-/// 按链的顺序取一页历史。范围重叠的几个包要在同一个事务里验证，所以一组不拆开。
+/// 取一页历史，每组是范围重叠、要在同一个事务里验证的几个包。
+///
+/// 本机自己写的排在最前：对方同时向几台设备要历史时，各台先发的是不同的部分。
 fn history_page_from_store(
     home: &Path,
     heads: Vec<(DeviceId, u64)>,
     agent_id: AgentId,
-) -> Result<Vec<SealedPackfile>> {
+    local: DeviceId,
+) -> Result<Vec<Vec<SealedPackfile>>> {
     let db_err = |_: rusqlite::Error| history_error("history page unavailable");
     let mut db = rusqlite::Connection::open_with_flags(
         home.join("spine/spine.sqlite"),
@@ -421,33 +423,26 @@ fn history_page_from_store(
         .map(|(id, seq)| (id.to_string(), seq))
         .collect::<BTreeMap<_, _>>();
     let json = serde_json::to_string(&heads).map_err(|_| history_error("invalid heads"))?;
-    let mut cursor = tx.prepare("SELECT p.pack_id,p.device_id,p.first_seq,p.last_seq FROM packfiles p LEFT JOIN json_each(?1) h ON p.device_id=h.key WHERE p.last_seq>COALESCE(h.value,0) ORDER BY p.device_id,p.first_seq,p.pack_id LIMIT 257").map_err(db_err)?;
-    let mut rows = cursor.query([json]).map_err(db_err)?;
-    let mut page = Vec::new();
-    let mut range: Option<(String, u64)> = None;
+    let mut cursor = tx.prepare("SELECT p.pack_id,p.device_id,p.first_seq,p.last_seq FROM packfiles p LEFT JOIN json_each(?1) h ON p.device_id=h.key WHERE p.last_seq>COALESCE(h.value,0) ORDER BY p.device_id<>?2,p.device_id,p.first_seq,p.pack_id").map_err(db_err)?;
+    let mut rows = cursor.query([json, local.to_string()]).map_err(db_err)?;
+    let mut page: Vec<Vec<SealedPackfile>> = Vec::new();
+    // 正在装的这一组：属于哪台设备、到哪个序号、多大。
+    let mut group: Option<(String, u64)> = None;
+    let mut group_bytes = 0usize;
     let mut bytes = 0usize;
-    // 已经完整装进来的组到哪里为止。
-    let mut whole = 0usize;
     while let Some(row) = rows.next().map_err(db_err)? {
         let device: String = row.get(1).map_err(db_err)?;
         let seq = |column: usize| {
             u64::try_from(row.get::<_, i64>(column).map_err(db_err)?)
                 .map_err(|_| history_error("negative pack sequence"))
         };
-        let first = seq(2)?;
-        let last = seq(3)?;
-        if range
+        let (first, last) = (seq(2)?, seq(3)?);
+        let joins = group
             .as_ref()
-            .is_some_and(|(d, end)| d != &device || first > *end)
-        {
-            whole = page.len();
-            range = None;
-            if bytes >= PAGE_BYTES || whole >= PAGE_PACKS {
-                break;
-            }
+            .is_some_and(|(owner, end)| owner == &device && first <= *end);
+        if !joins && bytes >= PAGE_BYTES {
+            break;
         }
-        let end = range.as_ref().map_or(last, |(_, end)| last.max(*end));
-        range = Some((device, end));
         let id: String = row.get(0).map_err(db_err)?;
         let raw: String = tx
             .query_row(
@@ -461,15 +456,29 @@ fn history_page_from_store(
         if pack.aad.agent_id != agent_id {
             return Err(history_error("stored replica belongs to another Agent"));
         }
-        bytes = bytes.saturating_add(pack.ciphertext.len());
-        if bytes > 63 << 20 || page.len() >= 128 {
-            if whole == 0 {
-                return Err(history_error("overlapping pack group exceeds page limit"));
+        // 钥匙封装、随机数与说明也占地方，小包多的时候不能只算密文。
+        let size = pack.ciphertext.len() + pack.wrapped_dek.len() + pack.aad_utf8.len() * 2;
+        group_bytes = if joins { group_bytes + size } else { size };
+        if group_bytes > GROUP_BYTES {
+            return Err(history_error("overlapping pack group exceeds page limit"));
+        }
+        // 前面已经装了整组，再加这一组就太大：留给下一页。
+        if bytes + size > GROUP_BYTES {
+            if joins {
+                page.pop();
             }
-            page.truncate(whole);
             break;
         }
-        page.push(pack);
+        bytes += size;
+        let end = match &group {
+            Some((_, end)) if joins => last.max(*end),
+            _ => last,
+        };
+        group = Some((device, end));
+        match page.last_mut() {
+            Some(current) if joins => current.push(pack),
+            _ => page.push(vec![pack]),
+        }
     }
     Ok(page)
 }
@@ -557,7 +566,6 @@ impl RegistryDirect {
     pub(crate) fn fill_status(&self, status: &mut FabricStatus) {
         let peers = self.node.peer_statuses();
         status.enabled = true;
-        status.direct_objects_enabled = self.node.direct_objects_enabled();
         status.peer_count = peers.len();
         status.endpoint_id_hex = self
             .node
@@ -696,10 +704,12 @@ mod membership_restore_tests {
         );
         let local = a.local_device().device_id();
         let seen = a.store().device_chain_head(local)?.ok_or("local head")?.0;
-        let page = history_page_from_store(&home.0, vec![(local, seen)], a.agent_id())?;
+        let page = history_page_from_store(&home.0, vec![(local, seen)], a.agent_id(), local)?;
         assert!(!page.is_empty());
-        assert!(page.iter().all(|p| p.aad.device_id == bd.device_id()));
-        assert_eq!(page, packs);
+        assert_eq!(page.concat(), packs);
+        let all = history_page_from_store(&home.0, vec![], a.agent_id(), local)?.concat();
+        assert_eq!(all.first().ok_or("own history")?.aad.device_id, local);
+        assert_eq!(all.last(), packs.last());
         Ok(())
     }
 

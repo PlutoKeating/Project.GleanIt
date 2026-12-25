@@ -131,9 +131,6 @@ impl PeerEngine {
                         if ring.current_epoch_key().is_none() {
                             return Ok((PeerSyncState::KeysPending, false));
                         }
-                        if !node.direct_objects_enabled() {
-                            return Ok((PeerSyncState::WaitingDirect, false));
-                        }
                         round.stage = Stage::History;
                     }
                 }
@@ -159,12 +156,13 @@ impl PeerEngine {
                             .collect::<Result<Vec<_>>>()
                     })?;
                     let received = Default::default();
-                    let (packs, seen) = turn
+                    let mut packs = Vec::new();
+                    let pulled = turn
                         .transfer(
                             &received,
-                            node.pull_history_page(peer.clone(), heads, &received),
+                            node.pull_history_page(peer.clone(), heads, &mut packs, &received),
                         )
-                        .await?;
+                        .await;
                     if !packs.is_empty() {
                         if !self.history_keys_ready(&round.scope, &packs)? {
                             return Ok((PeerSyncState::KeysPending, false));
@@ -176,8 +174,11 @@ impl PeerEngine {
                         self.source.replay()?;
                         // Each verified batch persists its chain heads. A yielded
                         // history round resumes there, including after a restart.
+                        // 断在半路也一样：先把收完整的入账，再报告这次中断。
+                        pulled?;
                         continue;
                     }
+                    let seen = pulled?;
                     round.caught_up = borrow(self.source.as_ref(), |spine| {
                         Ok(spine
                             .store()

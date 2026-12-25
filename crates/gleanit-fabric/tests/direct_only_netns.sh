@@ -6,10 +6,9 @@ if [[ ${1:-} != --inside ]]; then
     script=$PWD/crates/gleanit-fabric/tests/direct_only_netns.sh
     for cmd in ip nft conntrack sysctl unshare mount python3 cargo timeout; do command -v "$cmd" >/dev/null; done
     work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
-    cargo test --locked --no-run --message-format=json -p gleanit-fabric --features direct-objects \
+    cargo test --locked --no-run --message-format=json -p gleanit-fabric \
         --test direct_only_punch >"$work/artifacts"
     binary() { python3 -c 'import json,sys; (exe,)=[v["executable"] for line in open(sys.argv[1]) if (v:=json.loads(line)).get("executable") and v["target"]["name"]==sys.argv[2]];print(exe)' "$work/artifacts" "$1"; }
-    export GLEANIT_DIRECT_OBJECTS=local-acceptance
     unshare --user --map-root-user --net --mount --pid --fork --mount-proc --kill-child \
         bash "$script" --inside "$work" "$(binary direct_only_punch)"
     exit

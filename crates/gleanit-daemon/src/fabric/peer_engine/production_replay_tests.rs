@@ -113,7 +113,7 @@ impl gleanit_fabric::FabricRpcHandler for Provider {
         &self,
         sender: DeviceId,
         heads: Vec<(DeviceId, u64)>,
-    ) -> gleanit_types::Result<(Vec<gleanit_crypto::SealedPackfile>, u64)> {
+    ) -> gleanit_types::Result<(Vec<Vec<gleanit_crypto::SealedPackfile>>, u64)> {
         let kernel = self.0.lock().map_err(|_| super::invalid("provider lock"))?;
         let spine = kernel.spine();
         let heads = heads
@@ -126,7 +126,7 @@ impl gleanit_fabric::FabricRpcHandler for Provider {
             .filter(|p| p.aad.last_seq > heads.get(&p.aad.device_id).copied().unwrap_or(0))
             .collect();
         Ok((
-            packs,
+            vec![packs],
             spine.store().device_chain_head(sender)?.map_or(0, |h| h.0),
         ))
     }
@@ -142,47 +142,15 @@ impl gleanit_fabric::FabricRpcHandler for Provider {
     }
 }
 
-fn object_child(test: &str) -> Result<bool, Box<dyn Error>> {
-    if gleanit_fabric::FabricNode::direct_objects_configured() {
-        return Ok(false);
-    }
-    if std::env::var_os("GLEANIT_TOMBSTONE_TEST_CHILD").is_some() {
-        return Err("test requires compiled direct-objects".into());
-    }
-    let output = std::process::Command::new(std::env::current_exe()?)
-        .args([
-            "--exact",
-            &format!("fabric::peer_engine::production_replay_tests::{test}"),
-            "--nocapture",
-        ])
-        .env("GLEANIT_DIRECT_OBJECTS", "local-acceptance")
-        .env("GLEANIT_TOMBSTONE_TEST_CHILD", "1")
-        .output()?;
-    assert!(
-        output.status.success(),
-        "real-core child failed:\n{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"));
-    Ok(true)
-}
-
 #[test]
 fn last_budgeted_history_page_replays_tombstone_before_provider_goes_offline()
 -> Result<(), Box<dyn Error>> {
-    if object_child("last_budgeted_history_page_replays_tombstone_before_provider_goes_offline")? {
-        return Ok(());
-    }
     budgeted_tombstone(false)
 }
 
 #[test]
 fn failed_local_cleanup_retries_before_network_with_provider_offline() -> Result<(), Box<dyn Error>>
 {
-    if object_child("failed_local_cleanup_retries_before_network_with_provider_offline")? {
-        return Ok(());
-    }
     budgeted_tombstone(true)
 }
 

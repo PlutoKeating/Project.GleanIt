@@ -13,9 +13,6 @@ workspace = true
 # Non-default, loopback-only Product management/PKCE acceptance support.
 product-test-support = []
 
-# Local acceptance only. Default builds cannot carry packs on the RPC wire.
-direct-objects = ["dep:postcard"]
-
 [[test]]
 name = "sayit_read_contract"
 required-features = ["product-test-support"]
@@ -24,7 +21,7 @@ required-features = ["product-test-support"]
 base64.workspace = true
 blake3.workspace = true
 ed25519-dalek.workspace = true
-postcard = { version = "1", features = ["alloc"], optional = true }
+postcard = { version = "1", features = ["alloc"] }
 gleanit-crypto.workspace = true
 gleanit-kernel.workspace = true
 gleanit-sandbox.workspace = true

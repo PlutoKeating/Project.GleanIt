@@ -2,7 +2,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
 //! `FabricNode`：设备间数据端点。按签名名册授权对端设备，在已确认身份的直连上承载
-//! 数据 RPC、加密包取回、配对密钥、入站与群协议。
+//! 数据 RPC、历史页、配对密钥、入站与群协议。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use crate::net::{
-    Connection, Endpoint, EndpointAddr, EndpointId, Permit, Sign, WeakConnectionHandle,
+    Connection, Endpoint, EndpointAddr, EndpointId, Permit, RecvStream, SendStream, Sign,
+    WeakConnectionHandle,
 };
 use crate::transport::stun;
 use gleanit_crypto::{DeviceIdentity, EpochKeyRing, SealedPackfile, hex_encode};
@@ -23,12 +24,12 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use serde::{Deserialize, Serialize};
 
 /// 数据 RPC 的协议标识。
-pub const FABRIC_ALPN: &[u8] = b"/gleanit/fabric/data/3";
-#[path = "pack_store.rs"]
-mod pack_store;
+pub const FABRIC_ALPN: &[u8] = b"/gleanit/fabric/data/4";
+#[path = "history.rs"]
+mod history;
 #[path = "rendezvous.rs"]
 mod rendezvous;
-use pack_store::{ObjectPlane, Wire};
+use history::HistoryPlane;
 
 const MAX_FABRIC_RPC_BYTES: usize = 32 * 1024 * 1024;
 
@@ -298,26 +299,19 @@ pub enum FabricRpcRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum FabricRpcResponse {
-    Pong {
-        responder_device_id: DeviceId,
-    },
-    HistoryPage {
-        packs: Vec<SealedPackfile>,
-        seen_sender_seq: u64,
-    },
-    Error {
-        code: String,
-        detail: String,
-    },
+    Pong { responder_device_id: DeviceId },
+    HistoryPage { seen_sender_seq: u64 },
+    Error { code: String, detail: String },
 }
 
 /// 应用层挂载在 `FabricNode` 上的入站 RPC 处理器。
 pub trait FabricRpcHandler: Send + Sync + 'static {
+    /// 对端还没有的一页历史。内层每一组是必须一起验证的包，外层按入账顺序排列。
     fn history_page(
         &self,
         _sender: DeviceId,
         _heads: Vec<(DeviceId, u64)>,
-    ) -> Result<(Vec<SealedPackfile>, u64)> {
+    ) -> Result<(Vec<Vec<SealedPackfile>>, u64)> {
         Err(waiting_direct())
     }
     fn handle_rpc(
@@ -408,9 +402,7 @@ fn waiting_direct() -> GleanItError {
 /// 会话是否仍可承载数据：协议标识属于本节点，且会话未关闭。
 /// 对等连接在会话建立前已直连并确认身份，这里不存在需要等待的路径升级。
 pub(crate) fn require_direct(conn: &Connection) -> Result<()> {
-    if (conn.alpn() == FABRIC_ALPN
-        || conn.alpn() == pack_store::ALPN
-        || conn.alpn() == crate::peer_keys::KEYS_ALPN)
+    if (conn.alpn() == FABRIC_ALPN || conn.alpn() == crate::peer_keys::KEYS_ALPN)
         && conn.close_reason().is_none()
     {
         Ok(())
@@ -450,7 +442,7 @@ pub struct FabricNode {
     device_id: DeviceId,
     endpoint: Endpoint,
     keys: crate::peer_keys::KeyService,
-    objects: ObjectPlane,
+    history: HistoryPlane,
     peers: Arc<RwLock<AuthorizedPeerDirectory>>,
     weak_conns: Arc<Mutex<BTreeMap<EndpointId, Vec<WeakConnectionHandle>>>>,
     pooled_conns: Arc<Mutex<BTreeMap<EndpointId, Connection>>>,
@@ -469,27 +461,10 @@ impl FabricNode {
         Self::bind_with_membership(config, rpc_handler, None).await
     }
 
-    pub async fn bind_with_direct_objects(
-        config: FabricNodeConfig,
-        rpc_handler: Option<Arc<dyn FabricRpcHandler>>,
-        enable_direct_objects: bool,
-    ) -> Result<Self> {
-        Self::bind_configured(config, rpc_handler, None, enable_direct_objects).await
-    }
-
     pub async fn bind_with_membership(
         config: FabricNodeConfig,
         rpc_handler: Option<Arc<dyn FabricRpcHandler>>,
         registry: Option<crate::registry_witness::VerifiedPeers>,
-    ) -> Result<Self> {
-        Self::bind_configured(config, rpc_handler, registry, pack_store::enabled()).await
-    }
-
-    async fn bind_configured(
-        config: FabricNodeConfig,
-        rpc_handler: Option<Arc<dyn FabricRpcHandler>>,
-        registry: Option<crate::registry_witness::VerifiedPeers>,
-        enable_direct_objects: bool,
     ) -> Result<Self> {
         if config.epoch_ring.agent_id() != config.agent_id {
             return Err(GleanItError::IntegrityViolation {
@@ -512,9 +487,8 @@ impl FabricNode {
         let peers = Arc::new(RwLock::new(directory));
         let weak_conns: Arc<Mutex<BTreeMap<EndpointId, Vec<WeakConnectionHandle>>>> =
             Arc::new(Mutex::new(BTreeMap::new()));
-        let objects_enabled = enable_direct_objects && cfg!(feature = "direct-objects");
 
-        // 授权每次现查：数据与取包看签名名册，配对看自己的许可。
+        // 授权每次现查：数据看签名名册，配对看自己的许可。
         // 对等连接本身只要任一协议认可该设备即可建立。
         let permit: Permit = {
             let (peers, keys) = (peers.clone(), keys.clone());
@@ -529,7 +503,6 @@ impl FabricNode {
                     None => data() || keys.allowed(pk),
                     Some(a) if a == crate::peer_keys::KEYS_ALPN => keys.allowed(pk),
                     Some(a) if a == FABRIC_ALPN => data(),
-                    Some(a) if objects_enabled && a == pack_store::ALPN => data(),
                     Some(_) => false,
                 }
             })
@@ -542,10 +515,7 @@ impl FabricNode {
                     .map_err(|e| std::io::Error::other(e.to_string()))
             })
         };
-        let mut alpns: Vec<&[u8]> = vec![FABRIC_ALPN, crate::peer_keys::KEYS_ALPN];
-        if objects_enabled {
-            alpns.push(pack_store::ALPN);
-        }
+        let alpns = [FABRIC_ALPN, crate::peer_keys::KEYS_ALPN];
         // 给出具体地址时只绑它。否则：`discover_overlay_interfaces` 为真时在每个本机地址上各绑一个
         // 套接字（局域网、虚拟网与默认出口都可直达），为假时只绑默认出口所在的地址。
         let unspecified = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
@@ -582,13 +552,11 @@ impl FabricNode {
             .map(Arc::new);
 
         let ep_accept = endpoint.clone();
-        let objects = ObjectPlane::new(
-            endpoint.clone(),
-            peers.clone(),
-            config.agent_id,
-            objects_enabled,
-        );
-        let accept_objects = objects.clone();
+        let history = HistoryPlane {
+            peers: peers.clone(),
+            agent: config.agent_id,
+        };
+        let accept_history = history.clone();
         let peers_accept = Arc::clone(&peers);
         let weak_accept = Arc::clone(&weak_conns);
         let agent_id = config.agent_id;
@@ -599,7 +567,7 @@ impl FabricNode {
                 let peers_conn = Arc::clone(&peers_accept);
                 let weak_conn = Arc::clone(&weak_accept);
                 let handler_conn = rpc_handler.clone();
-                let objects = accept_objects.clone();
+                let history = accept_history.clone();
                 let keys_conn = keys_accept.clone();
 
                 tokio::spawn(async move {
@@ -632,10 +600,6 @@ impl FabricNode {
                         conn.close(403u32.into(), b"session tracking unavailable");
                         return;
                     }
-                    if conn.alpn() == pack_store::ALPN {
-                        objects.serve(conn).await;
-                        return;
-                    }
 
                     while let Ok((mut send, mut recv)) = conn.accept_bi().await {
                         if require_direct(&conn).is_err() {
@@ -655,7 +619,7 @@ impl FabricNode {
 
                         let handler_stream = handler_conn.clone();
                         let stream_conn = conn.clone();
-                        let objects = objects.clone();
+                        let history = history.clone();
 
                         tokio::spawn(async move {
                             let mut diagnostic =
@@ -673,31 +637,15 @@ impl FabricNode {
                             if recv.read_exact(&mut body).await.is_err() {
                                 return;
                             }
-                            let Ok(wire) = serde_json::from_slice::<Wire<FabricRpcRequest>>(&body)
-                            else {
+                            let Ok(req) = serde_json::from_slice::<FabricRpcRequest>(&body) else {
                                 return;
-                            };
-                            let page = wire.page;
-                            if page && !matches!(&wire.rpc, FabricRpcRequest::PullPackfiles { .. })
-                            {
-                                return;
-                            }
-                            diagnostic.stage("OBJECT_DECODE");
-                            let req = match objects
-                                .decode(&stream_conn, wire, &AtomicU64::new(0))
-                                .await
-                            {
-                                Ok(req) => req,
-                                Err(error) => {
-                                    diagnostic.end(error.code().as_str());
-                                    return;
-                                }
                             };
 
                             if require_direct(&stream_conn).is_err() {
                                 return;
                             }
                             diagnostic.stage("HANDLER");
+                            let mut groups = Vec::new();
                             let resp = match extract_sender_device_from_req(&req) {
                                 Ok((req_agent, claimed_dev))
                                     if req_agent == agent_id && claimed_dev == peer_device_id =>
@@ -709,33 +657,37 @@ impl FabricNode {
                                             }
                                         }
                                         (r, Some(h)) => {
-                                            let res = tokio::task::spawn_blocking(move || {
-                                                if page
-                                                    && let FabricRpcRequest::PullPackfiles {
+                                            let res =
+                                                tokio::task::spawn_blocking(move || match r {
+                                                    FabricRpcRequest::PullPackfiles {
                                                         known_heads,
                                                         ..
-                                                    } = r
-                                                {
-                                                    return match h
+                                                    } => match h
                                                         .history_page(peer_device_id, known_heads)
                                                     {
-                                                        Ok((packs, seen_sender_seq)) => {
+                                                        Ok((groups, seen_sender_seq)) => (
                                                             FabricRpcResponse::HistoryPage {
-                                                                packs,
                                                                 seen_sender_seq,
-                                                            }
-                                                        }
-                                                        Err(e) => FabricRpcResponse::Error {
-                                                            code: e.code().as_str().into(),
-                                                            detail: e.to_string(),
-                                                        },
-                                                    };
-                                                }
-                                                h.handle_rpc(peer_device_id, r)
-                                            })
-                                            .await;
+                                                            },
+                                                            groups,
+                                                        ),
+                                                        Err(e) => (
+                                                            FabricRpcResponse::Error {
+                                                                code: e.code().as_str().into(),
+                                                                detail: e.to_string(),
+                                                            },
+                                                            Vec::new(),
+                                                        ),
+                                                    },
+                                                    r => (
+                                                        h.handle_rpc(peer_device_id, r),
+                                                        Vec::new(),
+                                                    ),
+                                                })
+                                                .await;
                                             match res {
-                                                Ok(mut out) => {
+                                                Ok((mut out, page)) => {
+                                                    groups = page;
                                                     if let FabricRpcResponse::Pong {
                                                         ref mut responder_device_id,
                                                     } = out
@@ -764,15 +716,14 @@ impl FabricNode {
                                 },
                             };
 
-                            diagnostic.stage("OBJECT_ENCODE");
-                            match objects.encode(&stream_conn, resp).await {
-                                Ok(wire) => {
-                                    diagnostic.stage("RESPONSE_WRITE");
-                                    let result = write_rpc_frame(&mut send, &wire).await;
-                                    diagnostic.finish(&result);
-                                }
-                                Err(error) => diagnostic.end(error.code().as_str()),
+                            diagnostic.stage("RESPONSE_WRITE");
+                            let result = async {
+                                write_rpc_frame(&mut send, &resp).await?;
+                                history.send(&stream_conn, &mut send, groups).await?;
+                                finish(&mut send)
                             }
+                            .await;
+                            diagnostic.finish(&result);
                         });
                     }
                 });
@@ -785,7 +736,7 @@ impl FabricNode {
             device_id: local_dev_id,
             endpoint,
             keys,
-            objects,
+            history,
             peers,
             weak_conns,
             pooled_conns: Arc::new(Mutex::new(BTreeMap::new())),
@@ -872,14 +823,6 @@ impl FabricNode {
     /// 最近一次 [`Self::probe_reflexive`] 的结果。
     pub fn reflexive(&self) -> Option<ReflexiveSnapshot> {
         self.reflexive.read().ok().and_then(|slot| slot.clone())
-    }
-
-    pub fn direct_objects_enabled(&self) -> bool {
-        self.objects.enabled()
-    }
-
-    pub fn direct_objects_configured() -> bool {
-        pack_store::enabled()
     }
 
     #[must_use]
@@ -1000,9 +943,7 @@ impl FabricNode {
         &self,
         conn: &Connection,
         req: &FabricRpcRequest,
-        page: bool,
-        received: &AtomicU64,
-    ) -> Result<FabricRpcResponse> {
+    ) -> Result<(FabricRpcResponse, RecvStream)> {
         let mut diagnostic = SyncDiagnostic::new("RPC_OUTBOUND", "CANCELLED");
         let result = async {
             diagnostic.stage("DIRECT_PATH_CHECK");
@@ -1015,11 +956,9 @@ impl FabricNode {
                         detail: format!("打开 双向流失败: {e}"),
                     })?;
             require_direct(conn)?;
-            diagnostic.stage("OBJECT_ENCODE");
-            let mut wire = self.objects.encode(conn, req.clone()).await?;
-            wire.page = page;
             diagnostic.stage("RPC_WRITE");
-            write_rpc_frame(&mut send, &wire).await?;
+            write_rpc_frame(&mut send, req).await?;
+            finish(&mut send)?;
 
             diagnostic.stage("RESPONSE_READ");
             let mut len_buf = [0u8; 4];
@@ -1041,14 +980,11 @@ impl FabricNode {
                     detail: format!("读取 RPC 响应载荷失败: {e}"),
                 })?;
             require_direct(conn)?;
-            let wire: Wire<FabricRpcResponse> =
-                serde_json::from_slice(&resp_bytes).map_err(|e| {
-                    GleanItError::SerializationError {
-                        detail: format!("解析 RPC 响应 JSON 失败: {e}"),
-                    }
-                })?;
-            diagnostic.stage("OBJECT_DECODE");
-            let resp = self.objects.decode(conn, wire, received).await?;
+            let resp: FabricRpcResponse = serde_json::from_slice(&resp_bytes).map_err(|e| {
+                GleanItError::SerializationError {
+                    detail: format!("解析 RPC 响应 JSON 失败: {e}"),
+                }
+            })?;
             if let FabricRpcResponse::Error { code, detail } = &resp
                 && code == "PERMISSION_DENIED"
             {
@@ -1056,7 +992,7 @@ impl FabricNode {
                     detail: detail.clone(),
                 });
             }
-            Ok(resp)
+            Ok((resp, recv))
         }
         .await;
         diagnostic.finish(&result);
@@ -1071,8 +1007,9 @@ impl FabricNode {
         let remote_id = peer_addr.id;
         let conn = self.data_connection(peer_addr).await?;
         let response = self
-            .send_rpc_over_conn(&conn, req, false, &AtomicU64::new(0))
-            .await;
+            .send_rpc_over_conn(&conn, req)
+            .await
+            .map(|(response, _)| response);
         if response.is_err()
             && let Ok(mut pool) = self.pooled_conns.lock()
         {
@@ -1081,26 +1018,32 @@ impl FabricNode {
         response
     }
 
-    /// 拉一页历史。`received` 随收到的字节增长，调用方据此分辨「慢」与「没动静」。
+    /// 拉一页历史，返回对端已有的本机最后序号。
+    ///
+    /// 收完整的包随到随放进 `packs`，出错或被取消时已放进去的仍然有效。
+    /// `received` 随收到的字节增长，调用方据此分辨「慢」与「没动静」。
     pub async fn pull_history_page(
         &self,
         peer: EndpointAddr,
         heads: Vec<(DeviceId, u64)>,
+        packs: &mut Vec<SealedPackfile>,
         received: &AtomicU64,
-    ) -> Result<(Vec<SealedPackfile>, u64)> {
+    ) -> Result<u64> {
         let conn = self.data_connection(peer).await?;
         let req = FabricRpcRequest::PullPackfiles {
             agent_id: self.agent_id,
             sender_device_id: self.device_id,
             known_heads: heads,
         };
-        match self.send_rpc_over_conn(&conn, &req, true, received).await? {
-            FabricRpcResponse::HistoryPage {
-                packs,
-                seen_sender_seq,
-            } => Ok((packs, seen_sender_seq)),
-            _ => Err(waiting_direct()),
-        }
+        let (FabricRpcResponse::HistoryPage { seen_sender_seq }, mut recv) =
+            self.send_rpc_over_conn(&conn, &req).await?
+        else {
+            return Err(waiting_direct());
+        };
+        self.history
+            .receive(&conn, self.endpoint.id(), &mut recv, packs, received)
+            .await?;
+        Ok(seen_sender_seq)
     }
 
     #[must_use]
@@ -1199,7 +1142,7 @@ impl FabricNode {
     }
 }
 
-async fn write_rpc_frame<T: Serialize>(send: &mut crate::net::SendStream, msg: &T) -> Result<()> {
+async fn write_rpc_frame<T: Serialize>(send: &mut SendStream, msg: &T) -> Result<()> {
     let payload = serde_json::to_vec(msg).map_err(|e| GleanItError::SerializationError {
         detail: format!("编码 RPC 帧失败: {e}"),
     })?;
@@ -1215,11 +1158,13 @@ async fn write_rpc_frame<T: Serialize>(send: &mut crate::net::SendStream, msg: &
         .await
         .map_err(|e| GleanItError::StorageError {
             detail: format!("写入 流消息体失败: {e}"),
-        })?;
+        })
+}
+
+fn finish(send: &mut SendStream) -> Result<()> {
     send.finish().map_err(|e| GleanItError::StorageError {
         detail: format!("关闭 发送流失败: {e}"),
-    })?;
-    Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -1306,7 +1251,7 @@ mod authorization_tests {
     }
 
     #[tokio::test]
-    async fn independent_agent_pairing_does_not_authorize_data_or_scoped_objects()
+    async fn independent_agent_pairing_does_not_authorize_data()
     -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let agent_a = AgentId::new_v4();
         let agent_b = AgentId::new_v4();
@@ -1322,24 +1267,22 @@ mod authorization_tests {
             enable_mdns: false,
             discover_overlay_interfaces: false,
         };
-        let na = FabricNode::bind_with_direct_objects(
+        let na = FabricNode::bind(
             config(
                 agent_a,
                 a.clone(),
                 EpochKeyRing::new_genesis(agent_a, &root_a, a.public_record())?,
             ),
             None,
-            true,
         )
         .await?;
-        let nb = FabricNode::bind_with_direct_objects(
+        let nb = FabricNode::bind(
             config(
                 agent_b,
                 b.clone(),
                 EpochKeyRing::new_genesis(agent_b, &root_b, b.public_record())?,
             ),
             None,
-            true,
         )
         .await?;
         let scope = crate::peer_keys::KeyScope {
@@ -1360,18 +1303,12 @@ mod authorization_tests {
         let _ab = na.open_peer_keys(nb.endpoint_addr()?).await?;
         let _ba = nb.open_peer_keys(na.endpoint_addr()?).await?;
         for (from, to) in [(&na, &nb), (&nb, &na)] {
-            assert_eq!(
-                from.direct_objects_enabled(),
-                cfg!(feature = "direct-objects")
+            assert!(
+                from.endpoint
+                    .connect(to.endpoint_addr()?, FABRIC_ALPN)
+                    .await
+                    .is_err()
             );
-            for alpn in [FABRIC_ALPN, pack_store::ALPN] {
-                assert!(
-                    from.endpoint
-                        .connect(to.endpoint_addr()?, alpn)
-                        .await
-                        .is_err()
-                );
-            }
         }
         na.shutdown().await;
         nb.shutdown().await;
