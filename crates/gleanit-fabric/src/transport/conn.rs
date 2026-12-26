@@ -36,7 +36,7 @@ const RST: u8 = 2;
 const CHUNK: usize = 16 * 1024 - 1;
 /// 在途与待发字节的上限，与 SCTP 默认的 1 MiB 接收窗口一致。
 const SCTP_BUFFER: usize = 1 << 20;
-/// 发送积压的范围。上限比 SCTP 的缓冲少一条消息，由我们先停手，测速才不会漏掉。
+/// 发送积压的范围。上限比 SCTP 的缓冲少两条消息，由我们先停手，测速才不会漏掉。
 const MAX_BACKLOG: usize = SCTP_BUFFER - 2 * CHUNK;
 const MIN_BACKLOG: usize = 64 << 10;
 const HORIZON: Duration = Duration::from_secs(1);
