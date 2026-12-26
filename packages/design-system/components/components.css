@@ -2188,6 +2188,7 @@ html[dir="rtl"] .gleanit-rail.is-grid > .gleanit-cell {
 }
 
 .gleanit-deflist dd {
+  position: relative;
   font-size: var(--gleanit-text-caption);
   color: var(--gleanit-ink-soft);
   overflow-wrap: anywhere;
@@ -2522,6 +2523,20 @@ html[dir="rtl"] .gleanit-rail.is-grid > .gleanit-cell {
 .gleanit-clause-form {
   display: grid;
   gap: var(--gleanit-space-4);
+}
+
+/* A form that follows what it adds to */
+.gleanit-list + .gleanit-clause-form,
+.gleanit-signals + .gleanit-clause-form,
+.gleanit-meta + .gleanit-clause-form,
+.gleanit-deflist + .gleanit-clause-form,
+.gleanit-deflist + .gleanit-actions,
+.gleanit-actions + .gleanit-sentence {
+  margin-top: var(--gleanit-space-5);
+}
+
+.gleanit-clause-form > .gleanit-segmented {
+  justify-self: start;
 }
 
 .gleanit-clauses + .gleanit-actions {

@@ -5,6 +5,7 @@ import type { SeaOverview } from "../api/types.js";
 import type { Provenance } from "../shell/provenance.js";
 import type { ViewInfo } from "../shell/routes.js";
 import type { ConfirmRequest } from "../ui/dialog.js";
+import type { FeedbackOptions } from "../ui/feedback.js";
 import { h } from "../ui/dom.js";
 import { failedSituation, notReadySituation, unreachableSituation } from "../ui/situation.js";
 
@@ -36,6 +37,7 @@ export interface ViewContext {
   overviewChanged(): void;
   /** 正文重绘之后，让新的区块重新接住光。 */
   relight(): void;
+  readonly feedback: FeedbackOptions;
 }
 
 export interface View {

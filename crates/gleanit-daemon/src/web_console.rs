@@ -59,8 +59,9 @@ const WEB_ALLOWED_METHODS: &[&str] = &[
 ];
 
 // `'wasm-unsafe-eval'` 只放行 WebAssembly 编译，不等于 JS eval。
+/// `connect-src` 里唯一的外部地址是匿名反馈的接口：只在用户点「发送」时用到。
 const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
-style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; \
+style-src 'self'; img-src 'self' data:; connect-src 'self' https://id.causally.xyz; worker-src 'self'; \
 object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 fn now_unix_ms() -> u64 {

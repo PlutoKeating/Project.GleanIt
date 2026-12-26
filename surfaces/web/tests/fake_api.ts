@@ -1,17 +1,22 @@
 // 内存里的守护进程替身：按契约应答，写操作真的改数据。全部是合成数据。
 import { DaemonUnreachable, SeaError, type SeaApi } from "../src/api/client.js";
 import type {
+  AccessCategory,
   AuditItem,
   AuditPage,
   AuditQuery,
   Baseline,
   DevicesView,
+  EntryAbout,
   EntryWrite,
+  HostAccess,
   HostsView,
   MemoriesPage,
   MemoriesQuery,
   MemoryDetail,
   MemoryItem,
+  MemorySource,
+  PrivateTerms,
   SeaMethod,
   SeaOverview,
   SeaSelf,
@@ -25,6 +30,13 @@ const HOUR = 3_600_000;
 
 export const PASSPHRASE = "fixture-passphrase";
 
+const GREW: MemorySource = { kind: "reflection", label: "他回想你们的相处时写下的" };
+const NAMED: MemorySource = { kind: "self", label: "他自己在 Claude Code 里写下的" };
+
+function access(origin: HostAccess["origin"], extra: Partial<HostAccess> = {}): HostAccess {
+  return { myself: true, about_you: true, us: true, past: true, products: false, write: true, origin, ...extra };
+}
+
 function memory(id: string, text: string, ageDays: number, extra: Partial<MemoryDetail> = {}): MemoryDetail {
   const since_ms = NOW - ageDays * DAY;
   return {
@@ -37,7 +49,7 @@ function memory(id: string, text: string, ageDays: number, extra: Partial<Memory
     muted: false,
     untrusted: false,
     by_owner: false,
-    source: { kind: "host", label: "Claude Code" },
+    source: { kind: "host", label: "他在 Claude Code 里记下的" },
     supersedes: null,
     history: [{ at_ms: since_ms, action: "created", by: "arbiter" }],
     ...extra,
@@ -51,6 +63,7 @@ export interface Fixture {
   facts: MemoryDetail[];
   memories: MemoryDetail[];
   us: SeaUs;
+  privateTerms: string[];
   baseline: Baseline;
   hosts: HostsView;
   devices: DevicesView;
@@ -64,7 +77,7 @@ export function fullFixture(): Fixture {
     memory("mem-2", "评审时先看测试，再看实现。", 1, { by_owner: true }),
     memory("mem-3", "下午三点以后不喝咖啡。", 4, { muted: true, topic: "习惯" }),
     memory("mem-4", "去年冬天每周去两次泳池。", 300, { valid_until_ms: NOW - 200 * DAY, topic: "健康" }),
-    memory("mem-5", "发布前一天不合并大改动。", 9, { source: { kind: "sayit", label: "SayIt 快照" }, untrusted: true }),
+    memory("mem-5", "发布前一天不合并大改动。", 9, { source: { kind: "sayit", label: "来自你在 SayIt 里说的话" }, untrusted: true }),
   ];
   return {
     passphrase: PASSPHRASE,
@@ -79,7 +92,10 @@ export function fullFixture(): Fixture {
       sync: { state: "synced", cloud_url: "https://hub.example.invalid", devices: 3, last_synced_ms: NOW - 120_000 },
     },
     self: {
-      identity: [{ id: "id-name", label: "名字", text: "Ehecatl", layer: "ROOT", since_ms: NOW - 213 * DAY }],
+      identity: [
+        { id: "name", label: "名字", text: "Ehecatl", layer: "SELF_SOFT", since_ms: NOW - 213 * DAY, source: NAMED },
+        { id: "soul", label: "自述", text: "我说话直接，先说结论。", layer: "SELF_SOFT", since_ms: NOW - 200 * DAY, source: NAMED },
+      ],
       core_values: [
         {
           id: "cv-1",
@@ -87,10 +103,11 @@ export function fullFixture(): Fixture {
           rationale: "仓促动手的那几次都返了工。",
           since_ms: NOW - 190 * DAY,
           evidence_count: 9,
+          source: GREW,
         },
-        { id: "cv-2", statement: "不附和", rationale: null, since_ms: NOW - 2 * DAY, evidence_count: 3 },
+        { id: "cv-2", statement: "不附和", rationale: null, since_ms: NOW - 2 * DAY, evidence_count: 3, source: GREW },
       ],
-      temperament: [{ id: "tp-1", statement: "说话直接，但不抢话", since_ms: NOW - 180 * DAY }],
+      temperament: [{ id: "tp-1", statement: "说话直接，但不抢话", since_ms: NOW - 180 * DAY, source: GREW }],
       changes: [
         {
           id: "chg-2",
@@ -135,7 +152,7 @@ export function fullFixture(): Fixture {
         layer: "USER_PREF",
         topic: null,
         by_owner: true,
-        source: { kind: "owner", label: "管理页" },
+        source: { kind: "owner", label: "你在管理页写下的" },
       }),
     ],
     facts: [
@@ -149,7 +166,11 @@ export function fullFixture(): Fixture {
       }),
     ],
     memories,
+    privateTerms: ["栗子路"],
     us: {
+      moments: [
+        memory("us-1", "约好每次发版之前先一起看一遍变更说明。", 40, { topic: "你们", source: GREW }),
+      ],
       relations: [
         {
           id: "rel-owner",
@@ -182,9 +203,10 @@ export function fullFixture(): Fixture {
             { key: "signal", ok: false, detail: "没有收到上一轮的信号。在终端运行 glit connect。" },
             { key: "compaction", ok: true, detail: "压缩之后重新送了一遍核心。" },
           ],
+          access: access("carried_over", { products: true }),
         },
-        { host: "opencode", name: "OpenCode", installed: true, version: "2.4.1", connected: false, checks: [] },
-        { host: "dsh", name: "DeepSeek Harness", installed: false, version: null, connected: false, checks: [] },
+        { host: "opencode", name: "OpenCode", installed: true, version: "2.4.1", connected: false, checks: [], access: access("default") },
+        { host: "dsh", name: "DeepSeek Harness", installed: false, version: null, connected: false, checks: [], access: access("default") },
       ],
     },
     devices: {
@@ -236,7 +258,8 @@ export function freshFixture(): Fixture {
     preferences: [],
     facts: [],
     memories: [],
-    us: { relations: [], focus: { self_weight: 0.5, us_weight: 0.5, floor_self: 0.2, floor_locked: true } },
+    privateTerms: [],
+    us: { moments: [], relations: [], focus: { self_weight: 0.5, us_weight: 0.5, floor_self: 0.2, floor_locked: true } },
     baseline: {
       directives: [],
       deployment: [{ id: "dep-1", title: "后台程序不调用模型", text: "对话和推理都发生在编程工具里。", since_ms: NOW - 90 * DAY, why: "" }],
@@ -296,7 +319,12 @@ export class FakeApi implements SeaApi {
   }
 
   #entry(id: string): MemoryDetail {
-    const found = [...this.data.memories, ...this.data.facts, ...this.data.preferences].find(
+    const found = [
+      ...this.data.memories,
+      ...this.data.facts,
+      ...this.data.preferences,
+      ...(this.data.us.moments as MemoryDetail[]),
+    ].find(
       (entry) => entry.id === id,
     );
     if (!found) throw new SeaError("sea_memory", "NOT_FOUND", "这一条已经不在了。", 200);
@@ -336,7 +364,11 @@ export class FakeApi implements SeaApi {
   }
 
   us(): Promise<SeaUs> {
-    return this.#run("sea_us", null, () => this.data.us);
+    return this.#run("sea_us", null, () => this.#usView());
+  }
+
+  #usView(): SeaUs {
+    return { ...this.data.us, moments: (this.data.us.moments as MemoryDetail[]).map(item) };
   }
 
   memories(query: MemoriesQuery = {}): Promise<MemoriesPage> {
@@ -390,6 +422,61 @@ export class FakeApi implements SeaApi {
     });
   }
 
+  privateTerms(): Promise<PrivateTerms> {
+    return this.#run("sea_private_terms", null, () => ({ terms: this.data.privateTerms }));
+  }
+
+  privateTermSet(text: string, keep: boolean): Promise<PrivateTerms> {
+    return this.#run("sea_private_term_set", { text, keep }, () => {
+      this.data.privateTerms = this.data.privateTerms.filter((term) => term !== text);
+      if (keep) this.data.privateTerms.push(text);
+      return { terms: this.data.privateTerms };
+    });
+  }
+
+  entryAdd(about: EntryAbout, text: string): Promise<EntryWrite> {
+    return this.#run("sea_entry_add", { about, text }, () => {
+      const id = `new-${this.#seq + 1}`;
+      const written = memory(id, text, 0, {
+        by_owner: true,
+        source: { kind: "owner", label: "你在管理页写下的" },
+        history: [{ at_ms: NOW, action: "created", by: "owner" }],
+      });
+      if (about === "us") this.data.us.moments.unshift(written);
+      else if (about === "user") this.data.facts.unshift(written);
+      else this.data.memories.unshift(written);
+      return { id, audit_seq: this.#audit("entry_created", text, id) };
+    });
+  }
+
+  selfWrite(about: string): Promise<SeaSelf> {
+    return this.#run("sea_self_write", { about }, () => {
+      this.data.self.identity = [
+        ...this.data.self.identity.filter((entry) => entry.id !== "soul"),
+        {
+          id: "soul",
+          label: "自述",
+          text: about,
+          layer: "SELF_SOFT",
+          since_ms: NOW,
+          source: { kind: "owner", label: "你在管理页写下的" },
+        },
+      ];
+      return this.data.self;
+    });
+  }
+
+  hostAccessSet(host: string, category: AccessCategory | null, allowed: boolean): Promise<HostsView> {
+    const params = category === null ? { host, allowed } : { host, category, allowed };
+    return this.#run("sea_host_access_set", params, () => {
+      const found = this.data.hosts.hosts.find((entry) => entry.host === host);
+      if (!found) throw new SeaError("sea_host_access_set", "NOT_FOUND", "没有这个工具。", 200);
+      found.access.origin = "chosen";
+      if (category !== null) found.access[category] = allowed;
+      return this.data.hosts;
+    });
+  }
+
   entryUpdate(id: string, text: string): Promise<EntryWrite> {
     return this.#run("sea_entry_update", { id, text }, () => {
       const entry = this.#entry(id);
@@ -415,6 +502,7 @@ export class FakeApi implements SeaApi {
       this.data.memories = this.data.memories.filter((candidate) => candidate.id !== id);
       this.data.facts = this.data.facts.filter((candidate) => candidate.id !== id);
       this.data.preferences = this.data.preferences.filter((candidate) => candidate.id !== id);
+      this.data.us.moments = this.data.us.moments.filter((candidate) => candidate.id !== id);
       return { id, audit_seq: this.#audit("entry_erase", entry.text, id) };
     });
   }
@@ -446,7 +534,7 @@ export class FakeApi implements SeaApi {
         us_weight: Math.round((1 - selfWeight) * 100) / 100,
       };
       this.#audit("focus_set", "调节", null);
-      return this.data.us;
+      return this.#usView();
     });
   }
 

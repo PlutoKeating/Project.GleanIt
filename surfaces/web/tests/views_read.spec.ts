@@ -277,7 +277,7 @@ describe("往事：主从结构", () => {
     await settle();
     expect(text(ui.q('[data-role="memory-text"]'))).toBe("发布前一天不合并大改动。");
     expect(ui.all('[data-role="memory-list"] .is-current')).toHaveLength(1);
-    expect(text(ui.q('[data-role="provenance-facts"]'))).toContain("SayIt 快照");
+    expect(text(ui.q('[data-role="provenance-facts"]'))).toContain("来自你在 SayIt 里说的话");
     expect(text(ui.q('[data-role="provenance-facts"]'))).toContain("没有经过核实");
     expect(document.activeElement).toBe(ui.q('[data-entry="mem-5"] .gleanit-pick'));
   });

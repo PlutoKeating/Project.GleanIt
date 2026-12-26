@@ -77,7 +77,7 @@ describe("页面骨架按设计系统的规范", () => {
     expect(page.querySelectorAll("[style]")).toHaveLength(0);
     const links = Array.from(page.querySelectorAll("link")).map((link) => link.getAttribute("href"));
     expect(links).toEqual(["/assets/favicon.svg", "/assets/styles.css"]);
-    expect(read(join(WEB, "index.html"))).not.toMatch(/https?:\/\/|\/\/cdn|@import/u);
+    expect(read(join(WEB, "index.html"))).not.toMatch(/https?:\/\/(?!id\.causally\.xyz;)|\/\/cdn|@import/u);
   });
 
   it("首屏先恢复主题，只加载同源的主题、光学与应用脚本", () => {
@@ -93,7 +93,7 @@ describe("页面骨架按设计系统的规范", () => {
     ]);
   });
 
-  it("CSP 保持原有的约束：同源、无内联、无 eval", () => {
+  it("CSP：同源、无内联、无 eval，外部地址只有匿名反馈那一个", () => {
     const csp = page.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content") ?? "";
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("style-src 'self'");
@@ -102,7 +102,7 @@ describe("页面骨架按设计系统的规范", () => {
     expect(csp).toContain("base-uri 'none'");
     expect(csp).not.toContain("unsafe-inline");
     expect(csp).not.toMatch(/'unsafe-eval'/u);
-    expect(csp).not.toMatch(/https?:|\*/u);
+    expect(csp.match(/https?:[^\s;]+|\*/gu)).toEqual(["https://id.causally.xyz"]);
   });
 });
 

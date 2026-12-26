@@ -1,5 +1,6 @@
 // 载荷解码：守护进程返回的 JSON 在进入界面之前逐字段核对。
 // 形状不符时抛出带路径的 DecodeError，界面据此显示「读不懂」的状态，而不是在渲染中途崩溃。
+import { ACCESS_CATEGORIES, MEMORY_SOURCE_KINDS } from "./types.js";
 import type {
   AuditItem,
   AuditPage,
@@ -8,11 +9,14 @@ import type {
   DevicesView,
   Directive,
   EntryWrite,
+  HostAccess,
   HostView,
   HostsView,
   MemoriesPage,
   MemoryDetail,
   MemoryItem,
+  MemorySource,
+  PrivateTerms,
   SeaMethod,
   SeaMethods,
   SeaOverview,
@@ -80,6 +84,11 @@ function obj<T>(shape: { [K in keyof T]: Decoder<T[K]> }): Decoder<T> {
   };
 }
 
+const source: Decoder<MemorySource> = obj<MemorySource>({
+  kind: oneOf(MEMORY_SOURCE_KINDS),
+  label: str,
+});
+
 const overview: Decoder<SeaOverview> = obj<SeaOverview>({
   agent: obj({ name: str, since_ms: num }),
   counts: obj({ core_values: num, about_user: num, memories: num, muted: num }),
@@ -94,11 +103,11 @@ const overview: Decoder<SeaOverview> = obj<SeaOverview>({
 });
 
 const self: Decoder<SeaSelf> = obj<SeaSelf>({
-  identity: arr(obj({ id: str, label: str, text: str, layer: str, since_ms: num })),
+  identity: arr(obj({ id: str, label: str, text: str, layer: str, since_ms: num, source })),
   core_values: arr(
-    obj({ id: str, statement: str, rationale: nullable(str), since_ms: num, evidence_count: num }),
+    obj({ id: str, statement: str, rationale: nullable(str), since_ms: num, evidence_count: num, source }),
   ),
-  temperament: arr(obj({ id: str, statement: str, since_ms: num })),
+  temperament: arr(obj({ id: str, statement: str, since_ms: num, source })),
   changes: arr(
     obj({
       id: str,
@@ -130,10 +139,7 @@ const memoryShape = {
   muted: bool,
   untrusted: bool,
   by_owner: bool,
-  source: obj({
-    kind: oneOf(["host", "import", "sayit", "explore", "owner", "owner_evidence"]),
-    label: str,
-  }),
+  source,
 };
 
 const memoryItem: Decoder<MemoryItem> = obj<MemoryItem>(memoryShape);
@@ -156,6 +162,7 @@ const user: Decoder<SeaUser> = obj<SeaUser>({
 });
 
 const us: Decoder<SeaUs> = obj<SeaUs>({
+  moments: arr(memoryItem),
   relations: arr(
     obj({ id: str, peer: str, commitments: arr(str), their_model: arr(str), trust: num }),
   ),
@@ -175,6 +182,14 @@ const baseline: Decoder<Baseline> = obj<Baseline>({
   deployment: arr(directive),
 });
 
+const access: Decoder<HostAccess> = obj<HostAccess>({
+  ...(Object.fromEntries(ACCESS_CATEGORIES.map((category) => [category, bool])) as Record<
+    (typeof ACCESS_CATEGORIES)[number],
+    Decoder<boolean>
+  >),
+  origin: oneOf(["default", "carried_over", "chosen"]),
+});
+
 const hostView: Decoder<HostView> = obj<HostView>({
   host: str,
   name: str,
@@ -184,6 +199,7 @@ const hostView: Decoder<HostView> = obj<HostView>({
   checks: arr(
     obj({ key: oneOf(["core", "recall", "signal", "compaction"]), ok: bool, detail: str }),
   ),
+  access,
 });
 
 const hosts: Decoder<HostsView> = obj<HostsView>({ hosts: arr(hostView) });
@@ -218,6 +234,7 @@ const audit: Decoder<AuditPage> = obj<AuditPage>({
 
 const entryWrite: Decoder<EntryWrite> = obj<EntryWrite>({ id: str, audit_seq: num });
 
+const privateTerms: Decoder<PrivateTerms> = obj<PrivateTerms>({ terms: arr(str) });
 
 export const RESULT_DECODERS: { [M in SeaMethod]: Decoder<SeaMethods[M]["result"]> } = {
   sea_overview: overview,
@@ -230,6 +247,11 @@ export const RESULT_DECODERS: { [M in SeaMethod]: Decoder<SeaMethods[M]["result"
   sea_hosts: hosts,
   sea_devices: devices,
   sea_audit: audit,
+  sea_private_terms: privateTerms,
+  sea_entry_add: entryWrite,
+  sea_self_write: self,
+  sea_host_access_set: hosts,
+  sea_private_term_set: privateTerms,
   sea_entry_update: entryWrite,
   sea_entry_mute: entryWrite,
   sea_entry_erase: entryWrite,

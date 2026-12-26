@@ -3,6 +3,7 @@ import type { OverviewHost, SeaOverview } from "../api/types.js";
 import { hrefFor, OVERVIEW } from "../shell/routes.js";
 import { arrowIcon, h, type Child } from "../ui/dom.js";
 import { daysTogether, formatAgo, formatDate } from "../ui/format.js";
+import { feedbackSection } from "../ui/feedback.js";
 import { command, stateWord } from "../ui/marks.js";
 import { BaseView, type ViewContext } from "./base.js";
 
@@ -20,8 +21,11 @@ function hubHost(url: string): string {
 }
 
 export class OverviewView extends BaseView<SeaOverview> {
+  readonly #feedback: HTMLElement;
+
   constructor(ctx: ViewContext) {
     super(ctx, OVERVIEW);
+    this.#feedback = feedbackSection(ctx, ctx.feedback);
   }
 
   protected fetch(): Promise<SeaOverview> {
@@ -66,6 +70,8 @@ export class OverviewView extends BaseView<SeaOverview> {
         this.#pendingCell(overview),
         this.#syncCell(overview, now),
       ),
+      // 同一张表单一直留着：总览重读时，写到一半的字还在。
+      this.#feedback,
     );
 
     this.defaultProvenance({

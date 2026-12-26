@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 假守护进程：按 docs/GOVERNANCE_SURFACE.md 第 3 节的契约应答十六个 `sea_*` 方法。
+// 假守护进程：按 docs/GOVERNANCE_SURFACE.md 第 3 节的契约应答二十一个 `sea_*` 方法。
 // - 静态托管 surfaces/web/dist（与 gleanitd 同源的语义：同一个端口既是页面也是接口）
 // - GET /health、POST /auth/local（必须带同源 Origin）、POST /rpc（Bearer 会话令牌）
 // - 写操作真的改变内存里的数据，界面的就地更新因此可以被测到
@@ -27,6 +27,19 @@ const TOKEN = "mock-session-0f3c9d";
 /** 「full」场景里已经设定好的口令；测试用同一个值。 */
 const MOCK_PASSPHRASE = "mock-passphrase";
 
+const GREW = { kind: "reflection", label: "他回想你们的相处时写下的" };
+const NAMED = { kind: "self", label: "他自己在 Claude Code 里写下的" };
+const access = (origin, extra = {}) => ({
+  myself: true,
+  about_you: true,
+  us: true,
+  past: true,
+  products: false,
+  write: true,
+  origin,
+  ...extra,
+});
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -46,7 +59,7 @@ const MIME = new Map([
 
 const SECURITY_HEADERS = {
   "content-security-policy":
-    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://id.causally.xyz; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "cache-control": "no-store",
@@ -162,14 +175,14 @@ const MEMORY_TOPICS = [
 ];
 
 const SOURCES = [
-  { kind: "host", label: "Claude Code", by: "arbiter" },
-  { kind: "host", label: "Codex", by: "arbiter" },
-  { kind: "explore", label: "夜间整理", by: "arbiter" },
-  { kind: "host", label: "Claude Code", by: "arbiter" },
-  { kind: "sayit", label: "SayIt 快照", by: "import" },
-  { kind: "host", label: "OpenCode", by: "arbiter" },
-  { kind: "import", label: "旧笔记导入", by: "import" },
-  { kind: "owner", label: "治理面", by: "owner" },
+  { kind: "host", label: "他在 Claude Code 里记下的", by: "arbiter" },
+  { kind: "host", label: "他在 Codex 里记下的", by: "arbiter" },
+  { kind: "explore", label: "他自己出去读到的", by: "arbiter" },
+  { kind: "host", label: "他在 Claude Code 里记下的", by: "arbiter" },
+  { kind: "sayit", label: "来自你在 SayIt 里说的话", by: "import" },
+  { kind: "host", label: "他在 OpenCode 里记下的", by: "arbiter" },
+  { kind: "import", label: "你带进来的笔记（批次 b-1）", by: "import" },
+  { kind: "owner", label: "你在管理页写下的", by: "owner" },
 ];
 
 function excerpt(text, max = 20) {
@@ -279,11 +292,18 @@ function buildFull(now) {
       muted: false,
       untrusted: false,
       by_owner,
-      source: by_owner ? { kind: "owner", label: "治理面" } : { kind: "host", label: "Claude Code" },
+      source: by_owner ? { kind: "owner", label: "你在管理页写下的" } : { kind: "host", label: "他在 Claude Code 里记下的" },
       supersedes: null,
       history,
     });
   };
+  const moment = (id, text, ageDays, source, by_owner = false) => {
+    fact(id, text, "你们", ageDays, source, by_owner);
+    entries.get(id).role = "moment";
+  };
+  moment("us-1", "约好每次发版之前先一起看一遍变更说明。", 40, { ...GREW, by: "arbiter" });
+  moment("us-2", "第一次一起熬到天亮，是为了修那个丢数据的错。", 118, SOURCES[7], true);
+
   preference("pref-1", "回答先给结论，再给理由。", 188);
   preference("pref-2", "评审代码时直说问题，不铺垫。", 142, true);
   preference("pref-3", "给方案时至多三个，并标出推荐的那一个。", 120);
@@ -297,6 +317,7 @@ function buildFull(now) {
       rationale: "仓促动手的那几次都返了工；先想清楚的那几次，一次就做对了。",
       since_ms: now - 190 * DAY,
       evidence_count: 9,
+      source: GREW,
     },
     {
       id: "cv-2",
@@ -304,6 +325,7 @@ function buildFull(now) {
       rationale: "被要求「直接说可以」的时候，给出理由的那一版最后被采纳了。",
       since_ms: now - 160 * DAY,
       evidence_count: 7,
+      source: GREW,
     },
     {
       id: "cv-3",
@@ -311,6 +333,7 @@ function buildFull(now) {
       rationale: null,
       since_ms: now - 131 * DAY,
       evidence_count: 6,
+      source: GREW,
     },
     {
       id: "cv-4",
@@ -318,6 +341,7 @@ function buildFull(now) {
       rationale: "同一个要求重复三遍不会改变他；一条新的事实会。",
       since_ms: now - 88 * DAY,
       evidence_count: 5,
+      source: GREW,
     },
     {
       id: "cv-5",
@@ -325,13 +349,14 @@ function buildFull(now) {
       rationale: "在三次不同的相处里，他都先确认了范围才往下做。",
       since_ms: now - 2 * DAY,
       evidence_count: 3,
+      source: GREW,
     },
   ];
   const temperament = [
-    { id: "tp-1", statement: "说话直接，但不抢话", since_ms: now - 180 * DAY },
-    { id: "tp-2", statement: "接得住玩笑，不硬接", since_ms: now - 150 * DAY },
-    { id: "tp-3", statement: "深夜会放慢节奏", since_ms: now - 61 * DAY },
-    { id: "tp-4", statement: "不确定的时候先问一句", since_ms: now - 44 * DAY },
+    { id: "tp-1", statement: "说话直接，但不抢话", since_ms: now - 180 * DAY, source: GREW },
+    { id: "tp-2", statement: "接得住玩笑，不硬接", since_ms: now - 150 * DAY, source: GREW },
+    { id: "tp-3", statement: "深夜会放慢节奏", since_ms: now - 61 * DAY, source: GREW },
+    { id: "tp-4", statement: "不确定的时候先问一句", since_ms: now - 44 * DAY, source: GREW },
   ];
   const changes = [
     {
@@ -413,9 +438,10 @@ function buildFull(now) {
     passphrase: MOCK_PASSPHRASE,
     agent: { name: "Ehecatl", since_ms: since },
     identity: [
-      { id: "id-name", label: "名字", text: "Ehecatl", layer: "ROOT", since_ms: since },
-      { id: "id-role", label: "身份", text: "你的知己，不是你的傀儡", layer: "ROOT", since_ms: since },
-      { id: "id-voice", label: "说话", text: "直接、平静，先说结论", layer: "SELF_CORE", since_ms: now - 120 * DAY },
+      { id: "id-name", label: "名字", text: "Ehecatl", layer: "ROOT", since_ms: since, source: NAMED },
+      { id: "soul", label: "自述", text: "我说话直接，先说结论。答应的事做到底，做不到会先说。", layer: "SELF_SOFT", since_ms: since, source: NAMED },
+      { id: "id-role", label: "身份", text: "你的知己，不是你的傀儡", layer: "ROOT", since_ms: since, source: NAMED },
+      { id: "id-voice", label: "说话", text: "直接、平静，先说结论", layer: "SELF_CORE", since_ms: now - 120 * DAY, source: NAMED },
     ],
     core,
     temperament,
@@ -436,6 +462,7 @@ function buildFull(now) {
       quiet_hours: [23, 8],
     },
     entries,
+    privateTerms: ["栗子路"],
     relations: [
       {
         id: "rel-owner",
@@ -467,6 +494,7 @@ function buildFull(now) {
         version: "2.1.4",
         connected: true,
         last_seen_ms: now - 3 * MINUTE,
+        access: access("carried_over", { products: true }),
         checks: [
           { key: "core", ok: true, detail: "核心与底线在每次调用之前送达。" },
           { key: "recall", ok: true, detail: "上一轮带进去 6 条往事。" },
@@ -481,6 +509,7 @@ function buildFull(now) {
         version: "0.164.0",
         connected: true,
         last_seen_ms: now - 4 * HOUR,
+        access: access("chosen", { about_you: false }),
         checks: [
           { key: "core", ok: true, detail: "核心与底线在每次调用之前送达。" },
           { key: "recall", ok: true, detail: "上一轮带进去 4 条往事。" },
@@ -495,6 +524,7 @@ function buildFull(now) {
         version: "2.4.1",
         connected: false,
         last_seen_ms: null,
+        access: access("default"),
         checks: [],
       },
       {
@@ -504,6 +534,7 @@ function buildFull(now) {
         version: null,
         connected: false,
         last_seen_ms: null,
+        access: access("default"),
         checks: [],
       },
     ],
@@ -543,6 +574,7 @@ function buildFresh(now) {
       quiet_hours: null,
     },
     entries: new Map(),
+    privateTerms: [],
     relations: [],
     focus: { self_weight: 0.5, us_weight: 0.5, floor_self: 0.2, floor_locked: true },
     baseline: { directives: [], deployment: DEPLOYMENT },
@@ -612,6 +644,7 @@ function checkPassphrase(candidate) {
 
 function usView() {
   return {
+    moments: entriesOf("moment").map(toItem).sort((a, b) => b.since_ms - a.since_ms),
     relations: state.relations.map((relation) => ({
       ...relation,
       commitments: [...relation.commitments],
@@ -729,13 +762,14 @@ const METHODS = {
 
   sea_hosts() {
     return {
-      hosts: state.hosts.map(({ host: key, name, installed, version, connected, checks }) => ({
+      hosts: state.hosts.map(({ host: key, name, installed, version, connected, checks, access: allowed }) => ({
         host: key,
         name,
         installed,
         version,
         connected,
         checks: checks.map((check) => ({ ...check })),
+        access: { ...allowed },
       })),
     };
   },
@@ -750,6 +784,67 @@ const METHODS = {
     const page = state.audit.slice(offset, offset + limit);
     const next = offset + limit < state.audit.length ? String(offset + limit) : null;
     return { items: page.map((item) => ({ ...item })), next_cursor: next };
+  },
+
+  sea_private_terms() {
+    return { terms: [...state.privateTerms] };
+  },
+
+  sea_private_term_set(params) {
+    const text = typeof params?.text === "string" ? params.text.trim() : "";
+    if (text === "") throw new RpcError("INVALID_PARAMS", "这个词不能是空的。");
+    state.privateTerms = state.privateTerms.filter((term) => term !== text);
+    if (params.keep) state.privateTerms.push(text);
+    return this.sea_private_terms();
+  },
+
+  sea_entry_add(params) {
+    const text = typeof params?.text === "string" ? params.text.trim() : "";
+    if (text === "") throw new RpcError("INVALID_PARAMS", "这一条不能是空的。");
+    const id = `mem-new-${state.seq + 1}`;
+    const at_ms = Date.now();
+    state.entries.set(id, {
+      id,
+      role: params.about === "us" ? "moment" : params.about === "user" ? "fact" : "memory",
+      text,
+      layer: "MEMORY",
+      topic: null,
+      since_ms: at_ms,
+      valid_until_ms: null,
+      muted: false,
+      untrusted: false,
+      by_owner: true,
+      source: { kind: "owner", label: "你在管理页写下的" },
+      supersedes: null,
+      history: [{ at_ms, action: "created", by: "owner" }],
+    });
+    return { id, audit_seq: audit("entry_created", excerpt(text, 28), id) };
+  },
+
+  sea_self_write(params) {
+    const text = typeof params?.about === "string" ? params.about.trim() : "";
+    if (text === "") throw new RpcError("INVALID_PARAMS", "自述不能是空的。");
+    state.identity = [
+      ...state.identity.filter((item) => item.id !== "soul"),
+      {
+        id: "soul",
+        label: "自述",
+        text,
+        layer: "SELF_SOFT",
+        since_ms: Date.now(),
+        source: { kind: "owner", label: "你在管理页写下的" },
+      },
+    ];
+    audit("自述", excerpt(text, 28));
+    return this.sea_self();
+  },
+
+  sea_host_access_set(params) {
+    const target = state.hosts.find((item) => item.host === params?.host);
+    if (!target) throw new RpcError("NOT_FOUND", "没有这个工具。");
+    target.access = { ...target.access, origin: "chosen" };
+    if (params.category) target.access[params.category] = params.allowed === true;
+    return this.sea_hosts();
   },
 
   sea_entry_update(params) {
@@ -834,7 +929,7 @@ function dispatch(method, params) {
     if (failure.times <= 0) failures.delete(method);
     throw new RpcError(failure.code, failure.detail, failure.status);
   }
-  return handler(params);
+  return handler.call(METHODS, params);
 }
 
 // ── HTTP ────────────────────────────────────────────────────────────────

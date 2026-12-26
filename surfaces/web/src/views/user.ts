@@ -6,7 +6,8 @@ import { hrefFor, viewInfo } from "../shell/routes.js";
 import { byData, cls, h, redraw, type Child } from "../ui/dom.js";
 import { formatDate } from "../ui/format.js";
 import { mutedMark, ownerMark } from "../ui/marks.js";
-import { situation } from "../ui/situation.js";
+import { describeError, situation } from "../ui/situation.js";
+import { writer } from "../ui/writer.js";
 import { BaseView, type ViewContext } from "./base.js";
 import { entryActions, entryProvenance, type DetailState } from "./entry.js";
 
@@ -32,8 +33,91 @@ export class UserView extends BaseView<SeaUser> {
   readonly #recent = new Map<string, string>();
   #notice: string | null = null;
 
+  readonly #private = h("section", {
+    class: "gleanit-view-section",
+    "data-gleanit-lit": true,
+    "data-section": "private-terms",
+    "aria-labelledby": "sea-user-private",
+  });
+
   constructor(ctx: ViewContext) {
     super(ctx, viewInfo("user"));
+  }
+
+  override async show(param: string | null): Promise<void> {
+    await Promise.all([super.show(param), this.#loadPrivate()]);
+  }
+
+  /** 不离开这台机器的词：送往云端模型之前先抹掉。读不到时这一段不出现，不影响上面。 */
+  async #loadPrivate(): Promise<void> {
+    try {
+      this.#drawPrivate((await this.ctx.api.privateTerms()).terms);
+    } catch {
+      this.#private.replaceChildren();
+    }
+  }
+
+  #drawPrivate(terms: readonly string[]): void {
+    redraw(this.#private, [
+      h(
+        "div",
+        { class: "gleanit-view-section-head" },
+        h("h2", { class: "gleanit-view-section-title is-minor", id: "sea-user-private" }, "不离开这台机器的词"),
+        h(
+          "p",
+          { class: "gleanit-view-section-note" },
+          "他回想和出去读的时候，姓名、电话、邮箱、地址、证件号和密码会先抹掉。还有别的，写在这里。",
+        ),
+      ),
+      terms.length === 0
+        ? null
+        : h(
+            "ul",
+            { class: "gleanit-signals", "data-role": "private-terms" },
+            ...terms.map((term) =>
+              h(
+                "li",
+                { class: "gleanit-signal" },
+                h("span", null, term),
+                this.ctx.guard(
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      class: "gleanit-btn-text",
+                      "aria-label": `去掉「${term}」`,
+                      "data-drop-term": term,
+                      onclick: () => void this.#dropTerm(term, terms),
+                    },
+                    "去掉",
+                  ),
+                ),
+              ),
+            ),
+          ),
+      writer({
+        ctx: this.ctx,
+        role: "private-writer",
+        label: "一个词，例如公司名、项目代号、街道名",
+        submit: "加上",
+        rows: 1,
+        whenEmpty: "写一个词再点。",
+        save: async (text) => {
+          this.#drawPrivate((await this.ctx.api.privateTermSet(text, true)).terms);
+          this.ctx.say("加上了。");
+        },
+      }),
+    ]);
+  }
+
+  async #dropTerm(term: string, terms: readonly string[]): Promise<void> {
+    try {
+      this.#drawPrivate((await this.ctx.api.privateTermSet(term, false)).terms);
+      this.ctx.say("去掉了。");
+    } catch (error) {
+      this.#drawPrivate(terms);
+      this.ctx.alert(`没有去掉：${describeError(error)}`);
+    }
   }
 
   protected fetch(): Promise<SeaUser> {
@@ -90,6 +174,7 @@ export class UserView extends BaseView<SeaUser> {
           ],
           link: { label: "看编程工具接上没有", href: hrefFor("hosts") },
         }),
+        this.#private,
       ]);
       this.#updateProvenance();
       return;
@@ -109,6 +194,7 @@ export class UserView extends BaseView<SeaUser> {
           body: "你提到过的、关于你自己的事会被记到这里：你做什么、在意什么、正在经历什么。",
         }),
       ),
+      this.#private,
     ]);
     this.#updateProvenance();
   }

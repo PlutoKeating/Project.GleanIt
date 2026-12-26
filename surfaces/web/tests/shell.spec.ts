@@ -319,12 +319,14 @@ describe("品牌名与兼容标识", () => {
 });
 
 describe("产品不变量", () => {
-  /** 全站仅有的文本输入：往事搜索、改一条时的文本、口令。 */
+  /** 全站仅有的文本输入：搜索、口令，和写给记忆或反馈的几处。没有一处是对他说话。 */
   const ALLOWED_INPUTS = new Set([
     "memory-search",
     "entry-edit-text",
     "dialog-passphrase",
     "focus-scale",
+    "us-writer-text",
+    "private-writer-text",
   ]);
 
   it("没有任何地方可以输入一句话发给他", async () => {

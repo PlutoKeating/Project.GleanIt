@@ -1,10 +1,10 @@
-// 宿主：每个宿主一行发丝线栅格，四格对应四项——送核心、送往事、收新事、压缩后不丢。
-// 通的是冰蓝圆点加一句话，不通的是琥珀圆点加下一步怎么做。
-import type { HostCheck, HostCheckKey, HostView, HostsView as HostsPayload } from "../api/types.js";
+// 工具：每个工具先是六个开关（它看得到哪几类、能不能记），再是四格检查——送核心、送往事、收新事、压缩后不丢。
+// 状态都写成字：通的说一句现状，不通的说下一步怎么做。
+import type { AccessCategory, HostCheck, HostCheckKey, HostView, HostsView as HostsPayload } from "../api/types.js";
 import { viewInfo } from "../shell/routes.js";
 import { byData, cls, h, redraw, uniqueId, type Child } from "../ui/dom.js";
 import { command, stateWord } from "../ui/marks.js";
-import { commandBlock, situation } from "../ui/situation.js";
+import { commandBlock, describeError, situation } from "../ui/situation.js";
 import { BaseView, type ViewContext } from "./base.js";
 
 interface CheckInfo {
@@ -22,6 +22,15 @@ export const HOST_CHECKS: readonly CheckInfo[] = [
   { key: "compaction", label: "压缩后不丢", meaning: "编程工具压缩上下文之后，他的核心和往事仍然在。" },
 ];
 
+const SEEN: readonly { key: AccessCategory; label: string }[] = [
+  { key: "myself", label: "他是谁" },
+  { key: "about_you", label: "关于你的" },
+  { key: "us", label: "你们之间的" },
+  { key: "past", label: "往事" },
+  { key: "products", label: "SayIt 与 JellIt 来的" },
+];
+const WRITE: { key: AccessCategory; label: string } = { key: "write", label: "记下新的" };
+
 interface Picked {
   host: string;
   key: HostCheckKey;
@@ -29,6 +38,7 @@ interface Picked {
 
 export class HostsView extends BaseView<HostsPayload> {
   #picked: Picked | null = null;
+  #failure: { host: string; text: string } | null = null;
 
   constructor(ctx: ViewContext) {
     super(ctx, viewInfo("hosts"));
@@ -117,8 +127,15 @@ export class HostsView extends BaseView<HostsPayload> {
         state,
         host.version === null ? null : h("span", { class: "gleanit-meta", dir: "ltr" }, host.version),
       ),
+      host.connected || host.access.origin === "chosen" ? this.#access(host) : null,
       // 没接上时四项都不通、原因相同：只说一句该做什么，不铺四格一样的「不通」。
-      host.connected
+      host.connected && host.checks.length === 0
+        ? h(
+            "p",
+            { class: "gleanit-rail-group-note", "data-role": "host-unlisted" },
+            "它自己连上来的，不在 glit connect 的名单里，所以没有检查可看。",
+          )
+        : host.connected
         ? h(
             "div",
             { class: "gleanit-rail is-grid", "data-role": "host-checks" },
@@ -132,6 +149,92 @@ export class HostsView extends BaseView<HostsPayload> {
             "，四项检查会列在这里。",
           ),
     );
+  }
+
+  /** 六个开关，和它们合起来的那句话。状态写在字里，不只靠颜色。 */
+  #access(host: HostView): HTMLElement {
+    const { access } = host;
+    const seen = SEEN.filter(({ key }) => access[key]).map(({ label }) => label);
+    const unseen = SEEN.filter(({ key }) => !access[key]).map(({ label }) => label);
+    const labelId = uniqueId("access");
+    return h(
+      "div",
+      { class: "gleanit-rail-group-note", "data-role": "host-access", "data-origin": access.origin },
+      h(
+        "p",
+        { id: labelId, "data-role": "access-summary" },
+        [
+          seen.length > 0 ? `看得到：${seen.join("、")}。` : "什么都看不到。",
+          unseen.length > 0 ? `看不到：${unseen.join("、")}。` : "",
+          access.write ? "能记下新的。" : "不能记下新的。",
+        ].join(""),
+      ),
+      h(
+        "div",
+        { class: "gleanit-actions", role: "group", "aria-labelledby": labelId },
+        ...[...SEEN, WRITE].map(({ key, label }) =>
+          this.ctx.guard(
+            h(
+              "button",
+              {
+                type: "button",
+                class: "gleanit-btn-outline is-compact",
+                "aria-pressed": access[key],
+                "data-access": key,
+                "data-focus-key": `access:${host.host}:${key}`,
+                onclick: () => void this.#setAccess(host, key, !access[key], label),
+              },
+              label,
+            ),
+          ),
+        ),
+      ),
+      access.origin === "carried_over"
+        ? h(
+            "p",
+            { class: "gleanit-sentence", "data-role": "access-carried" },
+            stateWord("amber", "沿用以前的范围"),
+            "有这些开关之前它就接上了，所以全开着。",
+            this.ctx.guard(
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "gleanit-btn-text",
+                  "data-action": "access-keep",
+                  "data-focus-key": `access-keep:${host.host}`,
+                  onclick: () => void this.#setAccess(host, null, true, ""),
+                },
+                "就这样",
+              ),
+            ),
+          )
+        : null,
+      this.#failure?.host === host.host
+        ? h("p", { class: "gleanit-field-hint is-amber", "data-role": "access-error" }, this.#failure.text)
+        : null,
+    );
+  }
+
+  async #setAccess(
+    host: HostView,
+    category: AccessCategory | null,
+    allowed: boolean,
+    label: string,
+  ): Promise<void> {
+    try {
+      this.data = await this.ctx.api.hostAccessSet(host.host, category, allowed);
+      this.#failure = null;
+      this.ctx.say(
+        category === null
+          ? `${host.name} 的范围就这样。`
+          : `${host.name}：${label}，${allowed ? "打开了" : "关上了"}。`,
+      );
+    } catch (error) {
+      this.#failure = { host: host.host, text: `没有改成：${describeError(error)}` };
+      this.ctx.alert(this.#failure.text);
+    }
+    this.render();
   }
 
   #check(host: HostView, info: CheckInfo, result: HostCheck | null): HTMLElement {

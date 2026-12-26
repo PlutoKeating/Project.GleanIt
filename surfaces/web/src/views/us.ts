@@ -1,11 +1,15 @@
-// 我们：上半是共同的承诺；下半是一根横向的刻度——左端「他自己」，右端「我们」，
+// 我们：先是约定与共同经历，可以亲手写一条；再是共同的承诺；最后是一根横向的刻度——左端「他自己」，右端「我们」，
 // 一个可拖动的刻度标记当前位置，下限处有一条不可越过的线。这是全站唯一的滑杆。
-import type { Focus, Relation, SeaUs } from "../api/types.js";
+import type { Focus, MemoryItem, Relation, SeaUs } from "../api/types.js";
+import { SeaError } from "../api/client.js";
 import { hrefFor, viewInfo } from "../shell/routes.js";
 import { byData, cls, h, redraw, type Child } from "../ui/dom.js";
-import { ordinal, percent } from "../ui/format.js";
+import { formatDate, ordinal, percent } from "../ui/format.js";
+import { mutedMark, ownerMark } from "../ui/marks.js";
 import { describeError, situation } from "../ui/situation.js";
+import { writer } from "../ui/writer.js";
 import { BaseView, type ViewContext } from "./base.js";
+import { entryActions, entryProvenance, sourceLabel, type DetailState } from "./entry.js";
 
 const COMMIT_DELAY_MS = 350;
 
@@ -16,12 +20,35 @@ interface Picked {
 
 export class UsView extends BaseView<SeaUs> {
   #picked: Picked | null = null;
+  #moment: string | null = null;
+  readonly #details = new Map<string, DetailState>();
   #recent: string | null = null;
   #failure: string | null = null;
   #commitTimer: ReturnType<typeof setTimeout> | null = null;
 
+  /** 同一个文本框一直留着：别处重绘时，写到一半的字还在。 */
+  #writer: HTMLElement;
+
   constructor(ctx: ViewContext) {
     super(ctx, viewInfo("us"));
+    this.#writer = this.#newWriter();
+  }
+
+  #newWriter(): HTMLElement {
+    return writer({
+      ctx: this.ctx,
+      role: "us-writer",
+      label: "写一条你们的事",
+      submit: "写下",
+      whenEmpty: "写一句再点。",
+      save: async (text) => {
+        const written = await this.ctx.api.entryAdd("us", text);
+        this.#writer = this.#newWriter();
+        this.#moment = written.id;
+        await this.#reread("刚刚由你写下");
+        this.ctx.say("写下了。");
+      },
+    });
   }
 
   protected fetch(): Promise<SeaUs> {
@@ -31,8 +58,107 @@ export class UsView extends BaseView<SeaUs> {
   protected render(): void {
     const data = this.data;
     if (!data) return;
-    redraw(this.body, [this.#commitments(data.relations), this.#scaleSection(data.focus)]);
+    redraw(this.body, [
+      this.#moments(data.moments),
+      this.#commitments(data.relations),
+      this.#scaleSection(data.focus),
+    ]);
     this.#updateProvenance();
+  }
+
+  /** 约定、共同经历与默契：他回想时记下的，和你亲手写的，都在这里。 */
+  #moments(moments: readonly MemoryItem[]): HTMLElement {
+    return h(
+      "section",
+      { "aria-labelledby": "sea-us-moments", "data-section": "moments" },
+      h(
+        "div",
+        { class: "gleanit-view-section-head" },
+        h("h2", { class: "gleanit-view-section-title", id: "sea-us-moments" }, "一起走过的"),
+        h("p", { class: "gleanit-view-section-note" }, "约定、共同经历、你们之间的默契。"),
+      ),
+      moments.length === 0
+        ? h("p", { class: "gleanit-meta", "data-role": "moments-empty" }, "还没有。相处里值得记的他会写下，你也可以先写一条。")
+        : h(
+            "ul",
+            { class: "gleanit-list", "data-roving": true, "aria-labelledby": "sea-us-moments" },
+            ...moments.map((moment) => this.#momentRow(moment)),
+          ),
+      this.#writer,
+    );
+  }
+
+  #momentRow(moment: MemoryItem): HTMLElement {
+    const current = this.#moment === moment.id;
+    return h(
+      "li",
+      { class: cls("gleanit-row", current && "is-current"), "data-entry": moment.id },
+      h(
+        "button",
+        {
+          type: "button",
+          class: "gleanit-pick",
+          "aria-current": current ? "true" : null,
+          "aria-expanded": current,
+          "data-focus-key": `entry:${moment.id}`,
+          onclick: () => {
+            this.#picked = null;
+            this.#moment = current ? null : moment.id;
+            this.render();
+            if (this.#moment !== null) this.#loadDetail(this.#moment);
+          },
+        },
+        h("span", { class: "gleanit-row-text" }, moment.text),
+      ),
+      h(
+        "div",
+        { class: "gleanit-row-meta" },
+        h("span", { class: "gleanit-meta" }, `自 ${formatDate(moment.since_ms)} 起 · ${sourceLabel(moment)}`),
+        moment.by_owner ? ownerMark() : null,
+        moment.muted ? mutedMark() : null,
+      ),
+      current
+        ? h(
+            "div",
+            { class: "gleanit-row-detail" },
+            entryActions({
+              ctx: this.ctx,
+              id: moment.id,
+              text: moment.text,
+              muted: moment.muted,
+              onUpdated: () => void this.#reread("刚刚由你修改"),
+              onMuted: () => void this.#reread("刚刚由你修改"),
+              onErased: () => void this.#reread("刚刚由你抹除"),
+            }),
+          )
+        : null,
+    );
+  }
+
+  /** 写过之后重读这一页：改过的那条换了编号，来历也变了。 */
+  async #reread(recent: string): Promise<void> {
+    this.#details.clear();
+    this.#recent = recent;
+    this.data = await this.ctx.api.us();
+    this.ctx.overviewChanged();
+    this.render();
+  }
+
+  #loadDetail(id: string): void {
+    if (this.#details.has(id)) return;
+    this.#details.set(id, "loading");
+    this.#updateProvenance();
+    this.ctx.api.memory(id).then(
+      (detail) => {
+        this.#details.set(id, detail);
+        this.#updateProvenance();
+      },
+      (error: unknown) => {
+        if (error instanceof SeaError) this.#details.set(id, "missing");
+        else this.#details.delete(id);
+        this.#updateProvenance();
+      },
+    );
   }
 
   #commitments(relations: readonly Relation[]): HTMLElement {
@@ -89,6 +215,7 @@ export class UsView extends BaseView<SeaUs> {
                         "aria-current": current ? "true" : null,
                         "data-focus-key": `commitment:${relation.id}:${index}`,
                         onclick: () => {
+                          this.#moment = null;
                           this.#picked = current ? null : { relationId: relation.id, index };
                           this.render();
                         },
@@ -103,7 +230,7 @@ export class UsView extends BaseView<SeaUs> {
           );
     return h(
       "section",
-      { "aria-labelledby": "sea-us-commitments", "data-section": "commitments" },
+      { class: "gleanit-view-section", "data-gleanit-lit": true, "aria-labelledby": "sea-us-commitments", "data-section": "commitments" },
       h(
         "div",
         { class: "gleanit-view-section-head" },
@@ -236,6 +363,23 @@ export class UsView extends BaseView<SeaUs> {
   #updateProvenance(): void {
     const data = this.data;
     if (!data) return;
+    const moment = data.moments.find((item) => item.id === this.#moment);
+    if (moment) {
+      this.ctx.provenance(
+        entryProvenance({
+          text: moment.text,
+          since_ms: moment.since_ms,
+          by_owner: moment.by_owner,
+          item: moment,
+          detail: this.#details.get(moment.id) ?? null,
+          recent: this.#recent,
+          now: this.ctx.now(),
+        }),
+        this.#anchor(moment.id),
+      );
+      return;
+    }
+    this.#moment = null;
     const picked = this.#picked;
     const relation = picked ? data.relations.find((item) => item.id === picked.relationId) : undefined;
     const commitment = picked && relation ? relation.commitments[picked.index] : undefined;

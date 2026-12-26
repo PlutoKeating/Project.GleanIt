@@ -2,15 +2,18 @@
 // 请求体 {"method","params"}，响应体 {"kind","data"}；失败是 {"kind":"error","data":{"code","detail"}}。
 import { DecodeError, RESULT_DECODERS } from "./decode.js";
 import type {
+  AccessCategory,
   AuditPage,
   AuditQuery,
   Baseline,
   DevicesView,
+  EntryAbout,
   EntryWrite,
   HostsView,
   MemoriesPage,
   MemoriesQuery,
   MemoryDetail,
+  PrivateTerms,
   SeaMethod,
   SeaMethods,
   SeaOverview,
@@ -69,6 +72,12 @@ export interface SeaApi {
   hosts(): Promise<HostsView>;
   devices(): Promise<DevicesView>;
   audit(query?: AuditQuery): Promise<AuditPage>;
+  privateTerms(): Promise<PrivateTerms>;
+  entryAdd(about: EntryAbout, text: string): Promise<EntryWrite>;
+  selfWrite(about: string): Promise<SeaSelf>;
+  /** 拨一个开关；`category` 为空表示看过了、就这样。 */
+  hostAccessSet(host: string, category: AccessCategory | null, allowed: boolean): Promise<HostsView>;
+  privateTermSet(text: string, keep: boolean): Promise<PrivateTerms>;
   entryUpdate(id: string, text: string): Promise<EntryWrite>;
   entryMute(id: string, muted: boolean): Promise<EntryWrite>;
   entryErase(id: string): Promise<EntryWrite>;
@@ -105,6 +114,7 @@ export class SeaClient implements SeaApi {
   readonly #origin: string;
   readonly #timeoutMs: number;
   #token: string | null = null;
+  #version: string | null = null;
   #handshake: Promise<string> | null = null;
 
   constructor(options: SeaClientOptions = {}) {
@@ -114,6 +124,11 @@ export class SeaClient implements SeaApi {
       (typeof globalThis.location === "object" && globalThis.location ? globalThis.location.origin : "")
     ).replace(/\/$/u, "");
     this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  }
+
+  /** 后台程序的版本；握手之后才知道。 */
+  get version(): string | null {
+    return this.#version;
   }
 
   overview(): Promise<SeaOverview> {
@@ -154,6 +169,26 @@ export class SeaClient implements SeaApi {
 
   audit(query: AuditQuery = {}): Promise<AuditPage> {
     return this.call("sea_audit", query);
+  }
+
+  privateTerms(): Promise<PrivateTerms> {
+    return this.call("sea_private_terms", null);
+  }
+
+  entryAdd(about: EntryAbout, text: string): Promise<EntryWrite> {
+    return this.call("sea_entry_add", { about, text });
+  }
+
+  selfWrite(about: string): Promise<SeaSelf> {
+    return this.call("sea_self_write", { about });
+  }
+
+  hostAccessSet(host: string, category: AccessCategory | null, allowed: boolean): Promise<HostsView> {
+    return this.call("sea_host_access_set", category === null ? { host, allowed } : { host, category, allowed });
+  }
+
+  privateTermSet(text: string, keep: boolean): Promise<PrivateTerms> {
+    return this.call("sea_private_term_set", { text, keep });
   }
 
   entryUpdate(id: string, text: string): Promise<EntryWrite> {
@@ -291,6 +326,7 @@ export class SeaClient implements SeaApi {
     } catch {
       throw new DaemonUnreachable("本机握手的答复不是 JSON");
     }
+    this.#version = stringAt(asRecord(payload), "daemon_version") || null;
     const token = stringAt(asRecord(payload), "token");
     if (token === "") {
       throw new DaemonUnreachable("本机握手没有给出会话令牌");

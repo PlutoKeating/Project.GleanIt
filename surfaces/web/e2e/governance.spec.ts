@@ -756,11 +756,13 @@ test.describe("状态", () => {
 });
 
 test.describe("产品不变量与设计系统的硬规则", () => {
-  /** 全站仅有的文本输入：往事搜索、改一条时的文本、口令。 */
+  /** 全站仅有的文本输入：搜索、口令，和写给记忆的几处。没有一处是对他说话。 */
   const ALLOWED = [
     "memory-search",
     "entry-edit-text",
     "dialog-passphrase",
+    "us-writer-text",
+    "private-writer-text",
   ];
 
   for (const scenario of ["full", "fresh"] as const) {
@@ -789,7 +791,7 @@ test.describe("产品不变量与设计系统的硬规则", () => {
     await page.locator('[data-entry="pref-1"] .gleanit-pick').click();
     await page.locator('[data-entry="pref-1"] [data-action="edit"]').click();
     await expect(page.locator(".gleanit-btn-white")).toHaveCount(0);
-    await expect(page.locator("textarea")).toHaveCount(1);
+    await expect(page.locator('textarea:not([data-role="private-writer-text"])')).toHaveCount(1);
 
     await go(page, "memories");
     await page.locator('[data-role="memory-detail"] [data-action="erase"]').click();
@@ -802,6 +804,33 @@ test.describe("产品不变量与设计系统的硬规则", () => {
     await expect(page.getByRole("dialog")).toBeVisible();
     await expect(page.locator(".gleanit-btn-white")).toHaveCount(0);
     await expect(page.getByRole("dialog").locator("input")).toHaveAttribute("type", "password");
+  });
+
+  test("匿名反馈：不点发送不出本机，点了只发一次，请求体只有表单上的东西", async ({ page }) => {
+    const outside: Array<{ url: string; body: unknown; headers: Record<string, string> }> = [];
+    await page.route("https://id.causally.xyz/**", async (route) => {
+      const sent = route.request();
+      outside.push({ url: sent.url(), body: sent.postDataJSON(), headers: await sent.allHeaders() });
+      await route.fulfill({
+        status: 201,
+        headers: { "access-control-allow-origin": "*" },
+        contentType: "application/json",
+        body: '{"ok":true}',
+      });
+    });
+    await open(page);
+    await page.getByRole("button", { name: "说说用得怎么样" }).click();
+    await page.getByRole("radio", { name: "顺手" }).click();
+    await page.locator('[data-role="feedback-message"]').fill("挺好");
+    expect(outside).toHaveLength(0);
+    await page.getByRole("button", { name: "发送" }).click();
+    await expect(page.locator('[data-role="feedback-sent"]')).toHaveText("收到了，谢谢。");
+    expect(outside).toHaveLength(1);
+    expect(outside[0]?.url).toBe("https://id.causally.xyz/v1/experience");
+    expect(outside[0]?.body).toMatchObject({ v: 1, product: "gleanit", app: "0.0.0-mock", feeling: "good", message: "挺好" });
+    for (const name of ["authorization", "cookie", "dpop", "x-client", "referer"]) {
+      expect(outside[0]?.headers).not.toHaveProperty(name);
+    }
   });
 
   test("除了字标，页面上的颜色只来自产品家族配色：深靛中性色加身份色与琥珀两种信号", async ({ page }) => {

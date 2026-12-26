@@ -3,22 +3,12 @@ import type {
   MemoryDetail,
   MemoryHistoryAction,
   MemoryItem,
-  MemorySourceKind,
 } from "../api/types.js";
 import type { Provenance, ProvenanceEvent, ProvenanceFact } from "../shell/provenance.js";
 import { h, redraw, uniqueId, type Child } from "../ui/dom.js";
 import { formatDate } from "../ui/format.js";
 import { describeError } from "../ui/situation.js";
 import type { ViewContext } from "./base.js";
-
-const SOURCE_KIND: Record<MemorySourceKind, string> = {
-  host: "编程工具里的相处",
-  import: "导入",
-  sayit: "SayIt",
-  explore: "他自己的探索",
-  owner: "你亲手写下",
-  owner_evidence: "来自你的原话",
-};
 
 const HISTORY_ACTION: Record<MemoryHistoryAction, string> = {
   created: "记下",
@@ -41,8 +31,9 @@ export function actorLabel(actor: string): string {
   return ACTOR[actor] ?? actor;
 }
 
+/** 来历的一句话由后台程序写好，各端说法一致。 */
 export function sourceLabel(item: Pick<MemoryItem, "source">): string {
-  return `${item.source.label} · ${SOURCE_KIND[item.source.kind]}`;
+  return item.source.label;
 }
 
 /** 「生效时间」的一句话。 */
@@ -77,7 +68,7 @@ export function entryProvenance(input: EntryProvenanceInput): Provenance {
   const known = detail ?? input.item;
   const facts: ProvenanceFact[] = [];
   if (known) {
-    facts.push({ term: "来自", value: sourceLabel(known) });
+    facts.push({ term: "来历", value: sourceLabel(known) });
     facts.push({ term: "生效", value: validityText(known, input.now) });
     facts.push({ term: "层", value: known.layer, mono: true });
     if (known.untrusted) facts.push({ term: "核实", value: "来自外部，没有经过核实" });

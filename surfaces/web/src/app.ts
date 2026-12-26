@@ -2,7 +2,7 @@
 //   左：导航——八页的入口，每个入口旁可以有一个信号点；上方是守护进程联系不上时的那一行。
 //   中：正文——当前页。
 //   右：出处——当前选中条目的来历；没有选中时是这一页的一句话说明。
-// 这里只有「看」和「签」。没有任何地方可以输入一句话发给他。
+// 这里没有任何地方可以输入一句话发给他：想和他聊天，去编程工具里。
 import { DaemonUnreachable, type SeaApi } from "./api/client.js";
 import type { SeaOverview } from "./api/types.js";
 import { ProvenancePane, type Provenance } from "./shell/provenance.js";
@@ -11,6 +11,7 @@ import { Announcer } from "./ui/announcer.js";
 import { confirmDialog, type ConfirmRequest } from "./ui/dialog.js";
 import { h, onRovingKey, type Child } from "./ui/dom.js";
 import { command, stateWord } from "./ui/marks.js";
+import type { FeedbackOptions } from "./ui/feedback.js";
 import { describeError } from "./ui/situation.js";
 import { AuditView } from "./views/audit.js";
 import { BaselineView } from "./views/baseline.js";
@@ -27,6 +28,8 @@ export type Connection = "connecting" | "online" | "unreachable";
 
 export interface AppOptions {
   api: SeaApi;
+  /** 匿名反馈会一起发的平台与版本，和发送用的通道。 */
+  feedback?: FeedbackOptions;
   now?: () => number;
   /** 当前是否窄屏；默认读设计系统在骨架上声明的版面状态。 */
   narrow?: () => boolean;
@@ -160,6 +163,7 @@ export class GovernanceApp {
       loadOverview: () => this.#loadOverview(),
       overviewChanged: () => void this.#loadOverview().catch(() => undefined),
       relight: () => this.#relight(),
+      feedback: options.feedback ?? {},
     };
   }
 
@@ -262,6 +266,11 @@ export class GovernanceApp {
       hosts: track(() => api.hosts()),
       devices: track(() => api.devices()),
       audit: track((query?: Parameters<SeaApi["audit"]>[0]) => api.audit(query)),
+      privateTerms: track(() => api.privateTerms()),
+      entryAdd: track((...args: Parameters<SeaApi["entryAdd"]>) => api.entryAdd(...args)),
+      selfWrite: track((about: string) => api.selfWrite(about)),
+      hostAccessSet: track((...args: Parameters<SeaApi["hostAccessSet"]>) => api.hostAccessSet(...args)),
+      privateTermSet: track((text: string, keep: boolean) => api.privateTermSet(text, keep)),
       entryUpdate: track((id: string, text: string) => api.entryUpdate(id, text)),
       entryMute: track((id: string, muted: boolean) => api.entryMute(id, muted)),
       entryErase: track((id: string) => api.entryErase(id)),

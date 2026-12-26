@@ -37,7 +37,7 @@ export const PAGES: readonly ViewInfo[] = [
     path: "self",
     label: "他",
     lead: "他现在是谁，最近变了什么。",
-    sentence: "选一条核心价值或一次变化，这里会写明它是从哪些相处里长出来的。",
+    sentence: "选一条，这里会写明它从哪里来；选一次变化，会写明它是从哪些相处里长出来的。",
   },
   {
     key: "user",
@@ -50,8 +50,8 @@ export const PAGES: readonly ViewInfo[] = [
     key: "us",
     path: "us",
     label: "我们",
-    lead: "你们共同的承诺，和他此刻更迎合谁。",
-    sentence: "选一条承诺，这里会写明它属于哪一段关系，以及他眼里的对方。",
+    lead: "你们一起走过的、共同的承诺，和他此刻更迎合谁。",
+    sentence: "选一条，这里会写明它从哪里来。",
   },
   {
     key: "memories",
@@ -71,7 +71,7 @@ export const PAGES: readonly ViewInfo[] = [
     key: "hosts",
     path: "hosts",
     label: "工具",
-    lead: "他住在哪些工具里，每一步通不通。",
+    lead: "他住在哪些工具里，每个能看多少，每一步通不通。",
     sentence: "选一项检查，这里会写明它查的是什么，结果是什么。",
   },
   {

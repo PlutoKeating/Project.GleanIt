@@ -23,6 +23,7 @@ export interface IdentityItem {
   text: string;
   layer: string;
   since_ms: number;
+  source: MemorySource;
 }
 
 export interface CoreValue {
@@ -31,12 +32,14 @@ export interface CoreValue {
   rationale: string | null;
   since_ms: number;
   evidence_count: number;
+  source: MemorySource;
 }
 
 export interface TemperamentItem {
   id: string;
   statement: string;
   since_ms: number;
+  source: MemorySource;
 }
 
 export interface ChangeEvidence {
@@ -87,10 +90,24 @@ export interface Preference {
   by_owner: boolean;
 }
 
-export type MemorySourceKind = "host" | "import" | "sayit" | "explore" | "owner" | "owner_evidence";
+export const MEMORY_SOURCE_KINDS = [
+  "owner",
+  "owner_evidence",
+  "self",
+  "host",
+  "reflection",
+  "explore",
+  "sayit",
+  "jellit",
+  "import",
+  "system",
+] as const;
+
+export type MemorySourceKind = (typeof MEMORY_SOURCE_KINDS)[number];
 
 export interface MemorySource {
   kind: MemorySourceKind;
+  /** 一句人话：谁、在哪里、怎么留下的。 */
   label: string;
 }
 
@@ -141,6 +158,8 @@ export interface Focus {
 }
 
 export interface SeaUs {
+  /** 约定、共同经历与默契，最近的在前。 */
+  moments: MemoryItem[];
   relations: Relation[];
   focus: Focus;
 }
@@ -167,6 +186,15 @@ export interface HostCheck {
   detail: string;
 }
 
+export const ACCESS_CATEGORIES = ["myself", "about_you", "us", "past", "products", "write"] as const;
+
+export type AccessCategory = (typeof ACCESS_CATEGORIES)[number];
+
+/** 一个工具的六个开关，和这份范围是怎么来的。 */
+export type HostAccess = Record<AccessCategory, boolean> & {
+  origin: "default" | "carried_over" | "chosen";
+};
+
 export interface HostView {
   host: string;
   name: string;
@@ -174,6 +202,7 @@ export interface HostView {
   version: string | null;
   connected: boolean;
   checks: HostCheck[];
+  access: HostAccess;
 }
 
 export interface HostsView {
@@ -239,7 +268,13 @@ export interface EntryWrite {
   audit_seq: number;
 }
 
-/** 十个读，其余是写。`params: null` 表示这个方法没有参数，请求体不带 `params`。 */
+export interface PrivateTerms {
+  terms: string[];
+}
+
+export type EntryAbout = "user" | "us" | "world";
+
+/** 十一个读，其余是写。`params: null` 表示这个方法没有参数，请求体不带 `params`。 */
 export interface SeaMethods {
   sea_overview: { params: null; result: SeaOverview };
   sea_self: { params: null; result: SeaSelf };
@@ -251,6 +286,14 @@ export interface SeaMethods {
   sea_hosts: { params: null; result: HostsView };
   sea_devices: { params: null; result: DevicesView };
   sea_audit: { params: AuditQuery; result: AuditPage };
+  sea_private_terms: { params: null; result: PrivateTerms };
+  sea_entry_add: { params: { about: EntryAbout; text: string }; result: EntryWrite };
+  sea_self_write: { params: { about: string }; result: SeaSelf };
+  sea_host_access_set: {
+    params: { host: string; category?: AccessCategory; allowed: boolean };
+    result: HostsView;
+  };
+  sea_private_term_set: { params: { text: string; keep: boolean }; result: PrivateTerms };
   sea_entry_update: { params: { id: string; text: string }; result: EntryWrite };
   sea_entry_mute: { params: { id: string; muted: boolean }; result: EntryWrite };
   sea_entry_erase: { params: { id: string }; result: EntryWrite };
@@ -275,9 +318,14 @@ export const SEA_READ_METHODS = [
   "sea_hosts",
   "sea_devices",
   "sea_audit",
+  "sea_private_terms",
 ] as const satisfies readonly SeaMethod[];
 
 export const SEA_WRITE_METHODS = [
+  "sea_entry_add",
+  "sea_self_write",
+  "sea_host_access_set",
+  "sea_private_term_set",
   "sea_entry_update",
   "sea_entry_mute",
   "sea_entry_erase",

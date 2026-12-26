@@ -1,15 +1,17 @@
-// 他：上半是核心价值的发丝线栅格（编号、陈述、自何时起），性情列在其后、字号小一级；
+// 他：最上面是名字与自述，自述可以改；上半是核心价值的发丝线栅格（编号、陈述、自何时起），性情列在其后、字号小一级；
 // 下半是「最近的变化」时间线，每一条可以展开证据链（哪几次相处、跨多少天）；
 // 最后是「他独处时」：他回想过什么、出去读了什么、想先提什么，节律写在句子里，不另起一排开关。
-import type { CoreValue, SeaSelf, SelfChange, SelfLately, TemperamentItem } from "../api/types.js";
+import type { CoreValue, IdentityItem, SeaSelf, SelfChange, SelfLately, TemperamentItem } from "../api/types.js";
 import { hrefFor, viewInfo } from "../shell/routes.js";
 import { byData, cls, h, redraw, uniqueId, type Child } from "../ui/dom.js";
 import { excerpt, formatAgo, formatDate, formatDateTime, isoTime, ordinal, spanDays } from "../ui/format.js";
 import { stateWord } from "../ui/marks.js";
 import { describeError, situation } from "../ui/situation.js";
+import { writer } from "../ui/writer.js";
 import { BaseView, type ViewContext } from "./base.js";
 
 type Selection =
+  | { kind: "identity"; id: string }
   | { kind: "value"; id: string }
   | { kind: "temperament"; id: string }
   | { kind: "change"; id: string }
@@ -27,6 +29,9 @@ function quietKey(hours: readonly number[] | null): string {
   if (hours === null) return "none";
   return QUIET_CHOICES.find((choice) => choice.hours?.join("-") === hours.join("-"))?.key ?? "custom";
 }
+
+/** 自述这一条的编号；名字不能在这里改。 */
+const ABOUT_ID = "soul";
 
 export class SelfView extends BaseView<SeaSelf> {
   #selection: Selection = null;
@@ -76,19 +81,92 @@ export class SelfView extends BaseView<SeaSelf> {
     }
 
     redraw(this.body, [
-      data.identity.length > 0
-        ? h(
-            "dl",
-            { class: "gleanit-deflist", "data-role": "identity" },
-            ...data.identity.flatMap((item) => [h("dt", null, item.label), h("dd", null, item.text)]),
-          )
-        : null,
+      this.#identity(data.identity),
       this.#coreSection(data.core_values),
       data.temperament.length > 0 ? this.#temperamentSection(data.temperament) : null,
       this.#changesSection(data),
       this.#alone(lately),
     ]);
     this.#updateProvenance();
+  }
+
+  #editingAbout: HTMLElement | null = null;
+
+  /** 名字、自述：每条点开能看来历；自述可以改，改了他下次开场会知道。 */
+  #identity(items: readonly IdentityItem[]): HTMLElement {
+    const about = items.find((item) => item.id === ABOUT_ID);
+    return h(
+      "div",
+      { "data-section": "identity" },
+      items.length === 0
+        ? null
+        : h(
+            "dl",
+            { class: "gleanit-deflist", "data-role": "identity" },
+            ...items.flatMap((item) => [
+              h("dt", null, item.label),
+              h(
+                "dd",
+                { "data-entry": item.id },
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    class: "gleanit-pick",
+                    "aria-current": this.#isCurrent("identity", item.id) ? "true" : null,
+                    "data-focus-key": `identity:${item.id}`,
+                    onclick: () => this.#select({ kind: "identity", id: item.id }),
+                  },
+                  item.text,
+                ),
+              ),
+            ]),
+          ),
+      this.#editingAbout ??
+        h(
+          "div",
+          { class: "gleanit-actions" },
+          this.ctx.guard(
+            h(
+              "button",
+              {
+                type: "button",
+                class: "gleanit-btn-outline is-compact",
+                "data-action": "about-edit",
+                "data-focus-key": "about-edit",
+                onclick: () => this.#editAbout(about?.text ?? ""),
+              },
+              about ? "改自述" : "写一段自述",
+            ),
+          ),
+        ),
+    );
+  }
+
+  #editAbout(current: string): void {
+    const done = (): void => {
+      this.#editingAbout = null;
+      this.render();
+      this.body.querySelector<HTMLElement>('[data-action="about-edit"]')?.focus();
+    };
+    this.#editingAbout = writer({
+      ctx: this.ctx,
+      role: "about-writer",
+      label: "他的自述，用他的口吻写。旧的一版留在记录里，他下次开场会知道你改过。",
+      submit: "保存",
+      initial: current,
+      rows: 8,
+      whenEmpty: "自述不能是空的。",
+      cancel: done,
+      save: async (text) => {
+        this.data = await this.ctx.api.selfWrite(text);
+        this.#selection = { kind: "identity", id: ABOUT_ID };
+        this.ctx.say("已改好他的自述。");
+        done();
+      },
+    });
+    this.render();
+    this.body.querySelector<HTMLTextAreaElement>('[data-role="about-writer-text"]')?.focus();
   }
 
   #select(selection: Selection): void {
@@ -491,6 +569,22 @@ export class SelfView extends BaseView<SeaSelf> {
       this.defaultProvenance();
       return;
     }
+    if (selection.kind === "identity") {
+      const item = data.identity.find((entry) => entry.id === selection.id);
+      if (!item) return this.#clearSelection();
+      this.ctx.provenance(
+        {
+          title: item.label,
+          lead: item.id === ABOUT_ID ? "他怎么说自己。他自己会改，你也可以改。" : "名字由他自己取。",
+          facts: [
+            { term: "来历", value: item.source.label },
+            { term: "自", value: formatDate(item.since_ms) },
+          ],
+        },
+        this.#anchor(item.id),
+      );
+      return;
+    }
     if (selection.kind === "value") {
       const value = data.core_values.find((item) => item.id === selection.id);
       if (!value) return this.#clearSelection();
@@ -501,6 +595,7 @@ export class SelfView extends BaseView<SeaSelf> {
           lead: value.rationale ?? "他没有写下为什么。",
           facts: [
             { term: "层", value: "核心价值" },
+            { term: "来历", value: value.source.label },
             { term: "自", value: formatDate(value.since_ms) },
             { term: "证据", value: `${value.evidence_count} 次相处` },
           ],
@@ -526,6 +621,7 @@ export class SelfView extends BaseView<SeaSelf> {
           lead: "性情是他说话和做事的习惯。它跟着相处慢慢变，不需要证据链。",
           facts: [
             { term: "层", value: "性情" },
+            { term: "来历", value: item.source.label },
             { term: "自", value: formatDate(item.since_ms) },
           ],
         },
