@@ -50,17 +50,6 @@
       "seed": "E3SCePbHtOVZdRLHqo84h0nK7AqS69UAO9POOmfcHvo"
     }
   ],
-  "pairing": [
-    {
-      "id": "sayit",
-      "library_public": "BGXhOYEdLDnjhhRIvWVhMZ2wuf8g6ccvmDfsCZbylKorfZIZRc6Z6RP20YkppBDMi78xBGcbvHkx3dmmpN34aFo",
-      "note": "4wsQfrpk3GKBz8D_gouUNgTlO9IWICKmMRhbICTpPKE.BwcHBwcHBwcHBwcHBwcHBw",
-      "product": "sayit",
-      "reader_seed": "wGhUKGd4KD2LFTlJ3kLpnIqJ_CB-24o1NWDIetGwp80",
-      "secret": "BwcHBwcHBwcHBwcHBwcHBw",
-      "tag": "hUNtqeA1JutpnfbUnSTL2IkC7C4lYuqP55k1m3pY8wA"
-    }
-  ],
   "reject": [
     {
       "envelope": {
@@ -202,5 +191,463 @@
       "seed": "wGhUKGd4KD2LFTlJ3kLpnIqJ_CB-24o1NWDIetGwp80"
     }
   ],
-  "version": "causally.vault.v1#envelope"
+  "version": "causally.vault.v1#envelope",
+  "link": {
+    "reader": {
+      "ikm": "itaiGVAsnbZNg0ReJ01exg_k0xUE4uFbzQZhyXkEhM4",
+      "pub": "BCpGEThkFSBSS7xTd1yoG2lpHm4On7OsPi_2rfLWtx8S2muCBCYFElUy7BcYTIFMBqI33Ej9hcz2twGMSwAQa24"
+    },
+    "codes": [
+      {
+        "sub": "usr_2f8c1d",
+        "product": "sayit",
+        "gen": 1,
+        "pk": "BCpGEThkFSBSS7xTd1yoG2lpHm4On7OsPi_2rfLWtx8S2muCBCYFElUy7BcYTIFMBqI33Ej9hcz2twGMSwAQa24",
+        "a": "a9tK30bM_VL_8gKyETiF2kgjwV6O2BOj46DRtNjcD68",
+        "b": "VjMYzJrGWI1qjc0QfLu8YyObKtBlyjvA2WwqvvsRz8Q",
+        "L": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4",
+        "commit": "tnfNuNCBZl_IVykVonQjEdW1L8YaRltcb6aLZT7NLJA",
+        "code": "239561",
+        "device_code": "685882"
+      },
+      {
+        "sub": "usr_2f8c1d",
+        "product": "jellit",
+        "gen": 1,
+        "pk": "BCpGEThkFSBSS7xTd1yoG2lpHm4On7OsPi_2rfLWtx8S2muCBCYFElUy7BcYTIFMBqI33Ej9hcz2twGMSwAQa24",
+        "a": "a9tK30bM_VL_8gKyETiF2kgjwV6O2BOj46DRtNjcD68",
+        "b": "VjMYzJrGWI1qjc0QfLu8YyObKtBlyjvA2WwqvvsRz8Q",
+        "L": "BFlBEnjUaiOMzf0y4xkM0efExi6188H-wQ3r2qfuXziEDZ7gKHA9VlSw0oWhVbzryNGf5qYKkeWcVycJYojdlTQ",
+        "commit": "tnfNuNCBZl_IVykVonQjEdW1L8YaRltcb6aLZT7NLJA",
+        "code": "252024",
+        "device_code": "537901"
+      },
+      {
+        "sub": "usr_2f8c1d",
+        "product": "sayit",
+        "gen": 2,
+        "pk": "BCpGEThkFSBSS7xTd1yoG2lpHm4On7OsPi_2rfLWtx8S2muCBCYFElUy7BcYTIFMBqI33Ej9hcz2twGMSwAQa24",
+        "a": "a9tK30bM_VL_8gKyETiF2kgjwV6O2BOj46DRtNjcD68",
+        "b": "VjMYzJrGWI1qjc0QfLu8YyObKtBlyjvA2WwqvvsRz8Q",
+        "L": "BNhQna-3-z6a-yS4hNjNpZx4MIUpwE8x1JHBxQguoD4h40ViG0qG-zerWvnUhqABq-5qd_AWzZ4aZHuUQzEI-zU",
+        "commit": "tnfNuNCBZl_IVykVonQjEdW1L8YaRltcb6aLZT7NLJA",
+        "code": "448425",
+        "device_code": "742669"
+      }
+    ],
+    "scans": [
+      {
+        "sub": "usr_2f8c1d",
+        "product": "sayit",
+        "gen": 1,
+        "pk": "BCpGEThkFSBSS7xTd1yoG2lpHm4On7OsPi_2rfLWtx8S2muCBCYFElUy7BcYTIFMBqI33Ej9hcz2twGMSwAQa24",
+        "q": "lIw3cEz_LODCAmd1Xxo-usMKFXlX8SdRjnz24mXiHw8",
+        "L": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4",
+        "message": "r=9qBffgOkO0g0EKt5zf4ShEi36uaCcdgB7QngLjOdl08.lIw3cEz_LODCAmd1Xxo-usMKFXlX8SdRjnz24mXiHw8",
+        "tag": "vDI3vSenTqKJeegBQ0vf4NoWr_dymXiAyTzeOFXjYcU"
+      }
+    ],
+    "scan_reject": [
+      {
+        "name": "接读者的口信拿去加设备",
+        "scan_as": "device",
+        "pk": "BCpGEThkFSBSS7xTd1yoG2lpHm4On7OsPi_2rfLWtx8S2muCBCYFElUy7BcYTIFMBqI33Ej9hcz2twGMSwAQa24",
+        "message": "r=9qBffgOkO0g0EKt5zf4ShEi36uaCcdgB7QngLjOdl08.lIw3cEz_LODCAmd1Xxo-usMKFXlX8SdRjnz24mXiHw8",
+        "error": "tampered"
+      },
+      {
+        "name": "加设备的口信拿去接读者",
+        "scan_as": "reader",
+        "pk": "BCpGEThkFSBSS7xTd1yoG2lpHm4On7OsPi_2rfLWtx8S2muCBCYFElUy7BcYTIFMBqI33Ej9hcz2twGMSwAQa24",
+        "message": "v=9qBffgOkO0g0EKt5zf4ShEi36uaCcdgB7QngLjOdl08.lIw3cEz_LODCAmd1Xxo-usMKFXlX8SdRjnz24mXiHw8",
+        "error": "tampered"
+      }
+    ],
+    "follow": [
+      {
+        "name": "没换代",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4"
+        },
+        "answer": {
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4",
+          "next": []
+        },
+        "expect": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4"
+        }
+      },
+      {
+        "name": "换了一代",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4"
+        },
+        "answer": {
+          "product": "sayit",
+          "gen": 2,
+          "pub": "BNhQna-3-z6a-yS4hNjNpZx4MIUpwE8x1JHBxQguoD4h40ViG0qG-zerWvnUhqABq-5qd_AWzZ4aZHuUQzEI-zU",
+          "next": [
+            {
+              "gen": 1,
+              "e": "BAMCluutZZ0kiu6MBLKA_D9s5FsRdzNDQmI3WfcXMFBX-O50-Uvy7v22OY5_VhutPzjE0J5YuW_ZePYeWB8nSRU",
+              "w": "juisQW2MyAVqcg72PlgVW86jhuN7OlakxtAHyGX0ezSJUTnFfoG4ZeYpmOsP6B_yeNjrK7Ve9KL1TLHwJpMPmgKDWKCEs2opHVbETtROqq1m"
+            }
+          ]
+        },
+        "expect": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 2,
+          "pub": "BNhQna-3-z6a-yS4hNjNpZx4MIUpwE8x1JHBxQguoD4h40ViG0qG-zerWvnUhqABq-5qd_AWzZ4aZHuUQzEI-zU"
+        }
+      },
+      {
+        "name": "隔了两代",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4"
+        },
+        "answer": {
+          "product": "sayit",
+          "gen": 3,
+          "pub": "BBtGdAh_zjS8bXAMPsglO2BmNtMEBcKdAZST7bEZJoSJ-gQTLjQirdFL2JejyNODbLdcOCB9uHKN1kvcbTTB9A8",
+          "next": [
+            {
+              "gen": 1,
+              "e": "BAMCluutZZ0kiu6MBLKA_D9s5FsRdzNDQmI3WfcXMFBX-O50-Uvy7v22OY5_VhutPzjE0J5YuW_ZePYeWB8nSRU",
+              "w": "juisQW2MyAVqcg72PlgVW86jhuN7OlakxtAHyGX0ezSJUTnFfoG4ZeYpmOsP6B_yeNjrK7Ve9KL1TLHwJpMPmgKDWKCEs2opHVbETtROqq1m"
+            },
+            {
+              "gen": 2,
+              "e": "BH4YOWGFUJBxq1THLECuhX7tZ6x0211b2gxdo0e0_qt_5v2uP5X3GXuA0pS06ThHvMJFtoxL32KmirMRzOnngZ8",
+              "w": "jA7BgQLwYKh9UvZMCMGoth3YFP3OKHjXTCN1u5EY25-fj74hC6_7lq_pf2lMPRyjAZoEWILLazVvJatIQuYKE8ZuM8cRzge_i2ZGtXasyk82"
+            }
+          ]
+        },
+        "expect": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 3,
+          "pub": "BBtGdAh_zjS8bXAMPsglO2BmNtMEBcKdAZST7bEZJoSJ-gQTLjQirdFL2JejyNODbLdcOCB9uHKN1kvcbTTB9A8"
+        }
+      },
+      {
+        "name": "前面有早就走过的",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 2,
+          "pub": "BNhQna-3-z6a-yS4hNjNpZx4MIUpwE8x1JHBxQguoD4h40ViG0qG-zerWvnUhqABq-5qd_AWzZ4aZHuUQzEI-zU"
+        },
+        "answer": {
+          "product": "sayit",
+          "gen": 3,
+          "pub": "BBtGdAh_zjS8bXAMPsglO2BmNtMEBcKdAZST7bEZJoSJ-gQTLjQirdFL2JejyNODbLdcOCB9uHKN1kvcbTTB9A8",
+          "next": [
+            {
+              "gen": 1,
+              "e": "BAMCluutZZ0kiu6MBLKA_D9s5FsRdzNDQmI3WfcXMFBX-O50-Uvy7v22OY5_VhutPzjE0J5YuW_ZePYeWB8nSRU",
+              "w": "juisQW2MyAVqcg72PlgVW86jhuN7OlakxtAHyGX0ezSJUTnFfoG4ZeYpmOsP6B_yeNjrK7Ve9KL1TLHwJpMPmgKDWKCEs2opHVbETtROqq1m"
+            },
+            {
+              "gen": 2,
+              "e": "BH4YOWGFUJBxq1THLECuhX7tZ6x0211b2gxdo0e0_qt_5v2uP5X3GXuA0pS06ThHvMJFtoxL32KmirMRzOnngZ8",
+              "w": "jA7BgQLwYKh9UvZMCMGoth3YFP3OKHjXTCN1u5EY25-fj74hC6_7lq_pf2lMPRyjAZoEWILLazVvJatIQuYKE8ZuM8cRzge_i2ZGtXasyk82"
+            }
+          ]
+        },
+        "expect": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 3,
+          "pub": "BBtGdAh_zjS8bXAMPsglO2BmNtMEBcKdAZST7bEZJoSJ-gQTLjQirdFL2JejyNODbLdcOCB9uHKN1kvcbTTB9A8"
+        }
+      },
+      {
+        "name": "JellIt 那一款",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "jellit",
+          "gen": 1,
+          "pub": "BFlBEnjUaiOMzf0y4xkM0efExi6188H-wQ3r2qfuXziEDZ7gKHA9VlSw0oWhVbzryNGf5qYKkeWcVycJYojdlTQ"
+        },
+        "answer": {
+          "product": "jellit",
+          "gen": 2,
+          "pub": "BBELsgLe2R3g7VEvAjTN4UNtszmCxE_QRUvFJljtrwAAd3xU6d2MPLFJu5SaBgBMkpRs6Jj3F49xu9Gmb_EDQgY",
+          "next": [
+            {
+              "gen": 1,
+              "e": "BKXAG4yZ9yuK233yC1w7MXSdyTrB_eL2eSiR4wDJJI640amVJLjMph_OvB5NkqwJeMGwHuEAan6Vv_PWJMEWw_g",
+              "w": "ImoMFDDdj6iUJ-K2YdCGthR3pVxui7gFA5ygp1KRuCJsc7ct0RzkKPP8TkMGLtfpwuOlcFx7Y3OrGpeZ4LKXeNY3Dm3z-CUH4sRKcvkpERXL"
+            }
+          ]
+        },
+        "expect": {
+          "sub": "usr_2f8c1d",
+          "product": "jellit",
+          "gen": 2,
+          "pub": "BBELsgLe2R3g7VEvAjTN4UNtszmCxE_QRUvFJljtrwAAd3xU6d2MPLFJu5SaBgBMkpRs6Jj3F49xu9Gmb_EDQgY"
+        }
+      },
+      {
+        "name": "同一代换了公钥",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4"
+        },
+        "answer": {
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BDjuHDKpNauRVJNqSyZOctndFj8Lag022P5_mTZeGqi9vF7rSCWv-s4mrBJPOeOiVl-1JjbrYqBiOHb9-jqBb_E",
+          "next": []
+        },
+        "error": "directory_tampered"
+      },
+      {
+        "name": "云端说换了代，拿不出凭据",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4"
+        },
+        "answer": {
+          "product": "sayit",
+          "gen": 2,
+          "pub": "BDjuHDKpNauRVJNqSyZOctndFj8Lag022P5_mTZeGqi9vF7rSCWv-s4mrBJPOeOiVl-1JjbrYqBiOHb9-jqBb_E",
+          "next": []
+        },
+        "error": "directory_tampered"
+      },
+      {
+        "name": "云端用自己的钥匙当发送方",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4"
+        },
+        "answer": {
+          "product": "sayit",
+          "gen": 2,
+          "pub": "BDjuHDKpNauRVJNqSyZOctndFj8Lag022P5_mTZeGqi9vF7rSCWv-s4mrBJPOeOiVl-1JjbrYqBiOHb9-jqBb_E",
+          "next": [
+            {
+              "gen": 1,
+              "e": "BA7kuKCQWaw0tvhEVnVCJ4_DxIEY3ocN_MLQ8R5RNprpSAfc7mc-zilhqKG6rDLJGEQdFt63gxlvbqwJ_AfCS8I",
+              "w": "nwTg4P4U_C28S4is2pBgtdTHj9_ol077P8QSCLGPYiItkByF1vq-4gpM-Jk6_-AdNUuomPq3BrHbku4y5g7rBw6P3aENrcCrFjVcb0moRxrf"
+            }
+          ]
+        },
+        "error": "directory_tampered"
+      },
+      {
+        "name": "凭据是真的，公钥被换",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4"
+        },
+        "answer": {
+          "product": "sayit",
+          "gen": 2,
+          "pub": "BDjuHDKpNauRVJNqSyZOctndFj8Lag022P5_mTZeGqi9vF7rSCWv-s4mrBJPOeOiVl-1JjbrYqBiOHb9-jqBb_E",
+          "next": [
+            {
+              "gen": 1,
+              "e": "BAMCluutZZ0kiu6MBLKA_D9s5FsRdzNDQmI3WfcXMFBX-O50-Uvy7v22OY5_VhutPzjE0J5YuW_ZePYeWB8nSRU",
+              "w": "juisQW2MyAVqcg72PlgVW86jhuN7OlakxtAHyGX0ezSJUTnFfoG4ZeYpmOsP6B_yeNjrK7Ve9KL1TLHwJpMPmgKDWKCEs2opHVbETtROqq1m"
+            }
+          ]
+        },
+        "error": "directory_tampered"
+      },
+      {
+        "name": "缺中间一条",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4"
+        },
+        "answer": {
+          "product": "sayit",
+          "gen": 3,
+          "pub": "BBtGdAh_zjS8bXAMPsglO2BmNtMEBcKdAZST7bEZJoSJ-gQTLjQirdFL2JejyNODbLdcOCB9uHKN1kvcbTTB9A8",
+          "next": [
+            {
+              "gen": 2,
+              "e": "BH4YOWGFUJBxq1THLECuhX7tZ6x0211b2gxdo0e0_qt_5v2uP5X3GXuA0pS06ThHvMJFtoxL32KmirMRzOnngZ8",
+              "w": "jA7BgQLwYKh9UvZMCMGoth3YFP3OKHjXTCN1u5EY25-fj74hC6_7lq_pf2lMPRyjAZoEWILLazVvJatIQuYKE8ZuM8cRzge_i2ZGtXasyk82"
+            }
+          ]
+        },
+        "error": "directory_tampered"
+      },
+      {
+        "name": "缺最后一条",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4"
+        },
+        "answer": {
+          "product": "sayit",
+          "gen": 3,
+          "pub": "BBtGdAh_zjS8bXAMPsglO2BmNtMEBcKdAZST7bEZJoSJ-gQTLjQirdFL2JejyNODbLdcOCB9uHKN1kvcbTTB9A8",
+          "next": [
+            {
+              "gen": 1,
+              "e": "BAMCluutZZ0kiu6MBLKA_D9s5FsRdzNDQmI3WfcXMFBX-O50-Uvy7v22OY5_VhutPzjE0J5YuW_ZePYeWB8nSRU",
+              "w": "juisQW2MyAVqcg72PlgVW86jhuN7OlakxtAHyGX0ezSJUTnFfoG4ZeYpmOsP6B_yeNjrK7Ve9KL1TLHwJpMPmgKDWKCEs2opHVbETtROqq1m"
+            }
+          ]
+        },
+        "error": "directory_tampered"
+      },
+      {
+        "name": "两条的代数对调",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4"
+        },
+        "answer": {
+          "product": "sayit",
+          "gen": 3,
+          "pub": "BBtGdAh_zjS8bXAMPsglO2BmNtMEBcKdAZST7bEZJoSJ-gQTLjQirdFL2JejyNODbLdcOCB9uHKN1kvcbTTB9A8",
+          "next": [
+            {
+              "gen": 2,
+              "e": "BAMCluutZZ0kiu6MBLKA_D9s5FsRdzNDQmI3WfcXMFBX-O50-Uvy7v22OY5_VhutPzjE0J5YuW_ZePYeWB8nSRU",
+              "w": "juisQW2MyAVqcg72PlgVW86jhuN7OlakxtAHyGX0ezSJUTnFfoG4ZeYpmOsP6B_yeNjrK7Ve9KL1TLHwJpMPmgKDWKCEs2opHVbETtROqq1m"
+            },
+            {
+              "gen": 1,
+              "e": "BH4YOWGFUJBxq1THLECuhX7tZ6x0211b2gxdo0e0_qt_5v2uP5X3GXuA0pS06ThHvMJFtoxL32KmirMRzOnngZ8",
+              "w": "jA7BgQLwYKh9UvZMCMGoth3YFP3OKHjXTCN1u5EY25-fj74hC6_7lq_pf2lMPRyjAZoEWILLazVvJatIQuYKE8ZuM8cRzge_i2ZGtXasyk82"
+            }
+          ]
+        },
+        "error": "directory_tampered"
+      },
+      {
+        "name": "封给别的读者的",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4"
+        },
+        "answer": {
+          "product": "sayit",
+          "gen": 2,
+          "pub": "BNhQna-3-z6a-yS4hNjNpZx4MIUpwE8x1JHBxQguoD4h40ViG0qG-zerWvnUhqABq-5qd_AWzZ4aZHuUQzEI-zU",
+          "next": [
+            {
+              "gen": 1,
+              "e": "BAMCluutZZ0kiu6MBLKA_D9s5FsRdzNDQmI3WfcXMFBX-O50-Uvy7v22OY5_VhutPzjE0J5YuW_ZePYeWB8nSRU",
+              "w": "BHuTmyyaGkKKIBAk3jpqVKpzpQB0s3i5N4KpfcPeLjbghoJB_GZEAQXu5_GlOqK3xx-iKSHI1hHmkYRfvVRaOye0WfHPtlm0avmTyZoaJ1LW"
+            }
+          ]
+        },
+        "error": "directory_tampered"
+      },
+      {
+        "name": "另一款的凭据",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4"
+        },
+        "answer": {
+          "product": "sayit",
+          "gen": 2,
+          "pub": "BBELsgLe2R3g7VEvAjTN4UNtszmCxE_QRUvFJljtrwAAd3xU6d2MPLFJu5SaBgBMkpRs6Jj3F49xu9Gmb_EDQgY",
+          "next": [
+            {
+              "gen": 1,
+              "e": "BKXAG4yZ9yuK233yC1w7MXSdyTrB_eL2eSiR4wDJJI640amVJLjMph_OvB5NkqwJeMGwHuEAan6Vv_PWJMEWw_g",
+              "w": "ImoMFDDdj6iUJ-K2YdCGthR3pVxui7gFA5ygp1KRuCJsc7ct0RzkKPP8TkMGLtfpwuOlcFx7Y3OrGpeZ4LKXeNY3Dm3z-CUH4sRKcvkpERXL"
+            }
+          ]
+        },
+        "error": "directory_tampered"
+      },
+      {
+        "name": "答的是另一款",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4"
+        },
+        "answer": {
+          "product": "jellit",
+          "gen": 1,
+          "pub": "BFlBEnjUaiOMzf0y4xkM0efExi6188H-wQ3r2qfuXziEDZ7gKHA9VlSw0oWhVbzryNGf5qYKkeWcVycJYojdlTQ",
+          "next": []
+        },
+        "error": "directory_tampered"
+      },
+      {
+        "name": "改 1 位",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4"
+        },
+        "answer": {
+          "product": "sayit",
+          "gen": 2,
+          "pub": "BNhQna-3-z6a-yS4hNjNpZx4MIUpwE8x1JHBxQguoD4h40ViG0qG-zerWvnUhqABq-5qd_AWzZ4aZHuUQzEI-zU",
+          "next": [
+            {
+              "gen": 1,
+              "e": "BAMCluutZZ0kiu6MBLKA_D9s5FsRdzNDQmI3WfcXMFBX-O50-Uvy7v22OY5_VhutPzjE0J5YuW_ZePYeWB8nSRU",
+              "w": "j-isQW2MyAVqcg72PlgVW86jhuN7OlakxtAHyGX0ezSJUTnFfoG4ZeYpmOsP6B_yeNjrK7Ve9KL1TLHwJpMPmgKDWKCEs2opHVbETtROqq1m"
+            }
+          ]
+        },
+        "error": "directory_tampered"
+      },
+      {
+        "name": "给更旧的一代",
+        "pin": {
+          "sub": "usr_2f8c1d",
+          "product": "sayit",
+          "gen": 2,
+          "pub": "BNhQna-3-z6a-yS4hNjNpZx4MIUpwE8x1JHBxQguoD4h40ViG0qG-zerWvnUhqABq-5qd_AWzZ4aZHuUQzEI-zU"
+        },
+        "answer": {
+          "product": "sayit",
+          "gen": 1,
+          "pub": "BGiNHuTG8gyzXPdeKxfZQUWwcsaH6F7Lu6YpTfRPGeC-4qmGPQ9Bd3OqbP0LVrlHoN1WUzWCJNwwMUeCvjcvRU4",
+          "next": []
+        },
+        "error": "directory_rolled_back"
+      }
+    ]
+  }
 }

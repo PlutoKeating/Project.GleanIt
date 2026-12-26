@@ -2,7 +2,7 @@
 //!
 //! 写只有两处：上报游标，以及用户同意后把封好的几条交回去（`PUT /v1/context`）。
 
-use gleanit_crypto::hex_encode;
+use gleanit_crypto::{hex_encode, product_envelope::NextLibrary};
 use gleanit_types::{GleanItError, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -142,6 +142,38 @@ struct HttpBytes {
     body: Vec<u8>,
 }
 
+/// 修订号要从 `after` 之后起逐条变大，且不超过 `next`。范围之外的记录会跳过号，不要求连着；
+/// 乱了次序就说明丢过或重发过，整页不收，不推进游标。
+fn in_order(body: &[u8], after: u64, next: u64) -> bool {
+    #[derive(Deserialize)]
+    struct Revisions {
+        changes: Vec<Revision>,
+    }
+    #[derive(Deserialize)]
+    struct Revision {
+        rev: u64,
+    }
+    serde_json::from_slice::<Revisions>(body).is_ok_and(|page| {
+        let mut last = after;
+        page.changes
+            .iter()
+            .all(|change| std::mem::replace(&mut last, change.rev) < change.rev)
+            && last <= next
+    })
+}
+
+impl HttpBytes {
+    /// 对方还没开放这个接口：三种答法都见过。
+    fn not_open(&self) -> bool {
+        match self.status {
+            404 => true,
+            503 => error_code(&self.body).as_deref() == Some("not_ready"),
+            403 => error_code(&self.body).as_deref() == Some("product_operation_forbidden"),
+            _ => false,
+        }
+    }
+}
+
 enum GetBytesFailure {
     TooLarge { bytes: usize, limit: usize },
     Other(GleanItError),
@@ -187,21 +219,43 @@ pub struct SayItContextItem {
     pub sealed: String,
 }
 
-/// 用户那台设备点过同意之后才有 `library` 与 `tag`；云端只转交，换掉任何一个都核对不过。
+/// 用户在 SayIt 里点开这个请求之前三项都没有。
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct SayItReaderReply {
+    #[serde(default)]
+    pub b: Option<String>,
+    #[serde(default, rename = "gen")]
+    pub generation: Option<u64>,
+    #[serde(default)]
     pub library: Option<String>,
-    pub tag: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-pub struct SayItContextReply {
-    pub stored: usize,
-    /// 用户删过、没有收下的编号。
-    pub refused: Vec<String>,
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct SayItLibrary {
+    pub product: String,
+    #[serde(rename = "gen")]
+    pub generation: u64,
+    #[serde(rename = "pub")]
+    pub public: String,
+    pub next: Vec<NextLibrary>,
+}
+
+#[derive(Deserialize)]
+struct SayItContextReply {
+    refused: Vec<String>,
+}
+
+/// 交回去之后对方怎么说。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SayItContextOutcome {
+    /// 收下了；里面是用户删过、没有收下的编号。
+    Stored(Vec<String>),
     /// 用户在 SayIt 里停用了交回来的内容。
-    #[serde(default)]
-    pub paused: bool,
+    Paused,
+    /// 对方刚换过库钥匙，要重新取一次再封。
+    Moved,
+    /// 对方还没开这个接口。
+    NotOpen,
 }
 
 /// Product-only reader. Credentials are opaque and are never exposed by Debug/serde.
@@ -290,11 +344,6 @@ impl SayItClient {
         max_bytes: usize,
     ) -> std::result::Result<HttpBytes, GetBytesFailure> {
         let status = resp.status().as_u16();
-        if status == 401 || status == 403 {
-            return Err(GetBytesFailure::Other(GleanItError::CredentialRejected {
-                detail: String::from("SayIt Product 凭据被拒绝；请重新授权，已提交数据保留。"),
-            }));
-        }
         // Error envelopes have a separate small limit; only 410's exact code is inspected.
         let max_bytes = if status == 200 { max_bytes } else { 32 * 1024 };
         if let Some(declared) = resp.content_length()
@@ -319,6 +368,15 @@ impl SayItClient {
                 });
             }
             body.extend_from_slice(&chunk);
+        }
+        // 对方还没开放的接口也答 403，这时凭据没有问题。
+        if status == 401
+            || (status == 403
+                && error_code(&body).as_deref() != Some("product_operation_forbidden"))
+        {
+            return Err(GetBytesFailure::Other(GleanItError::CredentialRejected {
+                detail: String::from("SayIt Product 凭据被拒绝；请重新授权，已提交数据保留。"),
+            }));
         }
         Ok(HttpBytes { status, body })
     }
@@ -350,7 +408,12 @@ impl SayItClient {
         if raw.status != 200 {
             return Err(SayItReadError::Other(net("变更流", raw.status)));
         }
-        serde_json::from_slice(&raw.body).map_err(|e| SayItReadError::Other(net("解析变更流", e)))
+        let page: SayItChangesPage = serde_json::from_slice(&raw.body)
+            .map_err(|e| SayItReadError::Other(net("解析变更流", e)))?;
+        if !in_order(&raw.body, after, page.next) {
+            return Err(SayItReadError::Other(net("核对变更流的先后", "order")));
+        }
+        Ok(page)
     }
 
     /// 取快照原始字节；成功后逐字节校验地址里的 sha256。
@@ -387,13 +450,41 @@ impl SayItClient {
         serde_json::from_slice(&raw.body).map_err(|e| net("解析身份", e))
     }
 
-    /// 登记本机读者的公钥，取回用户那台设备的答复。对方还没有这个接口时为 `None`。
-    pub async fn put_reader(&self, public: &str) -> Result<Option<SayItReaderReply>> {
+    /// 用这条连接的凭据问一次：它是不是已经在 SayIt 那边撤销了。
+    pub async fn revoked(&self) -> Result<bool> {
+        let resp = self
+            .http
+            .get(format!("{}/v1/me", self.base_url))
+            .header(reqwest::header::AUTHORIZATION, self.authorization.clone())
+            .send()
+            .await
+            .map_err(|e| net("查连接状态", e))?;
+        let status = resp.status().as_u16();
+        let body = resp.bytes().await.map_err(|e| net("查连接状态", e))?;
+        match (status, error_code(&body).as_deref()) {
+            (200, _) => Ok(false),
+            (403, Some("product_connection_forbidden")) => Ok(true),
+            _ => Err(net("查连接状态", status)),
+        }
+    }
+
+    /// 点同意的一步：先只送承诺，看到对方的随机数与库公钥之后，再送公钥与自己的随机数。
+    /// SayIt 还没开这个接口时为 `None`。
+    pub async fn put_reader(
+        &self,
+        commit: &str,
+        revealed: Option<(&str, &str)>,
+    ) -> Result<Option<SayItReaderReply>> {
+        let mut body = serde_json::json!({ "commit": commit });
+        if let Some((public, a)) = revealed {
+            body["public"] = public.into();
+            body["a"] = a.into();
+        }
         let resp = self
             .http
             .put(format!("{}/v1/reader", self.base_url))
             .header(reqwest::header::AUTHORIZATION, self.authorization.clone())
-            .json(&serde_json::json!({ "public": public }))
+            .json(&body)
             .send()
             .await
             .map_err(|e| net("登记读者", e))?;
@@ -404,14 +495,28 @@ impl SayItClient {
             200 => serde_json::from_slice(&raw.body)
                 .map(Some)
                 .map_err(|e| net("解析读者答复", e)),
-            404 => Ok(None),
-            503 if error_code(&raw.body).as_deref() == Some("not_ready") => Ok(None),
+            _ if raw.not_open() => Ok(None),
             status => Err(net("登记读者", status)),
         }
     }
 
+    /// SayIt 现在用第几代库公钥，以及换代时留给这个读者的凭据。
+    pub async fn library(&self) -> Result<Option<SayItLibrary>> {
+        let raw = self
+            .get_bytes("/v1/vault/key", 64 * 1024)
+            .await
+            .map_err(byte_error)?;
+        match raw.status {
+            200 => serde_json::from_slice(&raw.body)
+                .map(Some)
+                .map_err(|e| net("解析库公钥", e)),
+            _ if raw.not_open() => Ok(None),
+            status => Err(net("取库公钥", status)),
+        }
+    }
+
     /// 把封好的几条整份交回去，空列表即清空。连接的用途要能写回。
-    pub async fn put_context(&self, items: &[SayItContextItem]) -> Result<SayItContextReply> {
+    pub async fn put_context(&self, items: &[SayItContextItem]) -> Result<SayItContextOutcome> {
         let resp = self
             .http
             .put(format!("{}/v1/context", self.base_url))
@@ -423,15 +528,14 @@ impl SayItClient {
         let raw = Self::read_bytes(resp, 32 * 1024)
             .await
             .map_err(byte_error)?;
-        match raw.status {
-            200 => serde_json::from_slice(&raw.body).map_err(|e| net("解析交回结果", e)),
-            409 if error_code(&raw.body).as_deref() == Some("context_paused") => {
-                Ok(SayItContextReply {
-                    paused: true,
-                    ..SayItContextReply::default()
-                })
-            }
-            status => Err(net("交回", status)),
+        match (raw.status, error_code(&raw.body).as_deref()) {
+            (200, _) => serde_json::from_slice::<SayItContextReply>(&raw.body)
+                .map(|reply| SayItContextOutcome::Stored(reply.refused))
+                .map_err(|e| net("解析交回结果", e)),
+            (409, Some("context_paused")) => Ok(SayItContextOutcome::Paused),
+            (412, _) => Ok(SayItContextOutcome::Moved),
+            _ if raw.not_open() => Ok(SayItContextOutcome::NotOpen),
+            (status, _) => Err(net("交回", status)),
         }
     }
 

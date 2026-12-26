@@ -6,6 +6,7 @@ use gleanit_crypto::{AccountRootKey, hex_decode_fixed, hex_encode, roster::Check
 use gleanit_daemon::{
     DaemonConfig, DaemonHandle, GleanItDaemon, IpcClient, IpcRequest, registry_pins::LocalPins,
 };
+use gleanit_fabric::registry_witness::RegistryPinStore;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -37,6 +38,12 @@ pub struct Remote {
     pub wrong_owner: bool,
     pub reject: Option<(String, u16)>,
     pub me_override: Option<Value>,
+    /// 访问令牌的受众；没设就是真实签发的样子。
+    pub audience: Option<Value>,
+    /// 连接管理接口现在一律这样答。
+    pub management: Option<(u16, Value)>,
+    /// 用户已经在产品那边断开。
+    pub revoked_there: bool,
     pub cursor: u64,
 }
 
@@ -120,7 +127,14 @@ impl Server {
                     } else {
                         vec!["sayit.cursor.write", "sayit.records.read"]
                     };
-                    let claims = json!({"sub":SUB,"client_id":"gleanit-runtime","scp":scopes});
+                    let mut claims = json!({"sub":SUB,"client_id":"gleanit-runtime","scp":scopes,"aud":["gleanit-runtime"]});
+                    match &remote.audience {
+                        Some(Value::Null) => {
+                            claims.as_object_mut().unwrap().remove("aud");
+                        }
+                        Some(audience) => claims["aud"] = audience.clone(),
+                        None => {}
+                    }
                     response(
                         200,
                         json!({"access_token":format!("ACCESS_CANARY.{}.signature", URL_SAFE_NO_PAD.encode(claims.to_string())),"token_type":"Bearer"}),
@@ -135,7 +149,17 @@ impl Server {
                     remote.management_requests += 1;
                     let key = &headers["idempotency-key"];
                     let create = path == "/v1/connections";
-                    let reply = if let Some(reply) = remote.receipts.get(key) {
+                    let refused = remote.management.clone().or_else(|| {
+                        remote.revoked_there.then(|| {
+                            (
+                                409,
+                                json!({"error":"stale_connection","message":ERROR_CANARY}),
+                            )
+                        })
+                    });
+                    let reply = if refused.is_some() {
+                        Value::Null
+                    } else if let Some(reply) = remote.receipts.get(key) {
                         reply.clone()
                     } else {
                         let value = if method == "DELETE" {
@@ -185,7 +209,10 @@ impl Server {
                         remote.receipts.insert(key.clone(), value.clone());
                         value
                     };
-                    response(if create { 201 } else { 200 }, reply)
+                    match refused {
+                        Some((status, body)) => response(status, body),
+                        None => response(if create { 201 } else { 200 }, reply),
+                    }
                 } else {
                     let generation = remote.metadata["generation"].as_u64().unwrap();
                     assert_eq!(
@@ -205,7 +232,12 @@ impl Server {
                             )
                         );
                     }
-                    if let Some((prefix, status)) = &remote.reject
+                    if remote.revoked_there {
+                        response(
+                            403,
+                            json!({"error":"product_connection_forbidden","message":ERROR_CANARY}),
+                        )
+                    } else if let Some((prefix, status)) = &remote.reject
                         && path.starts_with(prefix)
                     {
                         response(*status, json!({"error":ERROR_CANARY}))
@@ -278,14 +310,18 @@ pub fn pin(home: &Path, daemon: &DaemonHandle) {
     let root = AccountRootKey::from_bytes(
         hex_decode_fixed::<32>("root", keys["root_key_hex"].as_str().unwrap()).unwrap(),
     );
-    LocalPins::at(home)
-        .confirm(
-            &Sha256::digest(SUB).into(),
-            daemon.runtime_info().agent_id,
-            &root.verifying_key_bytes().unwrap(),
-            &Checkpoint::default(),
-        )
-        .unwrap();
+    let pins = LocalPins::at(home);
+    let owner = Sha256::digest(SUB).into();
+    if RegistryPinStore::load(&pins, &owner, daemon.runtime_info().agent_id).is_ok() {
+        return;
+    }
+    pins.confirm(
+        &owner,
+        daemon.runtime_info().agent_id,
+        &root.verifying_key_bytes().unwrap(),
+        &Checkpoint::default(),
+    )
+    .unwrap();
 }
 pub fn call(client: &IpcClient, command: Value) -> Value {
     let request: IpcRequest = serde_json::from_value(json!({"method":"product_connection","params":{"purpose":"glean_it_structure","command":command}})).unwrap();
@@ -301,9 +337,13 @@ pub fn begin(client: &IpcClient, kind: &str, scope: Option<Value>) -> Value {
     reply["data"]["operation"].clone()
 }
 pub fn authorize(client: &IpcClient, operation: Value) -> Value {
+    authorize_for(client, operation, "structure")
+}
+/// `purpose` 要与那次连接同意的用途一致。
+pub fn authorize_for(client: &IpcClient, operation: Value, purpose: &str) -> Value {
     call(
         client,
-        json!({"action":"authorize","operation":operation,"owner":{"code":"owner","verifier":"VERIFIER_CANARY_reader"},"grant":{"code":"structure","verifier":"VERIFIER_CANARY_reader"}}),
+        json!({"action":"authorize","operation":operation,"owner":{"code":"owner","verifier":"VERIFIER_CANARY_reader"},"grant":{"code":purpose,"verifier":"VERIFIER_CANARY_reader"}}),
     )
 }
 /// 同意把一部分交回去的连接。

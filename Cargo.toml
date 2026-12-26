@@ -92,6 +92,6 @@ tokio = { version = "1.50.0", default-features = false, features = ["io-util", "
 unicode-normalization = "0.1.25"
 uuid = { version = "1.18.1", features = ["v4", "serde"] }
 x25519-dalek = { version = "=3.0.0", features = ["static_secrets"] }
-zeroize = { version = "1.9.2", features = ["derive"] }
+zeroize = { version = "1.9.2", features = ["derive", "serde"] }
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 zstd = "0.13.5"

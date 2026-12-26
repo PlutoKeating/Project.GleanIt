@@ -1,4 +1,4 @@
-//! 与产品往来的信封（`causally.vault.v1` 的小对象信封）与配对标记。
+//! 与产品往来的信封（`causally.vault.v1` 的小对象信封），以及读者怎样认准库公钥（同一规格 4.3）。
 //!
 //! 正文用一次性的 AES-256-GCM 钥匙封，钥匙再用 HPKE（P-256）封给每个收件人；位置写进附加数据，
 //! 挪到别处就打不开。GleanIt 是产品的「读者」：自己生成一对 P-256 钥匙，与设备之间用的 X-Wing 分开。
@@ -277,53 +277,217 @@ pub fn open_envelope(key: &ReaderKey, place: &str, envelope: &[u8]) -> Outcome<Z
         .map_err(|_| EnvelopeError::Tampered)
 }
 
-/// 配对时交给用户自己那台产品设备的口信：读者公钥的摘要与一次性的秘密。只经浏览器网址的 # 片段传，云端看不到。
-#[must_use]
-pub fn pairing_note(public: &[u8; PRODUCT_PUBLIC_LEN], secret: &[u8; 16]) -> String {
-    format!("{}.{}", b64(&Sha256::digest(public)), b64(secret))
+type Tag = Hmac<Sha256>;
+
+/// 读者认准的那把库公钥：用户核对过一次，以后只封给它。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryPin {
+    /// 用户在账号服务里的编号，用读者自己登录得到的那一个。
+    pub sub: String,
+    pub product: String,
+    #[serde(rename = "gen")]
+    pub generation: u64,
+    #[serde(rename = "pub", with = "public_text")]
+    pub library: [u8; PRODUCT_PUBLIC_LEN],
 }
 
-fn pairing_mac(
-    product: &str,
-    secret: &[u8; 16],
-    reader: &[u8; PRODUCT_PUBLIC_LEN],
-    library: &[u8; PRODUCT_PUBLIC_LEN],
-) -> Option<Hmac<Sha256>> {
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(secret).ok()?;
-    mac.update(format!("gleanit-reader/1|{product}|").as_bytes());
-    mac.update(reader);
-    mac.update(library);
-    Some(mac)
+mod public_text {
+    use super::{PRODUCT_PUBLIC_LEN, product_public, product_public_text};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
+
+    pub(super) fn serialize<S: Serializer>(
+        key: &[u8; PRODUCT_PUBLIC_LEN],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&product_public_text(key))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<[u8; PRODUCT_PUBLIC_LEN], D::Error> {
+        product_public(&String::deserialize(deserializer)?)
+            .ok_or_else(|| D::Error::custom("not a P-256 public key"))
+    }
 }
 
-/// 产品设备同意时算出的标记，证明这把库公钥出自看过口信的那台设备。
-#[must_use]
-pub fn pairing_tag(
-    product: &str,
-    secret: &[u8; 16],
-    reader: &[u8; PRODUCT_PUBLIC_LEN],
-    library: &[u8; PRODUCT_PUBLIC_LEN],
-) -> String {
-    pairing_mac(product, secret, reader, library)
-        .map(|mac| b64(&mac.finalize().into_bytes()))
-        .unwrap_or_default()
+/// 换代时做换代的设备留给读者的一条：第 `gen` 代的库私钥作证，下一代是哪一把。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NextLibrary {
+    #[serde(rename = "gen")]
+    pub generation: u64,
+    pub e: String,
+    pub w: String,
 }
 
-/// 核对标记；对不上就不认这把库公钥。
+/// 跟不上去的原因。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FollowError {
+    /// 停写，并把「已停」存在本机，请用户重新接。
+    Tampered,
+    /// 对方给的比手里的旧：这次不写，下次再取。
+    RolledBack,
+}
+
+impl FollowError {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Tampered => "directory_tampered",
+            Self::RolledBack => "directory_rolled_back",
+        }
+    }
+}
+
+impl std::fmt::Display for FollowError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+impl std::error::Error for FollowError {}
+
+impl LibraryPin {
+    fn mac(&self, key: &[u8], prefix: &str, reader: &[u8; PRODUCT_PUBLIC_LEN]) -> Option<Tag> {
+        let mut mac = <Tag as Mac>::new_from_slice(key).ok()?;
+        let Self {
+            sub,
+            product,
+            generation,
+            library,
+        } = self;
+        mac.update(format!("{prefix}|{sub}|{product}|{generation}|").as_bytes());
+        mac.update(reader);
+        mac.update(library);
+        Some(mac)
+    }
+
+    /// 两边屏幕上的六位数。一样，才说明两边看到的是同一把读者公钥与同一把库公钥。
+    #[must_use]
+    pub fn short_code(
+        &self,
+        reader: &[u8; PRODUCT_PUBLIC_LEN],
+        a: &[u8; 32],
+        b: &[u8; 32],
+    ) -> Option<String> {
+        let digest = self
+            .mac(&[&a[..], &b[..]].concat(), "sas/reader/1", reader)?
+            .finalize()
+            .into_bytes();
+        let head = u32::from_be_bytes(digest[..4].try_into().ok()?);
+        Some(format!("{:06}", head % 1_000_000))
+    }
+
+    /// 扫码放行时设备给出的标记。
+    #[must_use]
+    pub fn scan_tag(&self, secret: &[u8; 32], reader: &[u8; PRODUCT_PUBLIC_LEN]) -> Option<String> {
+        self.mac(secret, "reader/1", reader)
+            .map(|mac| b64(&mac.finalize().into_bytes()))
+    }
+
+    #[must_use]
+    pub fn scan_tag_ok(
+        &self,
+        secret: &[u8; 32],
+        reader: &[u8; PRODUCT_PUBLIC_LEN],
+        tag: &str,
+    ) -> bool {
+        unb64::<32>(tag)
+            .zip(self.mac(secret, "reader/1", reader))
+            .is_some_and(|(tag, mac)| mac.verify_slice(&tag).is_ok())
+    }
+
+    fn next_info(&self) -> Vec<u8> {
+        let Self {
+            sub,
+            product,
+            generation,
+            ..
+        } = self;
+        format!("causally-vault/1|next|{sub}|{product}|{generation}").into_bytes()
+    }
+
+    fn step(&self, reader: &ReaderKey, next: &[NextLibrary]) -> Option<[u8; PRODUCT_PUBLIC_LEN]> {
+        let entry = next.iter().find(|n| n.generation == self.generation)?;
+        let library = hpke::single_shot_open::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
+            &OpModeR::Auth(Public::from_bytes(&self.library).ok()?),
+            &reader.private,
+            &Encapped::from_bytes(&unb64::<PRODUCT_PUBLIC_LEN>(&entry.e)?).ok()?,
+            &self.next_info(),
+            &URL_SAFE_NO_PAD.decode(&entry.w).ok()?,
+            &[],
+        )
+        .ok()?;
+        let library: [u8; PRODUCT_PUBLIC_LEN] = library.try_into().ok()?;
+        Public::from_bytes(&library).ok()?;
+        Some(library)
+    }
+
+    /// 与产品答的「现在第几代、哪一把」比；代数更高就从手里这把起逐条验过去，全过才换。
+    pub fn follow(
+        &self,
+        reader: &ReaderKey,
+        product: &str,
+        generation: u64,
+        library: &str,
+        next: &[NextLibrary],
+    ) -> std::result::Result<Self, FollowError> {
+        if product != self.product {
+            return Err(FollowError::Tampered);
+        }
+        if generation < self.generation {
+            return Err(FollowError::RolledBack);
+        }
+        let mut now = self.clone();
+        while now.generation < generation {
+            now.library = now.step(reader, next).ok_or(FollowError::Tampered)?;
+            now.generation += 1;
+        }
+        if product_public(library) == Some(now.library) {
+            Ok(now)
+        } else {
+            Err(FollowError::Tampered)
+        }
+    }
+}
+
+/// 做换代的设备一侧：用第 `old` 代的库私钥，把下一代的库公钥封给读者。
 #[must_use]
-pub fn pairing_tag_ok(
-    product: &str,
-    secret: &[u8; 16],
+pub fn seal_next_library(
+    old: &LibraryPin,
+    old_key: &ReaderKey,
     reader: &[u8; PRODUCT_PUBLIC_LEN],
     library: &[u8; PRODUCT_PUBLIC_LEN],
-    tag: &str,
-) -> bool {
-    let Some(tag) = unb64::<32>(tag) else {
-        return false;
-    };
-    Public::from_bytes(library).is_ok()
-        && pairing_mac(product, secret, reader, library)
-            .is_some_and(|mac| mac.verify_slice(&tag).is_ok())
+) -> Option<NextLibrary> {
+    let (e, w) = hpke::single_shot_seal::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
+        &OpModeS::Auth((
+            old_key.private.clone(),
+            Public::from_bytes(&old_key.public).ok()?,
+        )),
+        &Public::from_bytes(reader).ok()?,
+        &old.next_info(),
+        library,
+        &[],
+    )
+    .ok()?;
+    Some(NextLibrary {
+        generation: old.generation,
+        e: b64(&e.to_bytes()),
+        w: b64(&w),
+    })
+}
+
+/// 点同意时读者先亮出的承诺；收到对方的随机数之后才亮出公钥与 `a`。
+#[must_use]
+pub fn link_commitment(reader: &[u8; PRODUCT_PUBLIC_LEN], a: &[u8; 32]) -> String {
+    let mut hash = Sha256::new();
+    hash.update(reader);
+    hash.update(a);
+    b64(&hash.finalize())
+}
+
+/// 二维码里的口信。只有用摄像头从屏幕上读到的才可信。
+#[must_use]
+pub fn link_note(reader: &[u8; PRODUCT_PUBLIC_LEN], secret: &[u8; 32]) -> String {
+    format!("r={}.{}", b64(&Sha256::digest(reader)), b64(secret))
 }
 
 /// 收产品送来的公钥（base64url，65 字节）。

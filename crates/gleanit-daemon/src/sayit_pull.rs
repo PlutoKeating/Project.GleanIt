@@ -117,7 +117,7 @@ fn save(glit_home: &Path, state: &SayItConnection) -> Result<()> {
     write_private_file_atomic(&glit_home.join(STATE_FILE), &bytes)
 }
 
-fn runtime() -> Result<tokio::runtime::Runtime> {
+pub(crate) fn runtime() -> Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -366,13 +366,7 @@ impl SharedDaemonCore {
         }
         let fresh =
             state.connection_id != context.connection_id || state.resource_scope != context.scope;
-        let client = SayItClient::new(context.token.expose())?;
-        #[cfg(feature = "product-test-support")]
-        let client = if let Some(addr) = self.config.product_test_origin {
-            SayItClient::for_loopback(addr, context.token.expose())?
-        } else {
-            client
-        };
+        let client = self.sayit_client(context.token.expose())?;
         let rt = runtime()?;
         let mut report = SayItPullReport {
             connected: true,

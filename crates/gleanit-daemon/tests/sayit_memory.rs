@@ -13,7 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use gleanit_crypto::product_envelope::{
-    ReaderKey, open_envelope, pairing_tag, product_public, product_public_text, seal_envelope,
+    LibraryPin, NextLibrary, ReaderKey, link_commitment, open_envelope, product_public,
+    product_public_text, seal_envelope, seal_next_library,
 };
 use gleanit_daemon::{IpcClient, IpcRequest};
 use gleanit_ewave::{BranchOptions, GraphOptions, ObserveOptions, SerpentineGraph};
@@ -26,9 +27,17 @@ type TestResult = Result<(), Box<dyn Error>>;
 struct Fake {
     changes: Vec<Value>,
     snapshots: BTreeMap<String, Vec<u8>>,
-    reader: Option<String>,
-    /// 用户那台设备点过同意之后的库公钥与标记。
-    approval: Option<(String, String)>,
+    /// 这边送来的登记，逐次记下。
+    asked: Vec<Value>,
+    /// 用户在 SayIt 里点开请求之后给出的随机数。
+    opened: Option<String>,
+    /// 现在第几代、哪一把库公钥，以及换代时留给读者的作证。
+    library: Option<(u64, String)>,
+    next: Vec<NextLibrary>,
+    /// 交回的几个接口还没开。
+    closed: bool,
+    /// 下一次交回答「刚换过钥匙」。
+    moved_once: bool,
     items: Vec<Value>,
     refused: Vec<String>,
     puts: usize,
@@ -66,10 +75,27 @@ impl Fake {
                 None => product::response(404, json!({"error": "not_found"})),
             };
         }
+        if self.closed && ["/v1/reader", "/v1/vault/key", "/v1/context"].contains(&path) {
+            return product::response(403, json!({"error": "product_operation_forbidden"}));
+        }
         if path == "/v1/reader" {
-            self.reader = sent()["public"].as_str().map(str::to_owned);
-            let (library, tag) = self.approval.clone().unzip();
-            return product::response(200, json!({"library": library, "tag": tag}));
+            self.asked.push(sent());
+            let shown = self.library.clone().filter(|_| self.opened.is_some());
+            let (generation, library) = shown.unzip();
+            return product::response(
+                200,
+                json!({"b": self.opened, "gen": generation, "library": library}),
+            );
+        }
+        if path == "/v1/vault/key" {
+            let (generation, library) = self.library.clone().unzip();
+            return product::response(
+                200,
+                json!({"product": "sayit", "gen": generation, "pub": library, "next": self.next}),
+            );
+        }
+        if path == "/v1/context" && std::mem::take(&mut self.moved_once) {
+            return product::response(412, json!({"error": "directory_moved"}));
         }
         if path == "/v1/context" {
             self.puts += 1;
@@ -304,6 +330,7 @@ fn what_he_knows_goes_back_sealed_only_after_the_owner_agrees() -> TestResult {
         ("user", "用户说的「薛哥」指的是陈雪"),
         ("user", "用户喜欢手冲咖啡"),
         ("user", "用户家里的 wifi 密码是 Riverside-88x"),
+        ("user", "用户怕冷，冬天常咳嗽"),
         ("us", "约好每周五复盘"),
         ("world", "仓库的部署在周三"),
     ] {
@@ -313,39 +340,75 @@ fn what_he_knows_goes_back_sealed_only_after_the_owner_agrees() -> TestResult {
             json!({"about": about, "text": text}),
         )?;
     }
+    // 说过「别再提」的不交回。
+    let quiet = memories(&client)?
+        .iter()
+        .find(|m| m.to_string().contains("怕冷"))
+        .and_then(|m| m["id"].as_str().map(str::to_owned))
+        .ok_or("没有记下怕冷")?;
+    ask(
+        &client,
+        "sea_entry_mute",
+        json!({"id": quiet, "muted": true}),
+    )?;
     product::connect_giving_back(&home, &daemon, &client);
 
-    // 还没在 SayIt 里点同意：一条都不交，只给出同意页的地址。
+    // 接口还没开：拉取照常，一条都不交。
+    lock(&state)?.closed = true;
+    pull(&client)?;
+    assert!(ask(&client, "say_it_link", json!({"step": "ask"})).is_err());
+    lock(&state)?.closed = false;
+    lock(&state)?.asked.clear();
+
+    // 还没核对：一条都不交；只先亮出承诺，公钥还不给。
     pull(&client)?;
     assert_eq!(lock(&state)?.puts, 0);
-    let view = ask(&client, "say_it_giving", Value::Null)?;
-    assert_eq!(view["paired"], false, "{view}");
-    let url = view["pairing_url"]
-        .as_str()
-        .ok_or("缺少同意页地址")?
-        .to_owned();
-    let (page, note) = url.split_once('#').ok_or("口信要在 # 后面")?;
-    assert_eq!(page, "https://sayit.causally.xyz/app/now/gleanit");
-    let (_, secret) = note.split_once('.').ok_or("口信格式")?;
-    let secret: [u8; 16] = URL_SAFE_NO_PAD
-        .decode(secret)?
-        .try_into()
-        .map_err(|_| "口信里的秘密长度不对")?;
+    let view = ask(&client, "say_it_link", json!({"step": "ask"}))?;
+    assert_eq!(
+        (&view["paired"], &view["code"]),
+        (&json!(false), &Value::Null)
+    );
+    let first = lock(&state)?.asked.first().cloned().ok_or("没有登记")?;
+    assert_eq!(
+        first.as_object().map(serde_json::Map::len),
+        Some(1),
+        "{first}"
+    );
 
-    // 云端自己换上一把公钥：核对不过，仍然一条都不交。
+    // 用户在 SayIt 里点开：两边各算六位数，算出来一样。
     let library = ReaderKey::generate();
-    let cloud = ReaderKey::generate();
-    let reader = product_public(lock(&state)?.reader.as_deref().unwrap_or_default())
+    let b = [7_u8; 32];
+    {
+        let mut fake = lock(&state)?;
+        fake.library = Some((1, product_public_text(library.public())));
+        fake.opened = Some(URL_SAFE_NO_PAD.encode(b));
+    }
+    let view = ask(&client, "say_it_link", json!({"step": "ask"}))?;
+    let revealed = lock(&state)?.asked.last().cloned().ok_or("没有亮底")?;
+    let reader = product_public(revealed["public"].as_str().unwrap_or_default())
         .ok_or("没有登记读者公钥")?;
-    let tag = pairing_tag("sayit", &secret, &reader, library.public());
-    lock(&state)?.approval = Some((product_public_text(cloud.public()), tag.clone()));
-    assert!(pull(&client).is_err());
-    assert_eq!(lock(&state)?.puts, 0);
+    let a: [u8; 32] = URL_SAFE_NO_PAD
+        .decode(revealed["a"].as_str().unwrap_or_default())?
+        .try_into()
+        .map_err(|_| "随机数长度不对")?;
+    assert_eq!(first["commit"], json!(link_commitment(&reader, &a)));
+    let mut pin = LibraryPin {
+        sub: product::SUB.into(),
+        product: "sayit".into(),
+        generation: 1,
+        library: *library.public(),
+    };
+    assert_eq!(view["code"], json!(pin.short_code(&reader, &a, &b)));
 
-    // 用户那台设备点过同意之后：只交关于他的，且云端看不见原文。
-    lock(&state)?.approval = Some((product_public_text(library.public()), tag));
+    // 没说一样之前仍然一条都不交。
     pull(&client)?;
-    let open = |items: &[Value]| -> Result<Vec<String>, Box<dyn Error>> {
+    assert_eq!(lock(&state)?.puts, 0);
+    let view = ask(&client, "say_it_link", json!({"step": "same"}))?;
+    assert_eq!(view["paired"], true, "{view}");
+
+    // 核对过之后：只交关于他的，且云端看不见原文。
+    pull(&client)?;
+    let open_with = |library: &ReaderKey, items: &[Value]| -> Result<Vec<String>, Box<dyn Error>> {
         items
             .iter()
             .map(|item| {
@@ -355,12 +418,15 @@ fn what_he_knows_goes_back_sealed_only_after_the_owner_agrees() -> TestResult {
                 );
                 let sealed = item["sealed"].as_str().unwrap_or_default();
                 let plain: Value =
-                    serde_json::from_slice(&open_envelope(&library, &place, sealed.as_bytes())?)?;
-                assert_eq!(plain["origin"], "gleanit");
-                Ok(plain["text"].as_str().unwrap_or_default().to_owned())
+                    serde_json::from_slice(&open_envelope(library, &place, sealed.as_bytes())?)?;
+                assert_eq!(plain.as_object().map(serde_json::Map::len), Some(2));
+                assert_eq!(plain["r"], Value::Null);
+                assert_eq!(plain["d"]["origin"], "gleanit");
+                Ok(plain["d"]["text"].as_str().unwrap_or_default().to_owned())
             })
             .collect()
     };
+    let open = |items: &[Value]| open_with(&library, items);
     let given = lock(&state)?.items.clone();
     assert_eq!(
         open(&given)?,
@@ -422,9 +488,94 @@ fn what_he_knows_goes_back_sealed_only_after_the_owner_agrees() -> TestResult {
     let moved = pull(&client).err().ok_or("挪了位置的密文不该收")?;
     assert!(moved.to_string().contains("misplaced"), "{moved}");
 
-    // 私钥、口信与原文都不以明文落在新文件里。
+    // 换代：旧一代的库私钥作过证才跟上，整份重封给新的一把；写的那一刻恰好换代也跟得上。
+    let second = ReaderKey::generate();
+    {
+        let mut fake = lock(&state)?;
+        fake.change("deleted", "s", None);
+        fake.next = seal_next_library(&pin, &library, &reader, second.public())
+            .into_iter()
+            .collect();
+        fake.library = Some((2, product_public_text(second.public())));
+        fake.moved_once = true;
+    }
+    pull(&client)?;
+    let given = lock(&state)?.items.clone();
+    assert_eq!(open_with(&second, &given)?, ["用户说的「薛哥」指的是陈雪"]);
+    pin.generation = 2;
+    pin.library = *second.public();
+
+    // 对方给的代数更旧：这次不写，不算出事。
+    let puts = lock(&state)?.puts;
+    lock(&state)?.library = Some((1, product_public_text(library.public())));
+    pull(&client)?;
+    assert_eq!(lock(&state)?.puts, puts);
+    assert_eq!(
+        ask(&client, "say_it_giving", Value::Null)?["stopped"],
+        false
+    );
+
+    // 云端塞自己的一把：停写，重启、之后又对上都不恢复，直到用户重新接一次。
+    let cloud = ReaderKey::generate();
+    {
+        let mut fake = lock(&state)?;
+        fake.library = Some((3, product_public_text(cloud.public())));
+        fake.next = seal_next_library(&pin, &cloud, &reader, cloud.public())
+            .into_iter()
+            .collect();
+    }
+    assert!(pull(&client).is_err());
+    assert_eq!(lock(&state)?.puts, puts);
+    drop(daemon);
+    let (daemon, client) = product::start(&home, &server)?;
+    lock(&state)?.library = Some((2, product_public_text(second.public())));
+    ask(
+        &client,
+        "sea_entry_add",
+        json!({"about": "user", "text": "用户不吃香菜"}),
+    )?;
+    pull(&client)?;
+    assert_eq!(lock(&state)?.puts, puts);
+    assert_eq!(ask(&client, "say_it_giving", Value::Null)?["stopped"], true);
+    let view = ask(&client, "say_it_link", json!({"step": "ask"}))?;
+    assert!(view["code"].is_string(), "{view}");
+    let fresh = lock(&state)?.asked.last().cloned().ok_or("没有亮底")?;
+    assert_ne!(fresh["public"], revealed["public"], "重新接要换新的钥匙");
+    ask(&client, "say_it_link", json!({"step": "same"}))?;
+    pull(&client)?;
+    assert_eq!(lock(&state)?.puts, puts + 1);
+
+    // 十分钟里最多接三次。
+    ask(&client, "say_it_link", json!({"step": "ask"}))?;
+    ask(&client, "say_it_link", json!({"step": "stop"}))?;
+    let refused = ask(&client, "say_it_link", json!({"step": "ask"}));
+    assert!(refused.is_err(), "第四次应当拒绝：{refused:?}");
+
+    // 钥匙与原文都不以明文落在文件里。
     let giving = std::fs::read_to_string(home.join("sayit/giving.json"))?;
-    assert!(!giving.contains("薛哥") && !giving.contains(&URL_SAFE_NO_PAD.encode(secret)));
+    assert!(!giving.contains("薛哥") && !giving.contains("香菜"));
+
+    // 断开：先送一份空清单，再把钥匙与认准的公钥一起删掉；删过的那条还记着不送。
+    let operation = product::begin(&client, "disconnect", None);
+    let done = product::authorize_for(&client, operation, "context");
+    assert_eq!(done["data"]["state"], "revoked", "{done}");
+    assert!(lock(&state)?.items.is_empty());
+    let left: i64 = rusqlite::Connection::open(home.join("spine/spine.sqlite"))?.query_row(
+        "SELECT count(*) FROM private_blobs WHERE blob_key LIKE 'product-reader/%'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(left, 0);
+    let giving: Value = serde_json::from_slice(&std::fs::read(home.join("sayit/giving.json"))?)?;
+    assert_eq!(giving["given"], json!([]));
+    assert_eq!(giving["generation"], Value::Null);
+    assert!(giving["refused"].as_array().is_some_and(|r| !r.is_empty()));
+    product::connect_giving_back(&home, &daemon, &client);
+    let view = ask(&client, "say_it_giving", Value::Null)?;
+    assert_eq!(
+        (&view["paired"], &view["code"]),
+        (&json!(false), &Value::Null)
+    );
     drop(daemon);
     let _ = std::fs::remove_dir_all(&root);
     Ok(())

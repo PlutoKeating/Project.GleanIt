@@ -5,22 +5,18 @@
 `Zeroizing` Product token。典型用途是超时后保留同一操作，向目标取回同一 generation 的结果。
 
 管理入口已经接到 CLI → master IPC → 独立 owner/业务 PKCE → 目标 HTTP → 本设备 vault。
-SayIt Product 数据 pull 已接 CLI、现有后台调度与 master IPC；JellIt 数据消费仍未接通。
+SayIt Product 数据 pull 已接 CLI、现有后台调度与 master IPC。
+正式版只发布读取：交回与 JellIt 的新连接在代码里都有，由 `EVERYTHING_OPEN` 关着，对端开放以后再打开。
 
 ```sh
 glit sayit connect --projects project-a,project-b # 或显式 --all-projects
 glit sayit status
-glit sayit connect --all-projects --give-back    # 同时同意把一部分封好交回去
-glit sayit giving                           # 逐条列出会交回的内容；没配对时打开同意页
 glit sayit pull                             # 可选 --home DIR，只输出安全计数摘要
 glit sayit reauthorize
-glit sayit disconnect
-glit sayit cancel                           # 取消尚未向目标发请求的新连接
-glit jellit connect --purpose behavior           # feedback 独立授权、独立连接
-glit jellit status --purpose behavior
-glit jellit reauthorize --purpose behavior
+glit sayit disconnect                       # 加 --local 只清掉这台机器上的，不联系 SayIt
+glit sayit cancel                           # 取消没有在 SayIt 那边建成的新连接
+glit jellit status --purpose behavior        # 以前建立的可以查看、断开；还不能新建
 glit jellit disconnect --purpose behavior
-glit jellit cancel --purpose behavior
 ```
 
 后台程序 必须已经运行，当前 Agent/root 必须有唯一已确认 owner pin。命令不接收 Agent 切换参数、
@@ -39,8 +35,8 @@ token 或 callback 参数。CLI 打开系统浏览器并从隐藏输入接收准
   新 connect 才产生新 key。它不取消 rotate/revoke，也不删除 payload 或 token family。
 - 兑换业务 grant 并完成本地校验后，后台程序 **先提交** `may_have_reached_target`，然后才调用目标。
   marker 提交失败时目标请求数为零。该 marker 表示可能触达目标，不表示已成功提交；进程中断、
-  超时、丢响应和任何 HTTP 错误都不能把它降回 not_attempted，恢复必须继续原 key/intent。
-  当前 transport 的 403 分类不足以证明没有远端效果，因此不提供 HTTP 拒绝后的取消。
+  超时、丢响应都不能把它降回 not_attempted，恢复必须继续原 key/intent。
+  例外是目标明确答 `503 not_ready`：它还没开放，什么也没建成，marker 退回 not_attempted，可以取消。
 - owner 请求 `openid` 并经固定 `/userinfo` 核身；独立业务 PKCE 仅请求精确 purpose scopes，
   两者使用 `gleanit-runtime` 与 `xyz.causally.gleanit://auth`。不请求 audience/offline_access，
   不持久化 code/verifier/access/refresh。decoded 业务 claims 只用于拒绝不同 subject 或 scope。
@@ -50,7 +46,8 @@ token 或 callback 参数。CLI 打开系统浏览器并从隐藏输入接收准
   原 prior tuple 保持不可变；不持久化尚未原子提交的 observed response，因此恢复不需要把 JSON
   伪装成 `expect_replay` 的认证凭据。
 - 未知结果或本机事务失败仍为 pending。重新运行同一命令取得用户在场授权，按原 key/intent 重放。
-  目标 409 或无法提供当前代次时失败关闭，不猜代次或循环 rotate。
+  目标答 `409 stale_connection` 时问一次 `/v1/me`：连接已被那边撤销，就走本机清理；否则失败关闭，不猜代次或循环 rotate。
+- 用户可以随时 `disconnect --local`：不联系目标，只清掉本机的令牌、读者钥匙与口信秘密。那边的连接留着，要到那边去断。
 - disconnect 先落盘 pending-revoke；确切 revoke/gone 后记录 cleanup，精确删除 token family，
   再记 revoked。cleanup 中断后由下一次管理操作继续，不再要求授权。断网和失败不会恢复凭据使用。
 - revoked 后只有明确 connect 才 fresh create；保留 stable local ID，不清投影、账本或游标。
@@ -203,8 +200,11 @@ cargo test -p gleanit-fabric --features product-test-support --test sayit_read_c
   用户改过或抹掉的不写回。`sayit/memories.json` 记本机写成过哪些；没有这个文件而图里已有来源时，从头拉一遍补上。
 - 快照可以是封给本机读者公钥的信封，位置 `sayit/record/<session_id>/graph`，在本机打开；规格与向量见
   `spec/vectors/product_envelope_v1.json`。
-- 交回（`product_giving.rs`）只在用 `--give-back` 接上、并且用户在 SayIt 里点过同意之后进行。挑哪几类由工具页的开关定，
-  不含凭据、证件号、银行卡号；内容封给核对过标记的库公钥。用户在 SayIt 里删掉的不再送。
+- 变更流的 `rev` 逐条递增、不超过这一页的 `next`，否则整页不收。编号可以跳：范围外的变更不会出现。
+- 某个接口答 `403 product_operation_forbidden` 表示它还没开放，不影响拉取，也不算授权失效。
+- 交回（`product_giving.rs`，正式版关着）按读者配对的协议做：先只亮出承诺，用户在两边核对同一个六位数，才钉住库公钥；
+  之后每次写之前核对代次，跟着作证换代，对不上就停写并落盘。断开时先送一份空清单，再删读者钥匙、口信秘密与库公钥，重新接要全部重来。
+  挑哪几类由工具页的开关定，不含静音的、凭据、证件号、银行卡号。
 
 CLI `glit sayit pull [--home DIR]` 只向选定的已运行 后台程序 发送 SayItPull，不接收 token、origin 或项目参数。
 成功输出 connected/added/updated/erased/cursor/rebuilt/needs_confirmation 计数摘要；错误映射 IPC code，

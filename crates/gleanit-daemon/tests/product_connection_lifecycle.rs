@@ -209,8 +209,7 @@ mod lifecycle {
                         } else {
                             SUB
                         };
-                        let claims =
-                            json!({"sub":subject,"client_id":"gleanit-runtime","scp":scopes});
+                        let claims = json!({"sub":subject,"client_id":"gleanit-runtime","scp":scopes,"aud":["gleanit-runtime"]});
                         (
                             200,
                             json!({"access_token": format!("ACCESS_CANARY.{}.signature", URL_SAFE_NO_PAD.encode(claims.to_string())), "token_type":"Bearer"}),

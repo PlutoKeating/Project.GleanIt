@@ -107,6 +107,10 @@ pub enum IpcRequest {
     SayItPull,
     /// 交回 SayIt 的是哪几条、配对到哪一步。
     SayItGiving,
+    /// 接上 SayIt 的一步：发起、核对短码、不接了。
+    SayItLink {
+        step: crate::product_giving::LinkStep,
+    },
     ProductConnection {
         purpose: crate::product_connections::Purpose,
         command: crate::product_connections::Command,

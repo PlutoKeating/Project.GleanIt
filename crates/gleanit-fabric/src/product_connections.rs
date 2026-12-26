@@ -89,7 +89,11 @@ pub enum TransportError {
     InvalidInput,
     Initialization,
     ReauthorizationRequired,
+    /// 对方明说这个接口还没开（`503 not_ready`）：这一次什么都没建成。
+    NotReady,
     Conflict,
+    /// 连接在对方那里已经变过（`409 stale_connection`），要先查它现在的状态。
+    Stale,
     ConnectionGone,
     OtherGone,
     Retryable,
@@ -104,7 +108,9 @@ impl std::fmt::Display for TransportError {
             Self::InvalidInput => "invalid connection operation input",
             Self::Initialization => "connection transport initialization failed",
             Self::ReauthorizationRequired => "fresh authorization required",
+            Self::NotReady => "the product has not opened this yet; nothing was created",
             Self::Conflict => "connection operation conflict",
+            Self::Stale => "the connection changed on the product side",
             Self::ConnectionGone => "connection gone",
             Self::OtherGone => "unconfirmed gone response",
             Self::Retryable => "connection service temporarily unavailable; retain operation key",
@@ -659,9 +665,8 @@ impl Client {
         let status = response.status().as_u16();
         match status {
             401 | 403 => return Err(TransportError::ReauthorizationRequired),
-            409 => return Err(TransportError::Conflict),
-            429 | 500..=599 => return Err(TransportError::Retryable),
-            410 => {}
+            429 | 500..=502 | 504..=599 => return Err(TransportError::Retryable),
+            409 | 410 | 503 => {}
             s if s
                 == if intent.kind == Kind::Create {
                     201
@@ -689,11 +694,26 @@ impl Client {
             }
             bytes.extend_from_slice(&chunk);
         }
-        if status == 410 {
-            return Err(classify_gone(intent, &bytes));
+        match status {
+            410 => return Err(classify_gone(intent, &bytes)),
+            409 if says(&bytes, "stale_connection") => return Err(TransportError::Stale),
+            409 => return Err(TransportError::Conflict),
+            503 if says(&bytes, "not_ready") => return Err(TransportError::NotReady),
+            503 => return Err(TransportError::Retryable),
+            _ => {}
         }
         decode(op, &bytes)
     }
+}
+
+/// 出错应答里的错误名：SayIt 写在 `error`，JellIt 写在 `detail`。
+fn says(bytes: &[u8], code: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Failure {
+        #[serde(alias = "detail")]
+        error: String,
+    }
+    serde_json::from_slice::<Failure>(bytes).is_ok_and(|failure| failure.error == code)
 }
 
 fn classify_gone(intent: &Intent, bytes: &[u8]) -> TransportError {

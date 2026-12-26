@@ -1,4 +1,4 @@
-// 与产品往来的信封（causally.vault.v1 的小对象信封）与配对标记。只用 WebCrypto，浏览器与 Node 都能跑。
+// 与产品往来的信封（causally.vault.v1 的小对象信封），与读者怎样认准库公钥。只用 WebCrypto，浏览器与 Node 都能跑。
 const { subtle } = globalThis.crypto;
 const text = new TextEncoder();
 const join = (...parts) => new Uint8Array(parts.flatMap((part) => [...(typeof part === "string" ? text.encode(part) : part)]));
@@ -17,7 +17,7 @@ async function hmac(key, bytes) {
 }
 export const keyId = async (publicKey) => b64((await sha256(publicKey)).slice(0, 16));
 
-// RFC 9180：DHKEM(P-256, HKDF-SHA256)、HKDF-SHA256、AES-256-GCM，Base 模式。
+// RFC 9180：DHKEM(P-256, HKDF-SHA256)、HKDF-SHA256、AES-256-GCM，Base 与 Auth 模式。
 const KEM = join("KEM", [0, 0x10]);
 const SUITE = join("HPKE", [0, 0x10, 0, 0x01, 0, 0x02]);
 const extract = (suite, salt, label, ikm) => hmac(salt.length ? salt : new Uint8Array(32), join("HPKE-v1", suite, label, ikm));
@@ -36,9 +36,9 @@ export async function deriveKey(seed) {
   return { secret, public: join([4], unb64(x), unb64(y)) };
 }
 
-async function schedule(dh, enc, recipient, info) {
+async function schedule(dh, enc, recipient, info, mode = 0) {
   const shared = await expand(KEM, await extract(KEM, [], "eae_prk", dh), "shared_secret", join(enc, recipient), 32);
-  const context = join([0], await extract(SUITE, [], "psk_id_hash", []), await extract(SUITE, [], "info_hash", text.encode(info)));
+  const context = join([mode], await extract(SUITE, [], "psk_id_hash", []), await extract(SUITE, [], "info_hash", text.encode(info)));
   const secret = await extract(SUITE, shared, "secret", []);
   return { key: await expand(SUITE, secret, "key", context, 32), nonce: await expand(SUITE, secret, "base_nonce", context, 12) };
 }
@@ -91,7 +91,39 @@ export async function seal(place, plaintext, publics) {
   return { v: 1, s: 1, o: place, to, n: b64(nonce), c: b64(await gcm("encrypt", dek, nonce, text.encode(`causally-vault/1|obj|${place}`), plaintext)) };
 }
 
-/** 口信：读者公钥的摘要与一次性的秘密。只放进网址的 # 片段。 */
-export const pairingNote = async (reader, secret) => `${b64(await sha256(reader))}.${b64(secret)}`;
-/** 用户那台产品设备同意时算的标记。 */
-export const pairingTag = async (product, secret, reader, library) => b64(await hmac(secret, join(`gleanit-reader/1|${product}|`, reader, library)));
+/** 点同意时读者先亮出的承诺；收到对方的随机数之后才亮出公钥与 a。 */
+export const linkCommitment = async (reader, a) => b64(await sha256(join(reader, a)));
+/** 二维码里的口信。只有用摄像头从屏幕上读到的才可信。 */
+export const linkNote = async (reader, secret) => `r=${b64(await sha256(reader))}.${b64(secret)}`;
+const signed = (prefix, { sub, product, gen, library }, reader) => join(`${prefix}|${sub}|${product}|${gen}|`, reader, library);
+/** 两边屏幕上的六位数。 */
+export async function shortCode(pin, reader, a, b) {
+  const digest = await hmac(join(a, b), signed("sas/reader/1", pin, reader));
+  return String(new DataView(digest.buffer).getUint32(0) % 1_000_000).padStart(6, "0");
+}
+/** 扫码放行时设备给出的标记。 */
+export const scanTag = async (pin, secret, reader) => b64(await hmac(secret, signed("reader/1", pin, reader)));
+
+const dhOf = async (key, theirs) =>
+  new Uint8Array(await subtle.deriveBits({ name: "ECDH", public: await subtle.importKey("raw", theirs, { name: "ECDH", namedCurve: "P-256" }, false, []) }, key.secret, 256));
+
+/** 与产品答的「第几代、哪一把」比；代数更高就凭旧一代的作证逐条跟上。 */
+export async function followLibrary(key, pin, answer) {
+  if (answer.product !== pin.product) refuse("directory_tampered");
+  if (answer.gen < pin.gen) refuse("directory_rolled_back");
+  let { gen, library } = pin;
+  for (; gen < answer.gen; gen++) {
+    const entry = answer.next.find((n) => n.gen === gen) ?? refuse("directory_tampered");
+    const [e, w] = [unb64(entry.e, 65), unb64(entry.w)];
+    if (!e || !w) refuse("directory_tampered");
+    try {
+      const dh = join(await dhOf(key, e), await dhOf(key, library));
+      const s = await schedule(dh, e, join(key.public, library), `causally-vault/1|next|${pin.sub}|${pin.product}|${gen}`, 2);
+      library = await gcm("decrypt", s.key, s.nonce, new Uint8Array(), w);
+    } catch {
+      refuse("directory_tampered");
+    }
+  }
+  if (b64(library) !== answer.pub) refuse("directory_tampered");
+  return { ...pin, gen, library };
+}

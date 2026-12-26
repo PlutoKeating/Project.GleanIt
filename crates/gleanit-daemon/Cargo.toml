@@ -14,6 +14,10 @@ workspace = true
 product-test-support = ["gleanit-fabric/product-test-support"]
 
 [[test]]
+name = "sayit_connection"
+required-features = ["product-test-support"]
+
+[[test]]
 name = "sayit_memory"
 required-features = ["product-test-support"]
 

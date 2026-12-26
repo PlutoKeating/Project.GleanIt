@@ -66,11 +66,9 @@ Commands:
   login       Sign in with your browser; register this Agent or report pairing_required
   pair        Signed invitation pairing (start | join | approve | status | resume | cancel | revoke)
   nodes       List this Agent's devices and how each is connected
-  sayit       Product: connect --projects id,id (or --all-projects) | reauthorize | status | disconnect | cancel | pull [--home DIR]
-              connect --give-back also lets SayIt use what he knows about you, sealed to your own SayIt devices;
-              giving lists exactly what would be sent and opens the SayIt page where you agree
-  jellit      Product: connect | reauthorize | status | disconnect | cancel; --purpose behavior|feedback
-              Product data pull is not connected in this build.
+  sayit       Read your SayIt records: connect --projects id,id (or --all-projects) | reauthorize | status |
+              disconnect (--local clears only this machine) | cancel | pull [--home DIR]
+  jellit      status | disconnect. JellIt is not open for new connections yet
 
 Host entry points (invoked by the attached host, not by people):
   hook        Host hook entry: reads the host event on stdin, never blocks the host
@@ -466,11 +464,16 @@ fn run_rate(args: &[String]) -> Result<()> {
     };
     if rated {
         println!(
-            "记下了。半天之内匿名送出，只有工具、分数和勾选的理由；没送出之前可以用 --withhold 收回。"
+            "记下了。半天之内匿名送出，只有工具、分数和勾选的理由；没送出之前可以用 --withhold 收回；以后只能在这台设备上改。"
         );
         return Ok(());
     }
     for agent in &view.agents {
+        let vouch = if agent.vouched {
+            format!("由我们担保，{} 起", agent.on)
+        } else {
+            format!("我们从 {} 起不再担保", agent.on)
+        };
         match &agent.rated {
             Some(rated) => {
                 println!(
@@ -484,16 +487,12 @@ fn run_rate(args: &[String]) -> Result<()> {
                 for reason in &rated.reasons {
                     println!("  {}：{} 人", reason.text, reason.count);
                 }
+                println!("  {vouch}");
             }
-            None => {
-                println!(
-                    "{}（{}）：由我们担保，{} 起",
-                    agent.name, agent.id, agent.vouched_on
-                );
-                for why in &agent.why {
-                    println!("  {why}");
-                }
-            }
+            None => println!("{}（{}）：{vouch}", agent.name, agent.id),
+        }
+        for why in &agent.why {
+            println!("  {why}");
         }
         if let Some(mine) = &agent.mine {
             let state = match (mine.sent, mine.send_by_ms, &mine.problem) {
@@ -503,6 +502,9 @@ fn run_rate(args: &[String]) -> Result<()> {
                 (false, None, None) => "没有送出",
             };
             println!("  你打的：{} 分，{state}", mine.score);
+        }
+        if let Some(barrier) = &agent.barrier {
+            println!("  {barrier}");
         }
     }
     println!(
@@ -2070,7 +2072,7 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
     let usage = || {
         GleanItError::invalid_id(
             "Product",
-            "connect | reauthorize | status | disconnect | cancel（仅取消尚未请求目标的新连接）；SayIt pull 与 giving 仅接受可选 --home DIR；SayIt connect 必须 --projects id,id 或 --all-projects，加 --give-back 同意把一部分交回；JellIt 必须 --purpose behavior|feedback",
+            "connect | reauthorize | status | disconnect（加 --local 只清掉这台机器上的）| cancel（仅取消尚未请求目标的新连接）；SayIt pull 仅接受可选 --home DIR；SayIt connect 必须 --projects id,id 或 --all-projects；JellIt 还没开放连接",
         )
     };
     let action = args.first().map(String::as_str).ok_or_else(usage)?;
@@ -2078,6 +2080,7 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
         return gleanit_daemon::product_connections::data_unavailable();
     }
     let mut give_back = false;
+    let mut local = false;
     let (mut home, mut scope, mut purpose) = (
         None,
         None,
@@ -2102,6 +2105,7 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
                     },
                 )
             }
+            "--local" if action == "disconnect" => local = true,
             "--give-back" if sayit && action == "connect" => give_back = true,
             "--all-projects" if sayit && action == "connect" && scope.is_none() => {
                 scope = Some(
@@ -2153,6 +2157,9 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
     if action == "giving" && sayit {
         return show_giving(&client);
     }
+    if action == "link" && sayit {
+        return link_sayit(&client);
+    }
     let call = |command| -> Result<gleanit_daemon::product_connections::View> {
         match client.call(&IpcRequest::ProductConnection { purpose, command })? {
             IpcResponse::ProductConnection(view) => Ok(view),
@@ -2167,6 +2174,10 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
         let current = call(ProductCommand::Status)?;
         let operation = current.operation.ok_or_else(usage)?;
         return print_json(&call(ProductCommand::Cancel { operation })?);
+    }
+    if local {
+        eprintln!("只清掉这台机器上的。产品那边的连接还在，请到产品的设置里断开。");
+        return print_json(&call(ProductCommand::Forget)?);
     }
     let kind = match action {
         "connect" => Kind::Connect,
@@ -2203,21 +2214,24 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
     })?)
 }
 
-/// `glit sayit giving`：逐条列出会交回 SayIt 的内容；还没配对就在浏览器里打开同意页。
+fn giving_of(
+    client: &IpcClient,
+    request: &IpcRequest,
+) -> Result<gleanit_daemon::product_giving::GivingView> {
+    match client.call(request)? {
+        IpcResponse::SayItGiving(view) => Ok(view),
+        IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),
+        other => Err(GleanItError::StorageError {
+            detail: format!("未知的 IPC 响应: {other:?}"),
+        }),
+    }
+}
+
+/// `glit sayit giving`：逐条列出会交回 SayIt 的内容。
 fn show_giving(client: &IpcClient) -> Result<()> {
-    let view = match client.call(&IpcRequest::SayItGiving)? {
-        IpcResponse::SayItGiving(view) => view,
-        IpcResponse::Error { code, detail } => return Err(map_ipc_error_code(&code, detail)),
-        other => {
-            return Err(GleanItError::StorageError {
-                detail: format!("未知的 IPC 响应: {other:?}"),
-            });
-        }
-    };
+    let view = giving_of(client, &IpcRequest::SayItGiving)?;
     if !view.allowed {
-        println!(
-            "现在没有东西交回 SayIt。要让 SayIt 也认得你：glit sayit connect --all-projects --give-back（接过的先 glit sayit disconnect）"
-        );
+        println!("现在没有东西交回 SayIt。");
         return Ok(());
     }
     for item in view.items.iter().filter(|item| !item.refused) {
@@ -2233,9 +2247,47 @@ fn show_giving(client: &IpcClient) -> Result<()> {
     if view.paused {
         println!("你在 SayIt 里停用了交回来的内容，现在什么都不送。");
     }
-    if let Some(url) = view.pairing_url {
-        eprintln!("还差一步：在打开的 SayIt 页面里点同意。点过之后才会开始送。");
-        open_product_consent(zeroize::Zeroizing::new(url))?;
+    if view.stopped {
+        println!("SayIt 换过钥匙，要重新接一下：glit sayit link");
+    } else if !view.paired {
+        println!("还差一步，核对过才开始送：glit sayit link");
+    }
+    Ok(())
+}
+
+/// `glit sayit link`：两边各显示六位数，一样才接上。
+fn link_sayit(client: &IpcClient) -> Result<()> {
+    use gleanit_daemon::product_giving::LinkStep;
+    let step = |step| giving_of(client, &IpcRequest::SayItLink { step });
+    let mut view = step(LinkStep::Ask)?;
+    if view.code.is_none() {
+        eprintln!("在你的 SayIt 里点开「GleanIt 想接上」。");
+    }
+    let started = std::time::Instant::now();
+    while view.code.is_none() {
+        if started.elapsed() > Duration::from_secs(600) {
+            step(LinkStep::Stop)?;
+            return Err(GleanItError::PermissionDenied {
+                detail: String::from("十分钟里没有点开，这次作废。要接再运行一次。"),
+            });
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        view = step(LinkStep::Ask)?;
+    }
+    println!("{}", view.code.unwrap_or_default());
+    eprint!("SayIt 上显示的数和上面一样吗？一样输入 y：");
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .map_err(|e| GleanItError::StorageError {
+            detail: format!("读回答失败: {e}"),
+        })?;
+    if answer.trim().eq_ignore_ascii_case("y") {
+        step(LinkStep::Same)?;
+        println!("接上了。");
+    } else {
+        step(LinkStep::Stop)?;
+        println!("没有接上，什么都不会送。");
     }
     Ok(())
 }

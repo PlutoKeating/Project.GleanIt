@@ -4,6 +4,7 @@ use gleanit_crypto::{DeviceIdentity, hex_encode};
 use gleanit_fabric::{
     jellit::{BehaviorClient, CodeProof, Consent, deletion_capability},
     product_connections as wire,
+    sayit::SayItClient,
 };
 use gleanit_spine::{AtomicPrivateBlobStore, MaterializedStore, RusqliteWalStore};
 use gleanit_types::{AgentId, GleanItError, Result};
@@ -19,6 +20,9 @@ use crate::{
 };
 
 pub use crate::product_tokens::ProductTokenPurpose as Purpose;
+
+/// 交回 SayIt 与 JellIt 的连接都还没有可用的对端：正式版先只接 SayIt 的读取。
+const EVERYTHING_OPEN: bool = cfg!(feature = "product-test-support");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -57,6 +61,8 @@ pub enum Command {
         owner: CodeProof,
         grant: CodeProof,
     },
+    /// 只清掉这台机器上的：对方够不着、或两边对不上时用。产品那边的连接要在产品里断开。
+    Forget,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -179,9 +185,16 @@ fn storage() -> GleanItError {
     denied("Product 本机密封状态不可用")
 }
 fn transport(e: wire::TransportError) -> GleanItError {
-    GleanItError::CredentialRejected {
-        detail: format!("Product: {e}; 操作已保留，重新运行同一命令授权即可继续"),
-    }
+    let detail = match e {
+        wire::TransportError::NotReady => String::from(
+            "对方现在还没开放连接，什么都没建成。这次的操作可以直接取消（cancel），过些时候再接",
+        ),
+        wire::TransportError::Stale => String::from(
+            "这条连接在对方那里刚变过。重新运行同一命令授权一次；还是不行就用 disconnect --local 只清掉这台机器上的",
+        ),
+        e => format!("Product: {e}; 操作已保留，重新运行同一命令授权即可继续"),
+    };
+    GleanItError::CredentialRejected { detail }
 }
 
 pub fn data_unavailable() -> Result<()> {
@@ -349,7 +362,7 @@ fn reject_mismatched_grant(token: &str, subject: &str, purpose: wire::Purpose) -
         sub: String,
         client_id: String,
         scp: Vec<String>,
-        aud: Option<Vec<String>>,
+        aud: Vec<String>,
         azp: Option<serde::de::IgnoredAny>,
         nonce: Option<serde::de::IgnoredAny>,
         at_hash: Option<serde::de::IgnoredAny>,
@@ -367,7 +380,7 @@ fn reject_mismatched_grant(token: &str, subject: &str, purpose: wire::Purpose) -
     if claims.sub != subject
         || claims.client_id != "gleanit-runtime"
         || claims.scp != purpose.scopes()
-        || claims.aud.is_some_and(|v| !v.is_empty())
+        || claims.aud != ["gleanit-runtime"]
         || claims.azp.is_some()
         || claims.nonce.is_some()
         || claims.at_hash.is_some()
@@ -487,6 +500,10 @@ impl SharedDaemonCore {
     }
 
     fn cleanup_product(&self, state: &mut DaemonMutableState, record: &mut Record) -> Result<()> {
+        if record.purpose == Purpose::GleanItStructure {
+            state.forget_reader(crate::product_giving::SAYIT)?;
+            crate::product_giving::start_over(&self.config.gleanit_home)?;
+        }
         let device = state.kernel.spine().local_device().clone();
         let store = state.kernel.spine_mut().store_mut();
         ProductTokenVault::new(store, record.binding.agent_id, &device).revoke(&family(record)?)?;
@@ -533,11 +550,44 @@ impl SharedDaemonCore {
                 save(state.kernel.spine_mut().store_mut(), &device, &record)?;
                 Ok(view(purpose, Some(&record)))
             }
+            Command::Forget => {
+                let mut state = self.state.lock().map_err(|_| storage())?;
+                let device = state.kernel.spine().local_device().clone();
+                let agent = state.kernel.spine().agent_id();
+                // 不核对所有者：换过账号、对不上的那条正是要清掉的。
+                let store = state.kernel.spine_mut().store_mut();
+                let Some(mut record) = read_record(store, &device, agent, purpose)? else {
+                    return Ok(view(purpose, None));
+                };
+                if record.metadata.is_some() {
+                    self.cleanup_product(&mut state, &mut record)?;
+                } else {
+                    record.phase = Phase::Cancelled;
+                    save(state.kernel.spine_mut().store_mut(), &device, &record)?;
+                }
+                if purpose == Purpose::GleanItStructure {
+                    crate::access::forget_product(
+                        &self.config.gleanit_home,
+                        crate::product_giving::SAYIT,
+                    )?;
+                }
+                Ok(view(purpose, Some(&record)))
+            }
             Command::Begin {
                 kind,
                 resource_scope,
                 give_back,
             } => {
+                if kind == Kind::Connect && !EVERYTHING_OPEN {
+                    if purpose != Purpose::GleanItStructure {
+                        return Err(denied("JellIt 还没开放连接，等它开了再接"));
+                    }
+                    if give_back {
+                        return Err(denied(
+                            "现在只能读取 SayIt 的记录，把他记得的交回 SayIt 还没有开放",
+                        ));
+                    }
+                }
                 let mut state = self.state.lock().map_err(|_| storage())?;
                 let mut prior = self.product_record(&mut state, purpose)?;
                 if let Some(r) = prior.as_mut().filter(|r| r.phase == Phase::Cleanup) {
@@ -660,7 +710,9 @@ impl SharedDaemonCore {
                     .map_err(|_| storage())?;
                 let oauth = self.product_oauth()?;
                 let http = self.product_http()?;
-                let result = rt.block_on(async {
+                let first_attempt = record.target_attempt == TargetAttempt::NotAttempted;
+                let sayit = self.sayit_client_of(&record)?;
+                let (result, subject) = rt.block_on(async {
                     let subject = oauth.owner_subject(&owner).await?;
                     if deletion_capability(&subject) != record.binding.owner_hash {
                         return Err(denied("授权账号与已确认的本机所有者不一致"));
@@ -686,7 +738,24 @@ impl SharedDaemonCore {
                             record = attempting;
                         }
                     }
-                    Ok(http.execute(&op, &access).await)
+                    if let Some(client) = sayit
+                        .as_ref()
+                        .filter(|_| record.kind == Kind::Disconnect && record.give_back)
+                    {
+                        // 先把交回去的清空。清不掉也照样断开：撤销连接时对方会一并清掉。
+                        let _ = client.put_context(&[]).await;
+                    }
+                    let mut result = http.execute(&op, &access).await;
+                    if let (
+                        Err(wire::TransportError::Stale | wire::TransportError::Conflict),
+                        Some(client),
+                    ) = (&result, &sayit)
+                        && client.revoked().await?
+                    {
+                        // 用户已经在产品那边断开过。
+                        result = Err(wire::TransportError::ConnectionGone);
+                    }
+                    Ok((result, subject))
                 })?;
                 let mut state = self.state.lock().map_err(|_| storage())?;
                 if self.product_record(&mut state, purpose)?.as_ref() != Some(&record) {
@@ -694,6 +763,21 @@ impl SharedDaemonCore {
                 }
                 let mut completed = record.clone();
                 match result {
+                    Err(wire::TransportError::NotReady) if first_attempt => {
+                        completed.target_attempt = TargetAttempt::NotAttempted;
+                        let device = state.kernel.spine().local_device().clone();
+                        save(state.kernel.spine_mut().store_mut(), &device, &completed)?;
+                        return Err(transport(wire::TransportError::NotReady));
+                    }
+                    Err(error @ (wire::TransportError::Stale | wire::TransportError::Conflict))
+                        if record.kind != Kind::Connect =>
+                    {
+                        // 这个操作键对方不会再认，换一个新的才能重试。
+                        completed.binding.key = uuid::Uuid::new_v4().to_string();
+                        let device = state.kernel.spine().local_device().clone();
+                        save(state.kernel.spine_mut().store_mut(), &device, &completed)?;
+                        return Err(transport(error));
+                    }
                     Ok(wire::ConnectionReply::Issued(issued)) => {
                         if record.kind == Kind::Disconnect {
                             return Err(storage());
@@ -724,6 +808,9 @@ impl SharedDaemonCore {
                                 .map(|(k, v)| (k.as_str(), v.as_str()))
                                 .collect::<Vec<_>>(),
                         )?;
+                        if completed.give_back && record.kind == Kind::Connect {
+                            state.new_reader(crate::product_giving::SAYIT, &subject)?;
+                        }
                     }
                     Ok(wire::ConnectionReply::Revoked(_))
                     | Err(wire::TransportError::ConnectionGone) => {
@@ -747,6 +834,37 @@ impl SharedDaemonCore {
             }
             Command::Status => Err(storage()),
         }
+    }
+
+    /// 已有的 SayIt 连接，用它自己的凭据去清空、去问状态。
+    fn sayit_client_of(&self, record: &Record) -> Result<Option<SayItClient>> {
+        let Some(metadata) = record
+            .prior_metadata
+            .as_ref()
+            .filter(|_| record.purpose == Purpose::GleanItStructure)
+        else {
+            return Ok(None);
+        };
+        let tuple = family(record)?.at_generation(metadata.generation)?;
+        let token = {
+            let mut state = self.state.lock().map_err(|_| storage())?;
+            let device = state.kernel.spine().local_device().clone();
+            ProductTokenVault::new(
+                state.kernel.spine_mut().store_mut(),
+                record.binding.agent_id,
+                &device,
+            )
+            .load_expected(&tuple)?
+        };
+        self.sayit_client(token.expose()).map(Some)
+    }
+
+    pub(crate) fn sayit_client(&self, token: &str) -> Result<SayItClient> {
+        #[cfg(feature = "product-test-support")]
+        if let Some(addr) = self.config.product_test_origin {
+            return SayItClient::for_loopback(addr, token);
+        }
+        SayItClient::new(token)
     }
 
     fn product_oauth(&self) -> Result<BehaviorClient> {
