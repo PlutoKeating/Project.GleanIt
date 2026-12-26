@@ -13,7 +13,10 @@ export const messages: Messages = {
           cells: [
             { num: "01", title: "数据在你的设备上", text: "云端只保存签名元数据；记忆正文经设备间 DirectIp 直连传输。" },
             { num: "02", title: "抹除就是删除", text: "抹除会删除正文与读取钥匙，这条内容从海里消失。" },
-            { num: "03", title: "编程工具照常工作", text: "GleanIt 不可用时，你的编程工具仍可正常使用。" },
+            { num: "03", title: "先抹掉，再去想", text: "回想前先在本机抹掉姓名、电话、邮箱、地址和密码，回来再还原。" },
+            { num: "04", title: "每个工具看多少，由你拨", text: "在仪表盘的「工具」里逐类开关；没写明自己是谁的工具，只看得到他是谁。" },
+            { num: "05", title: "默认不上报", text: "没有统计，没有自动反馈。你点了发送，才会发出你看得到的那几行。", href: "/privacy" },
+            { num: "06", title: "编程工具照常工作", text: "GleanIt 不可用时，你的编程工具仍可正常使用。" },
           ],
         },
       ],
@@ -31,7 +34,10 @@ export const messages: Messages = {
           cells: [
             { num: "01", title: "Data stays on your devices", text: "The cloud keeps only signed metadata; memory content travels directly between devices over DirectIp." },
             { num: "02", title: "Erasure deletes", text: "Erasure removes the content and its key; that item disappears from the sea." },
-            { num: "03", title: "Your host keeps working", text: "Your host remains usable when GleanIt is unavailable." },
+            { num: "03", title: "Removed before it is sent", text: "Names, phone numbers, email and street addresses and passwords are taken out on your device before reflection and put back afterwards." },
+            { num: "04", title: "You set what each tool sees", text: "Turn each kind of memory on or off per tool on the dashboard. A tool that does not say who it is only learns who your agent is." },
+            { num: "05", title: "Nothing reported by default", text: "No analytics and no automatic feedback. Only the lines you can see are sent, and only when you press Send.", href: "/privacy" },
+            { num: "06", title: "Your host keeps working", text: "Your host remains usable when GleanIt is unavailable." },
           ],
         },
       ],

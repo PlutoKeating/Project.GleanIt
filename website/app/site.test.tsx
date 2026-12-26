@@ -167,7 +167,20 @@ describe("page shell", () => {
       const footer = page.html.split("<footer")[1] ?? "";
       expect([...footer.matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(m => [m[1], m[2]])).toEqual([
         [localized(page.lang, "/about"), "About Us"], [localized(page.lang, "/terms"), "Terms &amp; Conditions"], [localized(page.lang, "/privacy"), "Privacy Policy"],
+        // 反馈合同：只有 product、platform、app、lang 四个参数，官网自己不提交。
+        [`https://id.causally.xyz/experience?product=gleanit&amp;platform=web&amp;lang=${page.lang}`, page.lang === "en" ? "Tell us how it feels" : "说说用得怎么样"],
       ]);
+    }
+  });
+  it("says it is free, and says when something leaves the device", () => {
+    for (const page of pages) {
+      const zh = page.lang === "zh";
+      if (["/", "/download", "/about"].includes(page.bare)) expect(page.text, page.path).toContain(zh ? "免费" : page.bare === "/about" ? "free" : "Free");
+      if (page.bare !== "/privacy") continue;
+      for (const said of zh
+        ? ["默认不上报任何东西", "180 天", "90 天", "30 天", "Cloudflare", "随机编号", "给的是原文", "没有加密", "认不出哪一份是你打的"]
+        : ["reports nothing by default", "180 days", "90", "30 more days", "Cloudflare", "random number", "original text is given", "not encrypted", "cannot tell which rating is yours"])
+        expect(page.text, page.path).toContain(said);
     }
   });
   it("puts the grain first, draws no light layer, and wraps the content in .gleanit-page", () => {

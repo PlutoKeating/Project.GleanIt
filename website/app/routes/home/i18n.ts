@@ -19,7 +19,7 @@ const zh: HomeMessages = {
     lead: "让 AI 记住重要偏好，换个会话也能接着做事。GleanIt 接入你已有的 Claude Code、Codex、OpenCode 等工具，你仍在那里对话。",
     start: "在 Linux 上开始",
     docs: "阅读使用指南",
-    meta: "先安装，再接入你常用的 AI 工具",
+    meta: "免费，源码公开",
   },
   stage: {
     label: "示例：记住一次，下次用上",
@@ -63,7 +63,7 @@ const en: HomeMessages = {
     lead: "Let AI remember important preferences and pick up where you left off in a new session. GleanIt connects to tools you already use, including Claude Code, Codex and OpenCode. You keep chatting there.",
     start: "Start on Linux",
     docs: "Read the guide",
-    meta: "Install, then connect your usual AI tool",
+    meta: "Free, with public source code",
   },
   stage: {
     label: "Example: remember it once, use it next time",
