@@ -50,17 +50,13 @@ function spread(scores: readonly number[]): SVGSVGElement {
 export function standingBlock(host: StandingHost, agent: AgentStanding): HTMLElement {
   const { view, draft, ctx } = host;
   const open = draft?.agent === agent.id;
-  const { rated, mine } = agent;
+  const { rated, mine, barrier } = agent;
+  const vouch = agent.vouched ? "由我们担保" : `我们从 ${agent.on} 起不再担保`;
   return h(
     "div",
     { class: "gleanit-rail-group-note", "data-role": "host-standing" },
     rated === null
-      ? h(
-          "div",
-          { "data-role": "vouched" },
-          h("p", null, `评分还不足 ${view.enough} 份，由我们担保：`),
-          h("ul", { class: "gleanit-signals" }, ...agent.why.map((why) => h("li", null, why))),
-        )
+      ? null
       : h(
           "div",
           { class: "gleanit-standing", "data-role": "rated" },
@@ -78,6 +74,12 @@ export function standingBlock(host: StandingHost, agent: AgentStanding): HTMLEle
                 ),
           ),
         ),
+    h(
+      "div",
+      { "data-role": agent.vouched ? "vouched" : "withdrawn" },
+      h("p", null, rated === null ? `评分还不足 ${view.enough} 份，${vouch}：` : `${vouch}：`),
+      h("ul", { class: "gleanit-signals" }, ...agent.why.map((why) => h("li", null, why))),
+    ),
     open ? form(host, agent, draft) : null,
     open
       ? null
@@ -85,7 +87,7 @@ export function standingBlock(host: StandingHost, agent: AgentStanding): HTMLEle
           "div",
           { class: "gleanit-actions" },
           mine === null ? null : h("span", { "data-role": "mine" }, mineWords(mine)),
-          ctx.guard(
+          barrier !== null ? h("span", { "data-role": "rate-barrier" }, barrier) : ctx.guard(
             h(
               "button",
               {
@@ -178,7 +180,7 @@ function form(host: StandingHost, agent: AgentStanding, draft: RatingDraft): HTM
       : h(
           "p",
           { "data-role": "rate-preview" },
-          `会送出：${agent.name}，${draft.score} 分${picked.length > 0 ? `，${picked.join("、")}` : ""}。先用账号领一张认不出是谁的票，半天之内再不带账号地投出去。`,
+          `会送出：${agent.name}，${draft.score} 分${picked.length > 0 ? `，${picked.join("、")}` : ""}。先用账号领一张认不出是谁的票，半天之内再不带账号地投出去。以后只能在这台设备上改。`,
         ),
     draft.problem === null
       ? null

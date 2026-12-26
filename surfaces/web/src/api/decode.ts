@@ -206,7 +206,7 @@ const hostView: Decoder<HostView> = obj<HostView>({
       product: str,
       allowed: bool,
       paired: bool,
-      pairing_url: nullable(str),
+      stopped: bool,
       paused: bool,
       last_given_ms: nullable(num),
       items: arr(obj({ kind: str, text: str, refused: bool })),
@@ -257,8 +257,10 @@ const standing: Decoder<StandingView> = obj<StandingView>({
     obj({
       id: str,
       name: str,
-      vouched_on: str,
+      vouched: bool,
+      on: str,
       why: arr(str),
+      barrier: nullable(str),
       rated: nullable(
         obj({ total: num, scores: arr(num), score: num, reasons: arr(obj({ text: str, good: bool, count: num })) }),
       ),

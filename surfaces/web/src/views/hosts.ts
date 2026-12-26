@@ -267,18 +267,15 @@ export class HostsView extends BaseView<HostsPayload & { standing: StandingView 
     return h(
       "div",
       { class: "gleanit-rail-group-note", "data-role": "host-giving" },
-      giving.pairing_url === null
+      giving.paired
         ? null
         : h(
             "p",
             { class: "gleanit-sentence", "data-role": "giving-pair" },
-            stateWord("amber", "还差一步"),
-            `在 ${name} 里点同意之后才开始送。`,
-            h(
-              "a",
-              { class: "gleanit-btn-text", href: giving.pairing_url, target: "_blank", rel: "noopener noreferrer" },
-              `打开 ${name}`,
-            ),
+            stateWord("amber", giving.stopped ? `${name} 换过钥匙，要重新接一下` : "还差一步"),
+            "核对过六位数才开始送：在终端运行 ",
+            h("code", null, "glit sayit link"),
+            "。",
           ),
       giving.paused ? h("p", null, `你在 ${name} 里停用了，现在什么都不送。`) : null,
       h(

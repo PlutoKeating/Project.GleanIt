@@ -211,7 +211,7 @@ export interface Giving {
   product: string;
   allowed: boolean;
   paired: boolean;
-  pairing_url: string | null;
+  stopped: boolean;
   paused: boolean;
   last_given_ms: number | null;
   items: { kind: string; text: string; refused: boolean }[];
@@ -298,8 +298,12 @@ export interface StandingView {
 export interface AgentStanding {
   id: string;
   name: string;
-  vouched_on: string;
+  /** 我们还担不担保；`on` 是从哪天起，`why` 是凭什么或为什么撤下。 */
+  vouched: boolean;
+  on: string;
   why: string[];
+  /** 现在还不能打分的原因；能打就为空。 */
+  barrier: string | null;
   rated: {
     total: number;
     /** 1 分到 5 分各有几份。 */

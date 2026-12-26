@@ -1446,6 +1446,26 @@ fn a_rating_is_anonymous_waits_a_while_and_can_be_changed() -> TestResult {
         ))
     };
     assert!(rate(&[])?.1.contains("由我们担保"));
+    // 没接上、没用满三天，打不了。
+    let (ok, said) = rate(&["codex", "4"])?;
+    assert!(!ok && said.contains("把它接上"), "{said}");
+    let host = home.0.join("hosts/codex");
+    fs::create_dir_all(&host)?;
+    fs::write(host.join("connect.json"), "{}")?;
+    let client = gleanit_daemon::IpcClient::connect_from_home(&home.0)?.ok_or("client")?;
+    for day in 0..3 {
+        let (ok, said) = rate(&["codex", "4"])?;
+        assert!(!ok && said.contains(&format!("现在是 {day} 天")), "{said}");
+        fs::write(home.0.join("test-days"), day.to_string())?;
+        client.call(&gleanit_daemon::IpcRequest::HostTurnEnd {
+            host: String::from("codex"),
+            session_id: format!("s-{day}"),
+            transcript_path: None,
+        })?;
+    }
+    fs::write(home.0.join("test-days"), "0")?;
+    let (ok, said) = rate(&["codex", "4"])?;
+    assert!(!ok && said.contains("打分要先登录"), "{said}");
     successful(fixture.login(&home)?)?;
     let (ok, said) = rate(&["codex", "4", "--why", "listens"])?;
     assert!(!ok && said.contains("满七天"), "{said}");
@@ -1453,7 +1473,7 @@ fn a_rating_is_anonymous_waits_a_while_and_can_be_changed() -> TestResult {
     let db = rusqlite::Connection::open(fixture.home.0.join("metadata/metadata.sqlite"))?;
     db.busy_timeout(Duration::from_secs(5))?;
     let aged = db.execute(
-        r#"UPDATE node_kv SET value=json_remove(value,'$.registered_at') WHERE key='default'"#,
+        r#"UPDATE node_kv SET value=json_set(value,'$.registered_at',0) WHERE key='default'"#,
         [],
     )?;
     assert_eq!(aged, 1);
@@ -1496,6 +1516,24 @@ fn a_rating_is_anonymous_waits_a_while_and_can_be_changed() -> TestResult {
     assert!(count(2)?);
     let all: i64 = db.query_row("SELECT count(*) FROM agent_ratings", [], |r| r.get(0))?;
     assert_eq!(all, 1);
+
+    // 票面被改过：服务不认，不再重试，原因写给用户。
+    let mut state = saved()?;
+    state["mine"]["codex"]["output"] = "0".repeat(128).into();
+    state["mine"]["codex"]["send_at_ms"] = 1.into();
+    fs::write(&path, state.to_string())?;
+    let until = Instant::now() + Duration::from_secs(30);
+    while !saved()?["mine"]["codex"]["send_at_ms"].is_null() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let refused = saved()?["mine"]["codex"].clone();
+    assert!(refused["send_at_ms"].is_null(), "再试也一样，不该排队重试");
+    assert!(
+        refused["problem"]
+            .as_str()
+            .is_some_and(|why| why.contains("不认这张票")),
+        "{refused}"
+    );
 
     // 云端存的两边对不上：评分里没有账号，领票的记号里没有票面。
     let row: String = db.query_row("SELECT spent||agent||season FROM agent_ratings", [], |r| {

@@ -1060,6 +1060,13 @@ impl SharedDaemonCore {
         })
     }
 
+    /// 管理页打开了，或在看设备。
+    pub(crate) fn looked_at(&self) {
+        if let Some(account) = self.account.get() {
+            account.looked_at();
+        }
+    }
+
     pub(crate) fn sea_devices(&self) -> IpcResponse {
         IpcResponse::SeaDevices(self.sea_devices_view())
     }
@@ -1162,7 +1169,7 @@ impl SharedDaemonCore {
         IpcResponse::SeaDeviceRevoke(self.sea_devices_view())
     }
 
-    fn sea_host_views(&self) -> Vec<HostView> {
+    pub(crate) fn sea_host_views(&self) -> Vec<HostView> {
         let home = &self.config.gleanit_home;
         let check = |key: &str, ok: bool, yes: &str, no: &str| HostCheck {
             key: String::from(key),
@@ -1308,11 +1315,11 @@ impl SharedDaemonCore {
 
     /// 送往云端模型前会抹掉的、你自己加的词。
     pub(crate) fn sea_private_terms(&self) -> IpcResponse {
-        IpcResponse::SeaPrivateTerms {
-            terms: crate::owner_identity::own_terms(&self.config.gleanit_home)
-                .into_iter()
-                .map(|term| term.text)
-                .collect(),
+        match crate::owner_identity::own_terms(&self.config.gleanit_home) {
+            Ok(terms) => IpcResponse::SeaPrivateTerms {
+                terms: terms.into_iter().map(|term| term.text).collect(),
+            },
+            Err(err) => from_error(&err),
         }
     }
 

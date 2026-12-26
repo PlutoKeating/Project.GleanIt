@@ -201,7 +201,9 @@ const STANDING = {
     {
       id: "claude-code",
       name: "Claude Code",
-      vouched_on: "2026-12-26",
+      vouched: true,
+      on: "2026-12-26",
+      barrier: null,
       why: ["接入代码在 GleanIt 仓库里公开，由我们写、由我们维护。", "插件只调用本机的 glit 命令，不另外联网。"],
       rated: null,
       mine: null,
@@ -209,7 +211,9 @@ const STANDING = {
     {
       id: "codex",
       name: "Codex",
-      vouched_on: "2026-12-26",
+      vouched: true,
+      on: "2026-12-26",
+      barrier: null,
       why: ["接入代码在 GleanIt 仓库里公开，由我们写、由我们维护。"],
       rated: {
         total: 86,
@@ -585,7 +589,7 @@ function buildFull(now) {
           product: "sayit",
           allowed: true,
           paired: false,
-          pairing_url: "https://sayit.example.invalid/app/now/gleanit#reader.note",
+          stopped: false,
           paused: false,
           last_given_ms: null,
           items: [

@@ -6,11 +6,11 @@
 //! 打一次分分两步走：先登录着领一张盲化的票，再隔一段随机的时间，用一条不带账号的新连接投出去。
 //! 云端知道哪个账号领过票，也验得出投来的票是真的，对不上这两件事。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use gleanit_crypto::{BlindTicket, hex_decode, hex_encode, new_ticket, unblind};
-use gleanit_fabric::metadata::{Published, Rating};
+use gleanit_fabric::metadata::{Published, Rating, Vouch, VouchState};
 use gleanit_types::{GleanItError, Result};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,11 @@ use crate::network_account::{Command, Reply, StandingCall, StandingReply};
 
 const FILE: &str = "standing/ratings.json";
 const REGISTER: &str = include_str!("../../../spec/agents.json");
+/// 每一季盖章用的公钥，随安装包带着：服务若给某个人单独换一把来认他，领票时就会露馅。
+const KEYS: &str = include_str!("../../../spec/standing-keys.json");
+/// 用满这么多天才能打分。云端验不了用没用过，由这台机器守着。
+const DAYS_TO_RATE: usize = 3;
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 /// 领票与投票之间隔多久：十分钟到十二小时里随机取。隔得越开，越对不上是谁投的。
 const SOONEST_MS: u64 = 10 * 60 * 1000;
 const LATEST_MS: u64 = 12 * 60 * 60 * 1000;
@@ -36,6 +41,22 @@ struct Vouched {
     name: String,
     vouched_on: String,
     why: Vec<String>,
+    /// 接入自查的结果，与找谁。界面不显示，留给看名册的人。
+    checked: String,
+    contact: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    withdrawn: Option<Withdrawn>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Withdrawn {
+    on: String,
+    why: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Keys {
+    keys: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// 可以勾的理由。
@@ -64,8 +85,14 @@ pub struct StandingView {
 pub struct AgentStanding {
     pub id: String,
     pub name: String,
-    pub vouched_on: String,
+    /// 我们还担不担保。
+    pub vouched: bool,
+    /// 从哪天起担保，或从哪天起撤下。
+    pub on: String,
+    /// 凭什么担保，或为什么撤下。
     pub why: Vec<String>,
+    /// 现在还不能打分的原因；能打就为空。
+    pub barrier: Option<String>,
     pub rated: Option<RatedView>,
     pub mine: Option<MineView>,
 }
@@ -141,6 +168,48 @@ fn register() -> Result<Register> {
     })
 }
 
+/// 这一季给这个工具盖章的公钥。
+fn pinned_key(season: &str, agent: &str) -> Result<String> {
+    #[cfg(feature = "product-test-support")]
+    let instead = std::env::var_os("GLEANIT_TEST_STANDING_KEYS")
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    #[cfg(not(feature = "product-test-support"))]
+    let instead: Option<String> = None;
+    let keys: Keys = serde_json::from_str(instead.as_deref().unwrap_or(KEYS)).map_err(|e| {
+        GleanItError::SerializationError {
+            detail: format!("评分公钥读不懂：{e}"),
+        }
+    })?;
+    keys.keys
+        .get(season)
+        .and_then(|agents| agents.get(agent))
+        .cloned()
+        .ok_or_else(|| refused("这个版本还没带上这一季的评分公钥，更新 GleanIt 之后再打分。"))
+}
+
+fn season_of(at_ms: u64) -> String {
+    let day = crate::host_sessions::format_day_utc(at_ms);
+    let mut parts = day.split('-');
+    let year = parts.next().unwrap_or_default();
+    let month: u32 = parts.next().and_then(|m| m.parse().ok()).unwrap_or(1);
+    format!("{year}Q{}", (month - 1) / 3 + 1)
+}
+
+/// 接上了、用满三天才能打。这一季已经打过的随时可以改。
+fn barrier(connected: bool, days: usize, rated_this_season: bool) -> Option<String> {
+    if rated_this_season {
+        None
+    } else if !connected {
+        Some(String::from("把它接上 GleanIt，用满 3 天才能打分。"))
+    } else if days < DAYS_TO_RATE {
+        Some(format!(
+            "用满 {DAYS_TO_RATE} 天才能打分，现在是 {days} 天。"
+        ))
+    } else {
+        None
+    }
+}
+
 fn load(home: &Path) -> Saved {
     std::fs::read(home.join(FILE))
         .ok()
@@ -161,37 +230,44 @@ fn bytes<const N: usize>(text: &str) -> Result<[u8; N]> {
         .map_err(|_| refused("评分票据的长短不对。"))
 }
 
-fn view(saved: &Saved) -> Result<StandingView> {
+fn view(saved: &Saved, barrier_of: impl Fn(&str) -> Option<String>) -> Result<StandingView> {
     let register = register()?;
     let published = saved.published.as_ref();
     let agents = register
         .agents
         .into_iter()
         .map(|agent| {
-            let rated = published
-                .and_then(|all| all.agents.iter().find(|item| item.id == agent.id))
-                .and_then(|item| item.rated.as_ref())
-                .map(|rated| {
-                    let mut reasons: Vec<CountedReason> = register
-                        .reasons
-                        .iter()
-                        .filter_map(|reason| {
-                            let count = *rated.reasons.get(&reason.id)?;
-                            (count > 0).then(|| CountedReason {
-                                text: reason.text.clone(),
-                                good: reason.good,
-                                count,
-                            })
+            let listed =
+                published.and_then(|all| all.agents.iter().find(|item| item.id == agent.id));
+            // 取到过公布的，担不担保以它为准；没取过用安装包里带的。
+            let vouch = listed.map(|item| item.vouch.clone()).unwrap_or_else(|| {
+                let (state, on, why) = match agent.withdrawn {
+                    Some(gone) => (VouchState::Withdrawn, gone.on, gone.why),
+                    None => (VouchState::Vouched, agent.vouched_on, agent.why),
+                };
+                Vouch { state, on, why }
+            });
+            let rated = listed.and_then(|item| item.rated.as_ref()).map(|rated| {
+                let mut reasons: Vec<CountedReason> = register
+                    .reasons
+                    .iter()
+                    .filter_map(|reason| {
+                        let count = *rated.reasons.get(&reason.id)?;
+                        (count > 0).then(|| CountedReason {
+                            text: reason.text.clone(),
+                            good: reason.good,
+                            count,
                         })
-                        .collect();
-                    reasons.sort_by_key(|reason| std::cmp::Reverse(reason.count));
-                    RatedView {
-                        total: rated.total,
-                        scores: rated.scores,
-                        score: rated.score,
-                        reasons,
-                    }
-                });
+                    })
+                    .collect();
+                reasons.sort_by_key(|reason| std::cmp::Reverse(reason.count));
+                RatedView {
+                    total: rated.total,
+                    scores: rated.scores,
+                    score: rated.score,
+                    reasons,
+                }
+            });
             let mine = saved.mine.get(&agent.id).map(|mine| MineView {
                 score: mine.score,
                 reasons: register
@@ -205,10 +281,12 @@ fn view(saved: &Saved) -> Result<StandingView> {
                 problem: mine.problem.clone(),
             });
             AgentStanding {
+                barrier: barrier_of(&agent.id),
                 id: agent.id,
                 name: agent.name,
-                vouched_on: agent.vouched_on,
-                why: agent.why,
+                vouched: vouch.state == VouchState::Vouched,
+                on: vouch.on,
+                why: vouch.why,
                 rated,
                 mine,
             }
@@ -232,14 +310,52 @@ impl SharedDaemonCore {
             .call(Command::Standing(call))
             .map_err(|_| refused("现在忙着同步，等几秒再试。"))?
         {
-            Reply::Standing(StandingReply::Refused(why)) => Err(refused(why)),
             Reply::Standing(reply) => Ok(reply),
             _ => Err(refused("评分没有得到回答。")),
         }
     }
 
+    /// 问一句；没做成就把原因说出来。
+    fn must_ask_standing(&self, call: StandingCall) -> Result<StandingReply> {
+        match self.ask_standing(call)? {
+            StandingReply::Refused { why, .. } => Err(refused(why)),
+            reply => Ok(reply),
+        }
+    }
+
+    /// 能不能给它打分，按本机真实的相处算。
+    fn standing_view(&self, saved: &Saved) -> Result<StandingView> {
+        let season = season_of(now_unix_ms());
+        let hosts = self.sea_host_views();
+        let mut days: BTreeMap<String, BTreeSet<u64>> = BTreeMap::new();
+        {
+            let guard = self.state.lock().map_err(|_| GleanItError::StorageError {
+                detail: String::from("后台程序状态锁中毒"),
+            })?;
+            for episode in &guard.conscience.episodes {
+                if let Some(host) = episode.channel.strip_prefix("host:") {
+                    days.entry(String::from(host))
+                        .or_default()
+                        .insert(episode.started_at_ms / DAY_MS);
+                }
+            }
+        }
+        view(saved, |agent| {
+            barrier(
+                hosts
+                    .iter()
+                    .any(|host| host.host == agent && host.connected),
+                days.get(agent).map_or(0, BTreeSet::len),
+                saved
+                    .mine
+                    .get(agent)
+                    .is_some_and(|mine| mine.season == season && mine.output.is_some()),
+            )
+        })
+    }
+
     fn fetch_standing(&self, saved: &mut Saved) -> Result<()> {
-        if let StandingReply::Published(published) = self.ask_standing(StandingCall::Fetch)? {
+        if let StandingReply::Published(published) = self.must_ask_standing(StandingCall::Fetch)? {
             saved.published = Some(*published);
             saved.fetched_ms = Some(now_unix_ms());
         }
@@ -254,7 +370,7 @@ impl SharedDaemonCore {
             self.fetch_standing(&mut saved)?;
             save(home, &saved)?;
         }
-        view(&saved)
+        self.standing_view(&saved)
     }
 
     /// 打一份分，或者改主意。领到票以后随机等一阵再投。
@@ -282,18 +398,42 @@ impl SharedDaemonCore {
         }
         let home = &self.config.gleanit_home;
         let mut saved = load(home);
-        // 盖章用的公钥要先从不带账号的连接上取到：领票时若换了一把，拆盲就会发现。
+        if let Some(why) = self
+            .standing_view(&saved)?
+            .agents
+            .into_iter()
+            .find(|item| item.id == agent)
+            .and_then(|item| item.barrier)
+        {
+            return Err(refused(why));
+        }
+        if !self
+            .account
+            .get()
+            .and_then(|account| account.status().ok())
+            .is_some_and(|status| status.configured)
+        {
+            return Err(refused(
+                "打分要先登录：一个账号一季给一个工具打一份。用 glit login 登录。",
+            ));
+        }
         self.fetch_standing(&mut saved)?;
         let published = saved
             .published
             .clone()
             .ok_or_else(|| refused("没有取到公布的评分。"))?;
-        let key = published
+        let key = pinned_key(&published.season, agent)?;
+        if published
             .agents
             .iter()
             .find(|item| item.id == agent)
             .and_then(|item| item.keys.get(&published.season))
-            .ok_or_else(|| refused("评分服务还不认识这个工具。"))?;
+            != Some(&key)
+        {
+            return Err(refused(
+                "评分服务给的公钥和安装包里带的不一样，没有领票。更新 GleanIt 再试；还是这样就告诉我们。",
+            ));
+        }
         let mut mine = match saved.mine.remove(agent) {
             Some(mine) if mine.season == published.season => mine,
             _ => {
@@ -317,7 +457,7 @@ impl SharedDaemonCore {
             // 先存下再去领：回复丢了，凭同一个盲化值还能要回同一张。
             saved.mine.insert(String::from(agent), mine.clone());
             save(home, &saved)?;
-            let StandingReply::Stamped(stamped) = self.ask_standing(StandingCall::Ticket {
+            let StandingReply::Stamped(stamped) = self.must_ask_standing(StandingCall::Ticket {
                 agent: String::from(agent),
                 blinded: blinded.clone(),
             })?
@@ -335,7 +475,7 @@ impl SharedDaemonCore {
                 },
                 &bytes(&stamped.evaluated)?,
                 &bytes(&stamped.proof)?,
-                &bytes(key)?,
+                &bytes(&key)?,
             )?;
             mine.output = Some(hex_encode(&output));
             (mine.blind, mine.blinded) = (None, None);
@@ -345,7 +485,7 @@ impl SharedDaemonCore {
         mine.sent = false;
         saved.mine.insert(String::from(agent), mine);
         save(home, &saved)?;
-        view(&saved)
+        self.standing_view(&saved)
     }
 
     /// 还没送出的不送了。送出去的收不回，可以改分。
@@ -356,7 +496,7 @@ impl SharedDaemonCore {
             mine.send_at_ms = None;
         }
         save(home, &saved)?;
-        view(&saved)
+        self.standing_view(&saved)
     }
 
     /// 把到了时间的投出去。
@@ -389,6 +529,10 @@ impl SharedDaemonCore {
                 continue;
             }
             match answer {
+                Ok(StandingReply::Refused { why, again }) => {
+                    kept.problem = Some(why);
+                    kept.send_at_ms = again.then(|| now_unix_ms() + SOONEST_MS);
+                }
                 Ok(_) => (kept.sent, kept.send_at_ms, kept.problem) = (true, None, None),
                 Err(err) => {
                     kept.problem = Some(match err {
@@ -432,21 +576,22 @@ mod tests {
     #[test]
     fn a_new_agent_is_vouched_for_until_there_are_enough_ratings() {
         let mut saved = Saved::default();
-        let fresh = view(&saved).unwrap();
+        let fresh = view(&saved, |_| None).unwrap();
         assert!(fresh.agents.iter().all(|agent| agent.rated.is_none()));
         saved.published = Some(
             serde_json::from_value(serde_json::json!({
                 "season": "2026Q4", "since": "2026Q1", "enough": 20,
                 "agents": [
-                    { "id": "codex", "keys": {}, "rated": {
+                    { "id": "codex", "keys": {}, "later": 1, "vouch": { "state": "vouched", "on": "2026-12-26", "why": ["x"] }, "rated": {
                         "total": 21, "scores": [1, 0, 0, 0, 20], "score": 3.9,
                         "reasons": { "listens": 3, "pushy": 9, "honest": 0 } } },
-                    { "id": "opencode", "keys": {}, "rated": null },
+                    { "id": "opencode", "keys": {}, "rated": null,
+                      "vouch": { "state": "withdrawn", "on": "2027-01-02", "why": ["改了接入，不再本机处理"] } },
                 ],
             }))
             .unwrap(),
         );
-        let now = view(&saved).unwrap();
+        let now = view(&saved, |_| None).unwrap();
         let of = |id: &str| now.agents.iter().find(|agent| agent.id == id).unwrap();
         let reasons: Vec<&str> = of("codex")
             .rated
@@ -457,6 +602,20 @@ mod tests {
             .map(|reason| reason.text.as_str())
             .collect();
         assert_eq!(reasons, ["老在推着我", "听得进纠正"]);
-        assert!(of("opencode").rated.is_none() && !of("opencode").why.is_empty());
+        assert!(of("opencode").rated.is_none() && fresh.agents[2].vouched);
+        assert!(!of("opencode").vouched, "担保撤下了，以公布的为准");
+        assert_eq!(of("opencode").why, ["改了接入，不再本机处理"]);
+        assert!(of("codex").vouched && of("codex").why == ["x"]);
+        assert!(of("dsh").vouched, "公布里没有的，按安装包里带的");
+    }
+
+    #[test]
+    fn only_someone_who_used_it_for_three_days_can_rate() {
+        assert!(barrier(false, 30, false).unwrap().contains("接上"));
+        assert!(barrier(true, 2, false).unwrap().contains("现在是 2 天"));
+        assert_eq!(barrier(true, 3, false), None);
+        assert_eq!(barrier(false, 0, true), None, "打过的随时可以改");
+        assert_eq!(season_of(1_798_329_600_000), "2026Q4");
+        assert_eq!(season_of(1_798_761_600_000), "2027Q1");
     }
 }

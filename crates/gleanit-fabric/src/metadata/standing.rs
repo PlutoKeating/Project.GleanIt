@@ -8,9 +8,8 @@ use super::{AccountAccess, MetadataClient, MetadataResult as R};
 
 const LIMIT: usize = 64 * 1024;
 
-/// 公布的评分。`rated` 为空表示还不足 `enough` 份。
+/// 公布的评分。`rated` 为空表示还不足 `enough` 份。以后多出来的字段不认识就略过。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Published {
     pub season: String,
     pub since: String,
@@ -19,16 +18,32 @@ pub struct Published {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PublishedAgent {
     pub id: String,
     /// 每一季盖章用的公钥，64 位十六进制。
     pub keys: BTreeMap<String, String>,
+    /// 现在还担不担保；和安装包里带的名册不一样时，以这里为准。
+    pub vouch: Vouch,
     pub rated: Option<Rated>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VouchState {
+    Vouched,
+    /// 担保撤下了。
+    Withdrawn,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vouch {
+    pub state: VouchState,
+    /// 从哪天起是这样。
+    pub on: String,
+    pub why: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Rated {
     pub total: u32,
     /// 从 1 分到 5 分各有几份。

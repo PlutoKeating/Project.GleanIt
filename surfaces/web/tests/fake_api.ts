@@ -299,7 +299,9 @@ export const standingFixture = (): StandingView => ({
     {
       id: "claude-code",
       name: "Claude Code",
-      vouched_on: "2026-12-26",
+      vouched: true,
+      on: "2026-12-26",
+      barrier: null,
       why: ["接入代码在 GleanIt 仓库里公开，由我们写、由我们维护。", "插件只调用本机的 glit 命令，不另外联网。"],
       rated: null,
       mine: null,
@@ -307,7 +309,9 @@ export const standingFixture = (): StandingView => ({
     {
       id: "codex",
       name: "Codex",
-      vouched_on: "2026-12-26",
+      vouched: true,
+      on: "2026-12-26",
+      barrier: null,
       why: ["接入代码在 GleanIt 仓库里公开，由我们写、由我们维护。"],
       rated: {
         total: 86,

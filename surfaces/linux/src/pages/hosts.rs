@@ -125,21 +125,18 @@ fn giving_block(name: &str, giving: &GivingView) -> gtk::Box {
     let block = vbox(8);
     block.set_widget_name("host-giving");
     let note = |words: &str| text(words, &["gleanit-section-note"]);
-    if let Some(url) = giving.pairing_url.clone() {
+    if !giving.paired {
         let row = actions();
-        row.append(&state_word(Tone::Amber, "还差一步"));
-        row.append(&note(&format!("在 {name} 里点同意之后才开始送。")));
-        let open = button_text(&format!("打开 {name}"));
-        open.set_widget_name("giving-pair");
-        open.connect_clicked(move |button| {
-            let window = button.root().and_downcast::<gtk::Window>();
-            gtk::UriLauncher::new(&url).launch(
-                window.as_ref(),
-                gtk::gio::Cancellable::NONE,
-                |_| {},
-            );
-        });
-        row.append(&open);
+        row.set_widget_name("giving-pair");
+        row.append(&state_word(
+            Tone::Amber,
+            &if giving.stopped {
+                format!("{name} 换过钥匙，要重新接一下")
+            } else {
+                String::from("还差一步")
+            },
+        ));
+        row.append(&note("核对过六位数才开始送：在终端运行 glit sayit link。"));
         block.append(&row);
     }
     if giving.paused {
@@ -429,16 +426,13 @@ impl HostsPage {
         block.set_widget_name(&format!("standing-{}", agent.id));
         block.set_margin_top(16);
         let note = |words: &str| text(words, &["gleanit-section-note"]);
-        match &agent.rated {
-            None => {
-                block.append(&note(&format!(
-                    "评分还不足 {} 份，由我们担保：",
-                    view.enough
-                )));
-                for why in &agent.why {
-                    block.append(&note(why));
-                }
-            }
+        let vouch = if agent.vouched {
+            String::from("由我们担保：")
+        } else {
+            format!("我们从 {} 起不再担保：", agent.on)
+        };
+        let vouch = match &agent.rated {
+            None => format!("评分还不足 {} 份，{vouch}", view.enough),
             Some(rated) => {
                 let row = hbox(16);
                 row.append(&spread(rated.scores));
@@ -459,7 +453,12 @@ impl HostsPage {
                 }
                 row.append(&words);
                 block.append(&row);
+                vouch
             }
+        };
+        block.append(&note(&vouch));
+        for why in &agent.why {
+            block.append(&note(why));
         }
         let draft = self
             .draft
@@ -473,6 +472,11 @@ impl HostsPage {
         let row = actions();
         if let Some(mine) = &agent.mine {
             row.append(&note(&mine_words(mine)));
+        }
+        if let Some(barrier) = &agent.barrier {
+            row.append(&note(barrier));
+            block.append(&row);
+            return block;
         }
         let open = button_text(if agent.mine.is_some() {
             "改"
@@ -579,7 +583,7 @@ impl HostsPage {
                 format!("，{picked}")
             };
             let preview = note(&format!(
-                "会送出：{}，{score} 分{why}。先用账号领一张认不出是谁的票，半天之内再不带账号地投出去。",
+                "会送出：{}，{score} 分{why}。先用账号领一张认不出是谁的票，半天之内再不带账号地投出去。以后只能在这台设备上改。",
                 agent.name
             ));
             preview.set_widget_name("rate-preview");

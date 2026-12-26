@@ -9,7 +9,9 @@
         "接入代码在 GleanIt 仓库里公开，由我们写、由我们维护。",
         "核心送达、往事带入、收回信号、压缩之后重送，都有自动测试。",
         "插件只调用本机的 glit 命令，不另外联网。"
-      ]
+      ],
+      "checked": "第 2、4、5、6、8、9 条有自动测试（crates/gleanit-daemon/tests/e2e_host_attach.rs）；第 1、3、7 条每次发版前用真实的工具与模型走一遍，照 docs/RELEASE.md 第 3 节。",
+      "contact": "https://github.com/PlutoKeating/Project.GleanIt/issues"
     },
     {
       "id": "codex",
@@ -19,7 +21,9 @@
         "接入代码在 GleanIt 仓库里公开，由我们写、由我们维护。",
         "与 Claude Code 用同一套钩子，安装、带入与撤下有自动测试。",
         "插件只调用本机的 glit 命令，不另外联网。"
-      ]
+      ],
+      "checked": "与 Claude Code 共用同一套钩子与命令。第 2、4、5、6、8、9 条有自动测试（crates/gleanit-daemon/tests/e2e_host_attach.rs）；第 1、3、7 条每次发版前用真实的工具与模型走一遍，照 docs/RELEASE.md 第 3 节。",
+      "contact": "https://github.com/PlutoKeating/Project.GleanIt/issues"
     },
     {
       "id": "opencode",
@@ -29,7 +33,9 @@
         "接入代码在 GleanIt 仓库里公开，由我们写、由我们维护。",
         "安装、带入与撤下有自动测试。",
         "插件只调用本机的 glit 命令，不另外联网。"
-      ]
+      ],
+      "checked": "插件的带入与撤下另有测试。第 2、4、5、6、8、9 条有自动测试（crates/gleanit-daemon/tests/e2e_host_attach.rs）；第 1、3、7 条每次发版前用真实的工具与模型走一遍，照 docs/RELEASE.md 第 3 节。",
+      "contact": "https://github.com/PlutoKeating/Project.GleanIt/issues"
     },
     {
       "id": "dsh",
@@ -39,7 +45,9 @@
         "接入代码在 GleanIt 仓库里公开，由我们写、由我们维护。",
         "插件自带测试，核对带入的内容与次序。",
         "插件只调用本机的 glit 命令，不另外联网。"
-      ]
+      ],
+      "checked": "插件的带入次序另有自带的测试。第 2、4、5、6、8、9 条有自动测试（crates/gleanit-daemon/tests/e2e_host_attach.rs）；第 1、3、7 条每次发版前用真实的工具与模型走一遍，照 docs/RELEASE.md 第 3 节。",
+      "contact": "https://github.com/PlutoKeating/Project.GleanIt/issues"
     }
   ],
   "reasons": [

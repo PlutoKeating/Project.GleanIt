@@ -1848,7 +1848,9 @@ fn contract_standing(mine: Option<MineView>) -> StandingView {
         agents: vec![AgentStanding {
             id: String::from("opencode"),
             name: String::from("OpenCode"),
-            vouched_on: String::from("2026-12-26"),
+            vouched: true,
+            on: String::from("2026-12-26"),
+            barrier: None,
             why: Vec::new(),
             rated: Some(RatedView {
                 total: 86,

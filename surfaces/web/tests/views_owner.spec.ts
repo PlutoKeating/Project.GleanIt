@@ -56,7 +56,7 @@ describe("交回 SayIt 的", () => {
         product: "sayit",
         allowed: true,
         paired: false,
-        pairing_url: "https://sayit.example/app/now/gleanit#a.b",
+        stopped: false,
         paused: false,
         last_given_ms: null,
         items: [
@@ -73,7 +73,7 @@ describe("交回 SayIt 的", () => {
     );
     expect(sayit.querySelector('[data-access="write"]')).toBeNull();
     expect(sayit.querySelector('[data-role="giving-items"]')?.textContent).toBe("「薛哥」指的是陈雪");
-    expect(sayit.querySelector("a")?.getAttribute("href")).toBe("https://sayit.example/app/now/gleanit#a.b");
+    expect(sayit.querySelector('[data-role="giving-pair"]')?.textContent).toContain("glit sayit link");
     expect(sayit.querySelector('[data-role="host-unlisted"]')).toBeNull();
   });
 });
@@ -84,6 +84,26 @@ describe("信不信得过", () => {
     expect(ui.q('[data-host="claude-code"] [data-role="vouched"]').textContent).toContain("由我们担保");
     expect(ui.all('[data-host="claude-code"] [data-role="vouched"] li')).toHaveLength(2);
     expect(ui.all('[data-host="opencode"] [data-role="host-standing"]')).toHaveLength(0);
+  });
+
+  it("满了人数也写得出凭什么担保；撤下了写原因；没用满三天没有打分按钮", async () => {
+    const api = new FakeApi();
+    api.ratings.agents = api.ratings.agents.map((agent) =>
+      agent.id === "claude-code"
+        ? { ...agent, vouched: false, on: "2027-01-02", why: ["改了接入，不再本机处理"], barrier: "用满 3 天才能打分，现在是 1 天。" }
+        : agent,
+    );
+    const ui = await mount({ api, hash: "#/hosts" });
+    const claude = ui.q('[data-host="claude-code"] [data-role="host-standing"]');
+    expect(claude.textContent).toContain("我们从 2027-01-02 起不再担保：改了接入，不再本机处理");
+    expect(claude.textContent).toContain("现在是 1 天");
+    expect(ui.all('[data-host="claude-code"] [data-action="rate"]')).toHaveLength(0);
+    const rated = new FakeApi();
+    const known = rated.ratings.agents.find((agent) => agent.rated !== null)?.rated ?? null;
+    rated.ratings.agents = rated.ratings.agents.map((agent) => ({ ...agent, rated: known }));
+    const full = await mount({ api: rated, hash: "#/hosts" });
+    expect(full.q('[data-host="claude-code"] [data-role="rated"]').textContent).toContain("86 份匿名评分");
+    expect(full.q('[data-host="claude-code"] [data-role="vouched"]').textContent).toContain("由我们担保：接入代码");
   });
 
   it("打分前看得到会送出什么；送出之前可以收回", async () => {

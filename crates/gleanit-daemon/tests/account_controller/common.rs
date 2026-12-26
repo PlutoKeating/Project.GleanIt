@@ -51,6 +51,8 @@ impl Home {
                     .unwrap_or_else(|| env!("CARGO_BIN_EXE_gleanitd").into()),
             )
             .env("GLEANIT_REFLECT", "0")
+            .env("GLEANIT_TEST_DAYS_FILE", self.0.join("test-days"))
+            .env("GLEANIT_TEST_STANDING_KEYS", standing_keys())
             .env("GLEANIT_NOTIFY", "0")
             .env_remove("GLEANIT_LEASE_WITNESS")
             .env_remove("GLEANIT_FABRIC_HUB_URL");
@@ -65,6 +67,11 @@ impl Drop for Home {
         let _ = self.cli(&["down"]);
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// 测试种子 `5a…` 算出的公钥，由 `services/gleanit-api/scripts/standing-keys.mjs` 生成。
+fn standing_keys() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/account_controller/standing-keys.json")
 }
 
 pub struct Fixture {
@@ -129,6 +136,24 @@ impl Fixture {
             "{}",
             String::from_utf8_lossy(&build.stderr)
         );
+        // 服务也带上测试用的公钥：与它的测试种子是一对。
+        let built = io_context("fixture_read_node_bundle", fs::read_to_string(&private))?;
+        let start = built
+            .find("format: \"gleanit.standing-keys.v1\"")
+            .and_then(|at| built[..at].rfind('{'))
+            .ok_or("服务里没有评分公钥表")?;
+        let end = start + built[start..].find("\n};").ok_or("评分公钥表没有结尾")? + 2;
+        let keys = io_context(
+            "fixture_read_standing_keys",
+            fs::read_to_string(standing_keys()),
+        )?;
+        io_context(
+            "fixture_write_node_bundle",
+            fs::write(
+                &private,
+                format!("{}{}{}", &built[..start], keys.trim_end(), &built[end..]),
+            ),
+        )?;
         io_context("fixture_publish_node_bundle", fs::rename(&private, &bundle))?;
         let scripts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/account_controller");
         io_context("fixture_create_bin", fs::create_dir(home.0.join("bin")))?;
