@@ -8,7 +8,7 @@ use crate::graph::{
     ActivateOptions, NodeKind, SerpentineGraph, TemporalFilter, cmp_f64_desc, cmp_utf16,
     normalize_nfkc_lower_trim,
 };
-use crate::recall::{LexicalIndex, lexical_terms, shares_enough_terms};
+use crate::recall::{LexicalIndex, RecallQuery, lexical_terms, shares_enough_terms};
 
 const ASSEMBLY_HASH_CONTEXT: &str = "quetzalcoatl/v2/ewave-assembly-v1";
 
@@ -491,6 +491,7 @@ impl ContextAssembler {
             .map(normalize_nfkc_lower_trim)
             .unwrap_or_default();
         let query_terms = lexical_terms(&norm_query);
+        let recall_query = RecallQuery::new(&norm_query);
         let muted_ids: BTreeSet<&str> = conscience
             .memories
             .iter()
@@ -565,18 +566,13 @@ impl ContextAssembler {
         }
 
         let mut lexical_index = LexicalIndex::default();
-        if !query_terms.is_empty() {
+        if !recall_query.is_empty() {
             for mem in conscience
                 .memories
                 .iter()
                 .filter(|m| m.invalid_at_ms.is_none())
             {
-                let mut searchable = mem.content.clone();
-                for extra in mem.topic.iter().chain(mem.about.iter()) {
-                    searchable.push(' ');
-                    searchable.push_str(extra);
-                }
-                lexical_index.insert(&mem.id, &searchable);
+                lexical_index.insert_memory(mem);
             }
         }
 
@@ -595,7 +591,7 @@ impl ContextAssembler {
                     let nt = normalize_nfkc_lower_trim(t);
                     !nt.is_empty() && norm_query.contains(&nt)
                 }) || normalize_nfkc_lower_trim(&mem.content).contains(&norm_query));
-            let lexical_score = lexical_index.relevance(&query_terms, &mem.id);
+            let lexical_score = lexical_index.relevance(&recall_query, &mem.id);
 
             if mem.constant || trigger_hit || lexical_score.is_some() {
                 seen_recall_ids.insert(mem.id.clone());

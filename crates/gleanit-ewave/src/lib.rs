@@ -41,4 +41,6 @@ pub use graph::{
     cf_from_vector, cmp_utf16, cosine_distance, cosine_similarity, fnv1a_utf16, hash_embed,
     hash_embed_64, lexical_jaccard, normalize_nfkc_lower_trim, normalize_vector,
 };
-pub use recall::{LexicalIndex, RecalledMemory, lexical_terms, search_memories};
+pub use recall::{
+    LexicalIndex, RecallQuery, RecalledMemory, lexical_terms, search_memories, search_memories_as,
+};

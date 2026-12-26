@@ -5,10 +5,12 @@
 //! 全部是确定性计算，不调用任何模型。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
+use aho_corasick::AhoCorasick;
 use serde::{Deserialize, Serialize};
 
-use crate::conscience::Conscience;
+use crate::conscience::{Conscience, MemoryEntry};
 use crate::graph::{cmp_f64_desc, cmp_utf16, is_ewave_cjk, normalize_nfkc_lower_trim};
 
 /// 不携带内容的拉丁功能词。
@@ -130,6 +132,12 @@ const WORK_TERMS: &[&str] = &[
     "update",
     "use",
     "write",
+    "component",
+    "loop",
+    "refactor",
+    "upgrade",
+    "升级",
+    "安全",
 ];
 
 /// 虚字。带着它们的相邻两字多半是切碎的边角（「里的」「了一」），单独命中不算数。
@@ -204,42 +212,157 @@ pub fn shares_enough_terms(query_terms: &BTreeSet<String>, text: &str) -> bool {
     matched >= 2 && matched * 3 >= query_terms.len()
 }
 
+/// 日常同义词：换了说法也认得是同一件事。一遍扫描找出文字里提到的全部说法。
+struct Synonyms {
+    scanner: Option<AhoCorasick>,
+    /// 与扫描器的编号对应：说法属于哪一组。
+    phrases: Vec<(usize, String)>,
+}
+
+static SYNONYMS: LazyLock<Synonyms> = LazyLock::new(|| {
+    let phrases: Vec<(usize, String)> = include_str!("synonyms.txt")
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .enumerate()
+        .flat_map(|(group, line)| {
+            line.split('|')
+                .map(move |phrase| (group, normalize_nfkc_lower_trim(phrase)))
+        })
+        .collect();
+    Synonyms {
+        scanner: AhoCorasick::new(phrases.iter().map(|(_, phrase)| phrase)).ok(),
+        phrases,
+    }
+});
+
+/// （已归一化的）文字里提到了哪几组同义词，以及各是用什么词提到的。拉丁文字要整词对上。
+fn concepts(text: &str) -> BTreeMap<usize, BTreeSet<String>> {
+    let mut found: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    let Some(scanner) = &SYNONYMS.scanner else {
+        return found;
+    };
+    let joined = |c: char| c.is_ascii_alphanumeric();
+    for hit in scanner.find_overlapping_iter(text) {
+        let Some((group, phrase)) = SYNONYMS.phrases.get(hit.pattern().as_usize()) else {
+            continue;
+        };
+        if phrase.is_ascii()
+            && (text[..hit.start()].chars().next_back().is_some_and(joined)
+                || text[hit.end()..].chars().next().is_some_and(joined))
+        {
+            continue;
+        }
+        found
+            .entry(*group)
+            .or_default()
+            .extend(lexical_terms(phrase));
+    }
+    found
+}
+
+/// 一句提问，切好了词，也认出了同义说法。
+#[derive(Debug, Default)]
+pub struct RecallQuery {
+    terms: BTreeSet<String>,
+    concepts: BTreeMap<usize, BTreeSet<String>>,
+}
+
+impl RecallQuery {
+    #[must_use]
+    pub fn new(text: &str) -> Self {
+        let text = normalize_nfkc_lower_trim(text);
+        Self {
+            terms: lexical_terms(&text),
+            concepts: concepts(&text),
+        }
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.terms.is_empty() && self.concepts.is_empty()
+    }
+}
+
 /// 平常说的一句话大约有多少实词；再长就是一段说明，偶然撞词的机会太多。
 const MAX_SENTENCE_TERMS: usize = 24;
 /// 只说一件事的往事大约有多少实词。
 const MAX_SINGLE_TOPIC_TERMS: usize = 48;
 
+#[derive(Debug, Default)]
+struct Document {
+    terms: BTreeSet<String>,
+    concepts: BTreeSet<usize>,
+    /// 正文自己有多少实词；「别的说法」不算长度。
+    length: usize,
+}
+
 /// 一批文档的词法索引：记录每个词出现在多少篇文档里，用来衡量稀有度。
 #[derive(Debug, Default)]
 pub struct LexicalIndex {
-    doc_terms: BTreeMap<String, BTreeSet<String>>,
+    documents: BTreeMap<String, Document>,
     doc_freq: BTreeMap<String, usize>,
+    concept_freq: BTreeMap<usize, usize>,
 }
 
 impl LexicalIndex {
     /// 登记一篇文档。同一个 `doc_id` 重复登记时以最后一次为准。
     pub fn insert(&mut self, doc_id: &str, text: &str) {
-        let terms = lexical_terms(text);
-        if let Some(previous) = self.doc_terms.insert(String::from(doc_id), terms.clone()) {
-            for term in previous {
+        self.insert_with_also(doc_id, text, &[]);
+    }
+
+    /// 登记一篇文档，连同这件事的「别的说法」。
+    pub fn insert_with_also(&mut self, doc_id: &str, text: &str, also: &[String]) {
+        let mut terms = lexical_terms(text);
+        let length = terms.len();
+        let mut searchable = normalize_nfkc_lower_trim(text);
+        for phrase in also {
+            terms.extend(lexical_terms(phrase));
+            searchable.push('\n');
+            searchable.push_str(&normalize_nfkc_lower_trim(phrase));
+        }
+        let document = Document {
+            terms,
+            concepts: concepts(&searchable).into_keys().collect(),
+            length,
+        };
+        for term in &document.terms {
+            *self.doc_freq.entry(term.clone()).or_insert(0) += 1;
+        }
+        for concept in &document.concepts {
+            *self.concept_freq.entry(*concept).or_insert(0) += 1;
+        }
+        if let Some(previous) = self.documents.insert(String::from(doc_id), document) {
+            for term in previous.terms {
                 if let Some(count) = self.doc_freq.get_mut(&term) {
                     *count = count.saturating_sub(1);
                 }
             }
+            for concept in previous.concepts {
+                if let Some(count) = self.concept_freq.get_mut(&concept) {
+                    *count = count.saturating_sub(1);
+                }
+            }
         }
-        for term in terms {
-            *self.doc_freq.entry(term).or_insert(0) += 1;
+    }
+
+    /// 登记一条往事：正文、话题、关于谁，以及它的别的说法。
+    pub fn insert_memory(&mut self, memory: &MemoryEntry) {
+        let mut searchable = memory.content.clone();
+        for extra in memory.topic.iter().chain(memory.about.iter()) {
+            searchable.push(' ');
+            searchable.push_str(extra);
         }
+        self.insert_with_also(&memory.id, &searchable, &memory.triggers);
     }
 
     #[must_use]
     pub fn len(&self) -> usize {
-        self.doc_terms.len()
+        self.documents.len()
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.doc_terms.is_empty()
+        self.documents.is_empty()
     }
 
     /// 提问与某篇文档的相关度；不相关时返回 `None`。
@@ -249,30 +372,40 @@ impl LexicalIndex {
     /// - 命中了一个少见的词（干活用语不算），而且提问是平常的一句话、这篇文档也只说一件事：
     ///   「给豆包买什么罐头」撞上「猫叫豆包，对鸡肉过敏」，靠的就是这一个词。
     ///
-    /// 分数是共同词的稀有度之和。
+    /// 换了说法的同义词也算共同的词；同一个词不重复算。分数是共同词的稀有度之和。
     #[must_use]
-    pub fn relevance(&self, query_terms: &BTreeSet<String>, doc_id: &str) -> Option<f64> {
-        let doc = self.doc_terms.get(doc_id)?;
-        let total = self.doc_terms.len().max(1);
+    pub fn relevance(&self, query: &RecallQuery, doc_id: &str) -> Option<f64> {
+        let doc = self.documents.get(doc_id)?;
+        let total = self.documents.len().max(1);
         let rare_ceiling = (total / 10).max(3);
         let mut matched = 0usize;
         let mut has_rare = false;
         let mut score = 0.0f64;
-        for term in query_terms.intersection(doc) {
-            let freq = self.doc_freq.get(term).copied().unwrap_or(1).max(1);
+        let mut hit = |freq: usize, telling: bool| {
+            let freq = freq.max(1);
             matched += 1;
-            if freq <= rare_ceiling && is_telling(term) {
-                has_rare = true;
-            }
+            has_rare |= freq <= rare_ceiling && telling;
             #[allow(clippy::cast_precision_loss)]
             {
                 score += (1.0 + (total as f64) / (freq as f64)).ln();
             }
+        };
+        for term in query.terms.intersection(&doc.terms) {
+            hit(
+                self.doc_freq.get(term).copied().unwrap_or(1),
+                is_telling(term),
+            );
         }
-        let covers_enough = matched >= 2 && matched * 3 >= query_terms.len();
+        for (concept, said_as) in &query.concepts {
+            // 用的就是同一个词，上面已经算过了。
+            if doc.concepts.contains(concept) && said_as.is_disjoint(&doc.terms) {
+                hit(self.concept_freq.get(concept).copied().unwrap_or(1), true);
+            }
+        }
+        let covers_enough = matched >= 2 && matched * 3 >= query.terms.len();
         let one_telling_word = has_rare
-            && query_terms.len() <= MAX_SENTENCE_TERMS
-            && doc.len() <= MAX_SINGLE_TOPIC_TERMS;
+            && query.terms.len() <= MAX_SENTENCE_TERMS
+            && doc.length <= MAX_SINGLE_TOPIC_TERMS;
         if covers_enough || one_telling_word {
             Some(score)
         } else {
@@ -302,47 +435,65 @@ pub struct RecalledMemory {
 /// 只看仍然成立的条目；提问里没有任何实词时返回空。全部是确定性计算。
 #[must_use]
 pub fn search_memories(conscience: &Conscience, query: &str, limit: usize) -> Vec<RecalledMemory> {
-    let norm_query = normalize_nfkc_lower_trim(query);
-    let query_terms = lexical_terms(&norm_query);
-    if norm_query.is_empty() || limit == 0 {
-        return Vec::new();
-    }
-    let mut index = LexicalIndex::default();
-    for mem in conscience
-        .memories
+    search_memories_as(conscience, &[query], limit)
+}
+
+/// 同一件事用几种问法一起查：每条往事取对得最好的那一种问法的分数。
+#[must_use]
+pub fn search_memories_as(
+    conscience: &Conscience,
+    phrasings: &[&str],
+    limit: usize,
+) -> Vec<RecalledMemory> {
+    let phrasings: Vec<(String, RecallQuery)> = phrasings
         .iter()
-        .filter(|m| m.invalid_at_ms.is_none())
-    {
-        let mut searchable = mem.content.clone();
-        for extra in mem.topic.iter().chain(mem.about.iter()) {
-            searchable.push(' ');
-            searchable.push_str(extra);
-        }
-        index.insert(&mem.id, &searchable);
+        .map(|text| normalize_nfkc_lower_trim(text))
+        .filter(|text| !text.is_empty())
+        .map(|text| {
+            let query = RecallQuery::new(&text);
+            (text, query)
+        })
+        .collect();
+    let active = || {
+        conscience
+            .memories
+            .iter()
+            .filter(|m| m.invalid_at_ms.is_none())
+    };
+    let mut index = LexicalIndex::default();
+    if !phrasings.is_empty() {
+        active().for_each(|memory| index.insert_memory(memory));
     }
     let mut found: Vec<RecalledMemory> = Vec::new();
-    for mem in conscience
-        .memories
-        .iter()
-        .filter(|m| m.invalid_at_ms.is_none())
-    {
-        let trigger_hit = mem.triggers.iter().any(|t| {
-            let nt = normalize_nfkc_lower_trim(t);
-            !nt.is_empty() && norm_query.contains(&nt)
-        }) || normalize_nfkc_lower_trim(&mem.content).contains(&norm_query);
-        let lexical = index.relevance(&query_terms, &mem.id);
-        if !trigger_hit && lexical.is_none() {
+    for memory in active() {
+        let content = normalize_nfkc_lower_trim(&memory.content);
+        let also: Vec<String> = memory
+            .triggers
+            .iter()
+            .map(|phrase| normalize_nfkc_lower_trim(phrase))
+            .filter(|phrase| !phrase.is_empty())
+            .collect();
+        let best = phrasings
+            .iter()
+            .filter_map(|(text, query)| {
+                let whole =
+                    also.iter().any(|phrase| text.contains(phrase)) || content.contains(text);
+                let lexical = index.relevance(query, &memory.id);
+                (whole || lexical.is_some())
+                    .then(|| lexical.unwrap_or(0.0) + if whole { 2.0 } else { 0.0 })
+            })
+            .max_by(f64::total_cmp);
+        let Some(best) = best else {
             continue;
-        }
-        let score = lexical.unwrap_or(0.0) + if trigger_hit { 2.0 } else { 0.0 } + mem.salience;
+        };
         found.push(RecalledMemory {
-            id: mem.id.clone(),
-            layer: String::from(mem.authority.as_str()),
-            content: mem.content.clone(),
-            valid_from_ms: mem.valid_from_ms,
-            untrusted: mem.untrusted,
-            muted: mem.muted,
-            score,
+            id: memory.id.clone(),
+            layer: String::from(memory.authority.as_str()),
+            content: memory.content.clone(),
+            valid_from_ms: memory.valid_from_ms,
+            untrusted: memory.untrusted,
+            muted: memory.muted,
+            score: best + memory.salience,
         });
     }
     found.sort_by(|a, b| cmp_f64_desc(a.score, b.score).then_with(|| cmp_utf16(&a.id, &b.id)));
@@ -352,7 +503,7 @@ pub fn search_memories(conscience: &Conscience, query: &str, limit: usize) -> Ve
 
 #[cfg(test)]
 mod tests {
-    use super::{LexicalIndex, lexical_terms};
+    use super::{LexicalIndex, RecallQuery, lexical_terms};
 
     #[test]
     fn terms_split_latin_words_and_cjk_bigrams_and_drop_function_words() {
@@ -366,6 +517,23 @@ mod tests {
     }
 
     #[test]
+    fn everyday_synonyms_meet_and_the_table_loads() {
+        assert!(super::SYNONYMS.scanner.is_some() && super::SYNONYMS.phrases.len() > 500);
+        let mut index = LexicalIndex::default();
+        index.insert("mortgage", "房贷每月十五日扣款");
+        assert!(
+            index
+                .relevance(&RecallQuery::new("按揭哪天划走"), "mortgage")
+                .is_some()
+        );
+        assert!(
+            index
+                .relevance(&RecallQuery::new("今天天气"), "mortgage")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn a_single_common_word_is_not_relevance_but_a_single_rare_word_is() {
         let mut index = LexicalIndex::default();
         for idx in 0..20 {
@@ -375,12 +543,12 @@ mod tests {
             );
         }
         index.insert("cat", "家里的猫叫栗子");
-        let common = lexical_terms("发布");
+        let common = RecallQuery::new("发布");
         assert!(
             index.relevance(&common, "d3").is_none(),
             "只共有一个到处都是的词，不算相关"
         );
-        let rare = lexical_terms("栗子几岁了");
+        let rare = RecallQuery::new("栗子几岁了");
         assert!(
             index.relevance(&rare, "cat").is_some(),
             "稀有的词单独命中就算相关"
@@ -399,7 +567,7 @@ mod tests {
         for idx in 0..12 {
             index.insert(&format!("n{idx}"), &format!("无关条目 {idx}：周末去爬山"));
         }
-        let chatter = lexical_terms("帮我把这个函数改成异步的，顺便加上日志和单元测试再提交");
+        let chatter = RecallQuery::new("帮我把这个函数改成异步的，顺便加上日志和单元测试再提交");
         assert!(
             index.relevance(&chatter, "long").is_none(),
             "一句长提问只撞上长文档里的两个词，不算相关"

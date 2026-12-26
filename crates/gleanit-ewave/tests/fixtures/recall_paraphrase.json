@@ -1,0 +1,858 @@
+{
+ "_note": "由模型独立生成：also 只看往事、不看提问；held_out 只看往事、不看 also 与同义表。全部是合成数据。 asked 只看提问、不看往事。",
+ "also": {
+  "rel-1": [
+   "上线时间",
+   "iris release",
+   "星期四发布",
+   "回归测试",
+   "发版日程",
+   "full CI gate"
+  ],
+  "rel-2": [
+   "更新日志",
+   "changelog",
+   "release notes",
+   "工单号",
+   "版本公告",
+   "ticket ID"
+  ],
+  "rel-3": [
+   "rollback",
+   "版本回滚",
+   "撤回上线",
+   "恢复旧版",
+   "线上故障",
+   "previous tag"
+  ],
+  "rel-4": [
+   "发版清单",
+   "上线检查表",
+   "运维手册",
+   "runbook",
+   "发布步骤",
+   "launch checklist"
+  ],
+  "db-1": [
+   "schema migration",
+   "staging",
+   "改表结构",
+   "线上库变更",
+   "数据库升级",
+   "试跑"
+  ],
+  "db-2": [
+   "orders table",
+   "partitioning",
+   "分表",
+   "旧数据归档",
+   "read-only",
+   "按月拆分"
+  ],
+  "db-3": [
+   "connection pool",
+   "最大连接数",
+   "数据库连接",
+   "max connections",
+   "连接数报警"
+  ],
+  "db-4": [
+   "PG 大版本升级",
+   "数据库升级",
+   "季度维护",
+   "maintenance window",
+   "PostgreSQL 更新"
+  ],
+  "pref-1": [
+   "回答风格",
+   "先说重点",
+   "TL;DR",
+   "言简意赅",
+   "别太啰嗦",
+   "concise answers"
+  ],
+  "pref-2": [
+   "饮品偏好",
+   "coffee",
+   "喝什么",
+   "white tea",
+   "忌咖啡因",
+   "饮料口味"
+  ],
+  "pref-3": [
+   "收发邮件",
+   "email",
+   "查收信件",
+   "早晨安排",
+   "inbox",
+   "作息习惯"
+  ],
+  "pref-4": [
+   "缩进风格",
+   "制表符",
+   "indentation",
+   "代码格式",
+   "whitespace",
+   "空格还是 Tab"
+  ],
+  "fam-1": [
+   "孩子练琴",
+   "piano lesson",
+   "兴趣班",
+   "闺女学琴",
+   "课外班",
+   "星期三晚"
+  ],
+  "fam-2": [
+   "妈妈过敏史",
+   "penicillin allergy",
+   "药物禁忌",
+   "抗生素",
+   "看病注意事项",
+   "老妈"
+  ],
+  "fam-3": [
+   "宠物",
+   "cat",
+   "猫咪名字",
+   "毛孩子",
+   "喵星人",
+   "pet age"
+  ],
+  "fam-4": [
+   "家庭聚会",
+   "春节团聚",
+   "过年回家",
+   "成都",
+   "Spring Festival",
+   "亲戚聚餐"
+  ],
+  "paper-1": [
+   "ablation study",
+   "补实验",
+   "对照组",
+   "第3章",
+   "control group",
+   "实验没做完"
+  ],
+  "paper-2": [
+   "reviewer 2",
+   "评审意见",
+   "返修",
+   "p 值",
+   "baseline",
+   "统计检验"
+  ],
+  "paper-3": [
+   "deadline",
+   "交稿时间",
+   "截稿日",
+   "3月15日",
+   "abstract",
+   "投稿期限"
+  ],
+  "paper-4": [
+   "相关工作",
+   "文献综述",
+   "参考文献",
+   "智能体记忆",
+   "引用综述",
+   "citation"
+  ],
+  "fit-1": [
+   "膝伤",
+   "knee injury",
+   "慢跑",
+   "跑量限制",
+   "running",
+   "腿上旧伤"
+  ],
+  "fit-2": [
+   "swimming",
+   "泳池",
+   "星期二",
+   "锻炼计划",
+   "有氧运动",
+   "1公里"
+  ],
+  "fit-3": [
+   "vitamin D",
+   "缺维D",
+   "健康检查",
+   "体检结果",
+   "日照",
+   "补钙"
+  ],
+  "fit-4": [
+   "硬拉",
+   "最大重量",
+   "力量训练",
+   "PR 纪录",
+   "举铁",
+   "健身成绩"
+  ],
+  "trip-1": [
+   "Kyoto",
+   "日本旅行",
+   "关西游",
+   "住宿安排",
+   "Arashiyama",
+   "秋季出游"
+  ],
+  "trip-2": [
+   "passport",
+   "证件过期",
+   "换护照",
+   "出境证件",
+   "续签",
+   "renewal"
+  ],
+  "trip-3": [
+   "seasickness",
+   "坐船",
+   "晕动症",
+   "ferry",
+   "晕船药",
+   "乘船恶心"
+  ],
+  "trip-4": [
+   "常旅客号",
+   "里程卡",
+   "航空会员号",
+   "密码管理器",
+   "mileage account",
+   "飞行里程"
+  ],
+  "team-1": [
+   "例会",
+   "weekly meeting",
+   "开会时间",
+   "星期一",
+   "组会",
+   "半小时"
+  ],
+  "team-2": [
+   "新同事",
+   "payment gateway",
+   "支付系统改造",
+   "refactor",
+   "新入职工程师",
+   "付款接口"
+  ],
+  "team-3": [
+   "code review",
+   "PR 审批",
+   "合并规则",
+   "approval",
+   "代码审查",
+   "merge"
+  ],
+  "team-4": [
+   "值班轮换",
+   "oncall",
+   "星期二中午",
+   "轮值",
+   "交接班",
+   "谁值班"
+  ],
+  "fin-1": [
+   "mortgage",
+   "还贷",
+   "月供",
+   "自动扣费",
+   "房屋贷款",
+   "15号还款"
+  ],
+  "fin-2": [
+   "报税",
+   "tax return",
+   "个人所得税",
+   "退税",
+   "补税",
+   "年度申报"
+  ],
+  "fin-3": [
+   "赡养费",
+   "给爸妈打钱",
+   "孝敬父母",
+   "家用",
+   "每三个月",
+   "汇款"
+  ],
+  "fin-4": [
+   "应急基金",
+   "备用金",
+   "存款目标",
+   "半年开销",
+   "rainy day fund",
+   "储蓄"
+  ],
+  "tool-1": [
+   "包管理器",
+   "package manager",
+   "装依赖",
+   "node_modules",
+   "yarn",
+   "安装包"
+  ],
+  "tool-2": [
+   "deploy",
+   "VPN",
+   "docker pull 失败",
+   "上线脚本",
+   "image registry",
+   "公司网络"
+  ],
+  "tool-3": [
+   "代码风格",
+   "formatter",
+   "prettier",
+   "code style",
+   "lint 规则",
+   "排版规范"
+  ],
+  "tool-4": [
+   "命令别名",
+   "终端配置",
+   "zsh 配置",
+   "命令行快捷方式",
+   "每周同步",
+   "bashrc"
+  ],
+  "read-1": [
+   "systems thinking",
+   "在看的书",
+   "阅读进度",
+   "feedback loop",
+   "第6章",
+   "最近读什么"
+  ],
+  "read-2": [
+   "e-book",
+   "Kindle",
+   "实体书",
+   "纸书",
+   "阅读偏好",
+   "paper books"
+  ],
+  "read-3": [
+   "book notes",
+   "读后感",
+   "笔记分类",
+   "按题材整理",
+   "摘抄",
+   "知识整理"
+  ],
+  "read-4": [
+   "读书会",
+   "月末聚会",
+   "共读活动",
+   "最后一个星期天",
+   "reading group"
+  ],
+  "hw-1": [
+   "GPU",
+   "噪音大",
+   "二手显卡",
+   "散热",
+   "台式电脑",
+   "graphics card"
+  ],
+  "hw-2": [
+   "battery health",
+   "换电池",
+   "续航差",
+   "手提电脑",
+   "laptop",
+   "电池老化"
+  ],
+  "hw-3": [
+   "router",
+   "OpenWrt",
+   "刷机",
+   "port forwarding",
+   "家庭网络",
+   "端口映射"
+  ],
+  "hw-4": [
+   "家用服务器",
+   "自动备份",
+   "移动硬盘",
+   "凌晨两点",
+   "NAS",
+   "nightly backup"
+  ]
+ },
+ "held_out": {
+  "rel-1": "咱们那个新版本一般星期几对外上线，之前得过哪些检查？",
+  "rel-2": "写更新公告的时候，口吻该面向谁，哪些东西别放进去？",
+  "rel-3": "刚上线没多久数据就不对劲，该怎么办？",
+  "rel-4": "Where can I find the list of things to tick off before we ship?",
+  "db-1": "要改线上的表结构，直接动手行吗？",
+  "db-2": "去年的购买记录还能改吗？",
+  "db-3": "同时连到库里的数量最多能开多少才不会报警？",
+  "db-4": "When do we move our database to the next big version?",
+  "pref-1": "给我汇报的时候，怎么组织内容我最爱看？",
+  "pref-2": "三点多想给我带杯饮料，买什么合适？",
+  "pref-3": "我一般什么时候看信箱、回信？",
+  "pref-4": "Which kind of indentation do I like, and where does the exception apply?",
+  "fam-1": "孩子学琴是哪天、几点开始？",
+  "fam-2": "带我妈去看病，有什么药是她不能用的？",
+  "fam-3": "我养的那只小毛球叫什么，多大了？",
+  "fam-4": "When and where are all my relatives getting together?",
+  "paper-1": "我写的那篇东西里，还有哪些实验没补齐？",
+  "paper-2": "评审那边第二位提了什么意见？",
+  "paper-3": "稿子最晚哪天得交上去？",
+  "paper-4": "Which earlier publication do I absolutely have to reference in my manuscript?",
+  "fit-1": "我慢跑一趟最多能跑多远，为什么要控制？",
+  "fit-2": "我一周哪几天下水，每回游多远？",
+  "fit-3": "上次去医院检查，查出我身体缺什么？",
+  "fit-4": "What's the heaviest weight I've ever pulled off the floor?",
+  "trip-1": "秋天去日本那趟，我订在哪一带落脚，哪天去看竹林？",
+  "trip-2": "我的出国证件还能用多久，要不要重新办？",
+  "trip-3": "坐船之前我得做什么准备，免得难受？",
+  "trip-4": "Where did I save my airline loyalty ID?",
+  "team-1": "大家每星期碰头是什么时候，要开多久？",
+  "team-2": "刚入职的那位工程师手上在忙什么？",
+  "team-3": "我提交的代码要谁点头才能进主干？",
+  "team-4": "When does the pager get handed to the next person?",
+  "fin-1": "银行哪天来划走买房贷的钱？",
+  "fin-2": "去年的税最晚什么时候得办好？",
+  "fin-3": "我多久给爸妈打一回钱？",
+  "fin-4": "How much money should I set aside for a rainy day?",
+  "tool-1": "这个项目装包该用哪个命令？",
+  "tool-2": "上线时镜像老是下载失败，是不是漏了哪一步？",
+  "tool-3": "代码排版能按我自己的喜好来吗？",
+  "tool-4": "Where do I store my command-line shortcuts, and how often do they get updated across machines?",
+  "read-1": "我最近在看什么书，看到哪儿了？",
+  "read-2": "想送我一本大部头，买 Kindle 版还是实体的？",
+  "read-3": "我看书时记下的那些心得是怎么分类整理的？",
+  "read-4": "Which day do we get together to talk about what we've been reading?",
+  "hw-1": "我那台主机一玩大型游戏就嗡嗡响，是怎么回事？",
+  "hw-2": "我随身带的那台电脑为什么打算换掉，什么时候换？",
+  "hw-3": "我家上网那个盒子装的是什么系统，对外开放的设置写在哪儿了？",
+  "hw-4": "When do my files at the house get copied somewhere safe, and where do they go?"
+ },
+ "asked": {
+  "我们什么时候上线新版本": [
+   "发布日期",
+   "release date",
+   "上线时间",
+   "发版计划",
+   "launch schedule"
+  ],
+  "改表结构之前有什么规矩": [
+   "数据库迁移规范",
+   "schema migration",
+   "先备份",
+   "migration 审核",
+   "DDL 变更流程"
+  ],
+  "汇报时我希望怎么组织内容": [
+   "汇报格式偏好",
+   "结论先行",
+   "先说结论再说细节",
+   "report style",
+   "bullet points 摘要"
+  ],
+  "妈妈看病要注意什么": [
+   "母亲就医",
+   "药物过敏",
+   "青霉素过敏",
+   "妈妈病史",
+   "mom doctor appointment"
+  ],
+  "稿子最晚哪天交": [
+   "论文截稿日期",
+   "submission deadline",
+   "投稿截止",
+   "camera-ready",
+   "交稿时间"
+  ],
+  "我的腿有什么毛病": [
+   "膝盖伤",
+   "knee injury",
+   "髂胫束综合征",
+   "跑步膝",
+   "腿部旧伤"
+  ],
+  "出国证件还能用多久": [
+   "护照有效期",
+   "passport expiry",
+   "护照到期",
+   "换发护照",
+   "签证有效期"
+  ],
+  "例会安排有什么变化": [
+   "周会改期",
+   "weekly meeting rescheduled",
+   "例会时间调整",
+   "站会 standup",
+   "会议改到"
+  ],
+  "按揭的钱什么时候划走": [
+   "房贷扣款日",
+   "mortgage payment date",
+   "月供",
+   "自动扣款",
+   "还款日"
+  ],
+  "装包应该用哪个命令": [
+   "包管理器",
+   "pnpm install",
+   "不要用 npm",
+   "uv pip",
+   "package manager"
+  ],
+  "我看小说用什么载体": [
+   "Kindle",
+   "电子书",
+   "小说看电子版",
+   "纸质书",
+   "reading preference fiction"
+  ],
+  "那台旧电脑为什么这么响": [
+   "台式机风扇噪音",
+   "fan noise",
+   "显卡风扇",
+   "散热清灰",
+   "旧电脑噪声"
+  ],
+  "咱们那个新版本一般星期几对外上线，之前得过哪些检查？": [
+   "发布日 周二",
+   "release day",
+   "发版前检查",
+   "CI 通过",
+   "staging 冒烟测试"
+  ],
+  "写更新公告的时候，口吻该面向谁，哪些东西别放进去？": [
+   "release notes 写法",
+   "changelog 风格",
+   "面向用户",
+   "不写内部工单号",
+   "发布说明语气"
+  ],
+  "刚上线没多久数据就不对劲，该怎么办？": [
+   "回滚流程",
+   "rollback",
+   "错误率升高",
+   "发布后监控指标异常",
+   "hotfix"
+  ],
+  "Where can I find the list of things to tick off before we ship?": [
+   "release checklist",
+   "发布清单",
+   "上线检查表",
+   "deploy checklist",
+   "发版文档位置"
+  ],
+  "要改线上的表结构，直接动手行吗？": [
+   "生产库 schema 变更",
+   "production migration",
+   "禁止直接改线上库",
+   "迁移脚本 review",
+   "ALTER TABLE"
+  ],
+  "去年的购买记录还能改吗？": [
+   "历史订单只读",
+   "orders 归档",
+   "archived orders",
+   "订单表分区",
+   "read-only 订单数据"
+  ],
+  "同时连到库里的数量最多能开多少才不会报警？": [
+   "数据库连接数上限",
+   "connection pool",
+   "max_connections",
+   "连接池大小",
+   "连接数告警阈值"
+  ],
+  "When do we move our database to the next big version?": [
+   "Postgres 升级",
+   "PostgreSQL major version upgrade",
+   "数据库大版本升级",
+   "database upgrade date",
+   "升级维护窗口"
+  ],
+  "给我汇报的时候，怎么组织内容我最爱看？": [
+   "结论先行",
+   "汇报格式偏好",
+   "先给结论再给理由",
+   "summary first",
+   "简短要点"
+  ],
+  "三点多想给我带杯饮料，买什么合适？": [
+   "下午咖啡",
+   "低因咖啡 decaf",
+   "咖啡因限制",
+   "燕麦拿铁",
+   "下午不喝咖啡"
+  ],
+  "我一般什么时候看信箱、回信？": [
+   "处理邮件时间",
+   "email 时段",
+   "收件箱 inbox",
+   "批量回邮件",
+   "每天查邮件两次"
+  ],
+  "Which kind of indentation do I like, and where does the exception apply?": [
+   "缩进偏好",
+   "tabs vs spaces",
+   "tab 缩进",
+   "Python 四个空格",
+   "indentation Makefile YAML"
+  ],
+  "孩子学琴是哪天、几点开始？": [
+   "钢琴课",
+   "piano lesson",
+   "女儿钢琴课时间",
+   "儿子练琴",
+   "小提琴课"
+  ],
+  "带我妈去看病，有什么药是她不能用的？": [
+   "母亲药物过敏",
+   "青霉素过敏",
+   "penicillin allergy",
+   "妈妈禁用药",
+   "头孢 阿司匹林 过敏"
+  ],
+  "我养的那只小毛球叫什么，多大了？": [
+   "猫的名字",
+   "宠物 猫 岁",
+   "cat name age",
+   "仓鼠",
+   "小狗 宠物"
+  ],
+  "When and where are all my relatives getting together?": [
+   "家庭聚会",
+   "family reunion",
+   "亲戚团聚",
+   "家族聚餐地点",
+   "春节团圆"
+  ],
+  "我写的那篇东西里，还有哪些实验没补齐？": [
+   "论文消融实验",
+   "ablation study",
+   "待补实验",
+   "missing experiments",
+   "baseline 对比未完成"
+  ],
+  "评审那边第二位提了什么意见？": [
+   "审稿人2",
+   "Reviewer 2",
+   "审稿意见",
+   "reviewer comments",
+   "rebuttal"
+  ],
+  "稿子最晚哪天得交上去？": [
+   "论文截稿日期",
+   "submission deadline",
+   "投稿截止日",
+   "paper due date",
+   "会议 deadline"
+  ],
+  "Which earlier publication do I absolutely have to reference in my manuscript?": [
+   "必引论文",
+   "must cite",
+   "related work 引用",
+   "参考文献",
+   "key citation paper"
+  ],
+  "我慢跑一趟最多能跑多远，为什么要控制？": [
+   "跑步距离上限",
+   "膝盖伤 跑步",
+   "running max km",
+   "跑量控制",
+   "knee pain 5公里"
+  ],
+  "我一周哪几天下水，每回游多远？": [
+   "游泳 每周",
+   "swimming schedule",
+   "游泳距离 米",
+   "泳池 周二周四",
+   "swim laps"
+  ],
+  "上次去医院检查，查出我身体缺什么？": [
+   "体检结果",
+   "维生素D缺乏",
+   "vitamin D deficiency",
+   "缺铁 贫血",
+   "血检报告"
+  ],
+  "What's the heaviest weight I've ever pulled off the floor?": [
+   "deadlift PR",
+   "硬拉最好成绩",
+   "硬拉 公斤",
+   "deadlift max",
+   "力量训练纪录"
+  ],
+  "秋天去日本那趟，我订在哪一带落脚，哪天去看竹林？": [
+   "京都行程",
+   "Kyoto hotel",
+   "岚山竹林",
+   "Arashiyama",
+   "日本旅行 住宿 11月"
+  ],
+  "我的出国证件还能用多久，要不要重新办？": [
+   "护照到期",
+   "passport expiry",
+   "护照有效期",
+   "换护照",
+   "passport renewal"
+  ],
+  "坐船之前我得做什么准备，免得难受？": [
+   "晕船药",
+   "seasickness",
+   "晕船",
+   "motion sickness 药",
+   "渡轮 提前吃药"
+  ],
+  "Where did I save my airline loyalty ID?": [
+   "常旅客号",
+   "frequent flyer number",
+   "里程卡号",
+   "航空会员号",
+   "密码管理器 1Password"
+  ],
+  "大家每星期碰头是什么时候，要开多久？": [
+   "周会时间",
+   "weekly sync",
+   "团队例会",
+   "会议时长 30分钟",
+   "team meeting"
+  ],
+  "刚入职的那位工程师手上在忙什么？": [
+   "新同事",
+   "新入职工程师",
+   "new hire",
+   "onboarding 任务",
+   "新人负责的项目"
+  ],
+  "我提交的代码要谁点头才能进主干？": [
+   "代码审查",
+   "PR approval",
+   "code review 审批人",
+   "合并到 main",
+   "CODEOWNERS"
+  ],
+  "When does the pager get handed to the next person?": [
+   "on-call 轮换",
+   "oncall rotation",
+   "值班交接",
+   "PagerDuty handoff",
+   "值班换班时间"
+  ],
+  "银行哪天来划走买房贷的钱？": [
+   "房贷扣款日",
+   "mortgage autopay",
+   "月供 每月几号",
+   "按揭还款",
+   "自动扣款账户"
+  ],
+  "去年的税最晚什么时候得办好？": [
+   "报税截止日",
+   "tax filing deadline",
+   "个税汇算清缴",
+   "tax return",
+   "申报纳税"
+  ],
+  "我多久给爸妈打一回钱？": [
+   "给父母转账",
+   "每月汇款",
+   "父母生活费",
+   "transfer to parents",
+   "赡养费 定期转账"
+  ],
+  "How much money should I set aside for a rainy day?": [
+   "应急基金",
+   "emergency fund",
+   "备用金",
+   "几个月生活费",
+   "储蓄目标 savings"
+  ],
+  "这个项目装包该用哪个命令？": [
+   "包管理器",
+   "pnpm install",
+   "用 pnpm 不用 npm",
+   "uv sync",
+   "依赖安装命令"
+  ],
+  "上线时镜像老是下载失败，是不是漏了哪一步？": [
+   "ImagePullBackOff",
+   "镜像仓库登录",
+   "docker login registry",
+   "imagePullSecret",
+   "部署拉取镜像失败"
+  ],
+  "代码排版能按我自己的喜好来吗？": [
+   "代码格式化",
+   "Prettier",
+   "formatter 统一配置",
+   "black ruff",
+   "lint 规则 不要手动改格式"
+  ],
+  "Where do I store my command-line shortcuts, and how often do they get updated across machines?": [
+   "dotfiles",
+   "shell aliases",
+   "别名 zshrc",
+   "dotfiles 仓库同步",
+   "chezmoi stow"
+  ],
+  "我最近在看什么书，看到哪儿了？": [
+   "正在读的书",
+   "currently reading",
+   "阅读进度",
+   "读到第几章",
+   "在读书目"
+  ],
+  "想送我一本大部头，买 Kindle 版还是实体的？": [
+   "纸质书偏好",
+   "实体书",
+   "大部头 纸质版",
+   "Kindle 小说",
+   "physical books for long nonfiction"
+  ],
+  "我看书时记下的那些心得是怎么分类整理的？": [
+   "读书笔记",
+   "book notes",
+   "Obsidian 标签",
+   "笔记按主题整理",
+   "reading notes 分类"
+  ],
+  "Which day do we get together to talk about what we've been reading?": [
+   "读书会",
+   "book club",
+   "读书会时间",
+   "book club meeting day",
+   "每月读书讨论"
+  ],
+  "我那台主机一玩大型游戏就嗡嗡响，是怎么回事？": [
+   "显卡风扇噪音",
+   "GPU fan noise",
+   "台式机游戏时噪声",
+   "coil whine 电感啸叫",
+   "风扇曲线 散热"
+  ],
+  "我随身带的那台电脑为什么打算换掉，什么时候换？": [
+   "笔记本电脑更换",
+   "laptop replacement",
+   "电池老化",
+   "换新 MacBook",
+   "laptop battery 续航"
+  ],
+  "我家上网那个盒子装的是什么系统，对外开放的设置写在哪儿了？": [
+   "路由器 OpenWrt",
+   "router firmware",
+   "端口转发",
+   "port forwarding 配置",
+   "防火墙规则文档"
+  ],
+  "When do my files at the house get copied somewhere safe, and where do they go?": [
+   "家庭备份",
+   "NAS backup",
+   "每晚备份时间",
+   "异地备份 offsite",
+   "restic Backblaze"
+  ]
+ }
+}

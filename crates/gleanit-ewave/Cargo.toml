@@ -11,6 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+aho-corasick = { workspace = true }
 blake3 = { workspace = true }
 ed25519-dalek = { workspace = true }
 gleanit-crypto = { workspace = true }

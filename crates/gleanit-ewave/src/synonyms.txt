@@ -1,0 +1,169 @@
+# 日常同义词：一行一组，竖线隔开，组内可以互换。只收能单独说明在聊哪件事的词。
+妈妈|母亲|老妈|mom|mother
+爸爸|父亲|老爸|dad|father
+爷爷|祖父|grandpa|grandfather
+奶奶|祖母|grandma|grandmother
+外公|姥爷|maternal grandfather
+外婆|姥姥|maternal grandmother
+老婆|妻子|太太|媳妇|wife
+老公|丈夫|先生|husband
+男朋友|男友|boyfriend
+女朋友|女友|girlfriend
+爸妈|父母|双亲|parents
+小孩|孩子|娃娃|kid|child
+室友|舍友|合租人|roommate|flatmate
+猫咪|小猫|喵星人|cat|kitty
+狗狗|小狗|汪星人|dog|puppy
+宠物医院|动物医院|兽医|vet|animal hospital
+猫砂|猫沙|cat litter|kitty litter
+遛狗|带狗散步|walk the dog|dog walking
+绝育|结扎|neuter|spay
+看病|就诊|就医|看医生|see a doctor
+挂号|预约门诊|预约医生|doctor's appointment
+体检|身体检查|健康检查|checkup|physical exam
+感冒|着凉|伤风|common cold|caught a cold
+发烧|发热|体温偏高|fever
+头疼|头痛|偏头痛|headache|migraine
+肚子疼|腹痛|胃疼|stomachache|stomach pain
+拉肚子|腹泻|闹肚子|diarrhea
+过敏|过敏反应|allergy|allergic reaction
+牙医|牙科|看牙|dentist|dental
+打疫苗|接种疫苗|预防针|vaccination|vaccine shot
+吃药|服药|用药|take medicine|medication
+腰疼|腰痛|背痛|back pain|backache
+近视|视力下降|nearsighted|myopia
+早餐|早饭|早点|breakfast
+午餐|午饭|中饭|lunch
+晚餐|晚饭|dinner|supper
+外卖|叫餐|点外卖|takeout|food delivery
+下馆子|外出就餐|在外面吃|eat out|dine out
+做饭|下厨|烧菜|cooking|cook a meal
+餐厅|饭店|饭馆|restaurant
+忌口|饮食禁忌|不能吃的|dietary restriction
+吃素|素食|素食主义|vegetarian
+减肥|减重|瘦身|lose weight|weight loss
+奶茶|珍珠奶茶|波霸奶茶|bubble tea|boba
+跑步|慢跑|晨跑|running|jogging
+健身房|健身中心|gym|fitness center
+力量训练|举铁|撸铁|strength training|weightlifting
+骑车|骑行|骑自行车|cycling|bike ride
+爬山|登山|徒步|hiking
+失眠|睡不着|睡不好|insomnia|can't sleep
+熬夜|晚睡|通宵|stay up late|all-nighter
+早起|起得早|wake up early|get up early
+午睡|午休|小睡|nap|siesta
+闹钟|起床铃|alarm clock|wake-up alarm
+春节|过年|农历新年|Chinese New Year|Spring Festival
+中秋节|中秋|月饼节|Mid-Autumn Festival|Moon Festival
+元旦|新年第一天|New Year's Day
+圣诞节|圣诞|Christmas|Xmas
+国庆节|十一假期|国庆长假|National Day
+情人节|二月十四|Valentine's Day
+生日|诞辰|过生日|birthday
+纪念日|周年纪念|周年|anniversary
+考试|测验|测试卷|exam|quiz
+期末考试|期末考|期末|final exam|finals
+复习|温习|备考|review for exam|exam prep
+作业|功课|课后练习|homework|assignment
+挂科|不及格|没考过|fail a course|flunk
+成绩单|成绩报告|transcript|report card
+奖学金|助学金|scholarship|stipend
+导师|指导老师|指导教授|advisor|supervisor
+毕业论文|学位论文|毕设|thesis|dissertation
+初稿|草稿|底稿|draft|first draft
+投稿|交稿|提交论文|submit a paper|paper submission
+审稿意见|审稿人意见|评审意见|reviewer comments|referee report
+退稿|拒稿|论文被拒|paper rejected|rejection letter
+参考文献|引用文献|references|bibliography
+开会|会议|碰头会|meeting
+站会|每日站会|早会|standup|daily scrum
+会议纪要|会议记录|meeting notes|meeting minutes
+一对一|单独面谈|1:1|one-on-one
+视频会议|线上会议|远程会议|video call|video conference
+同事|同僚|coworker|colleague
+老板|上司|领导|boss|manager
+实习生|实习|intern|internship
+人事|人力资源|human resources|HR
+离职|辞职|跳槽|resign|quit my job
+面试|求职面谈|job interview|interview
+升职|晋升|提拔|promotion|get promoted
+值班|轮值|当班|on-call|on duty
+排班|班表|轮班表|shift schedule|roster
+调班|换班|swap shifts|shift swap
+请假|休假|年假|time off|take leave
+加班|超时工作|overtime|work late
+上线|发布|部署|deploy|release|go live
+回滚|回退|撤回发布|rollback|revert
+线上故障|生产事故|宕机|outage|production incident
+灰度发布|金丝雀发布|canary release|gradual rollout
+数据库|资料库|database|DB
+数据迁移|迁库|数据库迁移|data migration|database migration
+慢查询|查询太慢|slow query|slow SQL
+服务器|主机|云主机|server
+代码评审|代码审查|code review|PR review
+合并请求|拉取请求|pull request|merge request
+合并冲突|代码冲突|merge conflict
+依赖包|第三方库|依赖项|dependency|third-party package
+安装失败|装不上|install failed|installation error
+版本冲突|依赖冲突|version conflict|dependency conflict
+命令行|终端|控制台|terminal|command line|CLI
+环境变量|env var|environment variable
+笔记本电脑|笔电|手提电脑|laptop|notebook computer
+显示器|显示屏|外接屏幕|monitor|external display
+键盘|机械键盘|keyboard|mechanical keyboard
+耳机|耳麦|headphones|headset|earbuds
+死机|卡死|电脑没反应|freeze|computer hang
+手机|移动电话|智能手机|cell phone|smartphone
+充电器|充电头|电源适配器|charger|power adapter
+手机号|电话号码|联系电话|phone number|mobile number
+无线网|无线网络|WiFi|wireless network
+断网|没网|连不上网|no internet|network down
+工资|薪水|薪资|salary|paycheck
+贷款|借款|loan|borrow money
+房贷|按揭|住房贷款|mortgage|home loan
+信用卡账单|信用卡还款|credit card bill|credit card payment
+报销|费用报销|reimbursement|expense claim
+报税|税务申报|申报个税|file taxes|tax return
+退税|税款退还|tax refund
+保险理赔|理赔|保险索赔|insurance claim
+医疗保险|医保|健康保险|health insurance|medical insurance
+租房|租公寓|rent an apartment|apartment rental
+房东|业主|landlord
+房租|租金|月租|rent payment|monthly rent
+押金|保证金|租房押金|security deposit
+买房|购房|置业|buy a house|home purchase
+搬家|搬迁|乔迁|moving house|relocate
+地铁|轨道交通|捷运|subway|metro
+打车|叫车|网约车|take a taxi|ride-hailing
+堵车|塞车|交通拥堵|traffic jam
+高铁|动车|高速列车|high-speed rail|bullet train
+机票|飞机票|航班预订|plane ticket|flight ticket
+酒店|宾馆|旅馆|hotel
+旅行|旅游|出游|trip|travel
+护照|旅行证件|passport
+签证|入境许可|visa
+身份证|身份证件|ID card|identity card
+驾照|驾驶证|driver's license|driving licence
+看书|读书|阅读|reading|read a book
+电子书|电子图书|ebook|e-book
+歌单|播放列表|playlist
+演唱会|音乐会|现场演出|concert|live show
+电影|影片|片子|movie|film
+电视剧|连续剧|剧集|TV series|TV show
+下雨|降雨|雨天|rain|rainy
+天气预报|气象预报|weather forecast
+降温|变冷|寒潮|cold snap|temperature drop
+网购|网上购物|线上购物|online shopping
+快递|包裹|邮包|package|parcel
+退货|退换货|退回商品|return an item|product return
+约会|相亲|dating|go on a date
+见面|碰面|会面|meet up|get together
+放鸽子|爽约|失约|stand someone up|no-show
+截止日期|截止时间|最后期限|deadline|due date
+延期|推迟|延后|postpone|push back
+备份|备份副本|数据备份|backup
+恢复数据|数据恢复|找回数据|data recovery|restore from backup
+密码|口令|登录密码|password|passcode
+忘记密码|重置密码|找回密码|forgot password|reset password
+两步验证|双重验证|二次验证|two-factor authentication|2FA
+账号|账户|帐号|account|user account

@@ -323,7 +323,8 @@ fn blocked(text: &str, start: usize, end: usize, boundary: Boundary) -> bool {
         Boundary::Digit => c.is_ascii_digit(),
         Boundary::Word => c.is_ascii_alphanumeric() || c == '_',
     };
-    text[..start].chars().next_back().is_some_and(bad) || text[end..].chars().next().is_some_and(bad)
+    text[..start].chars().next_back().is_some_and(bad)
+        || text[end..].chars().next().is_some_and(bad)
 }
 
 /// 占下一段；与已经占下的重叠就不要。

@@ -7,7 +7,7 @@
 //! 2. **主动查**：模型用一句话去查，目标排在第几。
 //!
 //! 提问分三类，难度递增：和往事用了同样的词、只共用一个关键词、完全换了说法（没有共同的实词）。
-//! 第三类是按词匹配的召回做不到的；把它量出来，是为了决定要不要引入本机语义向量。
+//! 第三类靠同义表和每条往事的「别的说法」，单独一份报告。
 //!
 //! 全部是合成数据，全部是确定性计算。生成报告：
 //!
@@ -25,13 +25,13 @@ use std::path::PathBuf;
 use gleanit_ewave::{
     AssemblyRequest, Authority, BudgetProfile, Conscience, ContextAssembler, FocusConfig,
     GraphOptions, InjectionSurface, MemoryEntry, MemoryKind, Mutability, ObserveOptions,
-    ProtectedDirective, ProvenanceRecord, SerpentineGraph, search_memories,
+    ProtectedDirective, ProvenanceRecord, SerpentineGraph, search_memories, search_memories_as,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 const BASE_MS: u64 = 1_795_400_000_000;
-const REPORT_DATE: &str = "2026-12-24";
+const REPORT_DATE: &str = "2026-12-26";
 
 /// 往事：编号与正文。每个话题四条，话题之间互不相干。
 const MEMORIES: &[(&str, &str)] = &[
@@ -213,7 +213,7 @@ const HELD_OUT_SILENT: &[&str] = &[
     "make the header sticky and fix the overflow on mobile",
 ];
 
-/// 难度三：完全换了说法，没有共同的实词。按词匹配做不到，量出来留作基线。
+/// 难度三：完全换了说法，没有共同的实词。
 const PARAPHRASE: &[(&str, &str)] = &[
     ("我们什么时候上线新版本", "rel-1"),
     ("改表结构之前有什么规矩", "db-1"),
@@ -444,7 +444,7 @@ fn render_report(
     );
     let _ = writeln!(
         out,
-        "- 完全换了说法时基本带不进来（{}）。这是按词匹配的上限，不是缺陷修得掉的。",
+        "- 完全换了说法、往事又没有写过「别的说法」时，带进来的少（{}）。写过以后的数字见同一天的 `recall-paraphrase` 报告。",
         percent(paraphrase.injected_rate())
     );
     let _ = writeln!(
@@ -594,5 +594,123 @@ fn recall_baseline_holds_and_the_report_is_reproducible() -> TestResult {
         same.mean_injected() <= 3.0 && keyword.mean_injected() <= 3.0,
         "带入要克制：平均不超过三条"
     );
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct Paraphrased {
+    also: BTreeMap<String, Vec<String>>,
+    held_out: BTreeMap<String, String>,
+    asked: BTreeMap<String, Vec<String>>,
+}
+
+/// 换说法：48 句独立生成的提问（出题的看不到「别的说法」，也看不到同义表），
+/// 分别量「往事没有别的说法」与「回想时写过别的说法」两种情形。
+#[test]
+fn paraphrased_questions_find_their_memory() -> TestResult {
+    let fixture: Paraphrased =
+        serde_json::from_str(include_str!("fixtures/recall_paraphrase.json"))?;
+    let held_out: Vec<(&str, &str)> = fixture
+        .held_out
+        .iter()
+        .map(|(id, query)| (query.as_str(), id.as_str()))
+        .collect();
+    let (mut conscience, graph) = build_sea()?;
+    let quiet = |conscience: &Conscience| -> Result<usize, Box<dyn Error>> {
+        let mut silent = 0;
+        for query in UNRELATED.iter().chain(HELD_OUT_SILENT) {
+            let injected = inject(conscience, &graph, query)?;
+            if injected.is_empty() {
+                silent += 1;
+            } else {
+                println!("无关句带了：{query} → {}", injected.join("、"));
+            }
+        }
+        Ok(silent)
+    };
+    let mut lines = Vec::new();
+    let mut measured = Vec::new();
+    for with_also in [false, true] {
+        if with_also {
+            for memory in &mut conscience.memories {
+                memory.triggers = fixture.also.get(&memory.id).cloned().unwrap_or_default();
+            }
+        }
+        let known = evaluate(&conscience, &graph, PARAPHRASE)?;
+        let fresh = evaluate(&conscience, &graph, &held_out)?;
+        let same = evaluate(&conscience, &graph, SAME_WORDS)?;
+        let silent = quiet(&conscience)?;
+        for (name, result) in [("原有 12 句", &known), ("留出 48 句", &fresh)] {
+            lines.push(format!(
+                "| {} | {name} | {} | {:.1} | {} | {} | {:.2} |",
+                if with_also {
+                    "写过别的说法"
+                } else {
+                    "没有别的说法"
+                },
+                percent(result.injected_rate()),
+                result.mean_injected(),
+                percent(result.top1_rate()),
+                percent(result.top5_rate()),
+                result.mrr()
+            ));
+        }
+        println!("漏掉的：{:?}", fresh.misses);
+        // 主动查时，模型一次给出几种问法。
+        let mut top5 = 0;
+        for (query, target) in PARAPHRASE.iter().chain(&held_out) {
+            let also = fixture.asked.get(*query).ok_or("缺少问法")?;
+            let phrasings: Vec<&str> = std::iter::once(*query)
+                .chain(also.iter().map(String::as_str))
+                .collect();
+            let ranked = search_memories_as(&conscience, &phrasings, 5);
+            top5 += usize::from(ranked.iter().any(|item| item.id == *target));
+        }
+        measured.push((fresh, same, silent, top5));
+    }
+    let quiet_total = UNRELATED.len() + HELD_OUT_SILENT.len();
+    let mut report = format!(
+        "# 换说法的召回（{REPORT_DATE}）\n\n\
+         48 条合成往事。「别的说法」与留出提问由模型分两次独立生成，互相看不到；同义表也是单独生成的。量的时候不调用模型。\n\n\
+         | 往事 | 提问 | 自动带入命中 | 平均带入条数 | 主动查排第一 | 主动查前五 | MRR |\n|---|---|---|---|---|---|---|\n{}\n",
+        lines.join("\n")
+    );
+    for (label, index) in [("没有别的说法", 0), ("写过别的说法", 1)] {
+        let _ = writeln!(
+            report,
+            "\n{label}时，无关提问 {quiet_total} 句里 {} 句保持安静。",
+            measured[index].2
+        );
+        let _ = writeln!(
+            report,
+            "主动查时给出几种问法：{} 句里 {} 句的目标在前五。",
+            PARAPHRASE.len() + held_out.len(),
+            measured[index].3
+        );
+    }
+    let _ = writeln!(
+        report,
+        "\n## 复现\n\n```bash\nRECALL_EVAL_REPORT_DIR=docs/bench \\\n  cargo test -p gleanit-ewave --test recall_eval -- --nocapture\n```"
+    );
+    println!("{report}");
+    if let Some(dir) = std::env::var_os("RECALL_EVAL_REPORT_DIR") {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(PathBuf::from(dir));
+        fs::create_dir_all(&dir)?;
+        fs::write(
+            dir.join(format!("recall-paraphrase-{REPORT_DATE}.md")),
+            &report,
+        )?;
+    }
+    let (bare_fresh, bare_same, bare_silent, _) = &measured[0];
+    let (fresh, same, silent, asked_top5) = &measured[1];
+    assert!(
+        bare_fresh.injected_rate() >= 0.18 && fresh.injected_rate() >= 0.5,
+        "换说法的召回退步了"
+    );
+    assert!(bare_same.injected_rate() >= 0.85 && same.injected_rate() >= 0.85);
+    assert!(*bare_silent >= 27 && *silent >= 26, "无关的句子变吵了");
+    assert!(*asked_top5 >= 45, "主动查退步了：{asked_top5}");
     Ok(())
 }

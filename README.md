@@ -70,7 +70,7 @@ glit doctor     # 看每个编程工具接得通不通
 
 某个目录永远不想被记录，就在里面放一个名为 `.gleanit-off-record` 的空文件，子目录也一起生效。
 
-目前找往事靠的是相同的词。完全换一种说法，比如记的是「妈妈」、问的是「母亲」，就可能带不出来。具体表现见 [召回评测](docs/bench/recall-eval-2026-12-24.md)。
+找往事靠词，也认日常的同义说法；他回想时会给每件事另外写下几种叫法。完全换一种问法，仍有一部分不会自动带出来，这时他会换几种说法去查。具体数字见 [召回评测](docs/bench/recall-paraphrase-2026-12-26.md)。
 
 ### 命令一览
 
@@ -216,7 +216,7 @@ bash scripts/tests/docs_links.test.sh
 | [docs/RELEASE.md](docs/RELEASE.md) | 发版、安装脚本与回滚 |
 | [docs/ACCESSIBILITY_CHECKLIST.md](docs/ACCESSIBILITY_CHECKLIST.md) | 无障碍检查清单 |
 | [docs/ORIGIN_GOAL.md](docs/ORIGIN_GOAL.md) | 这个项目为谁而做 |
-| [docs/bench/recall-eval-2026-12-24.md](docs/bench/recall-eval-2026-12-24.md) | 召回评测 |
+| [docs/bench/recall-eval-2026-12-26.md](docs/bench/recall-eval-2026-12-26.md) | 召回评测 |
 | [docs/bench/conscience-bench-2026-11-25.md](docs/bench/conscience-bench-2026-11-25.md) | 性格与底线稳定性评测 |
 
 ## 10. 许可证

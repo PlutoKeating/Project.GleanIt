@@ -1502,6 +1502,7 @@ dependencies = [
 name = "gleanit-ewave"
 version = "4.2.0"
 dependencies = [
+ "aho-corasick",
  "blake3",
  "ed25519-dalek",
  "gleanit-crypto",
