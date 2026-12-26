@@ -27,6 +27,7 @@ pub mod owner_identity;
 pub mod pair_adopt;
 pub mod peer_key_material;
 pub mod product_connections;
+pub mod product_desk;
 pub mod product_giving;
 pub mod product_tokens;
 pub mod reflection;

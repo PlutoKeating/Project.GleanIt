@@ -323,6 +323,13 @@ impl SharedDaemonCore {
         let Some(context) = context else {
             return Ok(SayItPullReport::default());
         };
+        if crate::product_desk::paused(&home, crate::product_connections::Purpose::GleanItStructure)
+        {
+            return Ok(SayItPullReport {
+                connected: true,
+                ..SayItPullReport::default()
+            });
+        }
         let loaded = load(&home)?;
         let no_progress = loaded.is_none();
         let mut state = loaded.unwrap_or_else(|| SayItConnection {

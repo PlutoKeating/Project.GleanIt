@@ -1372,6 +1372,8 @@ pub(crate) struct SharedDaemonCore {
     /// 串行化 SayIt 拉取：IPC 手动拉取与后台线程不能交错写连接文件。
     pub(crate) sayit_pull: Mutex<()>,
     pub(crate) product_operations: [Mutex<()>; 3],
+    /// 界面上正在接的那一次。
+    pub(crate) product_desk: crate::product_desk::Desk,
     /// 用户自己的宿主会话登记表（有自己的锁，读它不需要全局状态锁）。
     pub(crate) host_sessions: crate::host_sessions::HostSessionRegistry,
     pub(crate) approvals: crate::approvals::ApprovalQueue,
@@ -2210,6 +2212,10 @@ impl SharedDaemonCore {
                 self.sea_host_access_set(&host, category.map(|category| (category, allowed))),
                 false,
             ),
+            IpcRequest::SeaProducts => (products_reply(self.products(None)), false),
+            IpcRequest::SeaProductAct { product, act } => {
+                (products_reply(self.product_act(&product, act)), false)
+            }
             IpcRequest::SeaStanding { refresh } => {
                 (standing_reply(self.agent_standing(refresh)), false)
             }
@@ -2406,6 +2412,13 @@ impl Drop for DaemonLifetime {
         if let Err(error) = self.cleanup() {
             eprintln!("gleanitd lifecycle cleanup: {error}");
         }
+    }
+}
+
+fn products_reply(answer: Result<crate::product_desk::ProductsView>) -> IpcResponse {
+    match answer {
+        Ok(view) => IpcResponse::SeaProducts(view),
+        Err(err) => crate::sea_governance::from_error(&err),
     }
 }
 
@@ -2747,6 +2760,7 @@ impl GleanItDaemon {
             approvals: crate::approvals::ApprovalQueue::default(),
             sayit_pull: Mutex::new(()),
             product_operations: std::array::from_fn(|_| Mutex::new(())),
+            product_desk: crate::product_desk::Desk::default(),
             account: Default::default(),
             direct: Default::default(),
             _lifetime: lifetime.clone(),

@@ -84,6 +84,19 @@ pub struct View {
     pub give_back: bool,
 }
 
+impl View {
+    /// 向账号服务请求哪一项用途。
+    pub(crate) fn consent(&self) -> wire::Purpose {
+        match (self.purpose, self.give_back) {
+            (Purpose::GleanItStructure, true) => wire::Purpose::GleanItStructureContext,
+            (Purpose::GleanItStructure, false) => wire::Purpose::GleanItStructure,
+            (Purpose::Behavior, true) => wire::Purpose::BehaviorContext,
+            (Purpose::Behavior, false) => wire::Purpose::Behavior,
+            (Purpose::Feedback, _) => wire::Purpose::Feedback,
+        }
+    }
+}
+
 /// Durable uncertainty boundary; this is not a claim that the target committed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -590,6 +603,22 @@ impl SharedDaemonCore {
         Ok(record)
     }
 
+    /// 这台机器上有没有登录过、确认过的账号。
+    pub(crate) fn product_signed_in(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|state| self.product_pin(&state).is_ok())
+    }
+
+    /// 没办完的那一次是要做什么。
+    pub(crate) fn pending_kind(&self, purpose: Purpose) -> Result<Option<Kind>> {
+        let mut state = self.state.lock().map_err(|_| storage())?;
+        Ok(self
+            .product_record(&mut state, purpose)?
+            .filter(|record| record.phase == Phase::Pending)
+            .map(|record| record.kind))
+    }
+
     fn cleanup_product(&self, state: &mut DaemonMutableState, record: &mut Record) -> Result<()> {
         let home = &self.config.gleanit_home;
         if record.purpose != Purpose::Feedback {
@@ -597,6 +626,7 @@ impl SharedDaemonCore {
             state.forget_reader(product)?;
             crate::product_giving::start_over(home, product)?;
             crate::access::forget_product(home, product)?;
+            crate::product_desk::set_paused(home, record.purpose, false)?;
         }
         let device = state.kernel.spine().local_device().clone();
         let store = state.kernel.spine_mut().store_mut();

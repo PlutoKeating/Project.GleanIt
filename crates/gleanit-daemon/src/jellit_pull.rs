@@ -149,6 +149,12 @@ impl SharedDaemonCore {
             return Ok(JellItPullReport::default());
         };
         let home = &self.config.gleanit_home;
+        if crate::product_desk::paused(home, Purpose::Behavior) {
+            return Ok(JellItPullReport {
+                connected: true,
+                ..JellItPullReport::default()
+            });
+        }
         let client = self.jellit_client(context.token.expose())?;
         let rt = crate::sayit_pull::runtime()?;
         let mut report = JellItPullReport {

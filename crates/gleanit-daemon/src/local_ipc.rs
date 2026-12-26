@@ -200,6 +200,12 @@ pub enum IpcRequest {
         #[serde(default)]
         allowed: bool,
     },
+    /// 能接的两款产品：各一句现状和能按的按钮。
+    SeaProducts,
+    SeaProductAct {
+        product: String,
+        act: crate::product_desk::ProductAct,
+    },
     /// 送往云端模型前要抹掉的、本人自己加的词。
     /// 各个工具的担保与评分。`refresh` 为真才去云端取。
     SeaStanding {
@@ -304,6 +310,7 @@ pub enum IpcResponse {
     SeaSelfWrite(crate::sea_governance::SeaSelf),
     SeaHostAccessSet(crate::sea_governance::HostsView),
     SeaStanding(crate::standing::StandingView),
+    SeaProducts(crate::product_desk::ProductsView),
     SeaPrivateTerms {
         terms: Vec<String>,
     },

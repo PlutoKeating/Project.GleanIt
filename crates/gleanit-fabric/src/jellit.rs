@@ -36,6 +36,9 @@ const TOKEN: &str = "https://id.causally.xyz/oauth2/token";
 pub struct CodeProof {
     code: String,
     verifier: String,
+    /// 从哪个地址回来的；没有就是登记的应用地址。
+    #[serde(default)]
+    redirect: Option<String>,
 }
 impl std::fmt::Debug for CodeProof {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -43,7 +46,23 @@ impl std::fmt::Debug for CodeProof {
     }
 }
 
+/// 本机后台程序接回调的地址，与登录用同一条，端口由系统分配。
+#[must_use]
+pub fn loopback_callback(port: u16) -> String {
+    let issuer = gleanit_crypto::hex_encode(&Sha256::digest("https://id.causally.xyz/"));
+    format!("http://127.0.0.1:{port}/oauth/callback/{issuer}")
+}
+
 pub fn consent_url(consent: Consent, challenge: &str, state: &str) -> Result<String> {
+    consent_url_to(consent, challenge, state, CALLBACK)
+}
+
+pub fn consent_url_to(
+    consent: Consent,
+    challenge: &str,
+    state: &str,
+    redirect: &str,
+) -> Result<String> {
     let mut url = reqwest::Url::parse(AUTHORIZE).map_err(|_| failure("invalid issuer endpoint"))?;
     let scope = match consent {
         Consent::Owner => "openid".to_owned(),
@@ -55,7 +74,7 @@ pub fn consent_url(consent: Consent, challenge: &str, state: &str) -> Result<Str
     url.query_pairs_mut().extend_pairs([
         ("client_id", consent.client()),
         ("response_type", "code"),
-        ("redirect_uri", CALLBACK),
+        ("redirect_uri", redirect),
         ("scope", scope.as_str()),
         ("code_challenge_method", "S256"),
         ("code_challenge", challenge),
@@ -65,12 +84,21 @@ pub fn consent_url(consent: Consent, challenge: &str, state: &str) -> Result<Str
 }
 
 pub fn callback_proof(raw: &str, state: &str, verifier: String) -> Result<CodeProof> {
+    callback_proof_at(raw, CALLBACK, state, verifier)
+}
+
+pub fn callback_proof_at(
+    raw: &str,
+    redirect: &str,
+    state: &str,
+    verifier: String,
+) -> Result<CodeProof> {
     let mut verifier = zeroize::Zeroizing::new(verifier);
     let (base, _) = raw
         .split_once('?')
         .ok_or_else(|| failure("需要登记的完整回调地址"))?;
     let url = reqwest::Url::parse(raw).map_err(|_| failure("无效回调地址"))?;
-    if base != CALLBACK || url.fragment().is_some() {
+    if base != redirect || url.fragment().is_some() {
         return Err(failure("回调地址不匹配"));
     }
     let mut states = url
@@ -99,6 +127,7 @@ pub fn callback_proof(raw: &str, state: &str, verifier: String) -> Result<CodePr
     Ok(CodeProof {
         code: code.into_owned(),
         verifier: std::mem::take(&mut *verifier),
+        redirect: (redirect != CALLBACK).then(|| String::from(redirect)),
     })
 }
 
@@ -131,7 +160,10 @@ impl BehaviorClient {
         form.query_pairs_mut().extend_pairs([
             ("client_id", consent.client()),
             ("grant_type", "authorization_code"),
-            ("redirect_uri", CALLBACK),
+            (
+                "redirect_uri",
+                proof.redirect.as_deref().unwrap_or(CALLBACK),
+            ),
             ("code", &proof.code),
             ("code_verifier", &proof.verifier),
         ]);
