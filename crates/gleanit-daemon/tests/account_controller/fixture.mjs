@@ -124,7 +124,7 @@ writeFileSync(home + '/stun-address', `127.0.0.1:${stun.address().port}`);
 save();
 child = spawn(process.execPath, [service + '/dist/node/main.mjs'], { env: {
   PATH: process.env.PATH, APP_ENV: 'production', GLEANIT_HOME: home + '/metadata',
-  STUN_SERVERS: `127.0.0.1:${stun.address().port}`,
+  STUN_SERVERS: `127.0.0.1:${stun.address().port}`, STANDING_SEED: '5a'.repeat(32),
   CONTROL_ORIGIN: origin, CAUSALLY_ISSUER: origin, CAUSALLY_CLIENT_IDS: 'gleanit-runtime',
   ALLOWED_HOSTS: new URL(origin).hostname, CORS_ORIGINS: origin, PORT: '0', LISTEN_HOST: '127.0.0.1', NODE_EXTRA_CA_CERTS: home + '/ca.pem',
 }, stdio: ['ignore', 'pipe', 'inherit'] });

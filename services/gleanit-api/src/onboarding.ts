@@ -47,7 +47,7 @@ function device(v: unknown): v is Device {
 export const projection = (d: Device) => [d.device_id, bytesToHex(Uint8Array.from(d.ed25519_pubkey)), bytesToHex(Uint8Array.from(d.xwing_pubkey))];
 const deviceKey = (d: Device) => bytesToHex(Uint8Array.from(d.ed25519_pubkey));
 const xwingHash = (d: Device) => bytesToHex(blake3(Uint8Array.from(d.xwing_pubkey)));
-interface Enrollment { state: 'pending' | 'registered'; request: { agent_id: string; root_key_hex: string; device: Device; genesis: unknown; signature: string }; canonical: string }
+interface Enrollment { state: 'pending' | 'registered'; request: { agent_id: string; root_key_hex: string; device: Device; genesis: unknown; signature: string }; canonical: string; registered_at?: number }
 export async function enroll(req: Request, scope: RegistryScope, owner: string, A: string) {
   const { storage, db } = scope;
   const previous = await storage.get<Enrollment>('default');
@@ -74,7 +74,7 @@ export async function enroll(req: Request, scope: RegistryScope, owner: string, 
   await db!.prepare('INSERT OR IGNORE INTO registry_anchors (sub_hash,agent_id,root_key) SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM deleted_subs WHERE sub_hash=?)').bind(owner, body.agent_id, body.root_key_hex, owner).run();
   const pin = await db!.prepare('SELECT root_key FROM registry_anchors WHERE sub_hash=? AND agent_id=? AND NOT EXISTS(SELECT 1 FROM deleted_subs WHERE sub_hash=?)').bind(owner, body.agent_id, owner).first<{ root_key: string }>();
   if (pin?.root_key !== body.root_key_hex) return error('enrollment_conflict', 409);
-  const registered = { ...pending, state: 'registered' as const };
+  const registered = { ...pending, state: 'registered' as const, registered_at: Date.now() };
   await storage.put({ ...change.writes, default: registered });
   return result(registered);
 }

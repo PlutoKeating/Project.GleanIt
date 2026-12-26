@@ -401,7 +401,7 @@ fn error(code: &str, detail: impl Into<String>) -> IpcResponse {
     }
 }
 
-fn from_error(err: &GleanItError) -> IpcResponse {
+pub(crate) fn from_error(err: &GleanItError) -> IpcResponse {
     error(
         err.code().as_str(),
         err.detail().unwrap_or("操作没有完成。"),

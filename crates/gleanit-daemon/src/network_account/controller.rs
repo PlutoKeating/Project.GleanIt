@@ -319,6 +319,7 @@ impl Actor {
         self.expire();
         match command {
             Command::Pair(command) => return Box::pin(self.pair_command(command)).await,
+            Command::Standing(call) => return Ok(Reply::Standing(self.standing(call).await)),
             Command::Status => {}
             Command::Begin { deployment, port } => {
                 if self.attempt.is_some() {
@@ -538,6 +539,53 @@ impl Actor {
         let refreshed = network.refresh(self, scope, registry, &snapshot);
         self.network = Some(network);
         refreshed
+    }
+
+    /// 评分的三次往返。每次都用新的连接；带账号的只有领票那一次。失败只说给打分的人听，
+    /// 不影响账号的状态。
+    async fn standing(&self, call: StandingCall) -> StandingReply {
+        let profile = self.session.as_ref().map(|session| session.profile());
+        let client = match &profile {
+            Some(profile) => MetadataClient::new(&profile.config, profile.custom_ca_der.as_deref()),
+            None => MetadataClient::new(&ControlPlaneConfig::official(), None),
+        };
+        let answer = match (client, call) {
+            (Err(err), _) => Err(err),
+            (Ok(client), StandingCall::Fetch) => client
+                .standing()
+                .await
+                .map(|all| StandingReply::Published(Box::new(all))),
+            (Ok(client), StandingCall::Rate(rating)) => {
+                client.rate(&rating).await.map(|()| StandingReply::Counted)
+            }
+            (Ok(client), StandingCall::Ticket { agent, blinded }) => {
+                let Some(session) = &self.session else {
+                    return StandingReply::Refused(String::from(
+                        "打分要先登录：一个账号一季给一个工具打一份。用 glit login 登录。",
+                    ));
+                };
+                match session.access().await {
+                    Ok(access) => client
+                        .ticket(&borrowed(&access), &agent, &blinded)
+                        .await
+                        .map(StandingReply::Stamped),
+                    Err(_) => Err(MetadataError::AuthRequired),
+                }
+            }
+        };
+        answer.unwrap_or_else(|err| {
+            StandingReply::Refused(String::from(match err {
+                MetadataError::AuthRequired | MetadataError::ScopeMissing => {
+                    "登录过期了，用 glit login 重新登录再打分。"
+                }
+                MetadataError::Forbidden => "这个账号在 GleanIt 登记满七天之后才能打分。",
+                MetadataError::Conflict => {
+                    "这一季你已经在另一台设备上给它打过分了，到那台设备上改。"
+                }
+                MetadataError::AccountDeleted => "这一季已经结束，这份没有算进去。",
+                _ => "现在连不上评分服务，过一会儿再试。",
+            }))
+        })
     }
 
     async fn reconcile(&mut self, passphrase: Option<&str>, mutation: bool) -> Result<()> {

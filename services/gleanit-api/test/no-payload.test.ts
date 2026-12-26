@@ -5,9 +5,11 @@ import { describe, expect, it } from "vitest";
 import { openMigratedD1 } from "./helpers/sqlite-d1";
 import { openNodePlatform } from '../src/node/platform';
 
-const TABLES = ["accounts", "devices", "deleted_subs", "deletion_receipts", "revoked_device_keys", "registry_anchors"] as const;
+const TABLES = ["accounts", "devices", "deleted_subs", "deletion_receipts", "revoked_device_keys", "registry_anchors", "agent_ratings"] as const;
 
 const EXPECTED: Record<(typeof TABLES)[number], string[]> = {
+  // 没有账号列：评分认不出是谁给的。
+  agent_ratings: ['spent','agent','season','score','reasons'],
   registry_anchors: ['sub_hash','agent_id','root_key'],
   accounts: ["sub_hash", "status", "created_at"],
   devices: ["sub_hash", "device_id", "platform", "public_key", "display_name", "created_at", "last_seen", "revoked_at"],

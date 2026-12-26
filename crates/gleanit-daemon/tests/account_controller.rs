@@ -1426,3 +1426,90 @@ fn a_lost_machine_comes_back_from_an_export_and_signs_in_again() -> TestResult {
     assert_eq!(fixture.counts()?["enroll"], 1, "恢复之后不重新登记");
     Ok(())
 }
+
+/// 评分走真的服务：先领盲化的票，再不带账号地投；满一周才领得到。
+#[test]
+fn a_rating_is_anonymous_waits_a_while_and_can_be_changed() -> TestResult {
+    let fixture = Fixture::new()?;
+    let home = Home::new()?;
+    assert!(home.cli(&["up"])?.status.success());
+    let rate = |args: &[&str]| -> Result<(bool, String), Box<dyn std::error::Error>> {
+        let mut all = vec!["rate"];
+        all.extend_from_slice(args);
+        let out = home.cli(&all)?;
+        Ok((
+            out.status.success(),
+            String::from_utf8(out.stdout)? + &String::from_utf8(out.stderr)?,
+        ))
+    };
+    assert!(rate(&[])?.1.contains("由我们担保"));
+    successful(fixture.login(&home)?)?;
+    let (ok, said) = rate(&["codex", "4", "--why", "listens"])?;
+    assert!(!ok && said.contains("满七天"), "{said}");
+
+    let db = rusqlite::Connection::open(fixture.home.0.join("metadata/metadata.sqlite"))?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    let aged = db.execute(
+        r#"UPDATE node_kv SET value=json_remove(value,'$.registered_at') WHERE key='default'"#,
+        [],
+    )?;
+    assert_eq!(aged, 1);
+    let (ok, said) = rate(&["codex", "4", "--why", "listens"])?;
+    assert!(ok, "{said}");
+    let path = home.0.join("standing/ratings.json");
+    let saved = || -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        Ok(serde_json::from_slice(&fs::read(&path)?)?)
+    };
+    let mine = saved()?["mine"]["codex"].clone();
+    assert!(mine.get("blind").is_none(), "拆盲之后不留盲化值");
+    let count = |wanted: i64| -> Result<bool, Box<dyn std::error::Error>> {
+        let until = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < until {
+            let n: i64 = db.query_row(
+                "SELECT count(*) FROM agent_ratings WHERE score=?",
+                [wanted],
+                |row| row.get(0),
+            )?;
+            if n == 1 {
+                return Ok(true);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        Ok(false)
+    };
+    let nothing: i64 = db.query_row("SELECT count(*) FROM agent_ratings", [], |r| r.get(0))?;
+    assert_eq!(nothing, 0, "还没到时候，不送");
+    let due = || -> TestResult {
+        let mut state = saved()?;
+        state["mine"]["codex"]["send_at_ms"] = 1.into();
+        fs::write(&path, state.to_string())?;
+        Ok(())
+    };
+    due()?;
+    assert!(count(4)?, "到时候送出");
+    // 改主意用的还是同一张票：仍然只有一份。
+    assert!(rate(&["codex", "2", "--why", "pushy"])?.0);
+    due()?;
+    assert!(count(2)?);
+    let all: i64 = db.query_row("SELECT count(*) FROM agent_ratings", [], |r| r.get(0))?;
+    assert_eq!(all, 1);
+
+    // 云端存的两边对不上：评分里没有账号，领票的记号里没有票面。
+    let row: String = db.query_row("SELECT spent||agent||season FROM agent_ratings", [], |r| {
+        r.get(0)
+    })?;
+    let owner: String = db.query_row("SELECT owner FROM node_kv LIMIT 1", [], |r| r.get(0))?;
+    assert!(!row.contains(&owner));
+    let input = mine["input"].as_str().ok_or("票面")?.to_owned();
+    let leaked: i64 = db.query_row(
+        "SELECT count(*) FROM node_kv WHERE instr(value,?)>0 OR instr(key,?)>0",
+        [&input, &input],
+        |r| r.get(0),
+    )?;
+    assert_eq!(leaked, 0);
+    assert!(rate(&["codex", "3"])?.0);
+    assert!(rate(&["codex", "--withhold"])?.0);
+    assert!(saved()?["mine"]["codex"]["send_at_ms"].is_null());
+    assert!(rate(&[])?.1.contains("你打的：3 分，没有送出"));
+    Ok(())
+}

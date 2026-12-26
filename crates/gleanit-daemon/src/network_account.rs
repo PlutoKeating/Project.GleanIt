@@ -65,6 +65,25 @@ pub enum Command {
     },
     Refresh,
     Pair(PairCommand),
+    /// 只由后台程序自己发起，本机接口上收不到。
+    #[serde(skip)]
+    Standing(StandingCall),
+}
+#[derive(Clone)]
+pub enum StandingCall {
+    /// 取公布的评分。不带账号。
+    Fetch,
+    /// 领票。带账号。
+    Ticket { agent: String, blinded: String },
+    /// 投票。不带账号。
+    Rate(gleanit_fabric::metadata::Rating),
+}
+#[derive(Clone)]
+pub enum StandingReply {
+    Published(Box<gleanit_fabric::metadata::Published>),
+    Stamped(gleanit_fabric::metadata::Stamped),
+    Counted,
+    Refused(String),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
@@ -95,6 +114,8 @@ pub enum Reply {
     Stale,
     Cancelled,
     Pair(Box<PairStatus>),
+    #[serde(skip)]
+    Standing(StandingReply),
 }
 macro_rules! redacted {
     ($($t:ty),+) => {$(impl fmt::Debug for $t {

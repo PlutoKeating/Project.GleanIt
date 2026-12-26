@@ -132,7 +132,7 @@ impl MetadataClient {
         access: &AccountAccess<'_>,
         path: &str,
         body: Option<&[u8]>,
-        headers: reqwest::header::HeaderMap,
+        mut headers: reqwest::header::HeaderMap,
         response_limit: usize,
     ) -> R<T> {
         access.check(&self.config, body.is_some())?;
@@ -140,6 +140,31 @@ impl MetadataClient {
             reqwest::header::HeaderValue::from_str(&format!("Bearer {}", access.token))
                 .map_err(|_| E::AuthRequired)?;
         authorization.set_sensitive(true);
+        headers.insert(reqwest::header::AUTHORIZATION, authorization);
+        self.exchange(path, body, headers, response_limit).await
+    }
+    /// 不带任何凭据。
+    pub(super) async fn anonymous<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: Option<&[u8]>,
+        response_limit: usize,
+    ) -> R<T> {
+        self.exchange(
+            path,
+            body,
+            reqwest::header::HeaderMap::new(),
+            response_limit,
+        )
+        .await
+    }
+    async fn exchange<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: Option<&[u8]>,
+        headers: reqwest::header::HeaderMap,
+        response_limit: usize,
+    ) -> R<T> {
         let mut request = self
             .http
             .request(
@@ -150,7 +175,6 @@ impl MetadataClient {
                 },
                 format!("{}{path}", self.config.control_origin()),
             )
-            .header(reqwest::header::AUTHORIZATION, authorization)
             .header(reqwest::header::ACCEPT, "application/json")
             .headers(headers);
         if let Some(bytes) = body {

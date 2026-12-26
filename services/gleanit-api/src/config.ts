@@ -28,6 +28,8 @@ export interface Env {
   RELEASE_PUBLISH_TOKEN?: string;
   /** 把当前 preview 晋升为 stable 的令牌（同一笔记的 promote-token），须与发布令牌不同。 */
   RELEASE_PROMOTE_TOKEN?: string;
+  /** 给评分票据盖章的种子，64 位十六进制。换掉它，本季已领未投的票作废。 */
+  STANDING_SEED?: string;
   /** 下发给设备的公共 STUN 服务器，逗号分隔的 host:port，按探测顺序排列，最多 8 个。 */
   STUN_SERVERS?: string;
 }

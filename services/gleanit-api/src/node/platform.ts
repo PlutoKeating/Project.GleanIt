@@ -27,7 +27,7 @@ export async function openNodePlatform(home: string) {
     await atomic(connection, async () => {
       connection.exec('CREATE TABLE IF NOT EXISTS node_migrations (name TEXT PRIMARY KEY, digest TEXT NOT NULL)');
       const dir = new URL('../../migrations/', import.meta.url);
-      for (const name of ['0000_meta.sql', '0001_revoked_device_keys.sql', '0002_revoked_key_aliases.sql', '0003_registry_anchors.sql']) {
+      for (const name of ['0000_meta.sql', '0001_revoked_device_keys.sql', '0002_revoked_key_aliases.sql', '0003_registry_anchors.sql', '0004_agent_ratings.sql']) {
         const sql = readFileSync(new URL(name, dir), 'utf8');
         const digest = createHash('sha256').update(sql).digest('hex');
         const old = connection.prepare('SELECT digest FROM node_migrations WHERE name=?').get(name);

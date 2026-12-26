@@ -196,6 +196,22 @@ pub enum IpcRequest {
         allowed: bool,
     },
     /// 送往云端模型前要抹掉的、本人自己加的词。
+    /// 各个工具的担保与评分。`refresh` 为真才去云端取。
+    SeaStanding {
+        #[serde(default)]
+        refresh: bool,
+    },
+    /// 给一个工具打分，或者改主意。
+    SeaAgentRate {
+        agent: String,
+        score: u8,
+        #[serde(default)]
+        reasons: Vec<String>,
+    },
+    /// 还没送出的那一份不送了。
+    SeaAgentRateWithhold {
+        agent: String,
+    },
     SeaPrivateTerms,
     SeaPrivateTermSet {
         text: String,
@@ -282,6 +298,7 @@ pub enum IpcResponse {
     SeaEntryAdd(crate::sea_governance::EntryWrite),
     SeaSelfWrite(crate::sea_governance::SeaSelf),
     SeaHostAccessSet(crate::sea_governance::HostsView),
+    SeaStanding(crate::standing::StandingView),
     SeaPrivateTerms {
         terms: Vec<String>,
     },

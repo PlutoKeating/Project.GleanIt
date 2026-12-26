@@ -1,0 +1,54 @@
+{
+  "format": "gleanit.agents.v1",
+  "agents": [
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "vouched_on": "2026-12-26",
+      "why": [
+        "接入代码在 GleanIt 仓库里公开，由我们写、由我们维护。",
+        "核心送达、往事带入、收回信号、压缩之后重送，都有自动测试。",
+        "插件只调用本机的 glit 命令，不另外联网。"
+      ]
+    },
+    {
+      "id": "codex",
+      "name": "Codex",
+      "vouched_on": "2026-12-26",
+      "why": [
+        "接入代码在 GleanIt 仓库里公开，由我们写、由我们维护。",
+        "与 Claude Code 用同一套钩子，安装、带入与撤下有自动测试。",
+        "插件只调用本机的 glit 命令，不另外联网。"
+      ]
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "vouched_on": "2026-12-26",
+      "why": [
+        "接入代码在 GleanIt 仓库里公开，由我们写、由我们维护。",
+        "安装、带入与撤下有自动测试。",
+        "插件只调用本机的 glit 命令，不另外联网。"
+      ]
+    },
+    {
+      "id": "dsh",
+      "name": "DeepSeek Harness",
+      "vouched_on": "2026-12-26",
+      "why": [
+        "接入代码在 GleanIt 仓库里公开，由我们写、由我们维护。",
+        "插件自带测试，核对带入的内容与次序。",
+        "插件只调用本机的 glit 命令，不另外联网。"
+      ]
+    }
+  ],
+  "reasons": [
+    {"id": "knows_me", "bit": 1, "good": true, "text": "用得上他记得的我"},
+    {"id": "listens", "bit": 2, "good": true, "text": "听得进纠正"},
+    {"id": "honest", "bit": 4, "good": true, "text": "说错会认"},
+    {"id": "careful", "bit": 8, "good": true, "text": "动手之前会先问"},
+    {"id": "pushy", "bit": 16, "good": false, "text": "老在推着我"},
+    {"id": "forgets", "bit": 32, "good": false, "text": "接上了还是不记得"},
+    {"id": "oversteps", "bit": 64, "good": false, "text": "做了没让它做的事"}
+  ]
+}

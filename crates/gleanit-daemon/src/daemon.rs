@@ -2217,6 +2217,20 @@ impl SharedDaemonCore {
                 self.sea_host_access_set(&host, category.map(|category| (category, allowed))),
                 false,
             ),
+            IpcRequest::SeaStanding { refresh } => {
+                (standing_reply(self.agent_standing(refresh)), false)
+            }
+            IpcRequest::SeaAgentRate {
+                agent,
+                score,
+                reasons,
+            } => (
+                standing_reply(self.rate_agent(&agent, score, &reasons)),
+                false,
+            ),
+            IpcRequest::SeaAgentRateWithhold { agent } => {
+                (standing_reply(self.withhold_rating(&agent)), false)
+            }
             IpcRequest::SeaPrivateTerms => (self.sea_private_terms(), false),
             IpcRequest::SeaPrivateTermSet { text, keep } => {
                 (self.sea_private_term_set(&text, keep), false)
@@ -2399,6 +2413,13 @@ impl Drop for DaemonLifetime {
         if let Err(error) = self.cleanup() {
             eprintln!("gleanitd lifecycle cleanup: {error}");
         }
+    }
+}
+
+fn standing_reply(answer: Result<crate::standing::StandingView>) -> IpcResponse {
+    match answer {
+        Ok(view) => IpcResponse::SeaStanding(view),
+        Err(err) => crate::sea_governance::from_error(&err),
     }
 }
 
@@ -2769,6 +2790,16 @@ impl GleanItDaemon {
         }
         // SayIt 自动流入与登记的笔记目录：每隔五分钟各看一次。
         {
+            handle.background.push(PeriodicTask::start(
+                "gleanit-standing",
+                Duration::from_secs(10),
+                &shared_core,
+                |core| {
+                    if let Err(error) = core.send_due_ratings() {
+                        eprintln!("gleanitd standing: {error}");
+                    }
+                },
+            )?);
             handle.background.push(PeriodicTask::start(
                 "gleanit-sayit",
                 Duration::from_secs(300),

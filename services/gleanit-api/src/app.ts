@@ -18,6 +18,7 @@ import { createReleases } from "@plutokeating/release-kit/server";
 import releaseConfig from "../../../release-kit.json";
 import { registryRoute } from "./registry";
 import { onboardingRoute } from './onboarding';
+import { rate, standing, ticket } from './standing';
 
 const releases = createReleases(parseConfig(releaseConfig));
 
@@ -128,6 +129,9 @@ export function makeApp(env: Env): Hono<AppEnv> {
   // A release-only deployment does not register any account or device handlers.
   if (env.DEVICE_METADATA_ENABLED === "1") {
     app.post("/api/auth/events", authEvent);
+    app.get('/api/standing', standing);
+    app.post('/api/standing/ratings', rate);
+    app.post('/api/standing/tickets', requireAuth, requireScope('gleanit.devices.write'), ticket);
     app.get("/api/me", requireAuth, accountMetadataRoute);
     app.get('/api/agents/default', requireAuth, requireScope('gleanit.devices.read'), onboardingRoute);
     app.post('/api/agents/default', requireAuth, requireScope('gleanit.devices.write'), onboardingRoute);

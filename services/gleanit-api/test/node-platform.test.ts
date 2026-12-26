@@ -19,7 +19,7 @@ afterEach(async () => {
 it('persists migrations exactly once, validates digests and keeps a private home', async () => {
   const p = await open();
   const before = await p.db.prepare('SELECT * FROM node_migrations ORDER BY name').all();
-  expect(before.results).toHaveLength(4);
+  expect(before.results).toHaveLength(5);
   expect(statSync(p.home).mode & 0o777).toBe(0o700);
   expect(await p.db.prepare('PRAGMA journal_mode').first()).toEqual({ journal_mode: 'wal' });
   expect(await p.db.prepare('PRAGMA synchronous').first()).toEqual({ synchronous: 2 });

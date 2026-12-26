@@ -45,6 +45,9 @@ Commands:
   feedback    Tell us how it feels: opens an anonymous form in your browser; nothing is sent from here
   status      Show daemon, sovereign spine and fabric status
   agents      Discover installed Coding Agents (<10ms parallel probe)
+  rate        Who vouches for each host and how people rate it; --refresh fetches the latest ratings;
+              rate <host> <1-5> [--why listens,honest] rates it anonymously (sent hours later, without your account);
+              rate <host> --withhold drops one that has not been sent yet
   delegate    Hand one task to a local coding agent in an isolated worktree; verified in the clean room
   export      Export readable Markdown + Spine ZIP; with a passphrase it also carries a recovery bundle
   import      Restore an export into an empty home (asks for the export passphrase; --open reads the open format, no passphrase)
@@ -409,6 +412,109 @@ fn launch_browser(url: &str) -> bool {
 }
 
 /// `glit feedback`：打开匿名反馈的网页。这个程序自己不发任何东西，写什么、发不发都在网页上由你点。
+/// `glit rate`：每个工具由谁担保、大家怎么说；给它打一份匿名的分。
+fn run_rate(args: &[String]) -> Result<()> {
+    let usage = || GleanItError::StorageError {
+        detail: String::from(
+            "用法: glit rate [--refresh] | glit rate <工具> <1-5> [--why 理由,理由] | glit rate <工具> --withhold",
+        ),
+    };
+    let (mut home, mut refresh, mut withhold) = (None, false, false);
+    let (mut agent, mut score, mut reasons) = (None, None, Vec::new());
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--home" => home = Some(PathBuf::from(parse_flag_value(args, &mut i, "--home")?)),
+            "--refresh" => refresh = true,
+            "--withhold" => withhold = true,
+            "--why" => {
+                reasons = parse_flag_value(args, &mut i, "--why")?
+                    .split(',')
+                    .map(String::from)
+                    .collect();
+            }
+            other if other.starts_with('-') => return Err(usage()),
+            other if agent.is_none() => agent = Some(String::from(other)),
+            other if score.is_none() => {
+                score = Some(other.parse::<u8>().map_err(|_| usage())?);
+            }
+            _ => return Err(usage()),
+        }
+        i += 1;
+    }
+    let request = match (agent, score, withhold) {
+        (None, None, false) => IpcRequest::SeaStanding { refresh },
+        (Some(agent), Some(score), false) => IpcRequest::SeaAgentRate {
+            agent,
+            score,
+            reasons,
+        },
+        (Some(agent), None, true) => IpcRequest::SeaAgentRateWithhold { agent },
+        _ => return Err(usage()),
+    };
+    let rated = matches!(request, IpcRequest::SeaAgentRate { .. });
+    let view = match require_daemon(&resolve_gleanit_home(home))?.call(&request)? {
+        IpcResponse::SeaStanding(view) => view,
+        IpcResponse::Error { code, detail } => return Err(map_ipc_error_code(&code, detail)),
+        other => {
+            return Err(GleanItError::StorageError {
+                detail: format!("未知的 IPC 响应: {other:?}"),
+            });
+        }
+    };
+    if rated {
+        println!(
+            "记下了。半天之内匿名送出，只有工具、分数和勾选的理由；没送出之前可以用 --withhold 收回。"
+        );
+        return Ok(());
+    }
+    for agent in &view.agents {
+        match &agent.rated {
+            Some(rated) => {
+                println!(
+                    "{}（{}）：{:.1} 分，{} 份",
+                    agent.name, agent.id, rated.score, rated.total
+                );
+                println!(
+                    "  1 到 5 分各有 {} 份",
+                    rated.scores.map(|n| n.to_string()).join("、")
+                );
+                for reason in &rated.reasons {
+                    println!("  {}：{} 人", reason.text, reason.count);
+                }
+            }
+            None => {
+                println!(
+                    "{}（{}）：由我们担保，{} 起",
+                    agent.name, agent.id, agent.vouched_on
+                );
+                for why in &agent.why {
+                    println!("  {why}");
+                }
+            }
+        }
+        if let Some(mine) = &agent.mine {
+            let state = match (mine.sent, mine.send_by_ms, &mine.problem) {
+                (_, _, Some(problem)) => problem.as_str(),
+                (true, _, None) => "已经送出",
+                (false, Some(_), None) => "等着送出",
+                (false, None, None) => "没有送出",
+            };
+            println!("  你打的：{} 分，{state}", mine.score);
+        }
+    }
+    println!(
+        "满 {} 份才公布评分。可以勾的理由：{}",
+        view.enough,
+        view.reasons
+            .iter()
+            .map(|reason| format!("{}（{}）", reason.id, reason.text))
+            .collect::<Vec<_>>()
+            .join("、")
+    );
+    Ok(())
+}
+
 fn run_feedback(args: &[String]) -> Result<()> {
     if let Some(other) = args.first() {
         return Err(GleanItError::StorageError {
@@ -698,7 +804,9 @@ fn run_login(args: &[String]) -> Result<()> {
         }
         Reply::Status(status) => println!("{}", status.state),
         Reply::Cancelled => println!("cancelled"),
-        Reply::Authorization { .. } | Reply::Stale | Reply::Pair(_) => return Err(invalid()),
+        Reply::Authorization { .. } | Reply::Stale | Reply::Pair(_) | Reply::Standing(_) => {
+            return Err(invalid());
+        }
     }
     Ok(())
 }
@@ -2086,7 +2194,7 @@ fn show_giving(client: &IpcClient) -> Result<()> {
         println!("{}", item.text);
     }
     println!(
-        "以上 {} 条会封好交给 SayIt，只有你的 SayIt 设备打得开。给哪几类在 glit web 的「工具」页拨。",
+        "以上 {} 条会封好交给 SayIt，只有你的 SayIt 设备打得开。给哪几类在 glit open 的「工具」页拨。",
         view.items.iter().filter(|item| !item.refused).count()
     );
     if view.refused > 0 {
@@ -2623,6 +2731,7 @@ fn dispatch_cli(raw_args: Vec<String>) -> Result<()> {
         "feedback" => run_feedback(rest),
         "status" => run_status(rest),
         "agents" => run_agents(rest),
+        "rate" => run_rate(rest),
         "delegate" => run_delegate(rest),
         "connect" => run_connect(rest),
         "install" => run_install(rest),

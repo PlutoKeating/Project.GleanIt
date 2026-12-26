@@ -8,6 +8,7 @@ import { checkSignature, fields, hex, uint, uuid, emptyHead, index, transition, 
 import { enroll, pairings } from './onboarding';
 import { beginDeletion, DELETE_INTENT, resumeDeletion } from './deletion';
 import { accountMetadata } from './account-metadata';
+import { admit } from './standing';
 
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -61,6 +62,7 @@ export class Registry {
     if (await store.get(DELETE_INTENT) || await db.prepare('SELECT 1 FROM deleted_subs WHERE sub_hash=?').bind(owner).first()) return error('account deleted', 410);
     if (agent === 'status') return json({ state: 'active' });
     if (agent === 'metadata') return accountMetadata(req, owner, db);
+    if (agent === 'standing' && action && pairing) return admit(store, action, pairing, url.searchParams.get('ticket'));
     const A = url.searchParams.get('authority');
     if (agent === 'default') return hex(A, 32) ? enroll(req, scope, owner, A) : error('invalid authority', 400);
     if (!uuid(agent)) return error('invalid registry address', 400);
