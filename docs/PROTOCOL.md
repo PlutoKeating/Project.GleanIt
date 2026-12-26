@@ -247,8 +247,8 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
 | 回想 | `reflect_now`、`explore_now` |
 | 带入与带走 | `import_notes`、`import_before_pairing`、`import_undo`、`import_watch`、`export` |
 | 账号与产品 | `account`、`product_connection`、`say_it_pull`、`jell_it_pull`、`product_giving`、`product_link` |
-| 管理页查看 | `sea_overview`、`sea_self`、`sea_user`、`sea_us`、`sea_memories`、`sea_memory`、`sea_baseline`、`sea_hosts`、`sea_devices`、`sea_audit`、`sea_private_terms` |
-| 管理页操作 | `sea_entry_add`、`sea_entry_update`、`sea_entry_mute`、`sea_entry_erase`、`sea_self_write`、`sea_host_access_set`、`sea_private_term_set`、`sea_focus_set`、`sea_rhythm_set`、`sea_device_revoke` |
+| 管理页查看 | `sea_overview`、`sea_self`、`sea_user`、`sea_us`、`sea_memories`、`sea_memory`、`sea_baseline`、`sea_hosts`、`sea_devices`、`sea_audit`、`sea_private_terms`、`sea_products` |
+| 管理页操作 | `sea_entry_add`、`sea_entry_update`、`sea_entry_mute`、`sea_entry_erase`、`sea_self_write`、`sea_host_access_set`、`sea_product_act`、`sea_private_term_set`、`sea_focus_set`、`sea_rhythm_set`、`sea_device_revoke` |
 
 `myself` 是编程工具里的 MCP 工具，参数为 `name`、`about`、`lines`、`keep` 和必填的 `why`。后台程序只接受由编程工具钩子登记过的那次调用。
 
