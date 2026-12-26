@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 mod rules;
 
-use rules::{ADDRESS_LEADS, Boundary, Found, NAME_FINDERS, PATTERNS, Rule, SECRETS};
+use rules::{Boundary, Found, NAME_FINDERS, PATTERNS, Rule, SECRETS, address_span};
 pub use rules::{is_generic_user, name_at_start};
 
 /// 被抹去的是哪一类。
@@ -190,22 +190,23 @@ fn hits(text: &str, rule: &Rule) -> Vec<(usize, usize)> {
         let (Some(all), Some(found)) = (captures.get(0), captures.get(rule.group)) else {
             break;
         };
-        let mut start = found.start();
-        if rule.kind == Kind::Address
-            && let Some((at, lead)) = found.as_str().char_indices().rfind(|(at, c)| {
-                ADDRESS_LEADS.contains(*c) && !found.as_str()[*at..].starts_with("住宅")
-            })
-        {
-            start += at + lead.len_utf8();
-        }
-        let good = (rule.check)(&around(text, start, found.end()))
+        let (start, end) = if rule.kind == Kind::Address {
+            let (start, end) = address_span(found.as_str());
+            (found.start() + start, found.start() + end)
+        } else {
+            (found.start(), found.end())
+        };
+        let good = (rule.check)(&around(text, start, end))
             .map(|kept| (start, start + kept))
             .filter(|(start, end)| start < end && !blocked(text, *start, *end, rule.boundary));
         if let Some(hit) = good {
             hits.push(hit);
         }
         let next_char = text[all.start()..].chars().next().map_or(1, char::len_utf8);
-        from = if good.is_some() || matches!(rule.kind, Kind::Card | Kind::Email) || all.is_empty()
+        from = if let Some((_, end)) = good.filter(|_| rule.kind == Kind::Address) {
+            // 一段里可能还有下一个住址。
+            end
+        } else if good.is_some() || matches!(rule.kind, Kind::Card | Kind::Email) || all.is_empty()
         {
             all.end().max(all.start() + next_char)
         } else {
