@@ -59,7 +59,7 @@ GleanIt 云端只保存账号、设备登记、签名名册与会合元数据。
 令牌缺失/无效时 401。公开的发布代理不要求登录，但同样受 Host allowlist 约束。
 
 Host allowlist 按 `host[:port]` 精确匹配：生产只接受 `ALLOWED_HOSTS` 中的
-`gleanit.plutokeating.beer`；`localhost` / `127.0.0.1`
+`gleanit.causally.xyz`；`localhost` / `127.0.0.1`
 **仅在 `APP_ENV` 显式为 `development` 时**放行，缺失/空串/staging 都按生产处理。CORS 只放行 `CORS_ORIGINS`。
 
 `wrangler.jsonc` 显式关闭 `workers_dev` 与 `preview_urls`：除同域 Worker Route 外没有可直接访问的
@@ -77,7 +77,7 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 
 ### 首次登记、名册 v2 与公开配对
 
-`A` 为配置的规范 `CONTROL_ORIGIN`、精确 `CAUSALLY_ISSUER`、已验 token `client_id` 的绑定摘要。算法与 Rust `ControlPlaneConfig` 一致：SHA-256 输入为 `gleanit/control-plane/authority/v1\0`，依次附上三个 UTF-8 字符串，每段前置 8 字节大端长度。issuer 尾斜杠参与身份，不作归一化；token/discovery/删除 subject 的 issuer 均须精确匹配。所有部署必须显式配置规范 `CONTROL_ORIGIN`，缺失或非法时共享路由返回 500 `server misconfigured`，不回退官方。官方配置显式使用 `https://gleanit.plutokeating.beer`，issuer 为 `https://id.causally.xyz`。不从 Forwarded 或请求 body 推断 authority/owner。
+`A` 为配置的规范 `CONTROL_ORIGIN`、精确 `CAUSALLY_ISSUER`、已验 token `client_id` 的绑定摘要。算法与 Rust `ControlPlaneConfig` 一致：SHA-256 输入为 `gleanit/control-plane/authority/v1\0`，依次附上三个 UTF-8 字符串，每段前置 8 字节大端长度。issuer 尾斜杠参与身份，不作归一化；token/discovery/删除 subject 的 issuer 均须精确匹配。所有部署必须显式配置规范 `CONTROL_ORIGIN`，缺失或非法时共享路由返回 500 `server misconfigured`，不回退官方。官方配置显式使用 `https://gleanit.causally.xyz`，issuer 为 `https://id.causally.xyz`。不从 Forwarded 或请求 body 推断 authority/owner。
 
 以下 `U=SHA256(sub)`；`J` 为无空白 JSON 数组；`P(D)=[device_id,hex(ed25519_pubkey),hex(xwing_pubkey)]`。UUID、hex 小写，整数限 JS safe integer。
 
@@ -118,7 +118,7 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 | Worker | `gleanit-api` |
 | D1 | `gleanit`，id `681b6ae5-7874-4091-a39b-141efc817202`，binding `DB` |
 | 静态 Pages 项目 | `gleanit-site`（[Git 构建设置](../../website/README.md#git-pages-官网-gleanit-site)） |
-| 自定义域 | `gleanit.plutokeating.beer` |
+| 自定义域 | `gleanit.causally.xyz` |
 | CausallyID issuer | `https://id.causally.xyz` |
 | 客户端 ID | `gleanit-runtime`, `gleanit-web` |
 | 迁移 | `0000_meta.sql` 至 `0004_agent_ratings.sql`；DO migration `registry-v1` |

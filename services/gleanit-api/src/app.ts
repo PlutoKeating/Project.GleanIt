@@ -34,7 +34,7 @@ function allowedHosts(raw: string | undefined): Set<string> {
 
 /**
  * 精确解析 host[:port]，不走 URL 归一化。
- * `evil:80@gleanit.plutokeating.beer` 含 userinfo，直接判为非法，不能借 URL 解析变成允许的 Host。
+ * `evil:80@gleanit.causally.xyz` 含 userinfo，直接判为非法，不能借 URL 解析变成允许的 Host。
  */
 function hostnameOf(raw: string): string {
   const value = raw.trim().toLowerCase();

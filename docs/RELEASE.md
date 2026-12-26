@@ -35,7 +35,7 @@ GleanIt 的安装包用共用发行工具 `@plutokeating/release-kit`（规范 v
 4. 用本次的安装包接上真实的 Claude Code、Codex、OpenCode 与 dsh，各走一遍[规范第 7 节](../spec/README.md)的第 1、3、7 条；不通过的先从担保名册撤下或修好。
 5. `npx release-kit accept`：在与包同架构的一次性 Ubuntu 容器里（arm64 经 binfmt 模拟），以普通用户用线上 `/install` 先装 stable、再装本次，运行 `glit --version` 核对版本，证据写到批次旁。
 6. `npx release-kit promote`：两个平台都有本批次的通过证据才把 preview 晋升 stable，证据附到存档。
-7. **安装包能下载到以后才合并官网。** 官网跟随 `main` 自动上线，文案里写「X.Y.Z 起」的功能要等那一版在 `/dl/latest/` 里拿得到。先合并并发出安装包，确认 `https://gleanit.plutokeating.beer/dl/latest/linuxx64` 跳到新版本，再合并 `website/` 的改动。版本号是 `website/app/i18n/core.ts` 的 `NEXT`，要与发出的一致。
+7. **安装包能下载到以后才合并官网。** 官网跟随 `main` 自动上线，文案里写「X.Y.Z 起」的功能要等那一版在 `/dl/latest/` 里拿得到。先合并并发出安装包，确认 `https://gleanit.causally.xyz/dl/latest/linuxx64` 跳到新版本，再合并 `website/` 的改动。版本号是 `website/app/i18n/core.ts` 的 `NEXT`，要与发出的一致。
 8. `npx release-kit cleanup`：删除退场对象。
 
 `npx release-kit status` 显示写入端状态与验收情况。提交前的本地门禁见 `AGENTS.md`。
@@ -65,7 +65,7 @@ release-kit 对 `exe` 的验收跑在 GitHub 的 Windows 运行器上，要仓�
 
 ## 4. Linux 安装脚本合同
 
-唯一来源为 `https://gleanit.plutokeating.beer`。平台键为 `linuxx64`、`linuxarm64`；版本为三段数字 `X.Y.Z`，标签为 `gleanit-X.Y.Z`。
+唯一来源为 `https://gleanit.causally.xyz`。平台键为 `linuxx64`、`linuxarm64`；版本为三段数字 `X.Y.Z`，标签为 `gleanit-X.Y.Z`。
 
 | GET 路径 | 成功响应 |
 |---|---|
@@ -80,7 +80,7 @@ release-kit 对 `exe` 的验收跑在 GitHub 的 Windows 运行器上，要仓�
 
 默认 `--channel stable`：stable 缺本平台时由服务端补位 preview，安装器在 stderr 报实际版本（302 不带频道，所以只报版本）。`--channel preview` 只取 preview。`--version [v]X.Y.Z` 或 `GLEANIT_VERSION` 跳过 `/dl/latest`，直接取该版本的清单、签名与包；命令行优先于环境变量。自动选版不会覆盖已登记的较高版本；要降级须显式钉住目标版本。旧收据跨 prefix 共用，所以升级前会隔离运行目标 `glit --version` 核对收据。缺少 `timeout`、无法创建网络命名空间或收据不符时也须显式钉住。健康检查按完整版本令牌比较，`2.3.4` 不能被 `2.3.40` 或 `2.3.4-rc.1` 冒充。
 
-`--cn`、`--no-cn` 和 `--mirror` 保留为不改源的兼容开关。`--mirror` 可不带值，也可带官网 HTTPS origin（`gleanit.plutokeating.beer`，可用等号）；自定义 URL 在发请求前拒绝。`GLIT_SITE`、`GLIT_CN_MIRROR`、`GLEANIT_CN` 不能改源。本地演练的 `GLIT_RELEASE_BASE` 仅允许显式版本和单个 `http://127.0.0.1:端口[/目录]`，该根下提供与线上相同的 `/dl/...` 路径；清单标签、内置公钥和摘要校验不变。测试公钥还须双重显式开关，只能用于回环夹具。
+`--cn`、`--no-cn` 和 `--mirror` 保留为不改源的兼容开关。`--mirror` 可不带值，也可带官网 HTTPS origin（`gleanit.causally.xyz`，可用等号）；自定义 URL 在发请求前拒绝。`GLIT_SITE`、`GLIT_CN_MIRROR`、`GLEANIT_CN` 不能改源。本地演练的 `GLIT_RELEASE_BASE` 仅允许显式版本和单个 `http://127.0.0.1:端口[/目录]`，该根下提供与线上相同的 `/dl/...` 路径；清单标签、内置公钥和摘要校验不变。测试公钥还须双重显式开关，只能用于回环夹具。
 
 并发安装可以分别下载和验签。写入同一 prefix 前，安装器用 Linux `flock`（util-linux）独占锁定该目录，在锁内重新核对已装版本。备份、替换、健康检查、失败回滚及成功写入版本收据都在锁内完成；取锁失败不替换程序。
 
@@ -96,7 +96,7 @@ release-kit 对 `exe` 的验收跑在 GitHub 的 Windows 运行器上，要仓�
 VERSION=2.3.4   # 示例：须已发布，且签名清单包含该架构
 TAG="gleanit-$VERSION"
 ASSET="$TAG-linux-x64.tar.gz"
-BASE="https://gleanit.plutokeating.beer/dl"
+BASE="https://gleanit.causally.xyz/dl"
 
 curl -fsSL -o SHA256SUMS "$BASE/$TAG.SHA256SUMS"
 curl -fsSL -o SHA256SUMS.sig "$BASE/$TAG.SHA256SUMS.sig"

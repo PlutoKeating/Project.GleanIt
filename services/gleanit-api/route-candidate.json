@@ -1,7 +1,7 @@
 {
   "pagesProject": "gleanit-site",
   "worker": "gleanit-api",
-  "host": "gleanit.plutokeating.beer",
+  "host": "gleanit.causally.xyz",
   "workerPaths": [
     "/api", "/api/*",
     "/dl", "/dl/*",

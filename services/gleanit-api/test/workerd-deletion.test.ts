@@ -16,7 +16,7 @@ import { sha256 } from '@noble/hashes/sha2';
 import { blake3 } from '@noble/hashes/blake3';
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 
-const ORIGIN = "https://gleanit.plutokeating.beer";
+const ORIGIN = "https://gleanit.causally.xyz";
 
 describe("workerd + D1 账号删除", () => {
   let mf: Miniflare;
@@ -103,8 +103,8 @@ describe("workerd + D1 账号删除", () => {
           DEVICE_METADATA_ENABLED: "1",
           RELEASE_PUBLISH_TOKEN: "p".repeat(43),
           APP_ENV: "development",
-          ALLOWED_HOSTS: "gleanit.plutokeating.beer",
-          CORS_ORIGINS: "https://gleanit.plutokeating.beer",
+          ALLOWED_HOSTS: "gleanit.causally.xyz",
+          CORS_ORIGINS: "https://gleanit.causally.xyz",
           CAUSALLY_ISSUER: fake.issuer,
           CAUSALLY_CLIENT_IDS: "gleanit-runtime,gleanit-web",
         },
@@ -365,7 +365,7 @@ describe("workerd + D1 账号删除", () => {
     const event = await fake.signEvent({ sub: "user-victim", jti: "workerd-event-1" });
     const res = await mf.dispatchFetch(`${ORIGIN}/api/auth/events`, {
       method: "POST",
-      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.plutokeating.beer" },
+      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.causally.xyz" },
       body: event,
     });
     expect(res.status).toBe(202);
@@ -389,7 +389,7 @@ describe("workerd + D1 账号删除", () => {
     await seedDevice(victim, "dev-raced");
     const replay = await mf.dispatchFetch(`${ORIGIN}/api/auth/events`, {
       method: "POST",
-      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.plutokeating.beer" },
+      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.causally.xyz" },
       body: event,
     });
     expect(replay.status).toBe(202);
@@ -479,7 +479,7 @@ describe("workerd + D1 账号删除", () => {
       .run();
     const failed = await mf.dispatchFetch(`${ORIGIN}/api/auth/events`, {
       method: "POST",
-      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.plutokeating.beer" },
+      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.causally.xyz" },
       body: event,
     });
     expect(failed.status).toBe(503);
@@ -499,7 +499,7 @@ describe("workerd + D1 账号删除", () => {
     await db.prepare("DROP TRIGGER fail_receipt").run();
     const retried = await mf.dispatchFetch(`${ORIGIN}/api/auth/events`, {
       method: "POST",
-      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.plutokeating.beer" },
+      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.causally.xyz" },
       body: event,
     });
     expect(retried.status).toBe(202);
@@ -530,7 +530,7 @@ describe("workerd + D1 账号删除", () => {
       .run();
     const failed = await mf.dispatchFetch(`${ORIGIN}/api/auth/events`, {
       method: "POST",
-      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.plutokeating.beer" },
+      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.causally.xyz" },
       body: event,
     });
     expect(failed.status).toBe(503);
@@ -543,7 +543,7 @@ describe("workerd + D1 账号删除", () => {
     await db.prepare("DROP TRIGGER fail_receipt_two").run();
     const retried = await mf.dispatchFetch(`${ORIGIN}/api/auth/events`, {
       method: "POST",
-      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.plutokeating.beer" },
+      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.causally.xyz" },
       body: event,
     });
     expect(retried.status).toBe(202);
