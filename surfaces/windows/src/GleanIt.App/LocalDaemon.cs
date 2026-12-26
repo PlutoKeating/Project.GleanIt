@@ -15,7 +15,7 @@ internal sealed record SentView(bool Hide, Sent? Last);
 internal sealed class LocalDaemonException(string message) : Exception(message);
 
 /// <summary>本机后台程序的接口。它每次启动都会换端口和令牌，所以每次调用都现读运行文件。</summary>
-internal sealed class LocalDaemon(string home)
+internal sealed partial class LocalDaemon(string home)
 {
     // 本机调用不经系统代理。
     private static readonly HttpClient Http = new(new SocketsHttpHandler { UseProxy = false })

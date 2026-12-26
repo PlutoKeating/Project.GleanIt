@@ -114,6 +114,11 @@
                 <Setter Property="Background" Value="{ThemeResource ActiveBrush}" />
                 <Setter Property="Foreground" Value="{ThemeResource ActiveInkBrush}" />
             </Style>
+            <Style x:Key="NoteText" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{ThemeResource SubtleBrush}" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
             <Style x:Key="InkText" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource InkBrush}" />
             </Style>
