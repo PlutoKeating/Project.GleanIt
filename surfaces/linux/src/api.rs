@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gleanit_daemon::access::Category;
+use gleanit_daemon::product_desk::{ProductAct, ProductsView};
 use gleanit_daemon::sea_governance::{
     AuditPage, Baseline, DevicesView, EntryWrite, HostsView, MemoriesPage, MemoryDetail,
     SeaOverview, SeaSelf, SeaUs, SeaUser,
@@ -378,6 +379,23 @@ impl Api {
         );
     }
 
+    pub fn products(&self, done: impl FnOnce(Result<ProductsView, ApiError>) + 'static) {
+        self.call(IpcRequest::SeaProducts, products_view, done);
+    }
+
+    pub fn product_act(
+        &self,
+        product: String,
+        act: ProductAct,
+        done: impl FnOnce(Result<ProductsView, ApiError>) + 'static,
+    ) {
+        self.call(
+            IpcRequest::SeaProductAct { product, act },
+            products_view,
+            done,
+        );
+    }
+
     /// 各个工具的担保与评分。`refresh` 为真才去云端取。
     pub fn standing(
         &self,
@@ -495,6 +513,13 @@ impl Api {
             },
             done,
         );
+    }
+}
+
+fn products_view(response: IpcResponse) -> Option<ProductsView> {
+    match response {
+        IpcResponse::SeaProducts(view) => Some(view),
+        _ => None,
     }
 }
 

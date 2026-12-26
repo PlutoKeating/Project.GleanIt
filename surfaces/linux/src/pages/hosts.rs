@@ -3,10 +3,12 @@
 //! 工具：每个工具先是六个开关（它看得到哪几类、能不能记），再是四格检查——送核心、送往事、收新事、压缩后不丢。
 //! 状态都写成字：通的说一句现状，不通的说下一步怎么做。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use gleanit_daemon::access::{Category, HostAccess, Origin};
+use gleanit_daemon::product_desk::{ProductAct, ProductRow, ProductsView};
 use gleanit_daemon::product_giving::GivingView;
 use gleanit_daemon::sea_governance::{HostCheck, HostView, HostsView};
 use gleanit_daemon::standing::{AgentStanding, MineView, StandingView};
@@ -121,7 +123,7 @@ fn access_summary(host: &HostView) -> String {
 }
 
 /// 会交回去的每一条原文，和还差的那一步。
-fn giving_block(host: &str, name: &str, giving: &GivingView) -> gtk::Box {
+fn giving_block(name: &str, giving: &GivingView) -> gtk::Box {
     let block = vbox(8);
     block.set_widget_name("host-giving");
     let note = |words: &str| text(words, &["gleanit-section-note"]);
@@ -136,9 +138,7 @@ fn giving_block(host: &str, name: &str, giving: &GivingView) -> gtk::Box {
                 String::from("还差一步")
             },
         ));
-        row.append(&note(&format!(
-            "核对过六位数才开始送：在终端运行 glit {host} link。"
-        )));
+        row.append(&note("核对过六位数才开始送，在上面点「核对六位数」。"));
         block.append(&row);
     }
     if giving.paused {
@@ -249,6 +249,11 @@ fn toggles(names: Vec<(String, String, bool)>, act: Rc<dyn Fn(usize)>) -> gtk::F
     row
 }
 
+/// 用系统的浏览器打开。
+fn browse(url: &str) {
+    gtk::UriLauncher::new(url).launch(gtk::Window::NONE, gtk::gio::Cancellable::NONE, |_| {});
+}
+
 pub struct HostsPage {
     ctx: Rc<Ctx>,
     frame: Frame,
@@ -256,6 +261,9 @@ pub struct HostsPage {
     failure: RefCell<Option<ApiError>>,
     picked: RefCell<Option<(String, &'static str)>>,
     access_failure: RefCell<Option<(String, String)>>,
+    products: RefCell<Option<ProductsView>>,
+    product_failure: RefCell<Option<(String, String)>>,
+    polling: Cell<bool>,
     standing: RefCell<Option<StandingView>>,
     draft: RefCell<Option<Draft>>,
     standing_failure: RefCell<Option<String>>,
@@ -271,6 +279,9 @@ impl HostsPage {
             failure: RefCell::new(None),
             picked: RefCell::new(None),
             access_failure: RefCell::new(None),
+            products: RefCell::new(None),
+            product_failure: RefCell::new(None),
+            polling: Cell::new(false),
             standing: RefCell::new(None),
             draft: RefCell::new(None),
             standing_failure: RefCell::new(None),
@@ -415,6 +426,166 @@ impl HostsPage {
                     page.render();
                 });
             });
+    }
+
+    /// 从你的产品接：每款一格，点一下就去浏览器里同意，回来在这里核对。
+    fn products_block(&self) -> Option<gtk::Box> {
+        let products = self.products.borrow();
+        let cells: Vec<gtk::Widget> = products
+            .as_ref()?
+            .products
+            .iter()
+            .map(|row| self.product_cell(row))
+            .collect();
+        let group = vbox(0);
+        group.set_widget_name("products");
+        group.set_margin_bottom(32);
+        group.append(&rail_head("接你的产品", &[]));
+        group.append(&rail(&cells, 2));
+        Some(group)
+    }
+
+    fn product_cell(&self, product: &ProductRow) -> gtk::Widget {
+        let inner = cell();
+        inner.set_widget_name(&format!("product-{}", product.product));
+        let head = hbox(8);
+        let title = heading(&product.name, &["gleanit-cell-title"]);
+        title.set_hexpand(true);
+        head.append(&title);
+        let tone = if product.connected {
+            Tone::Ice
+        } else if product.state == "没接" {
+            Tone::Quiet
+        } else {
+            Tone::Amber
+        };
+        head.append(&state_word(tone, &product.state));
+        inner.append(&head);
+        inner.append(&text(&product.note, &["gleanit-body"]));
+        if let Some(code) = &product.code {
+            let digits = line(
+                &code
+                    .split_at_checked(3)
+                    .map_or_else(|| code.clone(), |(a, b)| format!("{a} {b}")),
+                &["gleanit-title"],
+            );
+            digits.set_widget_name("product-code");
+            inner.append(&digits);
+        }
+        let failed = self.product_failure.borrow();
+        let failed = failed
+            .as_ref()
+            .filter(|(id, _)| *id == product.product)
+            .map(|(_, message)| message.as_str());
+        if let Some(problem) = failed.or(product.problem.as_deref()) {
+            inner.append(&amber_hint(problem));
+        }
+        let row = actions();
+        for item in &product.buttons {
+            let weak = self.me.clone();
+            let (id, act) = (product.product.clone(), item.act);
+            if let Some(url) = item.url.clone() {
+                let open = button_text(&item.label);
+                open.connect_clicked(move |_| browse(&url));
+                row.append(&open);
+                continue;
+            }
+            let button = button_outline(&item.label, true);
+            button.set_widget_name(&format!("product-{id}-{act:?}"));
+            button.connect_clicked(move |_| {
+                upgrade(&weak, |page| page.product_act(&id, act));
+            });
+            row.append(&self.ctx.guard(button));
+        }
+        inner.append(&row);
+        inner.upcast()
+    }
+
+    fn product_act(&self, product: &str, act: ProductAct) {
+        let (weak, ctx, id) = (self.me.clone(), self.ctx.clone(), product.to_owned());
+        self.ctx
+            .api
+            .product_act(product.to_owned(), act, move |result| {
+                ctx.note(&result);
+                upgrade(&weak, |page| match result {
+                    Ok(mut view) => {
+                        if let Some(url) = view.open.take() {
+                            browse(&url);
+                        }
+                        *page.product_failure.borrow_mut() = None;
+                        if let Some(now) = view.products.iter().find(|row| row.product == id) {
+                            page.ctx
+                                .say(&format!("{}：{}。{}", now.name, now.state, now.note));
+                        }
+                        page.take_products(view);
+                        page.render();
+                        page.load_hosts();
+                    }
+                    Err(error) => {
+                        let message = error.describe();
+                        page.ctx.alert(&message);
+                        *page.product_failure.borrow_mut() = Some((id, message));
+                        page.render();
+                    }
+                });
+            });
+    }
+
+    /// 在等你同意、等你核对的时候，隔两秒看一次；离开这一页就停。
+    fn take_products(&self, view: ProductsView) {
+        let waiting = view.products.iter().any(|row| row.waiting);
+        let changed = self.products.borrow().as_ref() != Some(&view);
+        *self.products.borrow_mut() = Some(view);
+        if changed {
+            self.render();
+        }
+        if !waiting || self.polling.replace(true) {
+            return;
+        }
+        let weak = self.me.clone();
+        gtk::glib::timeout_add_local_once(Duration::from_secs(2), move || {
+            upgrade(&weak, |page| {
+                page.polling.set(false);
+                if page.frame.root.is_mapped() {
+                    page.load_products();
+                }
+            });
+        });
+    }
+
+    fn load_products(&self) {
+        let weak = self.me.clone();
+        self.ctx.api.products(move |result| {
+            upgrade(&weak, |page| {
+                let view = result.ok().or_else(|| page.products.borrow().clone());
+                if let Some(view) = view {
+                    page.take_products(view);
+                }
+            });
+        });
+    }
+
+    fn load_hosts(&self) {
+        let weak = self.me.clone();
+        let ctx = self.ctx.clone();
+        self.ctx.api.hosts(move |result| {
+            ctx.note(&result);
+            upgrade(&weak, |page| match result {
+                Ok(data) => {
+                    *page.failure.borrow_mut() = None;
+                    if page.data.borrow().as_ref() != Some(&data) {
+                        *page.data.borrow_mut() = Some(data);
+                        page.render();
+                    }
+                }
+                Err(error) => {
+                    if page.data.borrow().is_none() {
+                        *page.failure.borrow_mut() = Some(error);
+                        page.render();
+                    }
+                }
+            });
+        });
     }
 
     fn edit(&self, draft: Option<Draft>) {
@@ -718,7 +889,7 @@ impl HostsPage {
         }
         // 没接上时四项都不通、原因相同：只说一句该做什么，不铺四格一样的「不通」。
         if let Some(giving) = &host.giving {
-            group.append(&giving_block(&host.host, &host.name, giving));
+            group.append(&giving_block(&host.name, giving));
         } else if host.connected && host.checks.is_empty() {
             group.append(&text(
                 "它自己连上来的，不在 glit connect 的名单里，所以没有检查可看。",
@@ -804,6 +975,9 @@ impl HostsPage {
                 },
                 None,
             );
+            if let Some(products) = self.products_block() {
+                body.append(&products);
+            }
             return;
         }
         let failing = Self::failing(data);
@@ -812,6 +986,9 @@ impl HostsPage {
         } else {
             (Tone::Amber, format!("{failing} 步不通"))
         }));
+        if let Some(products) = self.products_block() {
+            body.append(&products);
+        }
         for host in &data.hosts {
             body.append(&self.host_group(host));
         }
@@ -882,6 +1059,7 @@ impl Page for HostsPage {
     }
 
     fn load(&self) {
+        self.load_products();
         let weak = self.me.clone();
         self.ctx.api.standing(false, move |result| {
             upgrade(&weak, |page| {
@@ -893,26 +1071,7 @@ impl Page for HostsPage {
                 }
             });
         });
-        let weak = self.me.clone();
-        let ctx = self.ctx.clone();
-        self.ctx.api.hosts(move |result| {
-            ctx.note(&result);
-            upgrade(&weak, |page| match result {
-                Ok(data) => {
-                    *page.failure.borrow_mut() = None;
-                    if page.data.borrow().as_ref() != Some(&data) {
-                        *page.data.borrow_mut() = Some(data);
-                        page.render();
-                    }
-                }
-                Err(error) => {
-                    if page.data.borrow().is_none() {
-                        *page.failure.borrow_mut() = Some(error);
-                        page.render();
-                    }
-                }
-            });
-        });
+        self.load_hosts();
     }
 
     fn render(&self) {
