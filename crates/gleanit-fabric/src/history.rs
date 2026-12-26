@@ -158,11 +158,13 @@ mod tests {
     struct Road {
         delay: Duration,
         upload: f64,
+        /// 路由器里最多排这么久的队，排不下就丢。
+        queue: Duration,
     }
 
-    /// 经这段线路转发两端之间的 UDP 包。上行在路由器里最多排两秒的队，排不下就丢。
+    /// 经这段线路转发两端之间的 UDP 包。
     async fn slow_road(to: SocketAddr, road: Road) -> TestResult<SocketAddr> {
-        let socket = Arc::new(tokio::net::UdpSocket::bind(("127.0.0.1", 0)).await?);
+        let socket = Arc::new(crate::transport::conn::bind(([127, 0, 0, 1], 0).into()).await?);
         let at = socket.local_addr()?;
         tokio::spawn(async move {
             let (mut from, mut buf) = (None, vec![0u8; 2048]);
@@ -172,7 +174,7 @@ mod tests {
                 if source != to {
                     from = Some(source);
                     free = free.max(due) + Duration::from_secs_f64(n as f64 / road.upload);
-                    if free > due + Duration::from_secs(2) {
+                    if free > due + road.queue {
                         free -= Duration::from_secs_f64(n as f64 / road.upload);
                         continue;
                     }
@@ -300,6 +302,7 @@ mod tests {
         let pair = pair_over(Some(Road {
             delay: Duration::from_millis(100),
             upload: 10e6,
+            queue: Duration::from_secs(1),
         }))
         .await?;
         let groups = (1..=300)
@@ -334,6 +337,7 @@ mod tests {
         let pair = pair_over(Some(Road {
             delay: Duration::from_millis(50),
             upload: 100e3,
+            queue: Duration::from_secs(2),
         }))
         .await?;
         let groups = (1..=15)
@@ -363,6 +367,53 @@ mod tests {
         let opened = opened?;
         println!("opened in {opened:?}");
         assert!(opened < Duration::from_secs(2), "{opened:?}");
+        Ok(())
+    }
+
+    /// 路由器缓冲浅，积压涨上去会丢一批包。重传期间开不成新流也不能断开连接。
+    #[tokio::test]
+    async fn a_shallow_router_does_not_cost_the_connection() -> TestResult {
+        let pair = pair_over(Some(Road {
+            delay: Duration::from_millis(50),
+            upload: 2e6,
+            queue: Duration::from_millis(100),
+        }))
+        .await?;
+        let groups = (1..=64)
+            .map(|seq| Ok(vec![pair.pack(seq, &noise(64 << 10, seq))?]))
+            .collect::<TestResult<Vec<_>>>()?;
+        let (mut send, _r) = pair.out.open_bi().await?;
+        let (mut packs, received) = (Vec::new(), AtomicU64::new(0));
+        let begin = Instant::now();
+        let transfer = async {
+            tokio::join!(
+                async {
+                    pair.sender.send(&pair.out, &mut send, groups).await?;
+                    finish(&mut send)
+                },
+                async {
+                    let (_s, mut recv) = pair.inn.accept_bi().await.map_err(|_| refused())?;
+                    pair.receiver
+                        .receive(&pair.inn, pair.local, &mut recv, &mut packs, &received)
+                        .await
+                }
+            )
+        };
+        let others = async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let _ = pair.out.open_bi().await;
+            }
+        };
+        let (served, pulled): (Result<()>, Result<()>) = tokio::select! {
+            done = transfer => done,
+            () = others => unreachable!(),
+        };
+        println!("{:?} in {:?}", received, begin.elapsed());
+        served?;
+        pulled?;
+        assert_eq!(packs.len(), 64);
+        assert_eq!(pair.out.close_reason(), None);
         Ok(())
     }
 

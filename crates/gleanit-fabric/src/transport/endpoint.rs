@@ -16,7 +16,7 @@ use std::{
     io,
     net::SocketAddr,
     sync::{Arc, Mutex, RwLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{Notify, mpsc, watch};
 
@@ -211,12 +211,16 @@ impl AlpnConnection {
             return Err(closed_error(&reason));
         }
         let conn = &self.0.session.conn;
+        let begin = Instant::now();
         // ICE 口令由两台设备的公钥算出，每次都一样：对端进程重启后，它的探测包会让旧连接
-        // 一直显示连通，加密通道却已经不在。这里断开整条连接，好让下一次拨号重新建立。
+        // 一直显示连通，加密通道却已经不在。等待期间一点加密数据都没来，才断开整条连接，
+        // 好让下一次拨号重新建立；还有数据来往就只是线路忙，这一条流没开成而已。
         match tokio::time::timeout(OPEN_WAIT, conn.open_bi(&self.0.session.label)).await {
             Ok(opened) => opened,
             Err(_) => {
-                conn.close("peer not responding");
+                if conn.heard() < begin {
+                    conn.close("peer not responding");
+                }
                 Err(io::ErrorKind::TimedOut.into())
             }
         }

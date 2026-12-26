@@ -50,6 +50,7 @@ mdns-sd = "=0.22.1"
 # 枚举本机网卡地址：数据端口在每个地址上各绑一个套接字。
 if-addrs = "0.15"
 # 设备间传输（ADR-029）：不做网络 I/O 的 WebRTC 实现，套接字由 gleanit-fabric 持有；纯 Rust 密码后端，不引入 C 构建。
+socket2 = "0.6"
 str0m = { version = "=0.26.0", default-features = false, features = ["rust-crypto"] }
 jiff = { version = "=1.1.0", default-features = false, features = ["tz-system", "tzdb-zoneinfo"] }
 ml-kem = { version = "0.2.3", features = ["deterministic", "zeroize"] }
