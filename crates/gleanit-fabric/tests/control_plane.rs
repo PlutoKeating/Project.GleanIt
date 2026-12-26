@@ -16,10 +16,7 @@ fn custom() -> Result<ControlPlaneConfig> {
 #[test]
 fn official_and_custom_use_the_same_configuration_contract() -> Result<()> {
     let official = ControlPlaneConfig::official();
-    assert_eq!(
-        official.control_origin(),
-        "https://gleanit.causally.xyz"
-    );
+    assert_eq!(official.control_origin(), "https://gleanit.causally.xyz");
     assert_eq!(official.issuer(), "https://id.causally.xyz");
     assert_eq!(official.client_id(), "gleanit-runtime");
     // 官方部署不再有任何自建的引导或地址发现地址；清单第一项是 Cloudflare 的公共 STUN。

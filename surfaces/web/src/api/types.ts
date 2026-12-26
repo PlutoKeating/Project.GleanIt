@@ -334,6 +334,7 @@ export interface AgentStanding {
 }
 
 export type ProductAct =
+  | "login"
   | "connect"
   | "renew"
   | "link"

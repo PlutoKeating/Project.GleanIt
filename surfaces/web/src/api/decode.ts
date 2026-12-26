@@ -232,6 +232,7 @@ const products: Decoder<ProductsView> = obj<ProductsView>({
       buttons: arr(
         obj({
           act: oneOf([
+            "login",
             "connect",
             "renew",
             "link",

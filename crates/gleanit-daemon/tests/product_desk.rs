@@ -149,15 +149,15 @@ fn jellit_is_linked_paused_and_disconnected_from_the_buttons() -> TestResult {
     })?;
     let (daemon, client) = product::start(&home, &server)?;
 
-    // 没登录过账号：说清楚先做什么，不给按钮。
+    // 没登录过账号：只有「登录」；以前登记过的，说清楚是要重新登录。
     let row = until(&client, "没接")?;
-    assert!(
-        row["note"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("glit login")
-    );
-    assert_eq!(row["buttons"], json!([]));
+    assert_eq!(row["buttons"][0]["act"], "login");
+    assert_eq!(row["buttons"][0]["label"], "登录");
+    std::fs::create_dir_all(home.join("fabric"))?;
+    let enrolled = home.join("fabric/enrollment.json");
+    std::fs::write(&enrolled, "{}")?;
+    assert_eq!(until(&client, "没接")?["buttons"][0]["label"], "重新登录");
+    std::fs::remove_file(&enrolled)?;
     product::pin(&home, &daemon);
     for text in ["「薛哥」指的是陈雪", "不吃香菜"] {
         ask(

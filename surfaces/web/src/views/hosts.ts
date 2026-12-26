@@ -38,7 +38,7 @@ const GIVEN = SEEN.filter(({ key }) => key !== "products");
 type Page = HostsPayload & ProductsView & { standing: StandingView };
 
 /** 按了就要去浏览器里同意的几个。 */
-const CONSENTS: readonly ProductAct[] = ["connect", "renew", "disconnect"];
+const CONSENTS: readonly ProductAct[] = ["login", "connect", "renew", "disconnect"];
 const POLL_MS = 2_000;
 
 interface Picked {

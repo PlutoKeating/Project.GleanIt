@@ -220,4 +220,4 @@ AuditItem { seq, at_ms, kind, summary, actor: "self" | "owner" | "owner_evidence
 - **网页版**（`surfaces/web`）：随安装包提供，由后台程序托管，`glit open` 打开。直接引用 `packages/design-system` 的 tokens 与组件。
 - **Linux 桌面版**（`surfaces/linux`）：GTK4 + libadwaita，页、动作与状态和网页版一致。需要从源码构建，不在安装包里。
 - **macOS**（`surfaces/macos`）：一个窗口，第一次打开时登记登录自启并接上编程工具，之后用来打开管理页、重新接上或停用；下半是「送出去之前」，与「我」页那两段一致。
-- **Windows**：安装包带托盘与开始菜单入口，都打开网页管理页。`surfaces/windows` 的窗口能打开管理页，也有「送出去之前」，不在安装包里。
+- **Windows**：安装包带托盘与窗口。托盘打开网页管理页；开始菜单打开窗口，窗口能打开管理页，也有「接你的产品」与「送出去之前」。

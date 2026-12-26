@@ -15,7 +15,8 @@ use gleanit_types::{GleanItError, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::daemon::{SharedDaemonCore, write_private_file_atomic};
-use crate::network_account::login::request;
+use crate::network_account::Command as Account;
+use crate::network_account::login::{self, request};
 use crate::product_connections::{Command, Kind, Purpose, View, product_id, product_name, slot};
 use crate::product_giving::LinkStep;
 
@@ -23,11 +24,14 @@ use crate::product_giving::LinkStep;
 const PATIENCE: Duration = Duration::from_secs(600);
 /// 等人的时候网络断几下不算数。
 const MISSES: u32 = 5;
+const WAITING_FOR_LOGIN: &str = "等你登录";
 const PRODUCTS: [Purpose; 2] = [Purpose::Behavior, Purpose::GleanItStructure];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProductAct {
+    /// 登录账号，之后才有「接上」。
+    Login,
     /// 接上，或接着上次没接完的。
     Connect,
     /// 授权到期了，重新同意一次。
@@ -290,12 +294,14 @@ impl SharedDaemonCore {
             return Ok(row);
         }
         if !self.product_signed_in() {
-            row.note.push_str(if crate::network_account::signed_in_before(&self.config.gleanit_home) {
-                "登录失效了，先在终端运行 glit login 重新登录。"
-            } else {
-                "先在终端运行 glit login 登录账号。"
-            });
-            row.buttons.clear();
+            let (state, note, login) = self.before_login();
+            row.state = String::from(state);
+            row.note.push_str(note);
+            row.waiting = state == WAITING_FOR_LOGIN;
+            row.buttons = login
+                .map(|label| button(ProductAct::Login, label))
+                .into_iter()
+                .collect();
             return Ok(row);
         }
         let forget = || button(Forget, "只清掉这台机器上的");
@@ -401,6 +407,7 @@ impl SharedDaemonCore {
         let home = &self.config.gleanit_home;
         let mut open = None;
         match act {
+            ProductAct::Login => open = Some(self.start_login(purpose)?),
             ProductAct::Connect => {
                 let kind = self.pending_kind(purpose)?.unwrap_or(Kind::Connect);
                 open = self.ask_consent(purpose, kind)?;
@@ -450,6 +457,71 @@ impl SharedDaemonCore {
             ProductAct::Open => {}
         }
         self.products(open)
+    }
+
+    /// 还不能接的时候说什么：现状、接在说明后面的一句、登录按钮上的字。
+    fn before_login(&self) -> (&'static str, &'static str, Option<&'static str>) {
+        let account = self.account_state();
+        match account.as_deref() {
+            Some("login_pending") => (
+                WAITING_FOR_LOGIN,
+                "在浏览器打开的页面里登录。",
+                Some("没有打开？再开一次"),
+            ),
+            Some("pairing_required" | "not_member") => (
+                "没接",
+                "已经登录，还要先和你的另一台设备配对：在终端运行 glit pair。",
+                None,
+            ),
+            Some("root_unlock_required") => (
+                "没接",
+                "已经登录，还差你的口令：在终端运行 glit login。",
+                None,
+            ),
+            _ if crate::network_account::signed_in_before(&self.config.gleanit_home) => {
+                ("没接", "登录失效了，要重新登录一次。", Some("重新登录"))
+            }
+            _ => ("没接", "要先登录账号。", Some("登录")),
+        }
+    }
+
+    fn account_state(&self) -> Option<String> {
+        Some(self.account.get()?.status().ok()?.state)
+    }
+
+    /// 和 `glit login` 走同一条路，只是浏览器由按下按钮的界面打开。
+    fn start_login(self: &Arc<Self>, purpose: Purpose) -> Result<String> {
+        let home = self.config.gleanit_home.clone();
+        let client = crate::IpcClient::connect_from_home(&home)?
+            .ok_or_else(|| denied("联系不上本机的后台程序。"))?
+            .with_timeout(Duration::from_secs(120));
+        if self.account_state().as_deref() == Some("login_pending") {
+            login::call(&client, Account::Cancel { operation: None })?;
+        }
+        self.attempt(purpose, |attempt| attempt.problem = None)?;
+        let weak = Arc::downgrade(self);
+        let (opened, address) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name(String::from("gleanit-login"))
+            .spawn(move || {
+                let shown = opened.clone();
+                let done = login::authorize(&client, None, |url| {
+                    let _ = shown.send(Ok(String::from(url)));
+                });
+                let Err(error) = done else { return };
+                // 地址没给出去就断了的，按钮那边直接说；给出去以后没成的，留在这一行里。
+                if opened.send(Err(words(&error))).is_err()
+                    && !login::interrupted(&error)
+                    && let Some(core) = weak.upgrade()
+                {
+                    let _ = core.attempt(purpose, |attempt| attempt.problem = Some(words(&error)));
+                }
+            })
+            .map_err(|_| denied("没有办法开始登录"))?;
+        address
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|_| denied("登录服务没有回应，过一会儿再试。"))?
+            .map_err(|why| denied(&why))
     }
 
     /// 后台正好在读，等它几秒。

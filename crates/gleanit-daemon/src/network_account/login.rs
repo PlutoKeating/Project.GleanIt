@@ -20,6 +20,11 @@ const CONTROL_TIMEOUT: Duration = Duration::from_millis(150);
 /// 400 makes the browser adopt that empty response for the real navigation.
 const SPECULATIVE_PROBE_TIMEOUT: Duration = Duration::from_millis(300);
 
+/// 被取消、或被新的一次换掉，不算没成。
+pub(crate) fn interrupted(error: &gleanit_types::GleanItError) -> bool {
+    error.detail().is_some_and(|detail| detail == INTERRUPTED)
+}
+
 pub fn call(client: &IpcClient, command: Command) -> Result<Reply> {
     match client.call(&IpcRequest::Account(command))? {
         IpcResponse::Account(reply) => Ok(reply),
