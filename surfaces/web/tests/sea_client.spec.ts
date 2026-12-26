@@ -95,6 +95,13 @@ const PLAN: Step[] = [
     reply: (api) => api.agentRateWithhold("codex"),
   },
   { method: "sea_private_terms", call: (client) => client.privateTerms(), reply: (api) => api.privateTerms() },
+  { method: "sea_sent", call: (client) => client.sent(), reply: (api) => api.sent() },
+  {
+    method: "sea_sent_hide_set",
+    params: { hide: false },
+    call: (client) => client.sentHideSet(false),
+    reply: (api) => api.sentHideSet(false),
+  },
   {
     method: "sea_private_term_set",
     params: { text: "栗子路", keep: false },
@@ -158,10 +165,10 @@ const PLAN: Step[] = [
 ];
 
 describe("类型化客户端：每个方法的请求体与答复", () => {
-  it("契约恰好是十二个读方法和十二个写方法", () => {
-    expect(SEA_READ_METHODS).toHaveLength(12);
-    expect(SEA_WRITE_METHODS).toHaveLength(12);
-    expect(new Set([...SEA_READ_METHODS, ...SEA_WRITE_METHODS]).size).toBe(24);
+  it("契约恰好是十三个读方法和十三个写方法", () => {
+    expect(SEA_READ_METHODS).toHaveLength(13);
+    expect(SEA_WRITE_METHODS).toHaveLength(13);
+    expect(new Set([...SEA_READ_METHODS, ...SEA_WRITE_METHODS]).size).toBe(26);
   });
 
   it("每个方法都发出契约里的 method 与 params，并把 data 解码成类型化的结果", async () => {
@@ -182,7 +189,7 @@ describe("类型化客户端：每个方法的请求体与答复", () => {
     }
 
     const sent = net.rpc();
-    expect(sent).toHaveLength(24);
+    expect(sent).toHaveLength(26);
     sent.forEach((request, index) => {
       const step = PLAN[index];
       expect(request.method).toBe("POST");

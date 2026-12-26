@@ -1,10 +1,10 @@
 // 我：两栏对照——左是偏好（他据此调整做法），右是事实（他据此理解我）。
 // 选中一条，它就地展开三个动作；出处栏写明它从哪次相处来、有没有被纠正过。
 import { SeaError } from "../api/client.js";
-import type { MemoryItem, SeaUser } from "../api/types.js";
+import type { MemoryItem, SeaUser, SentView } from "../api/types.js";
 import { hrefFor, viewInfo } from "../shell/routes.js";
 import { byData, cls, h, redraw, type Child } from "../ui/dom.js";
-import { formatDate } from "../ui/format.js";
+import { formatAgo, formatDate } from "../ui/format.js";
 import { mutedMark, ownerMark } from "../ui/marks.js";
 import { describeError, situation } from "../ui/situation.js";
 import { writer } from "../ui/writer.js";
@@ -40,12 +40,100 @@ export class UserView extends BaseView<SeaUser> {
     "aria-labelledby": "sea-user-private",
   });
 
+  readonly #sent = h("section", {
+    class: "gleanit-view-section",
+    "data-gleanit-lit": true,
+    "data-section": "sent",
+    "aria-labelledby": "sea-user-sent",
+  });
+  #sentOpen = false;
+
   constructor(ctx: ViewContext) {
     super(ctx, viewInfo("user"));
   }
 
   override async show(param: string | null): Promise<void> {
-    await Promise.all([super.show(param), this.#loadPrivate()]);
+    await Promise.all([super.show(param), this.#loadPrivate(), this.#loadSent()]);
+  }
+
+  async #loadSent(): Promise<void> {
+    try {
+      this.#drawSent(await this.ctx.api.sent());
+    } catch {
+      this.#sent.replaceChildren();
+    }
+  }
+
+  /** 他回想时送给云端模型的：送之前抹不抹，以及上一次送出去的原样。 */
+  #drawSent(view: SentView): void {
+    const { hide, last } = view;
+    const option = (on: boolean, label: string): Child =>
+      this.ctx.guard(
+        h(
+          "button",
+          {
+            type: "button",
+            role: "radio",
+            class: cls("gleanit-segment", on === hide && "is-active"),
+            "aria-checked": on === hide ? "true" : "false",
+            "data-sent-hide": on ? "yes" : "no",
+            onclick: () => void this.#setHide(on, view),
+          },
+          label,
+        ),
+      );
+    redraw(this.#sent, [
+      h(
+        "div",
+        { class: "gleanit-view-section-head" },
+        h("h2", { class: "gleanit-view-section-title is-minor", id: "sea-user-sent" }, "送出去之前"),
+        h(
+          "p",
+          { class: "gleanit-view-section-note" },
+          "他回想时要用云端模型。认得出的人名、单位、地点和号码先在这台机器上换成代号，回来再换回去；难免有漏的。密码一类始终抹掉。",
+        ),
+      ),
+      h(
+        "p",
+        { class: "gleanit-sentence" },
+        h("span", { id: "sea-user-sent-choice" }, "你说过的话"),
+        h(
+          "span",
+          { class: "gleanit-segmented", role: "radiogroup", "aria-labelledby": "sea-user-sent-choice" },
+          option(true, "先抹掉再送"),
+          option(false, "照原样送"),
+        ),
+      ),
+      last === null
+        ? h("p", { class: "gleanit-meta" }, "还没有送出去过。")
+        : h(
+            "button",
+            {
+              type: "button",
+              class: "gleanit-btn-text",
+              "data-role": "sent-open",
+              "aria-expanded": this.#sentOpen ? "true" : "false",
+              onclick: () => {
+                this.#sentOpen = !this.#sentOpen;
+                this.#drawSent(view);
+              },
+            },
+            this.#sentOpen ? "收起" : `看上次送出去的样子（${formatAgo(last.at_ms, Date.now())}）`,
+          ),
+      last !== null && this.#sentOpen
+        ? h("pre", { class: "gleanit-detail-text", "data-role": "sent-text", tabindex: "0" }, last.text)
+        : null,
+    ]);
+  }
+
+  async #setHide(hide: boolean, before: SentView): Promise<void> {
+    if (hide === before.hide) return;
+    try {
+      this.#drawSent(await this.ctx.api.sentHideSet(hide));
+      this.ctx.say(hide ? "以后先抹掉再送。" : "以后照原样送，密码一类仍会抹掉。");
+    } catch (error) {
+      this.ctx.alert(`没有改成：${describeError(error)}`);
+    }
   }
 
   /** 不离开这台机器的词：送往云端模型之前先抹掉。读不到时这一段不出现，不影响上面。 */
@@ -174,6 +262,7 @@ export class UserView extends BaseView<SeaUser> {
           ],
           link: { label: "看编程工具接上没有", href: hrefFor("hosts") },
         }),
+        this.#sent,
         this.#private,
       ]);
       this.#updateProvenance();
@@ -194,6 +283,7 @@ export class UserView extends BaseView<SeaUser> {
           body: "你提到过的、关于你自己的事会被记到这里：你做什么、在意什么、正在经历什么。",
         }),
       ),
+      this.#sent,
       this.#private,
     ]);
     this.#updateProvenance();

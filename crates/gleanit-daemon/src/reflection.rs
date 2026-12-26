@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use gleanit_redact::{Redactor, has_placeholder};
+use gleanit_redact::{Kind, Redactor, Term, has_placeholder};
 
 use gleanit_ewave::{
     Authority, Conscience, MemoryEntry, ModelRef, ModelRole, Proposal, ProposalStatus,
@@ -109,6 +109,9 @@ pub(crate) struct ReflectionLedger {
     /// 想提起的话与好奇的事各出自哪一段相处；抹除往事时据此一起清掉。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub origins: BTreeMap<String, String>,
+    /// 用户关掉了「先抹掉再送」。凭据不受它管，始终抹掉。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub send_plain: bool,
     /// 用户在管理页改过他的自述，还没告诉他。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owner_rewrote_about: bool,
@@ -148,6 +151,56 @@ pub fn set_quiet(glit_home: &Path, quiet: bool) -> Result<()> {
             ledger.bring_up = None;
         }
     })
+}
+
+const SENT_FILE: &str = "reflection/last_sent.json";
+
+/// 送出去的一次：给用户看的就是送出去的原样。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sent {
+    pub at_ms: u64,
+    /// 当时有没有先抹掉身份。
+    pub hidden: bool,
+    /// 每一类各抹了几个不同的值。
+    pub counts: BTreeMap<Kind, usize>,
+    pub text: String,
+}
+
+/// 送之前抹不抹，以及上一次送出去的样子。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentView {
+    pub hide: bool,
+    pub last: Option<Sent>,
+}
+
+#[must_use]
+pub fn sent_view(glit_home: &Path) -> SentView {
+    SentView {
+        hide: !ReflectionLedger::load(glit_home).send_plain,
+        last: fs::read(glit_home.join(SENT_FILE))
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok()),
+    }
+}
+
+/// 打开或关掉「先抹掉再送」。
+pub fn set_hide(glit_home: &Path, hide: bool) -> Result<()> {
+    ReflectionLedger::update(glit_home, |ledger| ledger.send_plain = !hide)
+}
+
+fn keep_sent(glit_home: &Path, sent: &Sent) -> Result<()> {
+    let bytes = serde_json::to_vec(sent).map_err(|e| host_failed(e.to_string()))?;
+    crate::daemon::write_private_file_atomic(&glit_home.join(SENT_FILE), &bytes)
+}
+
+/// 抹除往事时，上一次送出去的样子也不留。
+pub(crate) fn drop_sent(glit_home: &Path) -> Result<()> {
+    match fs::remove_file(glit_home.join(SENT_FILE)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(host_failed(format!("清不掉上一次送出去的样子: {e}")))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// 回想这件事本身是否正常，供 `glit doctor` 与 `glit status` 使用。
@@ -376,8 +429,9 @@ pub struct ReflectionReport {
 }
 
 /// 提示词里怎么说明占位。
-const PLACEHOLDER_NOTE: &str = "形如 ⟦NAME_1⟧、⟦PHONE_1⟧ 的是抹掉的身份信息，同一个编号是同一个人或同一个号码；\
-要提到时原样照抄，不要猜它是什么，也不要自己编。";
+const PLACEHOLDER_NOTE: &str = "形如 ⟦NAME_1⟧ 的是抹掉的身份信息：NAME 是人，ADDRESS 是地点，OTHER 是单位、专名或账号，\
+同一个编号是同一个人或同一处；要提到时连括号原样照抄，不要猜它是什么，也不要自己编。\
+抹掉的人和事一样值得记，照常留下。";
 
 /// 一次回想要带上的东西。正文都已经抹过身份信息。
 struct ReflectionBrief<'a> {
@@ -1009,7 +1063,7 @@ impl SharedDaemonCore {
         fs::create_dir_all(&workdir).map_err(|e| GleanItError::StorageError {
             detail: format!("无法创建探索目录: {e}"),
         })?;
-        let mut redactor = self.redactor(&glit_home)?;
+        let mut redactor = self.redactor(&glit_home, ledger.send_plain, "", &[&topic])?;
         let asked = redactor.redact(&topic);
         let prompt = format!(
             "去了解一件事：{asked}\n{PLACEHOLDER_NOTE}搜索时不要带上占位。\n只用搜索与读网页弄清楚，不要改动任何文件、不要执行命令、不要替任何人做事。\
@@ -1073,11 +1127,31 @@ impl SharedDaemonCore {
         })
     }
 
-    fn redactor(&self, glit_home: &Path) -> Result<Redactor> {
-        let guard = self.state.lock().map_err(|_| GleanItError::StorageError {
-            detail: String::from("后台程序状态锁中毒"),
-        })?;
-        crate::owner_identity::redactor_for(glit_home, &guard.conscience)
+    /// 这几段话送出去之前用的抹除器：本人词表、往事里已知的名字与地点、这几段里认出来的。
+    fn redactor(
+        &self,
+        glit_home: &Path,
+        send_plain: bool,
+        agent_name: &str,
+        texts: &[&str],
+    ) -> Result<Redactor> {
+        if send_plain {
+            return Ok(Redactor::secrets_only());
+        }
+        let conscience = self
+            .state
+            .lock()
+            .map_err(|_| GleanItError::StorageError {
+                detail: String::from("后台程序状态锁中毒"),
+            })?
+            .conscience
+            .clone();
+        let mut redactor = crate::owner_identity::redactor_for(glit_home, &conscience)?;
+        let mut finds = self.sense.names_to_hide(&conscience, texts)?;
+        // 他自己的名字写在提示词开头，抹掉了他认不出自己。
+        finds.retain(|term: &Term| term.text != agent_name);
+        redactor.add_finds(finds);
+        Ok(redactor)
     }
 
     /// 到时候了就回想一轮；`force` 为真时不看在场、间隔与每日上限，只回想一段（供命令与测试使用）。
@@ -1219,7 +1293,7 @@ impl SharedDaemonCore {
             .iter()
             .map(|leaning| (leaning.id.clone(), leaning.statement.clone()))
             .collect();
-        let (agent_name, mut core, mut known, mut redactor) = {
+        let (agent_name, mut core, mut known) = {
             let guard = self.state.lock().map_err(|_| GleanItError::StorageError {
                 detail: String::from("后台程序状态锁中毒"),
             })?;
@@ -1244,8 +1318,17 @@ impl SharedDaemonCore {
                 crate::host_sessions::agent_name_of(conscience),
                 core,
                 search_memories(&seen, &chunk.text, 12),
-                crate::owner_identity::redactor_for(glit_home, conscience)?,
             )
+        };
+        let mut redactor = {
+            let texts: Vec<&str> = core
+                .iter()
+                .chain(leanings.iter().map(|(_, statement)| statement))
+                .chain(known.iter().map(|memory| &memory.content))
+                .chain([&chunk.text])
+                .map(String::as_str)
+                .collect();
+            self.redactor(glit_home, ledger.send_plain, &agent_name, &texts)?
         };
         let workdir = glit_home.join("reflection/work");
         fs::create_dir_all(&workdir).map_err(|e| host_failed(format!("无法创建反思目录: {e}")))?;
@@ -1264,6 +1347,15 @@ impl SharedDaemonCore {
             excerpt: &excerpt,
             began_at: chunk.began_at.as_deref(),
         });
+        keep_sent(
+            glit_home,
+            &Sent {
+                at_ms: now_unix_ms(),
+                hidden: !ledger.send_plain,
+                counts: redactor.counts(),
+                text: prompt.clone(),
+            },
+        )?;
         let stdout = run_headless(&host, Errand::Reflect, &prompt, &workdir)?;
         let spend = |ledger: &mut ReflectionLedger, now_ms: u64| {
             let today = now_ms / DAY_MS;

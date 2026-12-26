@@ -217,6 +217,11 @@ pub enum IpcRequest {
         agent: String,
     },
     SeaPrivateTerms,
+    /// 他上一次回想时送出去的样子，以及送之前抹不抹。
+    SeaSent,
+    SeaSentHideSet {
+        hide: bool,
+    },
     SeaPrivateTermSet {
         text: String,
         keep: bool,
@@ -309,6 +314,8 @@ pub enum IpcResponse {
     SeaPrivateTermSet {
         terms: Vec<String>,
     },
+    SeaSent(crate::reflection::SentView),
+    SeaSentHideSet(crate::reflection::SentView),
     SeaFocusSet(crate::sea_governance::SeaUs),
     SeaRhythmSet(crate::sea_governance::SeaSelf),
     SeaDeviceRevoke(crate::sea_governance::DevicesView),

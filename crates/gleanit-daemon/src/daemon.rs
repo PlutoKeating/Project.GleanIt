@@ -1375,6 +1375,7 @@ pub(crate) struct SharedDaemonCore {
     jellit: Mutex<crate::jellit_behavior::LocalConnections>,
     /// 用户自己的宿主会话登记表（有自己的锁，读它不需要全局状态锁）。
     pub(crate) host_sessions: crate::host_sessions::HostSessionRegistry,
+    pub(crate) sense: crate::sense::Sense,
     pub(crate) approvals: crate::approvals::ApprovalQueue,
     pub(crate) account: std::sync::OnceLock<crate::network_account::Controller>,
     direct: std::sync::OnceLock<Arc<crate::fabric::RegistryDirect>>,
@@ -2269,6 +2270,8 @@ impl SharedDaemonCore {
                 (standing_reply(self.withhold_rating(&agent)), false)
             }
             IpcRequest::SeaPrivateTerms => (self.sea_private_terms(), false),
+            IpcRequest::SeaSent => (self.sea_sent(), false),
+            IpcRequest::SeaSentHideSet { hide } => (self.sea_sent_hide_set(hide), false),
             IpcRequest::SeaPrivateTermSet { text, keep } => {
                 (self.sea_private_term_set(&text, keep), false)
             }
@@ -2788,6 +2791,7 @@ impl GleanItDaemon {
                 elsewhere,
             }),
             host_sessions: crate::host_sessions::HostSessionRegistry::default(),
+            sense: crate::sense::Sense::default(),
             approvals: crate::approvals::ApprovalQueue::default(),
             sayit_pull: Mutex::new(()),
             product_operations: std::array::from_fn(|_| Mutex::new(())),
@@ -2838,6 +2842,13 @@ impl GleanItDaemon {
                 },
             )?);
         }
+        // 往事的意思先算好，钩子来问时不用等。
+        handle.background.push(PeriodicTask::start(
+            "gleanit-sense",
+            Duration::from_secs(5),
+            &shared_core,
+            |core| core.keep_directions(),
+        )?);
         // SayIt 自动流入与登记的笔记目录：每隔五分钟各看一次。
         {
             handle.background.push(PeriodicTask::start(

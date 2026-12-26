@@ -56,6 +56,8 @@ const WEB_ALLOWED_METHODS: &[&str] = &[
     "sea_agent_rate_withhold",
     "sea_private_terms",
     "sea_private_term_set",
+    "sea_sent",
+    "sea_sent_hide_set",
     "sea_focus_set",
     "sea_rhythm_set",
     "sea_device_revoke",

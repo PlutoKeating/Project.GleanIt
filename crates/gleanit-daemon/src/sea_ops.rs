@@ -737,6 +737,7 @@ impl DaemonMutableState {
                 ledger.forget(memory);
             }
         })?;
+        crate::reflection::drop_sent(glit_home)?;
         let before = self.conscience.clone();
         let mut next = Some(String::from(id));
         while let Some(id) = next {

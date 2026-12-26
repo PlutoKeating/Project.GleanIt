@@ -20,6 +20,8 @@ use gleanit_ewave::{
 use gleanit_types::ThreadId;
 use serde::{Deserialize, Serialize};
 
+use gleanit_sense::Purpose;
+
 use crate::access::{HostAccess, access_of};
 use crate::daemon::{DaemonMutableState, SEA_ACTOR_SYSTEM, SharedDaemonCore, now_unix_ms};
 use crate::local_ipc::IpcResponse;
@@ -1545,6 +1547,7 @@ impl SharedDaemonCore {
         request.surface = InjectionSurface::HostSession;
         let query: String = prompt.chars().take(MAX_PROMPT_CHARS_FOR_RECALL).collect();
         let stance = stance_note(&seen, &query);
+        request.near = self.sense.near(&seen, &[&query], Purpose::Bring);
         request.query = Some(query);
         request.memories_only = !access.sees_everything();
         let assembled = match ContextAssembler::assemble(&seen, &guard.graph, &request) {
@@ -1810,8 +1813,10 @@ impl SharedDaemonCore {
         let phrasings: Vec<&str> = std::iter::once(query)
             .chain(also.iter().map(String::as_str))
             .collect();
-        let found = search_memories_as(&access.view_of(&guard.conscience), &phrasings, limit);
+        let seen = access.view_of(&guard.conscience);
         drop(guard);
+        let near = self.sense.near(&seen, &phrasings, Purpose::Find);
+        let found = search_memories_as(&seen, &phrasings, &near, limit);
         if found.is_empty() {
             return tool_ok("没有记过相关的事。");
         }

@@ -16,8 +16,8 @@ use gleanit_daemon::host_connect::{
 };
 use gleanit_daemon::host_hook::{HOST_CLAUDE_CODE, run_hook, run_status_line};
 use gleanit_daemon::{
-    DaemonConfig, DelegateRunRequest, GleanItDaemon, IpcClient, IpcRequest, IpcResponse,
-    export_offline_or_via_ipc, resolve_gleanit_home, restore_offline,
+    DelegateRunRequest, IpcClient, IpcRequest, IpcResponse, export_offline_or_via_ipc,
+    resolve_gleanit_home, restore_offline,
 };
 use gleanit_harness::{
     CodingAgentKind, DiscoveryConfig, discover_coding_agents, discover_coding_agents_patiently,
@@ -62,7 +62,9 @@ Commands:
   reflect     Have him look back on recent sessions now (normally runs by itself while you are away);
               --quiet stops him from bringing things up first, --speak-first turns it back on;
               --explore sends him out to read about something he got curious about (read-only);
-              --quiet-hours 23-8 keeps both out of those hours (off to clear)
+              --quiet-hours 23-8 keeps both out of those hours (off to clear);
+              --show-sent prints exactly what was last sent to the model; names, places and
+              numbers are masked first, --send-plain turns that off, --hide turns it back on
   login       Sign in with your browser; register this Agent or report pairing_required
   pair        Signed invitation pairing (start | join | approve | status | resume | cancel | revoke)
   nodes       List this Agent's devices and how each is connected
@@ -153,19 +155,19 @@ fn run_up(args: &[String]) -> Result<()> {
     }
 
     if foreground {
-        let mut cfg = DaemonConfig::new(glit_home);
+        let mut daemon = Command::new(locate_gleanitd_binary());
+        daemon.arg("--home").arg(&glit_home);
         if let Some(u) = upstream_url {
-            cfg.upstream_endpoints.anthropic_base_url = u.clone();
-            cfg.upstream_endpoints.openai_base_url = u.clone();
-            cfg.upstream_endpoints.codex_chatgpt_base_url = u.clone();
-            cfg.upstream_endpoints.gemini_base_url = u;
+            daemon.arg("--upstream-url").arg(u);
         }
-        let mut handle = GleanItDaemon::start(cfg)?;
-        println!(
-            "gleanitd foreground ready (ipc={})",
-            handle.runtime_info().ipc_http_addr
-        );
-        handle.wait_until_stopped()?;
+        let ended = daemon.status().map_err(|e| GleanItError::StorageError {
+            detail: format!("启动 gleanitd 失败: {e}"),
+        })?;
+        if !ended.success() {
+            return Err(GleanItError::StorageError {
+                detail: format!("gleanitd 没有正常结束: {ended}"),
+            });
+        }
         return Ok(());
     }
 
@@ -2511,6 +2513,9 @@ fn run_reflect(args: &[String]) -> Result<()> {
     let quiet = args.iter().any(|a| a == "--quiet");
     let speak = args.iter().any(|a| a == "--speak-first");
     let explore = args.iter().any(|a| a == "--explore");
+    let hide = args.iter().any(|a| a == "--hide");
+    let send_plain = args.iter().any(|a| a == "--send-plain");
+    let show_sent = args.iter().any(|a| a == "--show-sent");
     let quiet_hours = args
         .iter()
         .position(|a| a == "--quiet-hours")
@@ -2522,7 +2527,13 @@ fn run_reflect(args: &[String]) -> Result<()> {
         .filter(|(i, a)| {
             !matches!(
                 a.as_str(),
-                "--quiet" | "--speak-first" | "--explore" | "--quiet-hours"
+                "--quiet"
+                    | "--speak-first"
+                    | "--explore"
+                    | "--quiet-hours"
+                    | "--hide"
+                    | "--send-plain"
+                    | "--show-sent"
             ) && !(quiet_hours.is_some()
                 && *i > 0
                 && args.get(i - 1).map(String::as_str) == Some("--quiet-hours"))
@@ -2548,6 +2559,34 @@ fn run_reflect(args: &[String]) -> Result<()> {
         match parsed {
             Some((start, end)) => println!("{start} 点到 {end} 点之间他不回想、也不出去读。"),
             None => println!("不再设不打扰的时段。"),
+        }
+        return Ok(());
+    }
+    if hide || send_plain {
+        gleanit_daemon::reflection::set_hide(&glit_home, hide)?;
+        println!(
+            "{}",
+            if hide {
+                "他回想之前，会先在这台机器上把认得出的人名、单位、地点和号码换成代号，回来再换回去。"
+            } else {
+                "他回想时照原样送出去，只有密码一类仍会抹掉。用 glit reflect --hide 恢复。"
+            }
+        );
+        return Ok(());
+    }
+    if show_sent {
+        let view = gleanit_daemon::reflection::sent_view(&glit_home);
+        println!(
+            "现在{}。",
+            if view.hide {
+                "先抹掉再送"
+            } else {
+                "照原样送，只抹密码一类"
+            }
+        );
+        match view.last {
+            Some(sent) => println!("上一次送出去的原样：\n\n{}", sent.text),
+            None => println!("还没有送出去过。"),
         }
         return Ok(());
     }
