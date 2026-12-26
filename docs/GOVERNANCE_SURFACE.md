@@ -9,7 +9,7 @@
 | 问题 | 页 | 能做的事 |
 | --- | --- | --- |
 | 他现在是谁？最近变了什么？ | 他 | 看名字、自述、核心价值与性情，每一条都看得到来历；改自述；看每一次变化从哪些相处里来；调整他什么时候可以先开口 |
-| 他眼里的我是什么样？ | 我 | 看他记下的偏好与事实；改、不主动提、抹除；写下不离开这台机器的词 |
+| 他眼里的我是什么样？ | 我 | 看他记下的偏好与事实；改、不主动提、抹除；写下不离开这台机器的词；看上次送出去的样子，选回想前抹不抹 |
 | 我们走到哪了？ | 我们 | 看约定、共同经历与共同的承诺；亲手写一条；改、不主动提、抹除；调节他更迎合「他自己」还是「我们」 |
 | 他记得那件事吗？记对了吗？ | 往事 | 搜索，看来历；改、不主动提、抹除 |
 | 他无论如何不做什么？ | 底线 | 只看：每条写了什么、什么时候立的、为什么 |
@@ -88,6 +88,7 @@
 | `sea_devices` | 无 | `DevicesView` |
 | `sea_audit` | `{cursor?, limit?}` | `{items: AuditItem[], next_cursor: string \| null}` |
 | `sea_private_terms` | 无 | `{terms: string[]}` |
+| `sea_sent` | 无 | `{hide: boolean, last: {at_ms, hidden, text} \| null}`：回想前抹不抹，和上次送出去的样子 |
 
 `state` 取 `active`（默认）、`muted`、`expired`、`all`。「我」页两栏的每一条都是往事，所以 `sea_memory` 与三个写方法对它们同样适用。`limit` 默认 50，上限 200。
 
@@ -102,6 +103,7 @@
 | `sea_self_write` | `{about}` | `SeaSelf` |
 | `sea_host_access_set` | `{host, category?, allowed}` | `{hosts: HostView[]}` |
 | `sea_private_term_set` | `{text, keep}` | `{terms: string[]}` |
+| `sea_sent_hide_set` | `{hide}` | 同 `sea_sent` |
 | `sea_focus_set` | `{self_weight}` | `SeaUs` |
 | `sea_rhythm_set` | `{speak_first, quiet_hours: [开始, 结束] \| null}` | `SeaSelf` |
 | `sea_device_revoke` | `{device_id, passphrase}` | `DevicesView` |

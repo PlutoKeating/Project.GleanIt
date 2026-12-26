@@ -70,7 +70,7 @@ glit doctor     # 看每个编程工具接得通不通
 
 某个目录永远不想被记录，就在里面放一个名为 `.gleanit-off-record` 的空文件，子目录也一起生效。
 
-找往事靠词，也认日常的同义说法；他回想时会给每件事另外写下几种叫法。完全换一种问法，仍有一部分不会自动带出来，这时他会换几种说法去查。具体数字见 [召回评测](docs/bench/recall-paraphrase-2026-12-26.md)。
+找往事靠词，也认日常的同义说法；他回想时会给每件事另外写下几种叫法。完全换一种问法，仍有一部分不会自动带出来，这时他会换几种说法去查。具体数字见 [召回评测](docs/bench/recall-paraphrase-2026-12-27.md)。
 
 ### 命令一览
 
@@ -103,6 +103,8 @@ glit doctor     # 看每个编程工具接得通不通
 | `glit approve` | 列出等你决定的事；`glit approve <编号>` 同意，加 `--deny` 不要 |
 | `glit reflect` | 让他现在就回想一次；`--explore` 让他去读一件自己好奇的事 |
 | `glit reflect --quiet`、`--speak-first` | 不让、允许他开场先提一件事 |
+| `glit reflect --show-sent` | 看他上次回想时送给云端模型的原样 |
+| `glit reflect --send-plain`、`--hide` | 回想前不抹、先抹掉人名地点等身份（默认先抹） |
 | `glit reflect --quiet-hours 23-8` | 设定不打扰的时段，`off` 取消 |
 
 **多台设备**
@@ -218,7 +220,8 @@ bash scripts/tests/docs_links.test.sh
 | [docs/RELEASE.md](docs/RELEASE.md) | 发版、安装脚本与回滚 |
 | [docs/ACCESSIBILITY_CHECKLIST.md](docs/ACCESSIBILITY_CHECKLIST.md) | 无障碍检查清单 |
 | [docs/ORIGIN_GOAL.md](docs/ORIGIN_GOAL.md) | 这个项目为谁而做 |
-| [docs/bench/recall-eval-2026-12-26.md](docs/bench/recall-eval-2026-12-26.md) | 召回评测 |
+| [docs/LOCAL_MODELS.md](docs/LOCAL_MODELS.md) | 随包的两个小模型：来源、体积、量到的数字 |
+| [docs/bench/recall-eval-2026-12-27.md](docs/bench/recall-eval-2026-12-27.md) | 召回评测 |
 | [docs/bench/conscience-bench-2026-11-25.md](docs/bench/conscience-bench-2026-11-25.md) | 性格与底线稳定性评测 |
 
 ## 10. 许可证
