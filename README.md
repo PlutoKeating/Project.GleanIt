@@ -1,3 +1,7 @@
+> **已归档，不再维护。** GleanIt 现在在 [Project.GleanIt](https://github.com/PlutoKeating-Causally/Project.GleanIt)。
+>
+> **Archived, not maintained.** GleanIt now lives at [Project.GleanIt](https://github.com/PlutoKeating-Causally/Project.GleanIt).
+
 # GleanIt
 
 GleanIt 给你的 AI 一份属于他自己的记忆和性格，换工具、换设备都带得走。
