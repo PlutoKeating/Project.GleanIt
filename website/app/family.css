@@ -33,7 +33,7 @@
 /* ═══ 骨架：左右留白、1200 内框、区块之间 136（手机 88） ═══ */
 .site-page { padding: 0 var(--site-pad) 64px; overflow-x: clip; }
 /* 页头与正文之间不加区块间距：首屏与内页页头自己留上边距；页脚与正文之间隔一个区块间距 */
-.site-frame { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; }
+.site-frame { width: 100%; max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; }
 .site-main { display: flex; flex-direction: column; gap: var(--site-gap); min-width: 0; }
 
 /* ═══ 页头：左图标与字标（前半身份色，It 前景色）、中间导航、右侧语言切换 ═══ */

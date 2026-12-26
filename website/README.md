@@ -68,7 +68,7 @@ npm run test:pages
 
 本地检查 Pages 响应头与跨域下载时，从仓库外的空目录运行 `npx wrangler@4.170.0 pages dev /绝对路径/website/pages-build/client`。
 
-下载页、安装命令与 canonical 均使用 `gleanit.causally.xyz`。页面只读该域的 `/api/version`（选 preview 时加 `?channel=preview`），默认 stable；stable 缺某个架构的包时由服务端补位 preview，页面显示补位原因和实际版本。每个包显示版本、日期、大小、截短的 SHA-256（完整值在 title）与 `/dl/gleanit-<版本>.SHA256SUMS[.sig]` 链接；下载链接只接受官网的 `/dl/<文件名>`，并统一写成当前域名。失败显示重试，不访问其他发行源。正式域的 `/install` 由 Pages 提供：`postbuild.mjs` 从 `../scripts/install.sh` 直接复制到 `pages-build/client/install`，无需提交生成文件。上线前按[发版手册](../docs/RELEASE.md)验收，确保 `glit` 安装包、安装器和发行 reader 同时可用；本地构建不表示已切换线上服务。
+下载页、安装命令与 canonical 均使用 `gleanit.causally.xyz`。页面只读该域的 `/api/version`（选 preview 时加 `?channel=preview`），默认 stable；stable 缺某个架构的包时由服务端补位 preview，页面显示补位原因和实际版本。每个包显示版本、日期、大小、截短的 SHA-256（完整值在 title）与 `/dl/gleanit-<版本>.SHA256SUMS[.sig]` 链接；下载链接只接受同源 `/dl/<文件名>`。失败显示重试，不访问其他发行源。正式域的 `/install` 由 Pages 提供：`postbuild.mjs` 从 `../scripts/install.sh` 直接复制到 `pages-build/client/install`，无需提交生成文件。上线前按[发版手册](../docs/RELEASE.md)验收，确保 `glit` 安装包、安装器和发行 reader 同时可用；本地构建不表示已切换线上服务。
 
 ### 构建参数
 
