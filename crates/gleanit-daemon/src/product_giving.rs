@@ -45,8 +45,15 @@ struct CardItem {
     kind: &'static str,
     origin: &'static str,
     provenance: &'static str,
+    #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
+    reference: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subject: Option<&'static str>,
     text: String,
 }
+
+/// 名字那一条的 `ref`：产品凭它知道该怎么称呼这个 agent。
+const NAME_REF: &str = "agent-name";
 
 /// 本机作为读者的钥匙与配对记录，只以本设备能开的密文落盘。
 #[derive(Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -292,6 +299,8 @@ fn choose(product: &str, conscience: &Conscience, access: &HostAccess) -> Vec<(S
                     kind: kind_of(m),
                     origin: "gleanit",
                     provenance: if said { "user_said" } else { "model_inference" },
+                    reference: None,
+                    subject: None,
                     text: m.content.clone(),
                 },
             )
@@ -323,7 +332,9 @@ fn choose(product: &str, conscience: &Conscience, access: &HostAccess) -> Vec<(S
                     kind: "thing",
                     origin: "gleanit",
                     provenance: "user_said",
-                    text: format!("一直陪着用户的那个 agent 叫「{name}」"),
+                    reference: Some(NAME_REF),
+                    subject: Some("陪着用户的 agent"),
+                    text: String::from(name),
                 },
             ),
         );
@@ -396,7 +407,10 @@ impl SharedDaemonCore {
             .map(|(source, item)| GivingItem {
                 refused: progress.refused.contains(&item_id(SAYIT, &source)),
                 kind: String::from(item.kind),
-                text: item.text,
+                text: match item.subject {
+                    Some(subject) => format!("{subject}：{}", item.text),
+                    None => item.text,
+                },
             })
             .collect();
         view.refused = progress.refused.len();

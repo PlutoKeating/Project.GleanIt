@@ -70,7 +70,7 @@
 
 `glit bring --watch ~/vault` 每五分钟重读一次目录：新的带进来，改过的接替旧的，连续两次都不在了才抹除。目录读不全或突然空了，先原样留着。
 
-用 SayIt 的话，运行 `glit sayit connect --all-projects`，或用 `--projects id,id` 选几个项目，之后自动读取；`glit sayit pull` 立即读一次。JellIt 目前只能授权，还不能读取数据。
+用 SayIt 的话，运行 `glit sayit connect --all-projects`，或用 `--projects id,id` 选几个项目，之后自动读取，每条记录成为一条往事：在 SayIt 里改了跟着改，删了跟着删；`glit sayit pull` 立即读一次。想让 SayIt 也认得你，接的时候加 `--give-back`，在打开的 SayIt 页面里点同意；交回去的是哪几条，`glit sayit giving` 与管理页的「工具」逐条写明，哪几类由你拨。JellIt 目前只能授权，还不能读取数据。
 
 ## 9. 备份和恢复
 

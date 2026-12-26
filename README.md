@@ -113,7 +113,7 @@ glit doctor     # 看每个编程工具接得通不通
 | `glit pair` | 加设备、移除设备，步骤见下一节 |
 | `glit nodes` | 看有哪些设备、怎么连着的 |
 
-每个命令的完整参数用 `glit <命令> --help` 查看。另外，`glit sayit connect --all-projects` 可以接入 SayIt 的记录；`glit jellit connect` 目前只能建立授权，还不能读取数据。
+每个命令的完整参数用 `glit <命令> --help` 查看。另外，`glit sayit connect --all-projects` 可以接入 SayIt 的记录，每条记录成为一条往事；加 `--give-back` 还可以让 SayIt 用上他记得的你，封好才送，`glit sayit giving` 逐条列给你看；`glit jellit connect` 目前只能建立授权，还不能读取数据。
 
 ## 4. 加一台设备
 

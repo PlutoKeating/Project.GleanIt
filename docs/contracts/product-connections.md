@@ -10,6 +10,8 @@ SayIt Product 数据 pull 已接 CLI、现有后台调度与 master IPC；JellIt
 ```sh
 glit sayit connect --projects project-a,project-b # 或显式 --all-projects
 glit sayit status
+glit sayit connect --all-projects --give-back    # 同时同意把一部分封好交回去
+glit sayit giving                           # 逐条列出会交回的内容；没配对时打开同意页
 glit sayit pull                             # 可选 --home DIR，只输出安全计数摘要
 glit sayit reauthorize
 glit sayit disconnect
@@ -82,8 +84,9 @@ token 或 callback 参数。CLI 打开系统浏览器并从隐藏输入接收准
 | POST | `/v1/connections/:id/rotate` | 空 | 200 |
 | DELETE | `/v1/connections/:id` | 空 | 200 |
 
-- SayIt create 固定 `schema_version:"product.connection.v1"`、`purpose:"gleanit_structure"`、
-  `scopes:["sayit.cursor.write","sayit.records.read"]`、`agent_id`、`resource_scope:{project_ids:null|string[]}`。
+- SayIt create 固定 `schema_version:"product.connection.v1"`；只读时 `purpose:"gleanit_structure"`、
+  `scopes:["sayit.cursor.write","sayit.records.read"]`，同意交回时 `purpose:"gleanit_structure_context"`、
+  `scopes:["sayit.context.write","sayit.cursor.write","sayit.records.read"]`；另有 `agent_id`、`resource_scope:{project_ids:null|string[]}`。
   显式项目必须已按 ASCII 排序、唯一、1..=50 项；ID 使用目标的安全字符集。不会把省略字段当作 all-projects。
 - JellIt create 仅有 `schema_version,purpose,scopes`。`behavior` 仅 `jellit.behavior.read`；
   `feedback` 仅 `jellit.feedback.write`，各自独立创建；不能请求 handoff。
@@ -193,6 +196,15 @@ cargo test -p gleanit-fabric --features product-test-support --test sayit_read_c
 ```
 
 运行后核对实际执行的测试数，零个测试不算通过。真实 Worker/D1/JWT issuer、生产账号与桌面授权未在合成 loopback 验收内。
+
+## 成为往事，与交回去
+
+- 每条记录落成一条往事（`sayit_memory.rs`）：标题、摘要与用户自己说的几句，编号由来源算出，跟着来源改、跟着来源删。
+  用户改过或抹掉的不写回。`sayit/memories.json` 记本机写成过哪些；没有这个文件而图里已有来源时，从头拉一遍补上。
+- 快照可以是封给本机读者公钥的信封，位置 `sayit/record/<session_id>/graph`，在本机打开；规格与向量见
+  `spec/vectors/product_envelope_v1.json`。
+- 交回（`product_giving.rs`）只在用 `--give-back` 接上、并且用户在 SayIt 里点过同意之后进行。挑哪几类由工具页的开关定，
+  不含凭据、证件号、银行卡号；内容封给核对过标记的库公钥。用户在 SayIt 里删掉的不再送。
 
 CLI `glit sayit pull [--home DIR]` 只向选定的已运行 后台程序 发送 SayItPull，不接收 token、origin 或项目参数。
 成功输出 connected/added/updated/erased/cursor/rebuilt/needs_confirmation 计数摘要；错误映射 IPC code，
