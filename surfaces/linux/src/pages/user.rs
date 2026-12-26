@@ -3,10 +3,11 @@
 //! 我：两栏对照——左是偏好（他据此调整做法），右是事实（他据此理解我）。
 //! 选中一条，出处栏显示它从哪次相处来、有没有被纠正过；选中的那一行下面是改、不主动提、抹除。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
+use gleanit_daemon::reflection::SentView;
 use gleanit_daemon::sea_governance::{MemoryItem, SeaUser};
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -15,10 +16,10 @@ use crate::api::ApiError;
 use crate::aside::Provenance;
 use crate::ctx::{Ctx, Page, upgrade};
 use crate::routes::PageKey;
-use crate::timefmt::format_date;
+use crate::timefmt::{format_ago, format_date};
 use crate::ui::{
-    Situation, Step, Tone, amber_hint, button_text, hbox, heading, line, pick, section, text, vbox,
-    vline,
+    Situation, Step, Tone, amber_hint, button_text, hbox, heading, line, pick, section, segmented,
+    text, vbox, vline,
 };
 
 use super::entry::{DetailCache, EntryProvenance, Outcome, entry_actions, muted_mark, owner_mark};
@@ -44,6 +45,10 @@ pub struct UserPage {
     notice: RefCell<Option<String>>,
     recent: RefCell<HashMap<String, String>>,
     details: Rc<DetailCache>,
+    /// 上次送出去的样子与抹不抹；没读到时那一段不出现。
+    sent: RefCell<Option<SentView>>,
+    sent_open: Cell<bool>,
+    sent_failure: RefCell<Option<String>>,
     /// 不离开这台机器的词；没读到时那一段不出现。
     private: RefCell<Option<Vec<String>>>,
     private_failure: RefCell<Option<String>>,
@@ -62,6 +67,9 @@ impl UserPage {
             notice: RefCell::new(None),
             recent: RefCell::new(HashMap::new()),
             details: Rc::new(DetailCache::default()),
+            sent: RefCell::new(None),
+            sent_open: Cell::new(false),
+            sent_failure: RefCell::new(None),
             private: RefCell::new(None),
             private_failure: RefCell::new(None),
             private_writer: RefCell::new(None),
@@ -240,6 +248,109 @@ impl UserPage {
         column
     }
 
+    fn load_sent(&self) {
+        let weak = self.me.clone();
+        self.ctx.api.sent(move |result| {
+            upgrade(&weak, |page| {
+                if let Ok(view) = result
+                    && page.sent.borrow().as_ref() != Some(&view)
+                {
+                    *page.sent.borrow_mut() = Some(view);
+                    page.render();
+                }
+            });
+        });
+    }
+
+    fn set_hide(&self, hide: bool) {
+        if self.sent.borrow().as_ref().is_some_and(|v| v.hide == hide) {
+            return;
+        }
+        let weak = self.me.clone();
+        let ctx = self.ctx.clone();
+        self.ctx.api.sent_hide_set(hide, move |result| {
+            ctx.note(&result);
+            upgrade(&weak, |page| {
+                match result {
+                    Ok(view) => {
+                        *page.sent.borrow_mut() = Some(view);
+                        *page.sent_failure.borrow_mut() = None;
+                        ctx.say(if hide {
+                            "以后先抹掉再送。"
+                        } else {
+                            "以后照原样送，密码一类仍会抹掉。"
+                        });
+                    }
+                    Err(error) => {
+                        *page.sent_failure.borrow_mut() =
+                            Some(format!("没有改成：{}", error.describe()));
+                    }
+                }
+                page.render();
+            });
+        });
+    }
+
+    /// 他回想时送给云端模型的：送之前抹不抹，以及上一次送出去的原样。
+    fn sent_section(&self, view: &SentView) -> gtk::Box {
+        let content = vbox(12);
+        content.set_widget_name("sent");
+        let weak = self.me.clone();
+        let choice = segmented(
+            &[("yes", "先抹掉再送"), ("no", "照原样送")],
+            if view.hide { "yes" } else { "no" },
+            move |key| upgrade(&weak, |page| page.set_hide(key == "yes")),
+        );
+        choice.set_widget_name("sent-hide");
+        let sentence = hbox(16);
+        sentence.add_css_class("gleanit-sentence");
+        sentence.append(&line("你说过的话", &["gleanit-body"]));
+        sentence.append(&self.ctx.guard(choice));
+        content.append(&sentence);
+        if let Some(message) = self.sent_failure.borrow().as_ref() {
+            content.append(&amber_hint(message));
+        }
+        if let Some(last) = &view.last {
+            let open = self.sent_open.get();
+            let toggle = button_text(&if open {
+                String::from("收起")
+            } else {
+                format!(
+                    "看上次送出去的样子（{}）",
+                    format_ago(last.at_ms, self.ctx.now())
+                )
+            });
+            toggle.set_widget_name("sent-open");
+            toggle.set_halign(gtk::Align::Start);
+            let weak = self.me.clone();
+            toggle.connect_clicked(move |_| {
+                upgrade(&weak, |page| {
+                    page.sent_open.set(!open);
+                    page.render();
+                });
+            });
+            content.append(&toggle);
+            if open {
+                let body = text(&last.text, &["gleanit-body"]);
+                body.set_widget_name("sent-text");
+                body.set_selectable(true);
+                content.append(&body);
+            }
+        } else {
+            content.append(&line("还没有送出去过。", &["gleanit-meta"]));
+        }
+        let block = section(
+            "送出去之前",
+            true,
+            Some(
+                "他回想时要用云端模型。认得出的人名、单位、地点和号码先在这台机器上换成代号，回来再换回去；难免有漏的。密码一类始终抹掉。",
+            ),
+            &content,
+        );
+        block.set_margin_top(40);
+        block
+    }
+
     fn load_private(&self) {
         let weak = self.me.clone();
         self.ctx.api.private_terms(move |result| {
@@ -346,6 +457,9 @@ impl UserPage {
         let body = &self.frame.body;
         crate::ui::clear(body);
         self.draw_entries(data);
+        if let Some(view) = self.sent.borrow().as_ref() {
+            body.append(&self.sent_section(view));
+        }
         if let Some(terms) = self.private.borrow().as_ref() {
             body.append(&self.private_section(terms));
         }
@@ -454,6 +568,7 @@ impl Page for UserPage {
     }
 
     fn load(&self) {
+        self.load_sent();
         self.load_private();
         let weak = self.me.clone();
         let ctx = self.ctx.clone();

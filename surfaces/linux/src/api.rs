@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gleanit_daemon::access::Category;
+use gleanit_daemon::reflection::SentView;
 use gleanit_daemon::sea_governance::{
     AuditPage, Baseline, DevicesView, EntryWrite, HostsView, MemoriesPage, MemoryDetail,
     SeaOverview, SeaSelf, SeaUs, SeaUser,
@@ -413,6 +414,33 @@ impl Api {
         self.call(
             IpcRequest::SeaAgentRateWithhold { agent },
             standing_view,
+            done,
+        );
+    }
+
+    /// 他上一次回想时送出去的样子，以及送之前抹不抹。
+    pub fn sent(&self, done: impl FnOnce(Result<SentView, ApiError>) + 'static) {
+        self.call(
+            IpcRequest::SeaSent,
+            |r| match r {
+                IpcResponse::SeaSent(v) => Some(v),
+                _ => None,
+            },
+            done,
+        );
+    }
+
+    pub fn sent_hide_set(
+        &self,
+        hide: bool,
+        done: impl FnOnce(Result<SentView, ApiError>) + 'static,
+    ) {
+        self.call(
+            IpcRequest::SeaSentHideSet { hide },
+            |r| match r {
+                IpcResponse::SeaSentHideSet(v) => Some(v),
+                _ => None,
+            },
             done,
         );
     }
