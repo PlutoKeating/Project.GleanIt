@@ -7,6 +7,8 @@
 //! 规则与次序由 `spec/redaction.md` 规定，`spec/vectors/redaction_v1.json` 是一致性向量；
 //! 两份不同语言的实现对着同一份向量。
 
+#![forbid(unsafe_code)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 

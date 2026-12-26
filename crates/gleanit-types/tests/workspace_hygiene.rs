@@ -167,6 +167,14 @@ fn workspace_enforces_forbid_unsafe_and_naming_conventions() -> TestResult {
             pkg_name.starts_with("gleanit-"),
             "所有 Rust crate 必须以 gleanit- 为前缀，实际为: {pkg_name}"
         );
+        // 给别的语言用的 C 接口只能经裸指针收发，是唯一的例外：每一处都要写明为什么安全。
+        if pkg_name == "gleanit-redact-c" {
+            assert_eq!(
+                crate_cargo["lints"]["clippy"]["undocumented_unsafe_blocks"].as_str(),
+                Some("deny")
+            );
+            continue;
+        }
         assert_eq!(
             crate_cargo
                 .get("lints")
