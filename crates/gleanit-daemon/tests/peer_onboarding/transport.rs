@@ -238,7 +238,8 @@ async fn stalled_first_history_peer_cannot_starve_a_later_complementary_peer() -
             )?
             .with_sync_limits(
                 gleanit_daemon::fabric::peer_engine::PeerSyncLimits {
-                    request_timeout: Duration::from_secs(1),
+                    // QUIC 的首包丢了，约 1 秒后才重发；要容得下一次。
+                    request_timeout: Duration::from_secs(2),
                     max_requests: 16,
                     page_items: 64,
                 },
@@ -254,7 +255,7 @@ async fn stalled_first_history_peer_cannot_starve_a_later_complementary_peer() -
         .map(|node| Ok((node.device_id(), node.endpoint_addr()?)))
         .collect::<GResult<BTreeMap<_, _>>>()?;
     let outcome = tokio::time::timeout(
-        Duration::from_secs(5),
+        Duration::from_secs(8),
         engines[0].sync_all(&nodes[0], &addresses, 300),
     )
     .await;
@@ -276,10 +277,8 @@ async fn stalled_first_history_peer_cannot_starve_a_later_complementary_peer() -
         round.peers[&devices[1].device_id()],
         Ok(PeerSyncState::WaitingDirect)
     ));
-    assert!(matches!(
-        round.peers[&devices[2].device_id()],
-        Ok(PeerSyncState::Synced)
-    ));
+    let healthy = &round.peers[&devices[2].device_id()];
+    assert!(matches!(healthy, Ok(PeerSyncState::Synced)), "{healthy:?}");
     assert_eq!(
         hosts[0]
             .0
