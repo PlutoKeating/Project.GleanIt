@@ -11,6 +11,7 @@ pub mod jellit;
 pub mod lan;
 pub mod metadata;
 pub mod net;
+pub mod pace;
 pub mod peer_keys;
 pub mod product_connections;
 pub mod registry_witness;

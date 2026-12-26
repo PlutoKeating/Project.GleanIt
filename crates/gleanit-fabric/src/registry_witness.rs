@@ -12,7 +12,10 @@ use gleanit_crypto::{
 use gleanit_types::{AgentId, DeviceId, GleanItError, Result};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
-    sync::{Arc, RwLock},
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -90,6 +93,9 @@ impl VerifiedPeers {
 
 pub struct RegistryWitness {
     peers: VerifiedPeers,
+    events: AtomicU64,
+    /// 取到的 STUN 清单，和它用到什么时候。
+    stun: tokio::sync::Mutex<Option<(Instant, Vec<String>)>>,
     /// 最近一次从注册表读到的完整链；追加成员变更前要求它足够新。
     snapshot: RwLock<Option<(Instant, RegistrySnapshot)>>,
     refresh_lock: tokio::sync::Mutex<()>,
@@ -229,6 +235,8 @@ impl RegistryWitness {
             .map_err(|_| unavailable())?;
         Ok(Self {
             peers: VerifiedPeers::default(),
+            events: AtomicU64::new(0),
+            stun: tokio::sync::Mutex::new(None),
             snapshot: RwLock::new(None),
             refresh_lock: tokio::sync::Mutex::new(()),
             http,
@@ -300,7 +308,14 @@ impl RegistryWitness {
 
     /// 公共 STUN 服务器清单：优先用 `gleanit-api` 下发的，取不到或下发的清单无效时用本次登录配置里的。
     /// 这个请求失败不影响注册表授权状态。
+    /// 取到的清单用一天。
     pub async fn stun_servers(&self) -> Vec<String> {
+        let mut kept = self.stun.lock().await;
+        if let Some((until, servers)) = kept.as_ref()
+            && Instant::now() < *until
+        {
+            return servers.clone();
+        }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct List {
@@ -322,7 +337,22 @@ impl RegistryWitness {
                 )
                 .ok()
             });
-        issued.as_ref().unwrap_or(config).stun_servers().to_vec()
+        // 没取到时先用登录配置里的，过一阵再取。
+        let hours = if issued.is_some() { 24 } else { 1 };
+        let servers = issued.as_ref().unwrap_or(config).stun_servers().to_vec();
+        *kept = Some((
+            Instant::now() + Duration::from_secs(hours * 3_600),
+            servers.clone(),
+        ));
+        servers
+    }
+
+    /// 有事发生：换了网络、连接有变化、用户打开了界面。读名册与约对端都因此提前。
+    pub fn nudge(&self) {
+        self.events.fetch_add(1, Ordering::Relaxed);
+    }
+    pub fn events(&self) -> u64 {
+        self.events.load(Ordering::Relaxed)
     }
 
     /// 从注册表读完整名册并公布。读取失败时，已公布的名册保持不变。

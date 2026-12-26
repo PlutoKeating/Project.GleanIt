@@ -113,6 +113,7 @@ impl Network {
         self.checkpoint = Some(scope.checkpoint);
         if self.jobs.is_empty() {
             let node = self.direct.node.clone();
+            let witness = registry.clone();
             self.jobs.spawn_local(async move {
                 node.coordinate_direct(registry).await;
             });
@@ -120,6 +121,8 @@ impl Network {
             let engine = engine.clone();
             let targets = self.targets.clone();
             let status = actor.status.clone();
+            let changes = witness;
+            let mut links = BTreeMap::new();
             self.jobs.spawn_local(async move {
                 while let Some((generation, mut discovered)) =
                     targets.lock().ok().map(|s| s.clone())
@@ -200,6 +203,18 @@ impl Network {
                             }
                             Err(_) => "integrity_failed",
                         };
+                        // 连接接上或断开、对端说名册不一样：都去读一次名册。
+                        let now_linked = rows
+                            .iter()
+                            .map(|row| {
+                                let linked = matches!(row.path, PeerPathKind::DirectIp { .. });
+                                (row.device_id, (linked, linked && row.error.is_some()))
+                            })
+                            .collect::<BTreeMap<_, _>>();
+                        if links != now_linked {
+                            links = now_linked;
+                            changes.nudge();
+                        }
                         direct.record_sync(discovered.len(), complete);
                         if let Ok(mut status) = status.lock()
                             && let Some(view) = &mut status.network

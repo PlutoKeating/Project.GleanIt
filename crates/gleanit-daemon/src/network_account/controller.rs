@@ -16,6 +16,7 @@ use gleanit_crypto::{
 };
 use gleanit_fabric::{
     metadata::{AccountAccess, DefaultAgent, EnrollmentRequest, MetadataClient, MetadataError},
+    pace::RosterPace,
     peer_keys::KeyScope,
     registry_witness::{LocalMembership, RegistryPinStore, RegistrySnapshot, RegistryWitness},
 };
@@ -62,6 +63,9 @@ struct Actor {
     status: Arc<Mutex<Status>>,
     network: Option<node::Network>,
     pair_installed: std::collections::BTreeMap<String, Checkpoint>,
+    pace: RosterPace,
+    /// 已经看过的事件数。
+    seen: u64,
 }
 pub(crate) fn start(
     core: &Arc<SharedDaemonCore>,
@@ -118,10 +122,14 @@ pub(crate) fn start(
         status: status.clone(),
         network: None,
         pair_installed: Default::default(),
+        pace: RosterPace::default(),
+        seen: 0,
     };
     actor.refresh_pair_view()?;
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Request>(8);
     let (cancel, mut cancellations) = tokio::sync::mpsc::channel::<Request>(8);
+    let opened = Arc::new(Opened::default());
+    let reopened = opened.clone();
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -134,7 +142,7 @@ pub(crate) fn start(
             let work = async {
                 let mut interval = tokio::time::interval(Duration::from_secs(5));
                 interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                // 连不上时逐次放慢，最多一分钟一次；成功一次就恢复原来的节奏。
+                // 连不上时逐次放慢，最多 5 分钟一次；换了网络、用户来了，或成功一次，就重新开始。
                 let (mut failures, mut retry_at) = (0u32, Instant::now());
                 loop {
                     tokio::select! {
@@ -147,21 +155,29 @@ pub(crate) fn start(
                         }
                         _ = interval.tick() => {
                             actor.expire();
+                            if actor.changed() { (failures, retry_at) = (0, Instant::now()); }
                             if let Err(e) = actor.refresh_pair_view() { actor.failed(&e); }
                             if actor.session.is_some() && actor.attempt.is_none() && actor.operation.status().is_none() && Instant::now() >= retry_at {
-                                match perform(&mut actor, Command::Refresh, &mut cancellations).await {
+                                match perform(&mut actor, Command::Tick, &mut cancellations).await {
                                     Outcome::Done(Err(e)) => {
                                         actor.failed(&e);
-                                        failures = (failures + 1).min(4);
-                                        retry_at = Instant::now() + Duration::from_secs(4 << failures).min(Duration::from_secs(60));
+                                        actor.pace.failed();
+                                        failures = (failures + 1).min(7);
+                                        retry_at = Instant::now() + Duration::from_secs(4 << failures).min(Duration::from_secs(300));
                                     }
                                     Outcome::Cancelled(cancel) => finish_cancel(&mut actor, &mut rx, cancel),
                                     Outcome::Done(Ok(_)) => failures = 0,
                                 }
                             }
                         }
+                        _ = reopened.notify.notified() => {
+                            actor.happened();
+                            (failures, retry_at) = (0, Instant::now());
+                            interval.reset_immediately();
+                        }
                         request = rx.recv() => {
                             let Some(request) = request else { break };
+                            if !matches!(request.command, Command::Standing(_)) { actor.happened(); }
                             let result = match perform(&mut actor, request.command, &mut cancellations).await {
                                 Outcome::Done(result) => {
                                     match &result {
@@ -187,7 +203,12 @@ pub(crate) fn start(
         });
     }).map_err(|_| error("thread unavailable"))?;
     Ok((
-        Controller { tx, cancel, status },
+        Controller {
+            tx,
+            cancel,
+            status,
+            opened,
+        },
         Runtime {
             stop: Some(stop),
             thread: Some(thread),
@@ -202,6 +223,25 @@ fn metadata_error(e: MetadataError) -> GleanItError {
 }
 fn borrowed(a: &crate::account_session::AccountAccess) -> AccountAccess<'_> {
     AccountAccess::from_verified(a.metadata(), a.access_token())
+}
+async fn default_agent(
+    session: &AccountSession,
+    metadata: &MetadataClient,
+    access: &mut crate::account_session::AccountAccess,
+) -> Result<DefaultAgent> {
+    match metadata.default_agent(&borrowed(access)).await {
+        Err(MetadataError::AuthRequired) => {
+            *access = session
+                .refresh_rejected(access.generation())
+                .await
+                .map_err(session_error)?;
+            metadata
+                .default_agent(&borrowed(access))
+                .await
+                .map_err(metadata_error)
+        }
+        other => other.map_err(metadata_error),
+    }
 }
 enum Outcome {
     Done(Result<Reply>),
@@ -452,6 +492,7 @@ impl Actor {
             }
             Command::Refresh if self.operation.status().is_some() => return self.reply(),
             Command::Refresh => self.reconcile(None, false).await?,
+            Command::Tick => self.tick().await?,
         }
         self.reply()
     }
@@ -549,6 +590,7 @@ impl Actor {
             Some(profile) => MetadataClient::new(&profile.config, profile.custom_ca_der.as_deref()),
             None => MetadataClient::new(&ControlPlaneConfig::official(), None),
         };
+        let ticketing = matches!(call, StandingCall::Ticket { .. });
         let answer = match (client, call) {
             (Err(err), _) => Err(err),
             (Ok(client), StandingCall::Fetch) => client
@@ -560,9 +602,10 @@ impl Actor {
             }
             (Ok(client), StandingCall::Ticket { agent, blinded }) => {
                 let Some(session) = &self.session else {
-                    return StandingReply::Refused(String::from(
-                        "打分要先登录：一个账号一季给一个工具打一份。用 glit login 登录。",
-                    ));
+                    return StandingReply::Refused {
+                        why: String::from("登录过期了，用 glit login 重新登录再打分。"),
+                        again: false,
+                    };
                 };
                 match session.access().await {
                     Ok(access) => client
@@ -574,21 +617,94 @@ impl Actor {
             }
         };
         answer.unwrap_or_else(|err| {
-            StandingReply::Refused(String::from(match err {
-                MetadataError::AuthRequired | MetadataError::ScopeMissing => {
-                    "登录过期了，用 glit login 重新登录再打分。"
+            let (why, again) = match (err, ticketing) {
+                (MetadataError::AuthRequired | MetadataError::ScopeMissing, _) => {
+                    ("登录过期了，用 glit login 重新登录再打分。", false)
                 }
-                MetadataError::Forbidden => "这个账号在 GleanIt 登记满七天之后才能打分。",
-                MetadataError::Conflict => {
-                    "这一季你已经在另一台设备上给它打过分了，到那台设备上改。"
+                (MetadataError::Forbidden, true) => {
+                    ("这个账号在 GleanIt 登记满七天之后才能打分。", false)
                 }
-                MetadataError::AccountDeleted => "这一季已经结束，这份没有算进去。",
-                _ => "现在连不上评分服务，过一会儿再试。",
-            }))
+                (MetadataError::Conflict, true) => (
+                    "这一季你已经在另一台设备上给它打过分了，到那台设备上改。",
+                    false,
+                ),
+                (MetadataError::NotFound, _) => ("评分服务不认识这个工具，这份没有算进去。", false),
+                (MetadataError::Forbidden, false) => (
+                    "评分服务不认这张票，这份没有算进去。改一次分会重新送。",
+                    false,
+                ),
+                (MetadataError::AccountDeleted, false) => {
+                    ("这一季已经结束，这份没有算进去。", false)
+                }
+                (MetadataError::RequestRejected | MetadataError::InvalidRequest, _) => {
+                    ("评分服务不收这个版本送的内容，更新 GleanIt 再试。", false)
+                }
+                (MetadataError::RateLimited, _) => ("问得太快了，过几分钟再试。", true),
+                _ => ("现在连不上评分服务，过一会儿再试。", true),
+            };
+            StandingReply::Refused {
+                why: String::from(why),
+                again,
+            }
         })
     }
 
+    /// 用户来了，或者他刚做了什么：接下来问得勤一些。
+    fn happened(&mut self) {
+        self.pace.event(crate::daemon::now_unix_ms());
+        if let Some(registry) = &self.registry {
+            registry.nudge();
+            self.seen = registry.events();
+        }
+    }
+
+    /// 换了网络、连接有变化，都从这里看见。
+    fn changed(&mut self) -> bool {
+        let events = self
+            .registry
+            .as_ref()
+            .map_or(0, |registry| registry.events());
+        let changed = events != self.seen;
+        if changed {
+            self.seen = events;
+            self.pace.event(crate::daemon::now_unix_ms());
+        }
+        changed
+    }
+
+    /// 每 5 秒一次。本机的收尾与令牌续期照做，到了时候才去读名册。
+    async fn tick(&mut self) -> Result<()> {
+        let now = crate::daemon::now_unix_ms();
+        let pairing = self.status.lock().is_ok_and(|status| {
+            status.pair.as_ref().is_some_and(|pair| {
+                !["idle", "paired", "cancelled", "expired"].contains(&pair.state.as_str())
+            })
+        });
+        if self.pace.due(now, pairing) {
+            return self.reconcile_with(None, false, true).await;
+        }
+        self.core
+            .upgrade()
+            .ok_or_else(|| error("stopped"))?
+            .resync_sea_from_spine()?;
+        if let (Some(session), Some(registry)) = (&self.session, &self.registry) {
+            let access = session.access().await.map_err(session_error)?;
+            registry.update_access(access.metadata(), access.access_token())?;
+        }
+        Ok(())
+    }
+
     async fn reconcile(&mut self, passphrase: Option<&str>, mutation: bool) -> Result<()> {
+        self.reconcile_with(passphrase, mutation, false).await
+    }
+
+    /// `routine`：后台自己的例行一次，已经连上时只读名册。
+    async fn reconcile_with(
+        &mut self,
+        passphrase: Option<&str>,
+        mutation: bool,
+        routine: bool,
+    ) -> Result<()> {
         // Durable local cleanup/replay is not contingent on any account request,
         // remote page or lease. The reviewed engine repeats it between peer turns.
         self.core
@@ -596,6 +712,7 @@ impl Actor {
             .ok_or_else(|| error("stopped"))?
             .resync_sea_from_spine()?;
         self.connect_from_saved_roster().await?;
+        self.pace.asked(crate::daemon::now_unix_ms());
         let session = self
             .session
             .as_ref()
@@ -604,18 +721,12 @@ impl Actor {
         let profile = session.profile();
         let metadata = MetadataClient::new(&profile.config, profile.custom_ca_der.as_deref())
             .map_err(metadata_error)?;
-        let default = match metadata.default_agent(&borrowed(&access)).await {
-            Err(MetadataError::AuthRequired) => {
-                access = session
-                    .refresh_rejected(access.generation())
-                    .await
-                    .map_err(session_error)?;
-                metadata
-                    .default_agent(&borrowed(&access))
-                    .await
-                    .map_err(metadata_error)?
-            }
-            other => other.map_err(metadata_error)?,
+        // 已经连上的，名册就能说明一切，不必每次都再问默认 Agent 是谁。
+        let settled = routine && self.registry.is_some() && self.network.is_some();
+        let default = if settled {
+            None
+        } else {
+            Some(default_agent(session, &metadata, &mut access).await?)
         };
         // A locally present pin is not a committed adoption. Keep control-plane
         // reads available above, but admit no Registry/lease/Direct permissions
@@ -666,24 +777,27 @@ impl Actor {
             )?;
         }
         let pending = match &default {
-            DefaultAgent::Absent {} => true,
-            DefaultAgent::Pending {
-                agent_id,
-                root_key_hex,
-                ..
-            }
-            | DefaultAgent::Registered {
-                agent_id,
-                root_key_hex,
-                ..
-            } => {
+            None => false,
+            Some(DefaultAgent::Absent {}) => true,
+            Some(
+                DefaultAgent::Pending {
+                    agent_id,
+                    root_key_hex,
+                    ..
+                }
+                | DefaultAgent::Registered {
+                    agent_id,
+                    root_key_hex,
+                    ..
+                },
+            ) => {
                 if *agent_id != self.agent || *root_key_hex != hex_encode(&self.root) {
                     self.registry = None;
                     self.publish("pairing_required");
                     self.restore_receiver().await?;
                     return Ok(());
                 }
-                matches!(default, DefaultAgent::Pending { .. })
+                matches!(default, Some(DefaultAgent::Pending { .. }))
             }
         };
         if pending {

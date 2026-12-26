@@ -133,6 +133,14 @@ impl<'a> DiscoveryClient<'a> {
         }
     }
 
+    pub(crate) fn device(&self) -> DeviceId {
+        self.registry.device.device_id()
+    }
+    /// 碰头的时刻由 Agent 决定。
+    pub(crate) fn phase(&self) -> u64 {
+        u64::from(blake3::hash(self.registry.agent.to_string().as_bytes()).as_bytes()[0])
+    }
+
     fn check_local(&self, roster: &VerifiedRosterPrefix) -> Result<()> {
         let r = self.registry;
         let (root, checkpoint) = r.pins.load(&r.sub, r.agent)?;

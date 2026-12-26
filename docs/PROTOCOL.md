@@ -137,7 +137,8 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
   签名数组以 `gleanit/presence/v2` 开头，有效期 60 秒，候选地址最多 8 个。`nat` 为 `unknown`、`open`、`cone` 或
   `symmetric`。
 - **会合**：请求字段为 `device_id`、`peer`、`tip`、`slot`、`nonce`、`signature`，签名数组以 `gleanit/meet/v1` 开头。
-  时隙为 10 秒，响应为 `{slot, punch_at, handshake_nonce, members}`。
+  时隙为 10 秒，响应为 `{slot, punch_at, handshake_nonce, members}`。两台设备要在同一格里互相约，稳定时的碰头时刻由
+  Agent 编号决定，排法见 `crates/gleanit-fabric/src/pace.rs`。
 - **打洞**：按双方 NAT 类型选择直接互发、端口预测或多端口尝试。两端都是端口随机的对称型 NAT 时，无法直连。
 - **身份确认**：在 `/gleanit/transport/auth/1` 通道上，对双方设备公钥与证书指纹互签，域标签为 `gleanit/dtls-binding/v1`。
 - **局域网发现**：mDNS 服务 `_gleanit._udp.local.`，只公布设备公钥与数据端口。

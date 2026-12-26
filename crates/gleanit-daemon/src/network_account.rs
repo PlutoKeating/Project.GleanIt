@@ -11,7 +11,11 @@ use gleanit_types::{AgentId, DeviceId, GleanItError, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     fmt,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     thread,
 };
 
@@ -64,6 +68,9 @@ pub enum Command {
         passphrase: Option<String>,
     },
     Refresh,
+    /// 后台自己的节拍：到时候才问云端。本机接口上收不到。
+    #[serde(skip)]
+    Tick,
     Pair(PairCommand),
     /// 只由后台程序自己发起，本机接口上收不到。
     #[serde(skip)]
@@ -83,7 +90,11 @@ pub enum StandingReply {
     Published(Box<gleanit_fabric::metadata::Published>),
     Stamped(gleanit_fabric::metadata::Stamped),
     Counted,
-    Refused(String),
+    /// 没做成。`again` 为假时，再试也是一样的回答。
+    Refused {
+        why: String,
+        again: bool,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
@@ -145,7 +156,16 @@ pub(crate) struct Controller {
     tx: tokio::sync::mpsc::Sender<Request>,
     cancel: tokio::sync::mpsc::Sender<Request>,
     status: Arc<Mutex<Status>>,
+    opened: Arc<Opened>,
 }
+/// 界面隔了一阵又来问状态，就是用户打开了它。
+#[derive(Default)]
+struct Opened {
+    asked_ms: AtomicU64,
+    notify: tokio::sync::Notify,
+}
+/// 开着的界面每隔几秒问一次；断了这么久再来问，算重新打开。
+const REOPENED_MS: u64 = 60_000;
 impl Controller {
     pub(crate) fn status(&self) -> Result<Status> {
         self.status
@@ -153,8 +173,17 @@ impl Controller {
             .map(|s| s.clone())
             .map_err(|_| error("status unavailable"))
     }
+    /// 用户正看着界面。隔了一阵才又来看，就立刻去问一次云端。
+    pub(crate) fn looked_at(&self) {
+        let now = crate::daemon::now_unix_ms();
+        let last = self.opened.asked_ms.swap(now, Ordering::Relaxed);
+        if now.saturating_sub(last) > REOPENED_MS {
+            self.opened.notify.notify_one();
+        }
+    }
     pub(crate) fn call(&self, command: Command) -> Result<Reply> {
         if matches!(command, Command::Status) {
+            self.looked_at();
             return Ok(Reply::Status(self.status()?));
         }
         if matches!(command, Command::Pair(PairCommand::Status)) {

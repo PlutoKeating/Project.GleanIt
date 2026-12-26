@@ -2,6 +2,7 @@
 //! 按打洞计划在数据端口上建立直连。这里没有包、RPC 处理或上传接口；
 //! 一条经过验证的提示能触发的唯一操作是在数据 UDP 端口上发起握手。
 use super::*;
+use crate::pace::{Ask, DirectPace};
 use crate::registry_witness::{
     RegistryWitness, VerifiedPeers,
     discovery::{DirectWait, DiscoveryClient, Network, PunchHint, candidate},
@@ -170,7 +171,8 @@ impl FabricNode {
         let mut scheduled = BTreeSet::new();
         let mut rounds = BTreeMap::new();
         let mut jobs = JoinSet::<(DeviceId, bool)>::new();
-        let mut cursor = 0usize;
+        let mut pace = DirectPace::new(discovery.phase());
+        let mut seen = registry.events();
         loop {
             tokio::select! {
                 _ = ticks.tick()=>(),
@@ -225,24 +227,44 @@ impl FabricNode {
                 rounds.clear();
                 waits.clear();
                 previous = Some(generation);
+                pace.event(now().unwrap_or_default());
+                registry.nudge();
+            }
+            let events = registry.events();
+            if seen != events {
+                seen = events;
+                waits.clear();
+                pace.event(now().unwrap_or_default());
             }
             let Some(roster) = roster else { continue };
-            if discovery.heartbeat(&roster, &local).await.is_err() || local.candidates.is_empty() {
+            let Ok(at) = now() else { continue };
+            if local.candidates.is_empty() || jobs.len() >= 8 {
                 continue;
             }
-            let mut peers = self.peer_statuses();
-            peers.retain(|p| {
-                !matches!(p.path, PeerPathKind::DirectIp { .. })
-                    && !scheduled.contains(&p.device_id)
-                    && waits
-                        .get(&p.device_id)
-                        .is_none_or(|w| w.ready(Instant::now()))
-            });
-            if peers.is_empty() || jobs.len() >= 8 {
-                continue;
+            let pending = self
+                .peer_statuses()
+                .into_iter()
+                .filter(|p| {
+                    !matches!(p.path, PeerPathKind::DirectIp { .. })
+                        && !scheduled.contains(&p.device_id)
+                })
+                .map(|p| p.device_id)
+                .collect::<Vec<_>>();
+            let ready = pending
+                .iter()
+                .copied()
+                .filter(|peer| waits.get(peer).is_none_or(|w| w.ready(Instant::now())))
+                .collect::<Vec<_>>();
+            let members = roster.active.keys().copied().collect::<BTreeSet<_>>();
+            let mut ask = pace.next(at, discovery.device(), &members, &pending, &ready);
+            if ask == Ask::Announce {
+                if discovery.heartbeat(&roster, &local).await.is_err() {
+                    pace.not_announced(at);
+                    continue;
+                }
+                ask = pace.next(at, discovery.device(), &members, &pending, &ready);
             }
-            let peer = peers[cursor % peers.len()].device_id;
-            cursor = cursor.wrapping_add(1);
+            let Ask::Meet(peer) = ask else { continue };
             let Ok(hint) = discovery.rendezvous(&roster, peer).await else {
                 waits.entry(peer).or_default().failed(Instant::now());
                 continue;

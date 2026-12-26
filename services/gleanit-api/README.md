@@ -107,7 +107,9 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 - 2.3.x 登记：`["gleanit/presence/v1",sub_hash,agent,device_id,tip,issued_at,nonce,candidates,nat,relay]`。按原协议验签，签名声明原样返回给同版本设备。
 - 协调：`["gleanit/meet/v1",sub_hash,agent,device_id,peer,tip,slot,nonce]`。`nonce` 必须匹配自己的最新登记，`slot=floor(Unix毫秒/10000)`。同一账号、Agent、当前 tip 下的两个活跃成员均须登记至打洞时刻之后。返回 `slot`、`punch_at=(slot+1)*10000`、该设备对本轮随机 `handshake_nonce` 与按设备 ID 排序的两份 `members` 签名声明。重试/对向查询共用一次轮次；任一方重新登记后本轮失效，等下一轮。双方最新登记版本不一致、过期或名册变化返回 409，撤销或签名不符返回 403。
 - 保存与清除：唯一写者是同一账号的 DeviceRegistry；每个设备仅保留最新声明，每对设备按协议分别保留当前轮次与两份签名引用。DO alarm 按过期索引分批清理；请求独立检查有效期，不依赖 alarm 准时。账号删除清空同一 DO 和 alarm。D1 不增表、不保存候选；发现不使用 R2。
-- Rust 接入：[`DiscoveryClient`](../../crates/gleanit-fabric/src/registry_witness/discovery.rs) 借用固定 HTTPS 源、禁重定向的 registry 客户端。[后台程序的协调循环](../../crates/gleanit-fabric/src/rendezvous.rs) 使用已重放并固定检查点的名册，在地址变化及周期 tick 调 `heartbeat`，对尚未直连的成员调 `rendezvous`。地址不变时半个 TTL 续期，丢失回执原样重试。`PunchHint` 只启动本轮拨号；每个 peer 保持 `DirectWait`，失败按 1 到 60 秒退避。切换条件及未验收项见[直连接入交接](../../crates/gleanit-fabric/tests/directip-acceptance.md)。元数据 API 不接受用户 payload。
+- Rust 接入：[`DiscoveryClient`](../../crates/gleanit-fabric/src/registry_witness/discovery.rs) 借用固定 HTTPS 源、禁重定向的 registry 客户端。[后台程序的协调循环](../../crates/gleanit-fabric/src/rendezvous.rs) 使用已重放并固定检查点的名册，按 [`pace.rs`](../../crates/gleanit-fabric/src/pace.rs) 的节奏调 `heartbeat` 与 `rendezvous`，见下一条。`PunchHint` 只启动本轮拨号。切换条件及未验收项见[直连接入交接](../../crates/gleanit-fabric/tests/directip-acceptance.md)。元数据 API 不接受用户 payload。
+- 问得多勤：没有连不上的设备就不登记、不协调。换了网络、连接接上或断开、名册变了、用户打开界面之后的 6 分钟里，每 30 秒登记一次，每台按 1 到 60 秒的退避协调；之后同一个 Agent 的设备每 5 分钟在同一时刻碰头：登记一次，再按循环赛的排法约两轮。读名册在有事时 5 秒一次，逐渐放慢到 5 分钟一次，并以此代替每次重问默认 Agent。勤的部分每天有份额（协调 200 次、名册 100 次），所以一直在线的一台设备每天不超过 1500 次请求；`pace.rs` 的测试按线上循环的节拍模拟一整天来数。STUN 清单一天取一次。
+- 代价：离得远、又没有一台互相直连的设备，最迟 5 分钟才知道名册变了（例如移除了一台设备）。只要与任何一台已经知道的设备直连着，或者被移除的那台来连，就立刻去读。
 
 ## 绑定与资源
 
