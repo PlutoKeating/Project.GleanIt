@@ -10,6 +10,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use gleanit_daemon::access::Category;
 use gleanit_daemon::sea_governance::{
     AuditPage, Baseline, DevicesView, EntryWrite, HostsView, MemoriesPage, MemoryDetail,
     SeaOverview, SeaSelf, SeaUs, SeaUser,
@@ -312,6 +313,91 @@ impl Api {
             IpcRequest::SeaEntryErase { id },
             |r| match r {
                 IpcResponse::SeaEntryErase(v) => Some(v),
+                _ => None,
+            },
+            done,
+        );
+    }
+
+    /// 亲手写下一条，`about` 是 `user` / `us` / `world`。
+    pub fn entry_add(
+        &self,
+        about: &str,
+        text: String,
+        done: impl FnOnce(Result<EntryWrite, ApiError>) + 'static,
+    ) {
+        self.call(
+            IpcRequest::SeaEntryAdd {
+                about: about.to_owned(),
+                text,
+            },
+            |r| match r {
+                IpcResponse::SeaEntryAdd(v) => Some(v),
+                _ => None,
+            },
+            done,
+        );
+    }
+
+    /// 改他的自述。
+    pub fn self_write(
+        &self,
+        about: String,
+        done: impl FnOnce(Result<SeaSelf, ApiError>) + 'static,
+    ) {
+        self.call(
+            IpcRequest::SeaSelfWrite { about },
+            |r| match r {
+                IpcResponse::SeaSelfWrite(v) => Some(v),
+                _ => None,
+            },
+            done,
+        );
+    }
+
+    /// 拨一个工具的开关；`category` 为空表示看过了、就这样。
+    pub fn host_access_set(
+        &self,
+        host: String,
+        category: Option<Category>,
+        allowed: bool,
+        done: impl FnOnce(Result<HostsView, ApiError>) + 'static,
+    ) {
+        self.call(
+            IpcRequest::SeaHostAccessSet {
+                host,
+                category,
+                allowed,
+            },
+            |r| match r {
+                IpcResponse::SeaHostAccessSet(v) => Some(v),
+                _ => None,
+            },
+            done,
+        );
+    }
+
+    pub fn private_terms(&self, done: impl FnOnce(Result<Vec<String>, ApiError>) + 'static) {
+        self.call(
+            IpcRequest::SeaPrivateTerms,
+            |r| match r {
+                IpcResponse::SeaPrivateTerms { terms } => Some(terms),
+                _ => None,
+            },
+            done,
+        );
+    }
+
+    pub fn private_term_set(
+        &self,
+        text: String,
+        keep: bool,
+        done: impl FnOnce(Result<Vec<String>, ApiError>) + 'static,
+    ) {
+        self.call(
+            IpcRequest::SeaPrivateTermSet { text, keep },
+            |r| match r {
+                IpcResponse::SeaPrivateTermSet { terms } => Some(terms),
                 _ => None,
             },
             done,

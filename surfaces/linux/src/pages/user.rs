@@ -16,9 +16,13 @@ use crate::aside::Provenance;
 use crate::ctx::{Ctx, Page, upgrade};
 use crate::routes::PageKey;
 use crate::timefmt::format_date;
-use crate::ui::{Situation, Step, Tone, hbox, heading, line, pick, text, vbox, vline};
+use crate::ui::{
+    Situation, Step, Tone, amber_hint, button_text, hbox, heading, line, pick, section, text, vbox,
+    vline,
+};
 
 use super::entry::{DetailCache, EntryProvenance, Outcome, entry_actions, muted_mark, owner_mark};
+use super::writer::{Done, WriterSpec, writer};
 use super::{Frame, compact_empty, empty_page, frame, unavailable};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,6 +44,10 @@ pub struct UserPage {
     notice: RefCell<Option<String>>,
     recent: RefCell<HashMap<String, String>>,
     details: Rc<DetailCache>,
+    /// 不离开这台机器的词；没读到时那一段不出现。
+    private: RefCell<Option<Vec<String>>>,
+    private_failure: RefCell<Option<String>>,
+    private_writer: RefCell<Option<gtk::Box>>,
     me: Weak<UserPage>,
 }
 
@@ -54,6 +62,9 @@ impl UserPage {
             notice: RefCell::new(None),
             recent: RefCell::new(HashMap::new()),
             details: Rc::new(DetailCache::default()),
+            private: RefCell::new(None),
+            private_failure: RefCell::new(None),
+            private_writer: RefCell::new(None),
             me: me.clone(),
         })
     }
@@ -229,9 +240,119 @@ impl UserPage {
         column
     }
 
+    fn load_private(&self) {
+        let weak = self.me.clone();
+        self.ctx.api.private_terms(move |result| {
+            upgrade(&weak, |page| {
+                if let Ok(terms) = result
+                    && page.private.borrow().as_ref() != Some(&terms)
+                {
+                    *page.private.borrow_mut() = Some(terms);
+                    page.render();
+                }
+            });
+        });
+    }
+
+    fn set_private(&self, term: String, keep: bool, done: Option<Done>) {
+        let weak = self.me.clone();
+        let ctx = self.ctx.clone();
+        self.ctx.api.private_term_set(term, keep, move |result| {
+            ctx.note(&result);
+            let outcome = match result {
+                Ok(terms) => {
+                    ctx.say(if keep { "加上了。" } else { "去掉了。" });
+                    upgrade(&weak, |page| {
+                        *page.private.borrow_mut() = Some(terms);
+                        if keep {
+                            *page.private_writer.borrow_mut() = None;
+                        }
+                    });
+                    Ok(())
+                }
+                Err(error) => Err(format!("没有改成：{}", error.describe())),
+            };
+            if let Some(done) = done {
+                done(outcome);
+            } else {
+                upgrade(&weak, |page| {
+                    *page.private_failure.borrow_mut() = outcome.err();
+                });
+            }
+            upgrade(&weak, |page| page.render());
+        });
+    }
+
+    /// 不离开这台机器的词：送往云端模型之前先抹掉。
+    fn private_section(&self, terms: &[String]) -> gtk::Box {
+        let content = vbox(8);
+        content.set_widget_name("private-terms");
+        for term in terms {
+            let row = hbox(12);
+            row.append(&text(term, &["gleanit-body"]));
+            let drop = button_text("去掉");
+            drop.set_widget_name(&format!("private-drop-{term}"));
+            crate::a11y::set_label(&drop, &format!("去掉「{term}」"));
+            let weak = self.me.clone();
+            let word = term.clone();
+            drop.connect_clicked(move |_| {
+                upgrade(&weak, |page| page.set_private(word.clone(), false, None));
+            });
+            row.append(&self.ctx.guard(drop));
+            content.append(&row);
+        }
+        if let Some(message) = self.private_failure.borrow().as_ref() {
+            content.append(&amber_hint(message));
+        }
+        let writer = {
+            let mut slot = self.private_writer.borrow_mut();
+            slot.get_or_insert_with(|| {
+                let weak = self.me.clone();
+                writer(
+                    &self.ctx,
+                    WriterSpec {
+                        name: "private-writer",
+                        label: "一个词，例如公司名、项目代号、街道名",
+                        submit: "加上",
+                        when_empty: "写一个词再点。",
+                        initial: String::new(),
+                        height: 36,
+                        cancel: None,
+                        save: Rc::new(move |word, done| {
+                            upgrade(&weak, |page| page.set_private(word, true, Some(done)));
+                        }),
+                    },
+                )
+            })
+            .clone()
+        };
+        if let Some(parent) = writer.parent().and_downcast::<gtk::Box>() {
+            parent.remove(&writer);
+        }
+        content.append(&writer);
+        let block = section(
+            "不离开这台机器的词",
+            true,
+            Some(
+                "他回想和出去读的时候，姓名、电话、邮箱、地址、证件号和密码会先抹掉。还有别的，写在这里。",
+            ),
+            &content,
+        );
+        block.set_margin_top(40);
+        block
+    }
+
     fn draw(&self, data: &SeaUser) {
         let body = &self.frame.body;
         crate::ui::clear(body);
+        self.draw_entries(data);
+        if let Some(terms) = self.private.borrow().as_ref() {
+            body.append(&self.private_section(terms));
+        }
+    }
+
+    fn draw_entries(&self, data: &SeaUser) {
+        let body = &self.frame.body;
         let (preferences, facts) = Self::entries(data);
         if preferences.is_empty() && facts.is_empty() {
             *self.selected.borrow_mut() = None;
@@ -333,6 +454,7 @@ impl Page for UserPage {
     }
 
     fn load(&self) {
+        self.load_private();
         let weak = self.me.clone();
         let ctx = self.ctx.clone();
         self.ctx.api.user(move |result| {

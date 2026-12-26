@@ -35,17 +35,6 @@ pub fn muted_mark() -> gtk::Box {
     mark
 }
 
-fn source_kind(kind: &str) -> &str {
-    match kind {
-        "host" => "编程工具里的相处",
-        "import" => "导入",
-        "sayit" => "SayIt",
-        "explore" => "他自己的探索",
-        "owner" => "你亲手写下",
-        other => other,
-    }
-}
-
 fn history_action(action: &str) -> &str {
     match action {
         "created" => "记下",
@@ -73,7 +62,7 @@ pub fn actor_label(actor: &str) -> &str {
 /// 来历的一句话：来自哪里。
 #[must_use]
 pub fn source_label(item: &MemoryItem) -> String {
-    format!("{} · {}", item.source.label, source_kind(&item.source.kind))
+    item.source.label.clone()
 }
 
 /// 生效时间的一句话。
@@ -172,7 +161,7 @@ impl EntryProvenance<'_> {
         let known: Option<&MemoryItem> = detail.map(|d| &d.item).or(self.item);
         let mut facts = Vec::new();
         if let Some(known) = known {
-            facts.push(Fact::new("来自", source_label(known)));
+            facts.push(Fact::new("来历", source_label(known)));
             facts.push(Fact::new("生效", validity_text(known, self.now)));
             facts.push(Fact::mono("层", known.layer.clone()));
             if known.untrusted {

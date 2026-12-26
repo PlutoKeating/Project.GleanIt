@@ -25,6 +25,7 @@ mod overview;
 mod self_page;
 mod us;
 mod user;
+mod writer;
 
 /// 建出九页，顺序与导航一致。
 #[must_use]

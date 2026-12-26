@@ -1,11 +1,12 @@
 #![forbid(unsafe_code)]
 
-//! 宿主：每个宿主一行发丝线栅格，四格对应四项——送核心、送往事、收新事、压缩后不丢。
-//! 通的是冰蓝圆点加一句话，不通的是琥珀圆点加下一步怎么做。
+//! 工具：每个工具先是六个开关（它看得到哪几类、能不能记），再是四格检查——送核心、送往事、收新事、压缩后不丢。
+//! 状态都写成字：通的说一句现状，不通的说下一步怎么做。
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
+use gleanit_daemon::access::{Category, HostAccess, Origin};
 use gleanit_daemon::sea_governance::{HostCheck, HostView, HostsView};
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -15,8 +16,8 @@ use crate::aside::Provenance;
 use crate::ctx::{Ctx, Page, upgrade};
 use crate::routes::PageKey;
 use crate::ui::{
-    Fact, Situation, Step, Tone, cell, code_chip, command_block, hbox, heading, line, rail,
-    rail_head, section, state_word, text, vbox,
+    Fact, Situation, Step, Tone, actions, amber_hint, button_outline, button_text, cell, code_chip,
+    command_block, hbox, heading, line, rail, rail_head, section, state_word, text, vbox,
 };
 
 use super::{Frame, empty_page, frame, pickable_cell, unavailable};
@@ -52,12 +53,62 @@ const CHECKS: [CheckInfo; 4] = [
     },
 ];
 
+/// 六个开关，顺序固定：先是看得到哪几类，最后是能不能记。
+const SWITCHES: [(Category, &str); 6] = [
+    (Category::Myself, "他是谁"),
+    (Category::AboutYou, "关于你的"),
+    (Category::Us, "你们之间的"),
+    (Category::Past, "往事"),
+    (Category::Products, "SayIt 与 JellIt 来的"),
+    (Category::Write, "记下新的"),
+];
+
+const fn allows(access: &HostAccess, category: Category) -> bool {
+    match category {
+        Category::Myself => access.myself,
+        Category::AboutYou => access.about_you,
+        Category::Us => access.us,
+        Category::Past => access.past,
+        Category::Products => access.products,
+        Category::Write => access.write,
+    }
+}
+
+/// 六个开关合起来的那句话。
+fn access_summary(access: &HostAccess) -> String {
+    let named = |wanted: bool| {
+        SWITCHES
+            .iter()
+            .filter(|(category, _)| *category != Category::Write)
+            .filter(|(category, _)| allows(access, *category) == wanted)
+            .map(|(_, label)| *label)
+            .collect::<Vec<_>>()
+            .join("、")
+    };
+    let (seen, unseen) = (named(true), named(false));
+    let mut summary = if seen.is_empty() {
+        String::from("什么都看不到。")
+    } else {
+        format!("看得到：{seen}。")
+    };
+    if !unseen.is_empty() {
+        summary.push_str(&format!("看不到：{unseen}。"));
+    }
+    summary.push_str(if access.write {
+        "能记下新的。"
+    } else {
+        "不能记下新的。"
+    });
+    summary
+}
+
 pub struct HostsPage {
     ctx: Rc<Ctx>,
     frame: Frame,
     data: RefCell<Option<HostsView>>,
     failure: RefCell<Option<ApiError>>,
     picked: RefCell<Option<(String, &'static str)>>,
+    access_failure: RefCell<Option<(String, String)>>,
     me: Weak<HostsPage>,
 }
 
@@ -69,6 +120,7 @@ impl HostsPage {
             data: RefCell::new(None),
             failure: RefCell::new(None),
             picked: RefCell::new(None),
+            access_failure: RefCell::new(None),
             me: me.clone(),
         })
     }
@@ -123,6 +175,98 @@ impl HostsPage {
         widget
     }
 
+    /// 六个开关，和它们合起来的那句话。状态写在字里，不只靠颜色。
+    fn access_block(&self, host: &HostView) -> gtk::Box {
+        let block = vbox(12);
+        block.set_widget_name(&format!("access-{}", host.host));
+        block.set_margin_bottom(20);
+        block.append(&text(
+            &access_summary(&host.access),
+            &["gleanit-section-note"],
+        ));
+        let row = gtk::FlowBox::new();
+        row.set_selection_mode(gtk::SelectionMode::None);
+        row.set_max_children_per_line(6);
+        row.set_column_spacing(8);
+        row.set_row_spacing(8);
+        row.set_halign(gtk::Align::Start);
+        for (category, label) in SWITCHES {
+            let on = allows(&host.access, category);
+            let button = button_outline(label, true);
+            button.set_widget_name(&format!("access-{}-{label}", host.host));
+            if on {
+                button.add_css_class("is-pressed");
+            }
+            button.update_state(&[gtk::accessible::State::Pressed(if on {
+                gtk::AccessibleTristate::True
+            } else {
+                gtk::AccessibleTristate::False
+            })]);
+            let weak = self.me.clone();
+            let id = host.host.clone();
+            button.connect_clicked(move |_| {
+                upgrade(&weak, |page| page.set_access(&id, Some(category), !on));
+            });
+            let child = gtk::FlowBoxChild::new();
+            child.set_focusable(false);
+            child.set_child(Some(&self.ctx.guard(button)));
+            row.insert(&child, -1);
+        }
+        block.append(&row);
+        if host.access.origin == Origin::CarriedOver {
+            let note = actions();
+            note.set_widget_name("access-carried");
+            note.append(&state_word(Tone::Amber, "沿用以前的范围"));
+            note.append(&text(
+                "有这些开关之前它就接上了，所以全开着。",
+                &["gleanit-section-note"],
+            ));
+            let keep = button_text("就这样");
+            keep.set_widget_name(&format!("access-keep-{}", host.host));
+            let weak = self.me.clone();
+            let id = host.host.clone();
+            keep.connect_clicked(move |_| upgrade(&weak, |page| page.set_access(&id, None, true)));
+            note.append(&self.ctx.guard(keep));
+            block.append(&note);
+        }
+        if let Some((failed, message)) = self.access_failure.borrow().as_ref()
+            && failed == &host.host
+        {
+            block.append(&amber_hint(message));
+        }
+        block
+    }
+
+    fn set_access(&self, host: &str, category: Option<Category>, allowed: bool) {
+        let weak = self.me.clone();
+        let ctx = self.ctx.clone();
+        let id = host.to_owned();
+        self.ctx
+            .api
+            .host_access_set(host.to_owned(), category, allowed, move |result| {
+                ctx.note(&result);
+                upgrade(&weak, |page| {
+                    match result {
+                        Ok(data) => {
+                            *page.access_failure.borrow_mut() = None;
+                            page.ctx.say(match (category, allowed) {
+                                (None, _) => "就按现在的范围。",
+                                (Some(_), true) => "打开了。",
+                                (Some(_), false) => "关上了。",
+                            });
+                            *page.data.borrow_mut() = Some(data);
+                        }
+                        Err(error) => {
+                            let message = format!("没有改成：{}", error.describe());
+                            page.ctx.alert(&message);
+                            *page.access_failure.borrow_mut() = Some((id, message));
+                        }
+                    }
+                    page.render();
+                });
+            });
+    }
+
     fn host_group(&self, host: &HostView) -> gtk::Box {
         let group = vbox(0);
         group.set_widget_name(&format!("host-{}", host.host));
@@ -139,8 +283,16 @@ impl HostsPage {
             trailing.push(line(version, &["gleanit-meta"]).upcast());
         }
         group.append(&rail_head(&host.name, &trailing));
+        if host.connected || host.access.origin == Origin::Chosen {
+            group.append(&self.access_block(host));
+        }
         // 没接上时四项都不通、原因相同：只说一句该做什么，不铺四格一样的「不通」。
-        if host.connected {
+        if host.connected && host.checks.is_empty() {
+            group.append(&text(
+                "它自己连上来的，不在 glit connect 的名单里，所以没有检查可看。",
+                &["gleanit-section-note"],
+            ));
+        } else if host.connected {
             let cells: Vec<gtk::Widget> = CHECKS
                 .iter()
                 .map(|info| self.check_cell(host, info))

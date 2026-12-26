@@ -33,6 +33,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use gleanit_daemon::access::{Category, HostAccess, Origin};
 use gleanit_daemon::sea_governance::{
     Baseline, Device, DeviceSummary, DevicesView, HostCheck, HostView, HostsView, HubSummary,
     SeaUser,
@@ -1601,11 +1602,61 @@ fn probe_write(out: &Path) -> serde_json::Value {
             .into(),
     );
 
-    // 我们页：把迎合滑杆拖到 60。
+    // 我页：加一个不离开这台机器的词。
+    shell.navigate(PageKey::User);
+    wait_for_any(&user, &["private-writer-text"], 4_000);
+    set_text_view(&user, "private-writer-text", "合成项目代号");
+    click_named(&user, "private-writer-save");
+    steps.insert(
+        "private_term".into(),
+        app::pump_until(5_000, || {
+            find_named(&user, "private-drop-合成项目代号").is_some()
+        })
+        .into(),
+    );
+
+    // 他页：改自述。
+    shell.navigate(PageKey::SelfPage);
+    let own = shell.page(PageKey::SelfPage).expect("他页").root();
+    wait_for_any(&own, &["about-edit"], 6_000);
+    click_named(&own, "about-edit");
+    app::pump_events(100);
+    set_text_view(
+        &own,
+        "about-writer-text",
+        "我是青羽，先把事情想清楚再动手。",
+    );
+    click_named(&own, "about-writer-save");
+    steps.insert(
+        "about_written".into(),
+        app::pump_until(5_000, || {
+            find_named(&own, "about-writer").is_none()
+                && visible_text(&own).contains("先把事情想清楚再动手")
+        })
+        .into(),
+    );
+
+    // 我们页：亲手写一条，再把迎合滑杆拖到 60。
     shell.navigate(PageKey::Us);
     let us = shell.page(PageKey::Us).expect("我们页").root();
     wait_for_any(&us, ready_markers(PageKey::Us), 6_000);
     app::pump_events(200);
+    set_text_view(&us, "us-writer-text", "我们约好周五不发版。");
+    click_named(&us, "us-writer-save");
+    steps.insert(
+        "us_written".into(),
+        app::pump_until(5_000, || {
+            find_prefixed(&us, "moment-row-")
+                .iter()
+                .any(|row| visible_text(row).contains("我们约好周五不发版"))
+        })
+        .into(),
+    );
+    app::pump_events(300);
+    if let Some(dir) = shots_dir() {
+        let _ = fs::create_dir_all(&dir);
+        let _ = screenshot(&window, &dir.join("write-us.png"));
+    }
     let scale = find_named(&us, "focus-scale").and_then(|w| w.downcast::<gtk::Scale>().ok());
     steps.insert("scale_present".into(), scale.is_some().into());
     if let Some(scale) = &scale {
@@ -1737,7 +1788,7 @@ fn probe_outage(out: &Path) -> serde_json::Value {
     })
 }
 
-fn contract_hosts() -> HostsView {
+fn contract_hosts(products: bool, origin: Origin) -> HostsView {
     HostsView {
         hosts: vec![HostView {
             host: String::from("opencode"),
@@ -1745,6 +1796,15 @@ fn contract_hosts() -> HostsView {
             installed: true,
             version: Some(String::from("2.4.1")),
             connected: true,
+            access: HostAccess {
+                myself: true,
+                about_you: true,
+                us: true,
+                past: true,
+                products,
+                write: true,
+                origin,
+            },
             checks: vec![
                 HostCheck {
                     key: String::from("core"),
@@ -1908,8 +1968,19 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
             }
             IpcRequest::SeaHosts => {
                 requests.hosts.fetch_add(1, Ordering::AcqRel);
-                Some(IpcResponse::SeaHosts(contract_hosts()))
+                Some(IpcResponse::SeaHosts(contract_hosts(
+                    true,
+                    Origin::CarriedOver,
+                )))
             }
+            IpcRequest::SeaHostAccessSet {
+                category: Some(Category::Products),
+                allowed: false,
+                ..
+            } => Some(IpcResponse::SeaHostAccessSet(contract_hosts(
+                false,
+                Origin::Chosen,
+            ))),
             _ => Some(IpcResponse::Error {
                 code: String::from("UNKNOWN_METHOD"),
                 detail: String::from("合成接口未提供"),
@@ -2048,6 +2119,14 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
         && ["送核心", "送往事", "收新事", "压缩后不丢", "通", "不通"]
             .iter()
             .all(|text| host_text.contains(text));
+    captures &= capture("hosts-carried");
+    let carried = host_text.contains("沿用以前的范围") && !host_text.contains("看不到：");
+    let access_switch = carried
+        && click_named(&hosts, "access-opencode-SayIt 与 JellIt 来的")
+        && app::pump_until(4_000, || {
+            let text = visible_text(&hosts);
+            text.contains("看不到：SayIt 与 JellIt 来的。") && !text.contains("沿用以前的范围")
+        });
 
     let theme_button = find_named(&window, "theme-choice")
         .and_then(|widget| widget.downcast::<gtk::CheckButton>().ok());
@@ -2086,6 +2165,7 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
         "device_revoke_failed": device_revoke_failed,
         "device_revoke_succeeded": device_revoke_succeeded,
         "host_status": host_status,
+        "access_switch": access_switch,
     })
 }
 
@@ -2134,6 +2214,7 @@ fn seeded_daemon(tag: &str) -> (TempDir, gleanit_daemon::DaemonHandle, IpcClient
             arguments: myself.clone(),
         },
         IpcRequest::HostToolCall {
+            host: None,
             tool: String::from("myself"),
             arguments: myself.clone(),
         },
@@ -2205,7 +2286,13 @@ fn page_text<'a>(report: &'a serde_json::Value, slug: &str) -> &'a str {
 
 /// 管理页里唯一允许存在的可编辑控件，以及它们各自的用途。
 /// 其中没有任何一个是「对他说一句话」。
-const ALLOWED_EDITABLES: [&str; 3] = ["memory-search", "sign-passphrase", "sign-passphrase-repeat"];
+const ALLOWED_EDITABLES: [&str; 5] = [
+    "memory-search",
+    "sign-passphrase",
+    "sign-passphrase-repeat",
+    "us-writer-text",
+    "private-writer-text",
+];
 
 fn assert_governance_read(report: &serde_json::Value, narrow: bool) {
     assert_eq!(
@@ -2326,7 +2413,7 @@ fn assert_governance_read(report: &serde_json::Value, narrow: bool) {
         for name in &editable {
             assert!(
                 ALLOWED_EDITABLES.contains(name),
-                "{} 页出现了不该有的可编辑控件 `{name}`（只允许搜索与口令）: {}",
+                "{} 页出现了不该有的可编辑控件 `{name}`（只允许搜索、口令、写「我们」与不离开本机的词）: {}",
                 info.slug,
                 brief(entry)
             );
@@ -2339,7 +2426,7 @@ fn assert_governance_read(report: &serde_json::Value, narrow: bool) {
             brief(entry)
         );
     }
-    // 整棵树里搜索与口令框各只有一份；其余的编辑框只在点了「改」「添一条」之后才出现。
+    // 常驻的编辑框各只有一份；其余的只在点了「改」「添一条」之后才出现。
     let any_page = &report["pages"]["overview"]["editable"];
     assert!(
         any_page
@@ -2465,6 +2552,9 @@ fn every_write_in_the_governance_surface_reaches_the_daemon() {
         "erase_clicked",
         "erase_confirmed",
         "erase_notice",
+        "private_term",
+        "about_written",
+        "us_written",
         "scale_present",
         "focus_notice",
     ] {
@@ -2507,6 +2597,11 @@ fn every_write_in_the_governance_surface_reaches_the_daemon() {
         limit: None,
     });
     assert!(muted["data"]["total"].as_u64().unwrap_or(0) >= 1, "{muted}");
+    // 「我们」与自述都写进去了，来历写着是你。
+    let us = value(&IpcRequest::SeaUs);
+    assert_eq!(us["data"]["moments"][0]["by_owner"], true, "{us}");
+    let own = value(&IpcRequest::SeaSelf).to_string();
+    assert!(own.contains("先把事情想清楚再动手"), "{own}");
     // 迎合：拖到 60 之后，「我们」的权重不是默认值。
     let us = value(&IpcRequest::SeaUs);
     let us_weight = us["data"]["focus"]["us_weight"].as_f64().unwrap_or(-1.0);
@@ -2696,6 +2791,7 @@ fn required_governance_states_render_and_fail_closed_in_both_themes() {
             "device_revoke_failed",
             "device_revoke_succeeded",
             "host_status",
+            "access_switch",
         ] {
             assert_eq!(
                 report[marker],

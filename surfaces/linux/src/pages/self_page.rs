@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 
-use gleanit_daemon::sea_governance::{SeaSelf, SelfChange, SelfLately};
+use gleanit_daemon::sea_governance::{IdentityItem, SeaSelf, SelfChange, SelfLately};
 use gtk::prelude::*;
 use gtk4 as gtk;
 
@@ -18,12 +18,17 @@ use crate::ctx::{Ctx, Page, upgrade};
 use crate::routes::PageKey;
 use crate::timefmt::{excerpt, format_ago, format_date, format_date_time, ordinal, span_days};
 use crate::ui::{
-    Fact, TickTone, Tone, button_text, cell, deflist, hbox, heading, line, pick, rail, section,
-    segmented, state_word, text, timeline_item, vbox,
+    Fact, TickTone, Tone, button_outline, button_text, cell, deflist, hbox, heading, line, pick,
+    rail, section, segmented, state_word, text, timeline_item, vbox,
 };
 
+use super::entry::owner_mark;
+use super::writer::{Done, WriterSpec, writer};
 use super::{Frame, compact_empty, empty_page, frame, pickable_cell, unavailable};
 use crate::ui::{Situation, Step};
+
+/// 自述那一条的编号。
+const ABOUT_ID: &str = "soul";
 
 /// 自述是 Markdown 写的：界面里只要字，不要标记。
 fn plain_text(markdown: &str) -> String {
@@ -37,6 +42,7 @@ fn plain_text(markdown: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Selection {
+    Identity(String),
     Value(String),
     Temperament(String),
     Change(String),
@@ -87,6 +93,8 @@ pub struct SelfPage {
     selection: RefCell<Option<Selection>>,
     expanded: RefCell<HashSet<String>>,
     rhythm_failure: RefCell<Option<String>>,
+    /// 正在改自述时的写入框。
+    about_writer: RefCell<Option<gtk::Box>>,
     me: Weak<SelfPage>,
 }
 
@@ -100,6 +108,7 @@ impl SelfPage {
             selection: RefCell::new(None),
             expanded: RefCell::new(HashSet::new()),
             rhythm_failure: RefCell::new(None),
+            about_writer: RefCell::new(None),
             me: me.clone(),
         })
     }
@@ -137,6 +146,128 @@ impl SelfPage {
                     .find(|item| item.id == target_id)
                     .map(|item| item.text.clone())
             })
+    }
+
+    /// 名字、自述：每条点开能看来历。
+    fn identity_block(&self, items: &[IdentityItem]) -> gtk::Box {
+        let list = vbox(0);
+        list.set_widget_name("identity");
+        list.add_css_class("gleanit-list");
+        for item in items {
+            let selection = Selection::Identity(item.id.clone());
+            let row = hbox(16);
+            row.add_css_class("gleanit-row-pad");
+            let term = line(&item.label, &["gleanit-meta"]);
+            term.set_width_chars(8);
+            term.set_valign(gtk::Align::Start);
+            row.append(&term);
+            let value = text(&plain_text(&item.text), &["gleanit-body"]);
+            value.set_hexpand(true);
+            row.append(&value);
+            if item.source.kind == "owner" {
+                row.append(&owner_mark());
+            }
+            let button = pick(&row, self.is_current(&selection), true);
+            button.set_widget_name(&format!("identity-{}", item.id));
+            let weak = self.me.clone();
+            button.connect_clicked(move |_| {
+                upgrade(&weak, |page| page.select(selection.clone()));
+            });
+            let holder = vbox(0);
+            holder.add_css_class("gleanit-row");
+            holder.append(&button);
+            list.append(&holder);
+        }
+        list
+    }
+
+    /// 「改自述」，点开就地换成写入框；改了他下次开场会知道。
+    fn about_editor(&self, items: &[IdentityItem]) -> gtk::Box {
+        let holder = vbox(0);
+        holder.set_margin_top(16);
+        if let Some(open) = self.about_writer.borrow().as_ref() {
+            if let Some(parent) = open.parent().and_downcast::<gtk::Box>() {
+                parent.remove(open);
+            }
+            holder.append(open);
+            return holder;
+        }
+        let about = items
+            .iter()
+            .find(|item| item.id == ABOUT_ID)
+            .map(|item| item.text.clone());
+        let edit = button_outline(
+            if about.is_some() {
+                "改自述"
+            } else {
+                "写一段自述"
+            },
+            true,
+        );
+        edit.set_widget_name("about-edit");
+        edit.set_halign(gtk::Align::Start);
+        let weak = self.me.clone();
+        edit.connect_clicked(move |_| {
+            let current = about.clone().unwrap_or_default();
+            upgrade(&weak, |page| {
+                let open = page.new_about_writer(current);
+                *page.about_writer.borrow_mut() = Some(open);
+                page.render();
+            });
+        });
+        holder.append(&self.ctx.guard(edit));
+        holder
+    }
+
+    fn new_about_writer(&self, current: String) -> gtk::Box {
+        let close = {
+            let weak = self.me.clone();
+            Rc::new(move || {
+                upgrade(&weak, |page| {
+                    *page.about_writer.borrow_mut() = None;
+                    page.render();
+                });
+            })
+        };
+        let weak = self.me.clone();
+        let saved = close.clone();
+        writer(
+            &self.ctx,
+            WriterSpec {
+                name: "about-writer",
+                label: "他的自述，用他的口吻写。旧的一版留在记录里，他下次开场会知道你改过。",
+                submit: "保存",
+                when_empty: "自述不能是空的。",
+                initial: current,
+                height: 200,
+                cancel: Some(close),
+                save: Rc::new(move |text, done: Done| {
+                    let page = weak.clone();
+                    let saved = saved.clone();
+                    upgrade(&weak, |own| {
+                        let ctx = own.ctx.clone();
+                        own.ctx.api.self_write(text, move |result| {
+                            ctx.note(&result);
+                            match result {
+                                Ok(data) => {
+                                    done(Ok(()));
+                                    ctx.say("已改好他的自述。");
+                                    upgrade(&page, |own| {
+                                        *own.data.borrow_mut() = Some(data);
+                                        *own.selection.borrow_mut() =
+                                            Some(Selection::Identity(ABOUT_ID.to_owned()));
+                                    });
+                                    saved();
+                                }
+                                Err(error) => {
+                                    done(Err(format!("没有改成：{}", error.describe())));
+                                }
+                            }
+                        });
+                    });
+                }),
+            },
+        )
     }
 
     fn core_section(&self, data: &SeaSelf) -> gtk::Box {
@@ -552,15 +683,9 @@ impl SelfPage {
             return;
         }
         if !data.identity.is_empty() {
-            let rows: Vec<Fact> = data
-                .identity
-                .iter()
-                .map(|item| Fact::new(&item.label, plain_text(&item.text)))
-                .collect();
-            let identity = deflist(&rows);
-            identity.set_widget_name("identity");
-            body.append(&identity);
+            body.append(&self.identity_block(&data.identity));
         }
+        body.append(&self.about_editor(&data.identity));
         body.append(&self.core_section(data));
         if !data.temperament.is_empty() {
             body.append(&self.temperament_section(data));
@@ -576,6 +701,20 @@ impl SelfPage {
             return Provenance::sentence(PageKey::SelfPage.info().sentence);
         };
         match selection {
+            Selection::Identity(id) => {
+                let Some(item) = data.identity.iter().find(|i| i.id == id) else {
+                    return Provenance::sentence(PageKey::SelfPage.info().sentence);
+                };
+                Provenance {
+                    title: Some(item.label.clone()),
+                    lead: excerpt(&plain_text(&item.text), 120),
+                    facts: vec![
+                        Fact::new("来历", item.source.label.clone()),
+                        Fact::new("自", format_date(item.since_ms)),
+                    ],
+                    ..Provenance::default()
+                }
+            }
             Selection::Value(id) => {
                 let Some(value) = data.core_values.iter().find(|v| v.id == id) else {
                     return Provenance::sentence(PageKey::SelfPage.info().sentence);
@@ -598,6 +737,7 @@ impl SelfPage {
                         .unwrap_or_else(|| String::from("他没有写下为什么。")),
                     facts: vec![
                         Fact::new("层", "核心价值"),
+                        Fact::new("来历", value.source.label.clone()),
                         Fact::new("自", format_date(value.since_ms)),
                         Fact::new("证据", format!("{} 次相处", value.evidence_count)),
                     ],
@@ -616,6 +756,7 @@ impl SelfPage {
                     ),
                     facts: vec![
                         Fact::new("层", "性情"),
+                        Fact::new("来历", item.source.label.clone()),
                         Fact::new("自", format_date(item.since_ms)),
                     ],
                     ..Provenance::default()

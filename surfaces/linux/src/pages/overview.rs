@@ -15,7 +15,9 @@ use crate::aside::Provenance;
 use crate::ctx::{Ctx, Page, upgrade};
 use crate::routes::PageKey;
 use crate::timefmt::{days_together, format_ago, format_date, hub_host};
-use crate::ui::{Fact, Tone, cell, code_chip, hbox, heading, line, rail, state_word, text, vbox};
+use crate::ui::{
+    Fact, Tone, button_text, cell, code_chip, hbox, heading, line, rail, state_word, text, vbox,
+};
 
 use super::{Frame, frame, goto_link, signal_row, unavailable};
 
@@ -243,6 +245,19 @@ impl OverviewPage {
         let grid = rail(&cells, 3);
         grid.set_widget_name("overview-rail");
         body.append(&grid);
+
+        let feedback = button_text("说说用得怎么样");
+        feedback.set_widget_name("feedback");
+        feedback.set_halign(gtk::Align::Center);
+        feedback.set_margin_top(32);
+        feedback.connect_clicked(|_| {
+            gtk::UriLauncher::new(&gleanit_daemon::feedback_page_url()).launch(
+                gtk::Window::NONE,
+                gtk::gio::Cancellable::NONE,
+                |_| {},
+            );
+        });
+        body.append(&feedback);
     }
 
     fn provenance(&self) -> Provenance {

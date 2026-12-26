@@ -1,13 +1,13 @@
 #![forbid(unsafe_code)]
 
-//! 我们：上半是共同的承诺；下半是一根横向的刻度——左端「他自己」，右端「我们」，
+//! 我们：先是约定与共同经历，可以亲手写一条；再是共同的承诺；最后是一根横向的刻度——左端「他自己」，右端「我们」，
 //! 一个可拖动的标记当前位置，下限处有一条不可越过的线。这是全窗唯一的滑杆。
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use gleanit_daemon::sea_governance::{Focus, SeaUs};
+use gleanit_daemon::sea_governance::{Focus, MemoryItem, SeaUs};
 use gtk::glib;
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -16,9 +16,13 @@ use crate::api::ApiError;
 use crate::aside::Provenance;
 use crate::ctx::{Ctx, Page, upgrade};
 use crate::routes::PageKey;
-use crate::timefmt::{ordinal, percent};
-use crate::ui::{Fact, hbox, heading, line, rail, rail_head, section, vbox};
+use crate::timefmt::{format_date, ordinal, percent};
+use crate::ui::{Fact, hbox, heading, line, pick, rail, rail_head, section, text, vbox};
 
+use super::entry::{
+    DetailCache, EntryProvenance, Outcome, entry_actions, muted_mark, owner_mark, source_label,
+};
+use super::writer::{Done, WriterSpec, writer};
 use super::{Frame, compact_empty, frame, goto_link, pickable_cell, unavailable};
 
 /// 松手之后等多久再写给守护进程。
@@ -32,6 +36,11 @@ pub struct UsPage {
     data: RefCell<Option<SeaUs>>,
     failure: RefCell<Option<ApiError>>,
     picked: RefCell<Option<(String, usize)>>,
+    /// 「一起走过的」里点开的那一条。
+    moment: RefCell<Option<String>>,
+    details: Rc<DetailCache>,
+    /// 同一个写入框一直留着：重画时写到一半的字还在。
+    writer: RefCell<Option<gtk::Box>>,
     focus_failure: RefCell<Option<String>>,
     recent: RefCell<Option<String>>,
     commit: RefCell<Option<glib::SourceId>>,
@@ -48,6 +57,9 @@ impl UsPage {
             data: RefCell::new(None),
             failure: RefCell::new(None),
             picked: RefCell::new(None),
+            moment: RefCell::new(None),
+            details: Rc::new(DetailCache::default()),
+            writer: RefCell::new(None),
             focus_failure: RefCell::new(None),
             recent: RefCell::new(None),
             commit: RefCell::new(None),
@@ -56,7 +68,177 @@ impl UsPage {
         })
     }
 
+    fn new_writer(&self) -> gtk::Box {
+        let weak = self.me.clone();
+        writer(
+            &self.ctx,
+            WriterSpec {
+                name: "us-writer",
+                label: "写一条你们的事",
+                submit: "写下",
+                when_empty: "写一句再点。",
+                initial: String::new(),
+                height: 72,
+                cancel: None,
+                save: Rc::new(move |text, done: Done| {
+                    let page = weak.clone();
+                    upgrade(&weak, |us| {
+                        let ctx = us.ctx.clone();
+                        us.ctx.api.entry_add("us", text, move |result| {
+                            ctx.note(&result);
+                            match result {
+                                Ok(written) => {
+                                    done(Ok(()));
+                                    ctx.say("写下了。");
+                                    upgrade(&page, |us| {
+                                        *us.writer.borrow_mut() = None;
+                                        *us.moment.borrow_mut() = Some(written.id);
+                                        us.changed("刚刚由你写下");
+                                    });
+                                }
+                                Err(error) => {
+                                    done(Err(format!("没有写下：{}", error.describe())));
+                                }
+                            }
+                        });
+                    });
+                }),
+            },
+        )
+    }
+
+    /// 写过之后重读这一页：改过的那条换了编号，来历也变了。
+    fn changed(&self, recent: &str) {
+        *self.recent.borrow_mut() = Some(recent.to_owned());
+        self.ctx.overview_changed();
+        *self.data.borrow_mut() = None;
+        self.load();
+    }
+
+    fn pick_moment(&self, id: &str) {
+        {
+            let mut moment = self.moment.borrow_mut();
+            *moment = (moment.as_deref() != Some(id)).then(|| id.to_owned());
+        }
+        *self.picked.borrow_mut() = None;
+        self.render();
+        self.load_moment(id);
+    }
+
+    fn load_moment(&self, id: &str) {
+        let weak = self.me.clone();
+        self.details.load(&self.ctx, &self.details, id, move || {
+            upgrade(&weak, |page| page.show_provenance());
+        });
+    }
+
+    fn moment_outcome(&self, old: &str, outcome: &Outcome) {
+        self.details.forget(old);
+        let recent = match outcome {
+            Outcome::Updated { id, .. } | Outcome::Muted { id, .. } => {
+                self.details.forget(id);
+                *self.moment.borrow_mut() = Some(id.clone());
+                "刚刚由你修改"
+            }
+            Outcome::Erased => {
+                *self.moment.borrow_mut() = None;
+                "刚刚由你抹除"
+            }
+        };
+        self.changed(recent);
+        let current = self.moment.borrow().clone();
+        if let Some(id) = current {
+            self.load_moment(&id);
+        }
+    }
+
+    fn moment_row(&self, moment: &MemoryItem) -> gtk::Box {
+        let current = self.moment.borrow().as_deref() == Some(moment.id.as_str());
+        let holder = vbox(0);
+        holder.add_css_class("gleanit-row");
+        holder.set_widget_name(&format!("moment-row-{}", moment.id));
+        let content = vbox(6);
+        content.add_css_class("gleanit-row-pad");
+        content.append(&text(&moment.text, &["gleanit-row-text"]));
+        let meta = hbox(12);
+        meta.append(&line(
+            &format!(
+                "自 {} 起 · {}",
+                format_date(moment.since_ms),
+                source_label(moment)
+            ),
+            &["gleanit-meta"],
+        ));
+        if moment.by_owner {
+            meta.append(&owner_mark());
+        }
+        if moment.muted {
+            meta.append(&muted_mark());
+        }
+        content.append(&meta);
+        let button = pick(&content, current, true);
+        let weak = self.me.clone();
+        let id = moment.id.clone();
+        button.connect_clicked(move |_| upgrade(&weak, |page| page.pick_moment(&id)));
+        holder.append(&button);
+        if current {
+            let detail = vbox(0);
+            detail.set_margin_start(16);
+            detail.set_margin_end(16);
+            detail.set_margin_bottom(16);
+            let weak = self.me.clone();
+            let id = moment.id.clone();
+            detail.append(&entry_actions(
+                &self.ctx,
+                &moment.id,
+                &moment.text,
+                moment.muted,
+                Rc::new(move |outcome| {
+                    upgrade(&weak, |page| page.moment_outcome(&id, &outcome));
+                }),
+            ));
+            holder.append(&detail);
+        }
+        holder
+    }
+
+    /// 约定、共同经历与默契：他回想时记下的，和你亲手写的，都在这里。
+    fn moments_section(&self, data: &SeaUs) -> gtk::Box {
+        let content = vbox(0);
+        if data.moments.is_empty() {
+            let empty = text(
+                "还没有。相处里值得记的他会写下，你也可以先写一条。",
+                &["gleanit-meta"],
+            );
+            empty.set_widget_name("moments-empty");
+            content.append(&empty);
+        } else {
+            let list = vbox(0);
+            list.set_widget_name("moments");
+            list.add_css_class("gleanit-list");
+            for moment in &data.moments {
+                list.append(&self.moment_row(moment));
+            }
+            content.append(&list);
+        }
+        let writer = {
+            let mut slot = self.writer.borrow_mut();
+            slot.get_or_insert_with(|| self.new_writer()).clone()
+        };
+        if let Some(parent) = writer.parent().and_downcast::<gtk::Box>() {
+            parent.remove(&writer);
+        }
+        content.append(&writer);
+        section(
+            "一起走过的",
+            false,
+            Some("约定、共同经历、你们之间的默契。"),
+            &content,
+        )
+    }
+
     fn pick_commitment(&self, relation: &str, index: usize) {
+        *self.moment.borrow_mut() = None;
         {
             let mut picked = self.picked.borrow_mut();
             let same = picked
@@ -333,6 +515,7 @@ impl UsPage {
     fn draw(&self, data: &SeaUs) {
         let body = &self.frame.body;
         crate::ui::clear(body);
+        body.append(&self.moments_section(data));
         body.append(&self.commitments_section(data));
         body.append(&self.scale_section(&data.focus));
     }
@@ -342,6 +525,20 @@ impl UsPage {
         let Some(data) = data.as_ref() else {
             return Provenance::sentence(PageKey::Us.info().sentence);
         };
+        let moment = self.moment.borrow().clone();
+        if let Some(item) = moment.and_then(|id| data.moments.iter().find(|m| m.id == id)) {
+            let detail = self.details.get(&item.id);
+            return EntryProvenance {
+                text: &item.text,
+                since_ms: item.since_ms,
+                by_owner: item.by_owner,
+                item: Some(item),
+                detail: detail.as_ref(),
+                recent: self.recent.borrow().clone(),
+                now: self.ctx.now(),
+            }
+            .build();
+        }
         let picked = self.picked.borrow().clone();
         let found = picked.and_then(|(id, index)| {
             let relation = data.relations.iter().find(|r| r.id == id)?;

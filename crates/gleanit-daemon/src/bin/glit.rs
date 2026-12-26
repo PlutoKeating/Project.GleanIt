@@ -42,6 +42,7 @@ Commands:
   doctor      Check, host by host, that his core, memories and signals get through
   down        Gracefully shut down running gleanitd
   open        Open the local governance surface (prints the URL when no desktop is available)
+  feedback    Tell us how it feels: opens an anonymous form in your browser; nothing is sent from here
   status      Show daemon, sovereign spine and fabric status
   agents      Discover installed Coding Agents (<10ms parallel probe)
   delegate    Hand one task to a local coding agent in an isolated worktree; verified in the clean room
@@ -368,12 +369,57 @@ fn browser_opener() -> Option<(&'static str, &'static [&'static str])> {
     }
     #[cfg(target_os = "windows")]
     {
-        Some(("cmd", &["/C", "start", ""]))
+        Some(("rundll32", &["url.dll,FileProtocolHandler"]))
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         None
     }
+}
+
+/// 用默认浏览器打开一个地址；没有桌面、打不开都回 false，由调用方把地址印出来。
+fn launch_browser(url: &str) -> bool {
+    let Some((program, leading)) = browser_opener() else {
+        return false;
+    };
+    // 浏览器启动器会继承并长期持有父进程的标准流：不重定向的话，
+    // `glit open | tail`、CI 日志采集或脚本调用都会被挂住（实测可挂 5 分钟以上）。
+    let spawned = Command::new(program)
+        .args(leading)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    match spawned {
+        Ok(mut child) => {
+            // 启动器可能长时间驻留（例如已运行的浏览器把 URL 转交后退出）；后台线程负责回收，避免僵尸进程。
+            let _ = std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        }
+        Err(e) => {
+            eprintln!("note: could not launch the browser ({e}); the URL is below");
+            false
+        }
+    }
+}
+
+/// `glit feedback`：打开匿名反馈的网页。这个程序自己不发任何东西，写什么、发不发都在网页上由你点。
+fn run_feedback(args: &[String]) -> Result<()> {
+    if let Some(other) = args.first() {
+        return Err(GleanItError::StorageError {
+            detail: format!("未知选项: {other}"),
+        });
+    }
+    let url = gleanit_daemon::feedback_page_url();
+    if launch_browser(&url) {
+        println!("opened {url}");
+    } else {
+        println!("{url}");
+    }
+    Ok(())
 }
 
 fn run_open(args: &[String]) -> Result<()> {
@@ -386,29 +432,9 @@ fn run_open(args: &[String]) -> Result<()> {
     match client.call(&IpcRequest::Status)? {
         IpcResponse::Status(st) => {
             let url = console_url(st.ipc_http_addr);
-            if let Some((program, leading)) = browser_opener() {
-                // 浏览器启动器会继承并长期持有父进程的标准流：不重定向的话，
-                // `glit open | tail`、CI 日志采集或脚本调用都会被挂住（实测可挂 5 分钟以上）。
-                let spawned = Command::new(program)
-                    .args(leading)
-                    .arg(&url)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn();
-                match spawned {
-                    Ok(mut child) => {
-                        // 启动器可能长时间驻留（例如已运行的浏览器把 URL 转交后退出）；后台线程负责回收，避免僵尸进程。
-                        let _ = std::thread::spawn(move || {
-                            let _ = child.wait();
-                        });
-                        println!("opened {url}");
-                        return Ok(());
-                    }
-                    Err(e) => {
-                        eprintln!("note: could not launch the browser ({e}); the URL is below")
-                    }
-                }
+            if launch_browser(&url) {
+                println!("opened {url}");
+                return Ok(());
             }
             if !bundled_surface_available() {
                 eprintln!(
@@ -2535,6 +2561,7 @@ fn dispatch_cli(raw_args: Vec<String>) -> Result<()> {
         "up" => run_up(rest),
         "down" => run_down(rest),
         "open" => run_open(rest),
+        "feedback" => run_feedback(rest),
         "status" => run_status(rest),
         "agents" => run_agents(rest),
         "delegate" => run_delegate(rest),

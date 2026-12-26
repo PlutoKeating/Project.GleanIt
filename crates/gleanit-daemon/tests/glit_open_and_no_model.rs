@@ -358,3 +358,26 @@ fn glit_open_does_not_hold_the_callers_stdout_pipe_when_the_launcher_lingers() -
     drop(guard);
     Ok(())
 }
+
+/// 反馈由本人在网页上写：命令只印出地址，后台程序没起也能用，地址里只有产品、平台与版本。
+#[test]
+fn glit_feedback_only_points_at_the_page() -> TestResult {
+    let home = TempHome::new("feedback")?;
+    let out = Command::new(env!("CARGO_BIN_EXE_glit"))
+        .env("HOME", home.path())
+        .env("GLEANIT_HOME", home.path().join("gleanit-home"))
+        .env("GLIT_NO_BROWSER", "1")
+        .args(["feedback"])
+        .output()?;
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout)?.trim(),
+        format!(
+            "https://id.causally.xyz/experience?product=gleanit&platform={}&app={}",
+            std::env::consts::OS,
+            env!("CARGO_PKG_VERSION")
+        )
+    );
+    assert!(!home.path().join("gleanit-home").exists());
+    Ok(())
+}

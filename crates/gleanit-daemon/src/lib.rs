@@ -44,3 +44,13 @@ pub use daemon::{
 };
 pub use fabric::{FabricNodesReport, FabricPeerRow, FabricStatus};
 pub use local_ipc::{IpcClient, IpcRequest, IpcResponse, validate_loopback_host_and_origin};
+
+/// 匿名反馈的网页：只带产品、平台、版本这三样，本机程序不发请求。
+#[must_use]
+pub fn feedback_page_url() -> String {
+    format!(
+        "https://id.causally.xyz/experience?product=gleanit&platform={}&app={}",
+        std::env::consts::OS,
+        env!("CARGO_PKG_VERSION")
+    )
+}
