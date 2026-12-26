@@ -227,6 +227,19 @@ describe("他：自述能改，每条问得到来历", () => {
   });
 });
 
+describe("我：送出去之前", () => {
+  it("看得到上次送出去的样子，也能改成照原样送", async () => {
+    const ui = await mount({ hash: "#/user" });
+    expect(ui.all('[data-role="sent-text"]')).toHaveLength(0);
+    press(ui.q('[data-role="sent-open"]'));
+    expect(ui.q('[data-role="sent-text"]').textContent).toContain("⟦NAME_1⟧下周搬家");
+    press(ui.q('[data-sent-hide="no"]'));
+    await settle();
+    expect(ui.api.callsTo("sea_sent_hide_set").map((call) => call.params)).toEqual([{ hide: false }]);
+    expect(ui.q('[data-sent-hide="no"]').getAttribute("aria-checked")).toBe("true");
+  });
+});
+
 describe("我：不离开这台机器的词", () => {
   it("能加能去", async () => {
     const ui = await mount({ hash: "#/user" });

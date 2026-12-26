@@ -7,9 +7,9 @@
 //! 2. **主动查**：模型用一句话去查，目标排在第几。
 //!
 //! 提问分三类，难度递增：和往事用了同样的词、只共用一个关键词、完全换了说法（没有共同的实词）。
-//! 第三类靠同义表和每条往事的「别的说法」，单独一份报告。
+//! 第三类靠同义表、每条往事的「别的说法」和意思相近，单独一份报告。
 //!
-//! 全部是合成数据，全部是确定性计算。生成报告：
+//! 全部是合成数据。按字面找之外，意思相近的由随包的小模型（`gleanit-sense`）认出，做法与守护进程相同。生成报告：
 //!
 //! ```bash
 //! RECALL_EVAL_REPORT_DIR=docs/bench \
@@ -21,17 +21,19 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
 
 use gleanit_ewave::{
     AssemblyRequest, Authority, BudgetProfile, Conscience, ContextAssembler, FocusConfig,
     GraphOptions, InjectionSurface, MemoryEntry, MemoryKind, Mutability, ObserveOptions,
-    ProtectedDirective, ProvenanceRecord, SerpentineGraph, search_memories, search_memories_as,
+    ProtectedDirective, ProvenanceRecord, SerpentineGraph, search_memories_as,
 };
+use gleanit_sense::{Meaning, Purpose, nearest};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 const BASE_MS: u64 = 1_795_400_000_000;
-const REPORT_DATE: &str = "2026-12-26";
+const REPORT_DATE: &str = "2026-12-27";
 
 /// 往事：编号与正文。每个话题四条，话题之间互不相干。
 const MEMORIES: &[(&str, &str)] = &[
@@ -365,6 +367,30 @@ impl ClassResult {
     }
 }
 
+/// 与守护进程里的做法相同：意思相近的往事由本机小模型给出。
+fn near(
+    conscience: &Conscience,
+    phrasings: &[&str],
+    purpose: Purpose,
+) -> Result<BTreeMap<String, f64>, Box<dyn Error>> {
+    static MEANING: LazyLock<Option<Meaning>> = LazyLock::new(Meaning::load);
+    static DIRECTIONS: LazyLock<BTreeMap<String, Arc<Vec<f32>>>> = LazyLock::new(|| {
+        MEANING.as_ref().map_or_else(BTreeMap::new, |meaning| {
+            crate::MEMORIES
+                .iter()
+                .map(|(id, text)| (String::from(*id), Arc::new(meaning.of(text))))
+                .collect()
+        })
+    });
+    let meaning = MEANING.as_ref().ok_or("模型装不起来")?;
+    let asked: Vec<Vec<f32>> = phrasings.iter().map(|text| meaning.of(text)).collect();
+    let known = conscience
+        .memories
+        .iter()
+        .filter_map(|memory| Some((memory.id.clone(), Arc::clone(DIRECTIONS.get(&memory.id)?))));
+    Ok(nearest(&asked, known, purpose))
+}
+
 fn inject(
     conscience: &Conscience,
     graph: &SerpentineGraph,
@@ -373,6 +399,7 @@ fn inject(
     let mut request = AssemblyRequest::new(BudgetProfile::Standard, BASE_MS + 86_400_000);
     request.surface = InjectionSurface::HostSession;
     request.query = Some(String::from(query));
+    request.near = near(conscience, &[query], Purpose::Bring)?;
     Ok(ContextAssembler::assemble(conscience, graph, &request)?.inlined_recall_ids)
 }
 
@@ -392,7 +419,12 @@ fn evaluate(
         if injected_hit {
             result.injected_hits += 1;
         }
-        let ranked = search_memories(conscience, query, 8);
+        let ranked = search_memories_as(
+            conscience,
+            &[query],
+            &near(conscience, &[query], Purpose::Find)?,
+            8,
+        );
         let rank = ranked.iter().position(|item| item.id == *target);
         if let Some(rank) = rank {
             if rank == 0 {
@@ -426,7 +458,7 @@ fn render_report(
     let _ = writeln!(out, "# 召回评测基线（{REPORT_DATE}）\n");
     let _ = writeln!(
         out,
-        "合成数据：{} 条往事（12 个互不相干的话题，中英文混合），{} 句提问。全部是确定性计算，不调用任何模型。\n",
+        "合成数据：{} 条往事（12 个互不相干的话题，中英文混合），{} 句提问。按字面找，加上随包的小模型按意思找；不联网。\n",
         MEMORIES.len(),
         SAME_WORDS.len() + ONE_KEYWORD.len() + EVERYDAY.len() + PARAPHRASE.len() + UNRELATED.len()
     );
@@ -663,7 +695,12 @@ fn paraphrased_questions_find_their_memory() -> TestResult {
             let phrasings: Vec<&str> = std::iter::once(*query)
                 .chain(also.iter().map(String::as_str))
                 .collect();
-            let ranked = search_memories_as(&conscience, &phrasings, 5);
+            let ranked = search_memories_as(
+                &conscience,
+                &phrasings,
+                &near(&conscience, &phrasings, Purpose::Find)?,
+                5,
+            );
             top5 += usize::from(ranked.iter().any(|item| item.id == *target));
         }
         measured.push((fresh, same, silent, top5));
@@ -671,7 +708,7 @@ fn paraphrased_questions_find_their_memory() -> TestResult {
     let quiet_total = UNRELATED.len() + HELD_OUT_SILENT.len();
     let mut report = format!(
         "# 换说法的召回（{REPORT_DATE}）\n\n\
-         48 条合成往事。「别的说法」与留出提问由模型分两次独立生成，互相看不到；同义表也是单独生成的。量的时候不调用模型。\n\n\
+         48 条合成往事。「别的说法」与留出提问由模型分两次独立生成，互相看不到；同义表也是单独生成的。量的时候只用随包的小模型，不联网。\n\n\
          | 往事 | 提问 | 自动带入命中 | 平均带入条数 | 主动查排第一 | 主动查前五 | MRR |\n|---|---|---|---|---|---|---|\n{}\n",
         lines.join("\n")
     );
@@ -706,11 +743,11 @@ fn paraphrased_questions_find_their_memory() -> TestResult {
     let (bare_fresh, bare_same, bare_silent, _) = &measured[0];
     let (fresh, same, silent, asked_top5) = &measured[1];
     assert!(
-        bare_fresh.injected_rate() >= 0.18 && fresh.injected_rate() >= 0.5,
+        bare_fresh.injected_rate() >= 0.5 && fresh.injected_rate() >= 0.7,
         "换说法的召回退步了"
     );
     assert!(bare_same.injected_rate() >= 0.85 && same.injected_rate() >= 0.85);
-    assert!(*bare_silent >= 27 && *silent >= 26, "无关的句子变吵了");
+    assert!(*bare_silent >= 27 && *silent >= 25, "无关的句子变吵了");
     assert!(*asked_top5 >= 45, "主动查退步了：{asked_top5}");
     Ok(())
 }

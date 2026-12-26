@@ -1,0 +1,18 @@
+[package]
+name = "gleanit-sense"
+description = "在本机跑的两个小模型：认出人名地名，比较两句话是不是同一个意思"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gleanit-redact = { workspace = true }
+ndarray = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+unicode-normalization = { workspace = true }

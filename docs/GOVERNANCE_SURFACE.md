@@ -9,7 +9,7 @@
 | 问题 | 页 | 能做的事 |
 | --- | --- | --- |
 | 他现在是谁？最近变了什么？ | 他 | 看名字、自述、核心价值与性情，每一条都看得到来历；改自述；看每一次变化从哪些相处里来；调整他什么时候可以先开口 |
-| 他眼里的我是什么样？ | 我 | 看他记下的偏好与事实；改、不主动提、抹除；写下不离开这台机器的词 |
+| 他眼里的我是什么样？ | 我 | 看他记下的偏好与事实；改、不主动提、抹除；写下不离开这台机器的词；看上次送出去的样子，选回想前抹不抹 |
 | 我们走到哪了？ | 我们 | 看约定、共同经历与共同的承诺；亲手写一条；改、不主动提、抹除；调节他更迎合「他自己」还是「我们」 |
 | 他记得那件事吗？记对了吗？ | 往事 | 搜索，看来历；改、不主动提、抹除 |
 | 他无论如何不做什么？ | 底线 | 只看：每条写了什么、什么时候立的、为什么 |
@@ -89,6 +89,7 @@
 | `sea_audit` | `{cursor?, limit?}` | `{items: AuditItem[], next_cursor: string \| null}` |
 | `sea_private_terms` | 无 | `{terms: string[]}` |
 | `sea_products` | 无 | `ProductsView` |
+| `sea_sent` | 无 | `{hide: boolean, last: {at_ms, hidden, text} \| null}`：回想前抹不抹，和上次送出去的样子 |
 
 `state` 取 `active`（默认）、`muted`、`expired`、`all`。「我」页两栏的每一条都是往事，所以 `sea_memory` 与三个写方法对它们同样适用。`limit` 默认 50，上限 200。
 
@@ -104,6 +105,7 @@
 | `sea_host_access_set` | `{host, category?, allowed}` | `{hosts: HostView[]}` |
 | `sea_product_act` | `{product: "jellit" \| "sayit", act}` | `ProductsView` |
 | `sea_private_term_set` | `{text, keep}` | `{terms: string[]}` |
+| `sea_sent_hide_set` | `{hide}` | 同 `sea_sent` |
 | `sea_focus_set` | `{self_weight}` | `SeaUs` |
 | `sea_rhythm_set` | `{speak_first, quiet_hours: [开始, 结束] \| null}` | `SeaSelf` |
 | `sea_device_revoke` | `{device_id, passphrase}` | `DevicesView` |
@@ -217,5 +219,5 @@ AuditItem { seq, at_ms, kind, summary, actor: "self" | "owner" | "owner_evidence
 
 - **网页版**（`surfaces/web`）：随安装包提供，由后台程序托管，`glit open` 打开。直接引用 `packages/design-system` 的 tokens 与组件。
 - **Linux 桌面版**（`surfaces/linux`）：GTK4 + libadwaita，页、动作与状态和网页版一致。需要从源码构建，不在安装包里。
-- **macOS**（`surfaces/macos`）：一个窗口，第一次打开时登记登录自启并接上编程工具，之后用来打开管理页、重新接上或停用。
-- **Windows**：安装包带托盘与开始菜单入口，都打开网页管理页。`surfaces/windows` 的说明窗口不在安装包里。
+- **macOS**（`surfaces/macos`）：一个窗口，第一次打开时登记登录自启并接上编程工具，之后用来打开管理页、重新接上或停用；下半是「送出去之前」，与「我」页那两段一致。
+- **Windows**：安装包带托盘与开始菜单入口，都打开网页管理页。`surfaces/windows` 的窗口能打开管理页，也有「送出去之前」，不在安装包里。

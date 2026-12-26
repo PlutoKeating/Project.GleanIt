@@ -4,6 +4,7 @@ members = [
     "crates/gleanit-types",
     "crates/gleanit-redact",
     "crates/gleanit-redact-c",
+    "crates/gleanit-sense",
     "crates/gleanit-crypto",
     "crates/gleanit-spine",
     "crates/gleanit-ewave",
@@ -34,6 +35,12 @@ expect_used = "deny"
 panic = "deny"
 todo = "deny"
 
+# 小模型在没优化的构建里要慢几十倍，测试等不起。
+[profile.dev.package]
+gleanit-sense = { opt-level = 3 }
+ndarray = { opt-level = 3 }
+matrixmultiply = { opt-level = 3 }
+
 [workspace.dependencies]
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
 aho-corasick = "1.1"
@@ -46,6 +53,7 @@ ed25519-dalek = { version = "=3.0.0", features = ["rand_core"] }
 hkdf = "0.12.4"
 hmac = "0.12.1"
 futures-util = { version = "=0.3.34", features = ["sink"] }
+ndarray = { version = "0.17", default-features = false, features = ["std"] }
 prost = "=0.14.6"
 tokio-websockets = { version = "=0.13.3", features = ["client", "ring", "fastrand", "rustls-native-roots"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
@@ -70,6 +78,7 @@ gleanit-install = { version = "4.3.0", path = "crates/gleanit-install" }
 gleanit-kernel = { version = "4.3.0", path = "crates/gleanit-kernel" }
 gleanit-redact = { version = "4.3.0", path = "crates/gleanit-redact" }
 gleanit-sandbox = { version = "4.3.0", path = "crates/gleanit-sandbox" }
+gleanit-sense = { version = "4.3.0", path = "crates/gleanit-sense" }
 gleanit-spine = { version = "4.3.0", path = "crates/gleanit-spine" }
 gleanit-types = { version = "4.3.0", path = "crates/gleanit-types" }
 rand_core = { version = "0.6.4", features = ["getrandom"] }

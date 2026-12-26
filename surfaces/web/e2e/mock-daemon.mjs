@@ -517,6 +517,10 @@ function buildFull(now) {
     },
     entries,
     privateTerms: ["栗子路"],
+    sent: {
+      hide: true,
+      last: { at_ms: Date.now() - 3 * 3_600_000, hidden: true, text: "用户：⟦NAME_1⟧下周搬到⟦ADDRESS_1⟧，提醒我请半天假\n你：记下了。" },
+    },
     relations: [
       {
         id: "rel-owner",
@@ -655,6 +659,7 @@ function buildFresh(now) {
     },
     entries: new Map(),
     privateTerms: [],
+    sent: { hide: true, last: null },
     relations: [],
     focus: { self_weight: 0.5, us_weight: 0.5, floor_self: 0.2, floor_locked: true },
     baseline: { directives: [], deployment: DEPLOYMENT },
@@ -904,6 +909,15 @@ const METHODS = {
     const found = state.standing.agents.find((item) => item.id === agent);
     if (found.mine) found.mine.send_by_ms = null;
     return structuredClone(state.standing);
+  },
+
+  sea_sent() {
+    return structuredClone(state.sent);
+  },
+
+  sea_sent_hide_set({ hide }) {
+    state.sent.hide = hide === true;
+    return this.sea_sent();
   },
 
   sea_private_terms() {

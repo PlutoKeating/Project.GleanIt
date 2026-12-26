@@ -1410,15 +1410,33 @@ fn he_finds_the_host_outside_path_and_never_skips_a_talk_that_failed() -> TestRe
     // 同一个会话后来又聊的，接着回想，且只看新的部分。
     session.say("新家的猫叫栗子")?;
     session.end_turn()?;
-    answer("新家的猫叫栗子")?;
+    // 名字送出去之前换成代号，回来在本机换回。
+    answer("新家的猫叫⟦OTHER_1⟧")?;
     let second = rig.glit(&["reflect"], None, &[])?;
     let said = String::from_utf8_lossy(&second.stdout).into_owned();
     assert!(said.contains("留下 1 条"), "{said}");
     let prompt = fs::read_to_string(bin.join("prompt.txt"))?;
-    assert!(prompt.contains("用户：新家的猫叫栗子"), "{prompt}");
+    assert!(prompt.contains("用户：新家的猫叫⟦OTHER_1⟧"), "{prompt}");
+    assert!(!prompt.contains("栗子"), "{prompt}");
+    let sent = rig.glit(&["reflect", "--show-sent"], None, &[])?;
+    assert!(String::from_utf8_lossy(&sent.stdout).contains("用户：新家的猫叫⟦OTHER_1⟧"));
+    let recalled = Session::start(&rig, "rp-2")?.say("新家的猫叫什么来着")?;
+    assert!(recalled.contains("新家的猫叫栗子"), "{recalled}");
     assert!(!prompt.contains("用户：下个月我们搬到海边去住"), "{prompt}");
     let status = rig.glit(&["status"], None, &[])?;
     assert!(String::from_utf8_lossy(&status.stdout).contains("回想: 上次沉淀在"));
+
+    // 关掉以后照原样送。
+    assert!(
+        rig.glit(&["reflect", "--send-plain"], None, &[])?
+            .status
+            .success()
+    );
+    session.say("新家的狗叫花生")?;
+    session.end_turn()?;
+    answer("新家的狗叫花生")?;
+    assert!(rig.glit(&["reflect"], None, &[])?.status.success());
+    assert!(fs::read_to_string(bin.join("prompt.txt"))?.contains("用户：新家的狗叫花生"));
     Ok(())
 }
 

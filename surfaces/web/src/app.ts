@@ -269,6 +269,8 @@ export class GovernanceApp {
       privateTerms: track(() => api.privateTerms()),
       products: track(() => api.products()),
       productAct: track((...args: Parameters<SeaApi["productAct"]>) => api.productAct(...args)),
+      sent: track(() => api.sent()),
+      sentHideSet: track((hide: boolean) => api.sentHideSet(hide)),
       standing: track((refresh: boolean) => api.standing(refresh)),
       agentRate: track((...args: Parameters<SeaApi["agentRate"]>) => api.agentRate(...args)),
       agentRateWithhold: track((agent: string) => api.agentRateWithhold(agent)),

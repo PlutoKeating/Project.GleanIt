@@ -38,6 +38,7 @@ pub mod sea_archive;
 pub mod sea_governance;
 mod sea_ops;
 mod sea_sync;
+mod sense;
 pub mod standing;
 mod transcript;
 pub mod web_console;

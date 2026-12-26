@@ -14,6 +14,7 @@ import type {
   MemoriesQuery,
   MemoryDetail,
   PrivateTerms,
+  SentView,
   SeaMethod,
   SeaMethods,
   SeaOverview,
@@ -78,6 +79,7 @@ export interface SeaApi {
   privateTerms(): Promise<PrivateTerms>;
   products(): Promise<ProductsView>;
   productAct(product: string, act: ProductAct): Promise<ProductsView>;
+  sent(): Promise<SentView>;
   standing(refresh: boolean): Promise<StandingView>;
   agentRate(agent: string, score: number, reasons: string[]): Promise<StandingView>;
   agentRateWithhold(agent: string): Promise<StandingView>;
@@ -86,6 +88,7 @@ export interface SeaApi {
   /** 拨一个开关；`category` 为空表示看过了、就这样。 */
   hostAccessSet(host: string, category: AccessCategory | null, allowed: boolean): Promise<HostsView>;
   privateTermSet(text: string, keep: boolean): Promise<PrivateTerms>;
+  sentHideSet(hide: boolean): Promise<SentView>;
   entryUpdate(id: string, text: string): Promise<EntryWrite>;
   entryMute(id: string, muted: boolean): Promise<EntryWrite>;
   entryErase(id: string): Promise<EntryWrite>;
@@ -184,6 +187,14 @@ export class SeaClient implements SeaApi {
 
   audit(query: AuditQuery = {}): Promise<AuditPage> {
     return this.call("sea_audit", query);
+  }
+
+  sent(): Promise<SentView> {
+    return this.call("sea_sent", null);
+  }
+
+  sentHideSet(hide: boolean): Promise<SentView> {
+    return this.call("sea_sent_hide_set", { hide });
   }
 
   privateTerms(): Promise<PrivateTerms> {

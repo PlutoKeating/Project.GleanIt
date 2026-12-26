@@ -281,6 +281,19 @@ export interface EntryWrite {
   audit_seq: number;
 }
 
+/** 他回想时送给云端模型的一次，原样。 */
+export interface Sent {
+  at_ms: number;
+  hidden: boolean;
+  text: string;
+}
+
+export interface SentView {
+  /** 送之前抹不抹身份；密码一类始终抹掉。 */
+  hide: boolean;
+  last: Sent | null;
+}
+
 export interface PrivateTerms {
   terms: string[];
 }
@@ -356,7 +369,7 @@ export interface ProductsView {
 
 export type EntryAbout = "user" | "us" | "world";
 
-/** 十三个读，其余是写。`params: null` 表示这个方法没有参数，请求体不带 `params`。 */
+/** 十四个读，其余是写。`params: null` 表示这个方法没有参数，请求体不带 `params`。 */
 export interface SeaMethods {
   sea_overview: { params: null; result: SeaOverview };
   sea_self: { params: null; result: SeaSelf };
@@ -380,6 +393,8 @@ export interface SeaMethods {
     params: { host: string; category?: AccessCategory; allowed: boolean };
     result: HostsView;
   };
+  sea_sent: { params: null; result: SentView };
+  sea_sent_hide_set: { params: { hide: boolean }; result: SentView };
   sea_private_term_set: { params: { text: string; keep: boolean }; result: PrivateTerms };
   sea_entry_update: { params: { id: string; text: string }; result: EntryWrite };
   sea_entry_mute: { params: { id: string; muted: boolean }; result: EntryWrite };
@@ -407,6 +422,7 @@ export const SEA_READ_METHODS = [
   "sea_audit",
   "sea_private_terms",
   "sea_products",
+  "sea_sent",
   "sea_standing",
 ] as const satisfies readonly SeaMethod[];
 
@@ -418,6 +434,7 @@ export const SEA_WRITE_METHODS = [
   "sea_self_write",
   "sea_host_access_set",
   "sea_private_term_set",
+  "sea_sent_hide_set",
   "sea_entry_update",
   "sea_entry_mute",
   "sea_entry_erase",

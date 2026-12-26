@@ -49,6 +49,7 @@ hmac.workspace = true
 gleanit-crypto.workspace = true
 gleanit-ewave.workspace = true
 gleanit-redact.workspace = true
+gleanit-sense.workspace = true
 gleanit-fabric.workspace = true
 gleanit-harness.workspace = true
 gleanit-install.workspace = true

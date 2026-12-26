@@ -17,6 +17,7 @@ import type {
   MemoryItem,
   MemorySource,
   PrivateTerms,
+  SentView,
   SeaMethod,
   SeaMethods,
   SeaOverview,
@@ -283,6 +284,10 @@ const audit: Decoder<AuditPage> = obj<AuditPage>({
 
 const entryWrite: Decoder<EntryWrite> = obj<EntryWrite>({ id: str, audit_seq: num });
 
+const sentView: Decoder<SentView> = obj<SentView>({
+  hide: bool,
+  last: nullable(obj({ at_ms: num, hidden: bool, text: str })),
+});
 const privateTerms: Decoder<PrivateTerms> = obj<PrivateTerms>({ terms: arr(str) });
 
 const standing: Decoder<StandingView> = obj<StandingView>({
@@ -321,6 +326,7 @@ export const RESULT_DECODERS: { [M in SeaMethod]: Decoder<SeaMethods[M]["result"
   sea_private_terms: privateTerms,
   sea_products: products,
   sea_product_act: products,
+  sea_sent: sentView,
   sea_standing: standing,
   sea_agent_rate: standing,
   sea_agent_rate_withhold: standing,
@@ -328,6 +334,7 @@ export const RESULT_DECODERS: { [M in SeaMethod]: Decoder<SeaMethods[M]["result"
   sea_self_write: self,
   sea_host_access_set: hosts,
   sea_private_term_set: privateTerms,
+  sea_sent_hide_set: sentView,
   sea_entry_update: entryWrite,
   sea_entry_mute: entryWrite,
   sea_entry_erase: entryWrite,

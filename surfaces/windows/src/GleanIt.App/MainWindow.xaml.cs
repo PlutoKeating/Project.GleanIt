@@ -5,7 +5,7 @@ using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.Win32;
 
-/// <summary>最小窗口：说明管理页在哪里，并提供一个打开本机管理页的按钮。</summary>
+/// <summary>最小窗口：说明管理页在哪里、打开它，并管送出去之前抹什么。</summary>
 public sealed partial class MainWindow : Window
 {
     // Unpackaged WinUI shell: HKCU does not require package identity or elevation.
@@ -21,6 +21,10 @@ public sealed partial class MainWindow : Window
         ThemeToggle.IsChecked = saved is LightTheme or "morning";
         ApplyTheme();
         if (saved == "morning") SaveTheme(LightTheme);
+        Activated += (_, e) =>
+        {
+            if (e.WindowActivationState != WindowActivationState.Deactivated) Sending.Refresh();
+        };
     }
 
     private void ApplyTheme()
