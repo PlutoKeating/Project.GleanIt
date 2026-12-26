@@ -1,6 +1,7 @@
 // 一致性检查：node spec/conformance/check.mjs [检查名…]
 // 不依赖仓库里的 Rust 代码，也不需要安装任何包。
 import { readFileSync } from "node:fs";
+import * as sealed from "./envelope.mjs";
 import { Redactor, VERSION, withoutPlaceholders } from "./redaction.mjs";
 
 const vectors = (name) => JSON.parse(readFileSync(new URL(`../vectors/${name}.json`, import.meta.url), "utf8"));
@@ -46,11 +47,36 @@ const checks = {
       same(`redaction/${c.id}/numbers`, plain.match(/[0-9]+/g), c.numbers);
     }
   },
+
+  async envelope() {
+    const { open, reject, pairing } = vectors("product_envelope_v1");
+    const bytes = (text) => new TextEncoder().encode(text);
+    const string = (raw) => new TextDecoder().decode(raw);
+    for (const c of open) {
+      const key = await sealed.deriveKey(sealed.unb64(c.seed));
+      same(`envelope/${c.id}/public`, sealed.b64(key.public), c.public);
+      same(`envelope/${c.id}/kid`, await sealed.keyId(key.public), c.kid);
+      same(`envelope/${c.id}`, string(await sealed.open(key, c.place, c.envelope)), c.plaintext);
+      const again = await sealed.seal(c.place, bytes(c.plaintext), [key.public]);
+      same(`envelope/${c.id}/again`, string(await sealed.open(key, c.place, again)), c.plaintext);
+    }
+    for (const c of reject) {
+      const key = await sealed.deriveKey(sealed.unb64(c.seed));
+      const code = await sealed.open(key, c.place, c.envelope).then(() => "opened", (e) => e.code ?? String(e));
+      same(`envelope/${c.id}`, code, c.error);
+    }
+    for (const c of pairing) {
+      const reader = (await sealed.deriveKey(sealed.unb64(c.reader_seed))).public;
+      const secret = sealed.unb64(c.secret);
+      same(`pairing/${c.id}/note`, await sealed.pairingNote(reader, secret), c.note);
+      same(`pairing/${c.id}/tag`, await sealed.pairingTag(c.product, secret, reader, sealed.unb64(c.library_public)), c.tag);
+    }
+  },
 };
 
 const wanted = process.argv.slice(2);
 for (const [name, check] of Object.entries(checks)) {
-  if (wanted.length === 0 || wanted.includes(name)) check();
+  if (wanted.length === 0 || wanted.includes(name)) await check();
 }
 console.log(`${passed} 项一致，${failed} 项不一致`);
 process.exitCode = failed === 0 ? 0 : 1;

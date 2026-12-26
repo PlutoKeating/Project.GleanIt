@@ -35,6 +35,7 @@ panic = "deny"
 todo = "deny"
 
 [workspace.dependencies]
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
 aho-corasick = "1.1"
 argon2 = "0.5.3"
 base64 = "0.22.1"
@@ -52,6 +53,8 @@ tokio-rustls = { version = "=0.26.6", default-features = false, features = ["rin
 mdns-sd = "=0.22.1"
 # 枚举本机网卡地址：数据端口在每个地址上各绑一个套接字。
 if-addrs = "0.15"
+# 与产品往来的信封：RFC 9180，P-256 + HKDF-SHA256 + AES-256-GCM，与浏览器能用的那一套相同。
+hpke = { version = "=0.15.3", default-features = false, features = ["aes", "alloc", "getrandom", "nistp"] }
 # 设备间传输（ADR-029）：不做网络 I/O 的 WebRTC 实现，套接字由 gleanit-fabric 持有；纯 Rust 密码后端，不引入 C 构建。
 socket2 = "0.6"
 str0m = { version = "=0.26.0", default-features = false, features = ["rust-crypto"] }

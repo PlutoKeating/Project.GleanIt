@@ -1,0 +1,206 @@
+{
+  "open": [
+    {
+      "envelope": {
+        "c": "d1V5_UQTi0uPrUBkTri6lWIiuAYqzh5qNnPppDFW_SEYUJ5phGN2swZ_CmGFZkM4YKsztBqkVyelkSuVfk4-SjWaf2z9A2DoRUA7R_qdj3glNqj2hh_An0MCKnb0zffdJkZbw0pnkhusjUhVsyP91MDQvUH63SHBqVxqWuswpJdRf5ch3tjHPWpZAbjmmzebsMV_4orS4ygwgURi9maO",
+        "n": "djGu6dqZ-5xG-qLV",
+        "o": "sayit/card/ctx_0001/context",
+        "s": 1,
+        "to": [
+          {
+            "e": "BIhK9nq1DYmZQr64Ri2dFSVqBpcQcTM4TNwHbJ9KTHlBxb5qM8iwY2FriY67gzZi15QBEOx9bYRyS2t7v9YWwPo",
+            "k": "4wsQfrpk3GKBz8D_gouUNg",
+            "w": "urOzNU4EKwhLvqzOvRIpMKghWMcaU3lqPHQY8DMWpb_28D5rwaaKxQ1oUOZNo-B7"
+          }
+        ],
+        "v": 1
+      },
+      "id": "one-reader",
+      "kid": "4wsQfrpk3GKBz8D_gouUNg",
+      "place": "sayit/card/ctx_0001/context",
+      "plaintext": "{\"at\":1798300800000,\"authority\":\"USER_PREF\",\"kind\":\"relation\",\"origin\":\"gleanit\",\"provenance\":\"user_said\",\"text\":\"「薛哥」指的是陈雪\"}",
+      "public": "BOCGzS7FLR_2hacHCV92EDlIoCeVksvK8KQEqRDnSJuGyBl6BFLWWiaAl79IGzNkCfSlrZg8Rps9kO8-WHAmlPs",
+      "seed": "wGhUKGd4KD2LFTlJ3kLpnIqJ_CB-24o1NWDIetGwp80"
+    },
+    {
+      "envelope": {
+        "c": "boPsZXLXwwSAOGb6vUPIAAvI7QyNhYdRxgXjyVGIzDiamNN2SlhWPA",
+        "n": "V5ClpFFrqDCgavHt",
+        "o": "sayit/record/s1/doc",
+        "s": 1,
+        "to": [
+          {
+            "e": "BPl6jBPD2s9K4dxtM8dp5cIQ6v6VKUJCDcPtlJdKJBOOfDKqPOGr0c-Q6bqK8YFYxmQAi74Uwt4rdB_T88TJPW0",
+            "k": "4wsQfrpk3GKBz8D_gouUNg",
+            "w": "Ly_NVgqQoHE0e92ps3YAAnwKqItBQIoolHkmhHtLyFRubib59E86L2hmCJa0Amfb"
+          },
+          {
+            "e": "BAwJsi7bflC36pvS120sdpVYq9QgsEFCBGw8L8KBDWm-YeysC0tb0kdsfydNHgN_z2USSn2YkCIRNvoVKXAcpbE",
+            "k": "VfyAbNvYvcgdTcbfXTovgg",
+            "w": "yHc7Ag7Zv-1OJsdvd5pWuZbvLDYjwbVJIjeWeJZx9aTVi_fA2-Ozs5mRTMt8dIz3"
+          }
+        ],
+        "v": 1
+      },
+      "id": "two-readers",
+      "kid": "VfyAbNvYvcgdTcbfXTovgg",
+      "place": "sayit/record/s1/doc",
+      "plaintext": "两位读者都打得开",
+      "public": "BGXhOYEdLDnjhhRIvWVhMZ2wuf8g6ccvmDfsCZbylKorfZIZRc6Z6RP20YkppBDMi78xBGcbvHkx3dmmpN34aFo",
+      "seed": "E3SCePbHtOVZdRLHqo84h0nK7AqS69UAO9POOmfcHvo"
+    }
+  ],
+  "pairing": [
+    {
+      "id": "sayit",
+      "library_public": "BGXhOYEdLDnjhhRIvWVhMZ2wuf8g6ccvmDfsCZbylKorfZIZRc6Z6RP20YkppBDMi78xBGcbvHkx3dmmpN34aFo",
+      "note": "4wsQfrpk3GKBz8D_gouUNgTlO9IWICKmMRhbICTpPKE.BwcHBwcHBwcHBwcHBwcHBw",
+      "product": "sayit",
+      "reader_seed": "wGhUKGd4KD2LFTlJ3kLpnIqJ_CB-24o1NWDIetGwp80",
+      "secret": "BwcHBwcHBwcHBwcHBwcHBw",
+      "tag": "hUNtqeA1JutpnfbUnSTL2IkC7C4lYuqP55k1m3pY8wA"
+    }
+  ],
+  "reject": [
+    {
+      "envelope": {
+        "c": "dlV5_UQTi0uPrUBkTri6lWIiuAYqzh5qNnPppDFW_SEYUJ5phGN2swZ_CmGFZkM4YKsztBqkVyelkSuVfk4-SjWaf2z9A2DoRUA7R_qdj3glNqj2hh_An0MCKnb0zffdJkZbw0pnkhusjUhVsyP91MDQvUH63SHBqVxqWuswpJdRf5ch3tjHPWpZAbjmmzebsMV_4orS4ygwgURi9maO",
+        "n": "djGu6dqZ-5xG-qLV",
+        "o": "sayit/card/ctx_0001/context",
+        "s": 1,
+        "to": [
+          {
+            "e": "BIhK9nq1DYmZQr64Ri2dFSVqBpcQcTM4TNwHbJ9KTHlBxb5qM8iwY2FriY67gzZi15QBEOx9bYRyS2t7v9YWwPo",
+            "k": "4wsQfrpk3GKBz8D_gouUNg",
+            "w": "urOzNU4EKwhLvqzOvRIpMKghWMcaU3lqPHQY8DMWpb_28D5rwaaKxQ1oUOZNo-B7"
+          }
+        ],
+        "v": 1
+      },
+      "error": "tampered",
+      "id": "body-changed",
+      "place": "sayit/card/ctx_0001/context",
+      "seed": "wGhUKGd4KD2LFTlJ3kLpnIqJ_CB-24o1NWDIetGwp80"
+    },
+    {
+      "envelope": {
+        "c": "d1V5_UQTi0uPrUBkTri6lWIiuAYqzh5qNnPppDFW_SEYUJ5phGN2swZ_CmGFZkM4YKsztBqkVyelkSuVfk4-SjWaf2z9A2DoRUA7R_qdj3glNqj2hh_An0MCKnb0zffdJkZbw0pnkhusjUhVsyP91MDQvUH63SHBqVxqWuswpJdRf5ch3tjHPWpZAbjmmzebsMV_4orS4ygwgURi9maO",
+        "n": "djGu6dqZ-5xG-qLV",
+        "o": "sayit/card/ctx_0001/context",
+        "s": 1,
+        "to": [
+          {
+            "e": "BIhK9nq1DYmZQr64Ri2dFSVqBpcQcTM4TNwHbJ9KTHlBxb5qM8iwY2FriY67gzZi15QBEOx9bYRyS2t7v9YWwPo",
+            "k": "4wsQfrpk3GKBz8D_gouUNg",
+            "w": "urOzNU4EKwhLvqzOvRIpMKghWMcaU3lqPHQY8DMWpb_28D5rwaaKxQ1oUOZNo-B7"
+          }
+        ],
+        "v": 1
+      },
+      "error": "misplaced",
+      "id": "moved",
+      "place": "sayit/card/ctx_0002/context",
+      "seed": "wGhUKGd4KD2LFTlJ3kLpnIqJ_CB-24o1NWDIetGwp80"
+    },
+    {
+      "envelope": {
+        "c": "d1V5_UQTi0uPrUBkTri6lWIiuAYqzh5qNnPppDFW_SEYUJ5phGN2swZ_CmGFZkM4YKsztBqkVyelkSuVfk4-SjWaf2z9A2DoRUA7R_qdj3glNqj2hh_An0MCKnb0zffdJkZbw0pnkhusjUhVsyP91MDQvUH63SHBqVxqWuswpJdRf5ch3tjHPWpZAbjmmzebsMV_4orS4ygwgURi9maO",
+        "n": "djGu6dqZ-5xG-qLV",
+        "o": "sayit/card/ctx_0002/context",
+        "s": 1,
+        "to": [
+          {
+            "e": "BIhK9nq1DYmZQr64Ri2dFSVqBpcQcTM4TNwHbJ9KTHlBxb5qM8iwY2FriY67gzZi15QBEOx9bYRyS2t7v9YWwPo",
+            "k": "4wsQfrpk3GKBz8D_gouUNg",
+            "w": "urOzNU4EKwhLvqzOvRIpMKghWMcaU3lqPHQY8DMWpb_28D5rwaaKxQ1oUOZNo-B7"
+          }
+        ],
+        "v": 1
+      },
+      "error": "wrong_key",
+      "id": "moved-and-renamed",
+      "place": "sayit/card/ctx_0002/context",
+      "seed": "wGhUKGd4KD2LFTlJ3kLpnIqJ_CB-24o1NWDIetGwp80"
+    },
+    {
+      "envelope": {
+        "c": "d1V5_UQTi0uPrUBkTri6lWIiuAYqzh5qNnPppDFW_SEYUJ5phGN2swZ_CmGFZkM4YKsztBqkVyelkSuVfk4-SjWaf2z9A2DoRUA7R_qdj3glNqj2hh_An0MCKnb0zffdJkZbw0pnkhusjUhVsyP91MDQvUH63SHBqVxqWuswpJdRf5ch3tjHPWpZAbjmmzebsMV_4orS4ygwgURi9maO",
+        "n": "djGu6dqZ-5xG-qLV",
+        "o": "sayit/card/ctx_0001/context",
+        "s": 1,
+        "to": [
+          {
+            "e": "BIhK9nq1DYmZQr64Ri2dFSVqBpcQcTM4TNwHbJ9KTHlBxb5qM8iwY2FriY67gzZi15QBEOx9bYRyS2t7v9YWwPo",
+            "k": "4wsQfrpk3GKBz8D_gouUNg",
+            "w": "urOzNU4EKwhLvqzOvRIpMKghWMcaU3lqPHQY8DMWpb_28D5rwaaKxQ1oUOZNo-B7"
+          }
+        ],
+        "v": 1
+      },
+      "error": "wrong_key",
+      "id": "not-for-me",
+      "place": "sayit/card/ctx_0001/context",
+      "seed": "E3SCePbHtOVZdRLHqo84h0nK7AqS69UAO9POOmfcHvo"
+    },
+    {
+      "envelope": {
+        "v": 2,
+        "x": 1
+      },
+      "error": "unsupported_suite",
+      "id": "unknown-version-first",
+      "place": "sayit/card/ctx_0001/context",
+      "seed": "wGhUKGd4KD2LFTlJ3kLpnIqJ_CB-24o1NWDIetGwp80"
+    },
+    {
+      "envelope": {
+        "c": "d1V5_UQTi0uPrUBkTri6lWIiuAYqzh5qNnPppDFW_SEYUJ5phGN2swZ_CmGFZkM4YKsztBqkVyelkSuVfk4-SjWaf2z9A2DoRUA7R_qdj3glNqj2hh_An0MCKnb0zffdJkZbw0pnkhusjUhVsyP91MDQvUH63SHBqVxqWuswpJdRf5ch3tjHPWpZAbjmmzebsMV_4orS4ygwgURi9maO",
+        "n": "djGu6dqZ-5xG-qLV",
+        "o": "sayit/card/ctx_0001/context",
+        "s": 2,
+        "to": [
+          {
+            "e": "BIhK9nq1DYmZQr64Ri2dFSVqBpcQcTM4TNwHbJ9KTHlBxb5qM8iwY2FriY67gzZi15QBEOx9bYRyS2t7v9YWwPo",
+            "k": "4wsQfrpk3GKBz8D_gouUNg",
+            "w": "urOzNU4EKwhLvqzOvRIpMKghWMcaU3lqPHQY8DMWpb_28D5rwaaKxQ1oUOZNo-B7"
+          }
+        ],
+        "v": 1
+      },
+      "error": "unsupported_suite",
+      "id": "unknown-suite-before-place",
+      "place": "sayit/card/ctx_0002/context",
+      "seed": "wGhUKGd4KD2LFTlJ3kLpnIqJ_CB-24o1NWDIetGwp80"
+    },
+    {
+      "envelope": {
+        "text": "明文"
+      },
+      "error": "tampered",
+      "id": "plain-instead-of-sealed",
+      "place": "sayit/card/ctx_0001/context",
+      "seed": "wGhUKGd4KD2LFTlJ3kLpnIqJ_CB-24o1NWDIetGwp80"
+    },
+    {
+      "envelope": {
+        "c": "d1V5_UQTi0uPrUBkTri6lWIiuAYqzh5qNnPppDFW_SEYUJ5phGN2swZ_CmGFZkM4YKsztBqkVyelkSuVfk4-SjWaf2z9A2DoRUA7R_qdj3glNqj2hh_An0MCKnb0zffdJkZbw0pnkhusjUhVsyP91MDQvUH63SHBqVxqWuswpJdRf5ch3tjHPWpZAbjmmzebsMV_4orS4ygwgURi9maO",
+        "n": "djGu6dqZ-5xG-qLV",
+        "o": "sayit/card/ctx_0001/context",
+        "s": 1,
+        "to": [
+          {
+            "e": "BIhK9nq1DYmZQr64Ri2dFSVqBpcQcTM4TNwHbJ9KTHlBxb5qM8iwY2FriY67gzZi15QBEOx9bYRyS2t7v9YWwPo",
+            "k": "4wsQfrpk3GKBz8D_gouUNg==",
+            "w": "urOzNU4EKwhLvqzOvRIpMKghWMcaU3lqPHQY8DMWpb_28D5rwaaKxQ1oUOZNo-B7"
+          }
+        ],
+        "v": 1
+      },
+      "error": "tampered",
+      "id": "padded-base64",
+      "place": "sayit/card/ctx_0001/context",
+      "seed": "wGhUKGd4KD2LFTlJ3kLpnIqJ_CB-24o1NWDIetGwp80"
+    }
+  ],
+  "version": "causally.vault.v1#envelope"
+}
