@@ -164,15 +164,14 @@ pub fn seal_envelope(
         .iter()
         .map(|public| {
             let key = Public::from_bytes(public).map_err(|_| EnvelopeError::BadRequest)?;
-            let (encapped, wrapped) =
-                hpke::single_shot_seal::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
-                    &OpModeS::Base,
-                    &key,
-                    &info(place),
-                    &dek[..],
-                    &[],
-                )
-                .map_err(|_| EnvelopeError::BadRequest)?;
+            let (encapped, wrapped) = hpke::single_shot_seal::<
+                AesGcm256,
+                HkdfSha256,
+                DhP256HkdfSha256,
+            >(
+                &OpModeS::Base, &key, &info(place), &dek[..], &[]
+            )
+            .map_err(|_| EnvelopeError::BadRequest)?;
             Ok(Recipient {
                 k: product_key_id(public),
                 e: b64(&encapped.to_bytes()),
@@ -245,11 +244,7 @@ fn parse(place: &str, bytes: &[u8]) -> Outcome<Parsed> {
 }
 
 /// 用自己的钥匙打开。`place` 由调用方按信封所在的位置算出。
-pub fn open_envelope(
-    key: &ReaderKey,
-    place: &str,
-    envelope: &[u8],
-) -> Outcome<Zeroizing<Vec<u8>>> {
+pub fn open_envelope(key: &ReaderKey, place: &str, envelope: &[u8]) -> Outcome<Zeroizing<Vec<u8>>> {
     let parsed = parse(place, envelope)?;
     let own = &Sha256::digest(key.public)[..16];
     let (_, encapped, wrapped) = parsed

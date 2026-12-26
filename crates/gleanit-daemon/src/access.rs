@@ -20,6 +20,8 @@ use crate::sea_ops::{is_about_us, is_about_user, product_of};
 const ACCESS_FILE: &str = "hosts/access.json";
 /// `glit connect` 认得的 agent。
 const KNOWN_HOSTS: &[&str] = &["claude-code", "codex", "opencode", "dsh"];
+/// 交回内容的产品，也各有一份开关。
+const PRODUCTS: &[&str] = &["sayit", "jellit"];
 
 /// 分开授权的几类。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +83,17 @@ impl HostAccess {
             Self {
                 products: false,
                 ..Self::everything(Origin::Default)
+            }
+        } else if PRODUCTS.contains(&host) {
+            // 连接时已经同意过交回：默认只给名字与关于你的。
+            Self {
+                myself: true,
+                about_you: true,
+                us: false,
+                past: false,
+                products: false,
+                write: false,
+                origin: Origin::Default,
             }
         } else {
             Self {
@@ -233,6 +246,17 @@ pub(crate) fn note_stranger(glit_home: &Path, host: &str) -> Result<()> {
     file.version = 1;
     file.hosts
         .insert(String::from(host), HostAccess::default_for(host));
+    save(glit_home, &file)
+}
+
+/// 断开的产品从名单里去掉；再接上时从默认值开始。
+pub(crate) fn forget_product(glit_home: &Path, product: &str) -> Result<()> {
+    let Some(mut file) = load(glit_home)? else {
+        return Ok(());
+    };
+    if file.hosts.remove(product).is_none() {
+        return Ok(());
+    }
     save(glit_home, &file)
 }
 

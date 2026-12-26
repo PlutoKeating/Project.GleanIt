@@ -14,6 +14,10 @@ workspace = true
 product-test-support = ["gleanit-fabric/product-test-support"]
 
 [[test]]
+name = "sayit_memory"
+required-features = ["product-test-support"]
+
+[[test]]
 name = "sayit_pull"
 required-features = ["product-test-support"]
 
@@ -33,6 +37,7 @@ path = "src/bin/glit.rs"
 base64.workspace = true
 blake3.workspace = true
 hkdf.workspace = true
+hmac.workspace = true
 gleanit-crypto.workspace = true
 gleanit-ewave.workspace = true
 gleanit-redact.workspace = true
@@ -63,7 +68,6 @@ jiff.workspace = true
 time = { workspace = true, features = ["local-offset"] }
 
 [dev-dependencies]
-hmac.workspace = true
 rustls.workspace = true
 rcgen.workspace = true
 zip.workspace = true

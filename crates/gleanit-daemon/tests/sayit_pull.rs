@@ -347,8 +347,14 @@ fn graph_text(home: &Path) -> Result<String, Box<dyn Error>> {
     Ok(serde_json::to_string(&graph_json(home)?)?)
 }
 
+/// 图里有几个节点的正文恰好是这一句（由它写成的往事是另一条，不算在内）。
 fn text_count(home: &Path, needle: &str) -> Result<usize, Box<dyn Error>> {
-    Ok(graph_text(home)?.matches(needle).count())
+    Ok(graph_json(home)?["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|node| node["text"].as_str() == Some(needle))
+        .count())
 }
 
 fn node_with_text<'a>(graph: &'a Value, text: &str) -> Option<&'a Value> {

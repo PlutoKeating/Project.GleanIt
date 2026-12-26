@@ -28,6 +28,8 @@ use crate::daemon::{
     write_private_file_atomic,
 };
 use crate::product_connections::{SayItBinding, SayItContext};
+use crate::product_giving::SAYIT;
+use crate::sayit_memory::SayItMemories;
 
 const STATE_FILE: &str = "sayit/connection.json";
 const PAGE: u32 = 200;
@@ -242,9 +244,10 @@ fn source_key(change: &SayItChange) -> Option<(SayItSourceKey, u64)> {
             },
             *rev,
         )),
-        SayItChange::VocabPut { .. } | SayItChange::VocabDeleted { .. } | SayItChange::Unknown => {
-            None
-        }
+        SayItChange::VocabPut { .. }
+        | SayItChange::VocabDeleted { .. }
+        | SayItChange::ContextDeleted { .. }
+        | SayItChange::Unknown => None,
     }
 }
 
@@ -298,7 +301,7 @@ impl SharedDaemonCore {
     /// Every HTTP request is outside the daemon state lock, with a pin/record
     /// fence before sending and after receiving. Authorization failures persist
     /// only against the still-current generation.
-    fn sayit_request<T>(
+    pub(crate) fn sayit_request<T>(
         &self,
         context: &SayItContext,
         rt: &tokio::runtime::Runtime,
@@ -418,14 +421,21 @@ impl SharedDaemonCore {
             }
         }
         // The first progress write may itself have failed after graph commit.
-        let mut rebuilt =
-            fresh || target_head < state.cursor || (no_progress && !old_projections.is_empty());
+        // 只合进过图、还没落成往事的老连接，也从头取一遍补上。
+        let known_memories = SayItMemories::load(&home)?;
+        let backfill = known_memories.is_none() && !old_projections.is_empty();
+        let mut memories = known_memories.unwrap_or_default();
+        let mut rebuilt = fresh
+            || target_head < state.cursor
+            || (no_progress && !old_projections.is_empty())
+            || backfill;
         let mut after = if rebuilt { 0 } else { state.cursor };
         let mut staged_projections = state.projections.clone();
         if rebuilt {
             staged_projections.clear();
         }
         let mut coalesced: BTreeMap<SayItSourceKey, (u64, SayItChange)> = BTreeMap::new();
+        let mut refused = Vec::new();
         let reached_head;
 
         // 第一阶段：先把整段变更翻到 head，并在整个区间内按来源收敛。
@@ -451,6 +461,11 @@ impl SharedDaemonCore {
                 Err(error) => return Err(error.into()),
             };
             target_head = target_head.max(page.head_rev);
+            for change in &page.changes {
+                if let SayItChange::ContextDeleted { id, digest, .. } = change {
+                    refused.push((id.clone(), digest.clone()));
+                }
+            }
             coalesce_changes(&mut coalesced, page.changes);
             let advanced = page.next > after;
             if advanced {
@@ -478,6 +493,7 @@ impl SharedDaemonCore {
                 &key,
                 &change,
                 &mut staged_projections,
+                &mut memories,
                 &mut report,
                 true,
             )?;
@@ -510,6 +526,7 @@ impl SharedDaemonCore {
                     SayItTombstoneKind::ScopeExcluded,
                     now_unix_ms(),
                 )?;
+                memories.release(key, &outcome.erased_memory_ids);
                 report.deletion.absorb(&outcome);
                 // 这个来源在 old_projections 里，重建结果没出现就是清掉了一条旧投影。
                 report.erased += 1;
@@ -542,6 +559,8 @@ impl SharedDaemonCore {
                 .lock()
                 .map_err(|_| protocol_error("状态锁中毒"))?;
             self.sayit_fence(&mut guard, &context)?;
+            memories.save(&home)?;
+            self.sayit_refused(refused)?;
             save(&home, &state)?;
         }
         // 图和连接文件都已成功落盘，才上报远端游标；失败留给下一次拉取重试。
@@ -550,6 +569,7 @@ impl SharedDaemonCore {
             &rt,
             client.put_cursor(&context.consumer_id, state.cursor),
         )?;
+        self.give_back_to_sayit(&context, &rt, &client)?;
         report.cursor = state.cursor;
         report.rebuilt = rebuilt;
         Ok(report)
@@ -565,6 +585,7 @@ impl SharedDaemonCore {
         key: &SayItSourceKey,
         change: &SayItChange,
         staged_projections: &mut BTreeMap<SayItSourceKey, SayItProjectionState>,
+        memories: &mut SayItMemories,
         report: &mut SayItPullReport,
         allow_resolve: bool,
     ) -> Result<()> {
@@ -590,6 +611,7 @@ impl SharedDaemonCore {
                 snapshot_sha256,
                 Some(*compiled_at),
                 staged_projections,
+                memories,
                 report,
                 allow_resolve,
             ),
@@ -615,6 +637,7 @@ impl SharedDaemonCore {
                     SayItTombstoneKind::SourceDeleted,
                     now_unix_ms(),
                 )?;
+                memories.release(key, &outcome.erased_memory_ids);
                 report.deletion.absorb(&outcome);
                 let had_projection = staged_projections.remove(key).is_some();
                 if had_projection || outcome.graph_erased || !outcome.erased_memory_ids.is_empty() {
@@ -624,6 +647,7 @@ impl SharedDaemonCore {
             }
             SayItChange::VocabPut { .. }
             | SayItChange::VocabDeleted { .. }
+            | SayItChange::ContextDeleted { .. }
             | SayItChange::Unknown => Ok(()),
         }
     }
@@ -683,6 +707,7 @@ impl SharedDaemonCore {
         snapshot_sha256: &str,
         compiled_at_ms: Option<u64>,
         staged_projections: &mut BTreeMap<SayItSourceKey, SayItProjectionState>,
+        memories: &mut SayItMemories,
         report: &mut SayItPullReport,
         allow_resolve: bool,
     ) -> Result<()> {
@@ -726,16 +751,32 @@ impl SharedDaemonCore {
                     key,
                     &newer,
                     staged_projections,
+                    memories,
                     report,
                     false,
                 );
             }
             Err(error) => return Err(error.into()),
         };
-        let snapshot: EwaveSnapshot =
-            serde_json::from_slice(&bytes).map_err(|_| GleanItError::SerializationError {
-                detail: String::from("解析 SayIt 快照失败"),
-            })?;
+        let unreadable = || GleanItError::SerializationError {
+            detail: String::from("解析 SayIt 快照失败"),
+        };
+        let raw: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
+        // 密文由用户的设备封给本机的读者公钥，在这里打开；云端没有钥匙。
+        let raw = if gleanit_crypto::product_envelope::looks_sealed(&raw) {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| protocol_error("状态锁中毒"))?;
+            guard.open_from_product(
+                SAYIT,
+                &format!("{SAYIT}/record/{}/graph", key.session_id),
+                &bytes,
+            )?
+        } else {
+            raw
+        };
+        let snapshot: EwaveSnapshot = serde_json::from_value(raw).map_err(|_| unreadable())?;
         let context = SayItIngestContext {
             sayit_user_hash: key.user_hash.clone(),
             slice_id: key.slice_id.clone(),
@@ -758,7 +799,7 @@ impl SharedDaemonCore {
         } = *guard;
         let mut staged = graph.clone();
         let ingested = staged
-            .ingest_sayit_subtree(snapshot, context)
+            .ingest_sayit_subtree(snapshot.clone(), context)
             .map_err(|_| protocol_error("快照结构验证失败"))?;
         match ingested.status {
             SayItIngestStatus::IngestedNew => report.added += 1,
@@ -773,6 +814,17 @@ impl SharedDaemonCore {
             commit_graph_snapshot(home, persisted, &staged)?;
             *graph = staged;
         }
+        let now = now_unix_ms();
+        guard.remember_sayit(
+            home,
+            memories,
+            key,
+            &snapshot,
+            rev,
+            snapshot_sha256,
+            compiled_at_ms.unwrap_or(now),
+            now,
+        )?;
         staged_projections.insert(
             key.clone(),
             SayItProjectionState {

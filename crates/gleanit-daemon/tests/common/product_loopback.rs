@@ -111,6 +111,12 @@ impl Server {
                     assert!(form.contains("redirect_uri=xyz.causally.gleanit%3A%2F%2Fauth"));
                     let scopes = if form.contains("code=owner") {
                         vec!["openid"]
+                    } else if form.contains("code=context") {
+                        vec![
+                            "sayit.context.write",
+                            "sayit.cursor.write",
+                            "sayit.records.read",
+                        ]
                     } else {
                         vec!["sayit.cursor.write", "sayit.records.read"]
                     };
@@ -139,7 +145,15 @@ impl Server {
                                 let input: Value = serde_json::from_slice(&body).unwrap();
                                 assert_eq!(
                                     input["scopes"],
-                                    json!(["sayit.cursor.write", "sayit.records.read"])
+                                    if input["purpose"] == "gleanit_structure_context" {
+                                        json!([
+                                            "sayit.context.write",
+                                            "sayit.cursor.write",
+                                            "sayit.records.read"
+                                        ])
+                                    } else {
+                                        json!(["sayit.cursor.write", "sayit.records.read"])
+                                    }
                                 );
                                 let id = uuid::Uuid::new_v4().to_string();
                                 let subhash = hex_encode(&Sha256::digest(format!(
@@ -151,7 +165,7 @@ impl Server {
                                 )));
                                 remote.cursor = 0;
                                 // SayIt e97caf92 connections.ts::productResponse, exact nine fields.
-                                json!({"connection_id":id,"consumer_id":format!("gsi_{}", &hash[..40]),"agent_id":input["agent_id"],"resource_scope":input["resource_scope"],"generation":0,"purpose":"gleanit_structure","scopes":input["scopes"]})
+                                json!({"connection_id":id,"consumer_id":format!("gsi_{}", &hash[..40]),"agent_id":input["agent_id"],"resource_scope":input["resource_scope"],"generation":0,"purpose":input["purpose"],"scopes":input["scopes"]})
                             } else {
                                 remote.metadata.clone()
                             };
@@ -291,6 +305,20 @@ pub fn authorize(client: &IpcClient, operation: Value) -> Value {
         client,
         json!({"action":"authorize","operation":operation,"owner":{"code":"owner","verifier":"VERIFIER_CANARY_reader"},"grant":{"code":"structure","verifier":"VERIFIER_CANARY_reader"}}),
     )
+}
+/// 同意把一部分交回去的连接。
+pub fn connect_giving_back(home: &Path, daemon: &DaemonHandle, client: &IpcClient) {
+    pin(home, daemon);
+    let begun = call(
+        client,
+        json!({"action":"begin","kind":"connect","resource_scope":{"project_ids":null},"give_back":true}),
+    );
+    let reply = call(
+        client,
+        json!({"action":"authorize","operation":begun["data"]["operation"],"owner":{"code":"owner","verifier":"VERIFIER_CANARY_reader"},"grant":{"code":"context","verifier":"VERIFIER_CANARY_reader"}}),
+    );
+    assert_eq!(reply["data"]["state"], "active", "{reply}");
+    assert_eq!(reply["data"]["give_back"], true, "{reply}");
 }
 pub fn connect(home: &Path, daemon: &DaemonHandle, client: &IpcClient, scope: Value) {
     pin(home, daemon);

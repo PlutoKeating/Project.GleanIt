@@ -66,11 +66,18 @@ impl Acquaintance {
 }
 
 #[must_use]
-pub(crate) fn has_name(conscience: &Conscience) -> bool {
+pub(crate) fn own_name(conscience: &Conscience) -> Option<&str> {
     conscience
         .identity
         .iter()
-        .any(|block| block.id == AGENT_NAME_IDENTITY_ID && !block.value.trim().is_empty())
+        .find(|block| block.id == AGENT_NAME_IDENTITY_ID)
+        .map(|block| block.value.trim())
+        .filter(|name| !name.is_empty())
+}
+
+#[must_use]
+pub(crate) fn has_name(conscience: &Conscience) -> bool {
+    own_name(conscience).is_some()
 }
 
 /// 该不该在这次开场时请他取名。

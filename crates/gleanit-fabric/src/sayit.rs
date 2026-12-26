@@ -187,6 +187,13 @@ pub struct SayItContextItem {
     pub sealed: String,
 }
 
+/// 用户那台设备点过同意之后才有 `library` 与 `tag`；云端只转交，换掉任何一个都核对不过。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct SayItReaderReply {
+    pub library: Option<String>,
+    pub tag: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct SayItContextReply {
     pub stored: usize,
@@ -378,6 +385,29 @@ impl SayItClient {
             return Err(net("身份核对", raw.status));
         }
         serde_json::from_slice(&raw.body).map_err(|e| net("解析身份", e))
+    }
+
+    /// 登记本机读者的公钥，取回用户那台设备的答复。对方还没有这个接口时为 `None`。
+    pub async fn put_reader(&self, public: &str) -> Result<Option<SayItReaderReply>> {
+        let resp = self
+            .http
+            .put(format!("{}/v1/reader", self.base_url))
+            .header(reqwest::header::AUTHORIZATION, self.authorization.clone())
+            .json(&serde_json::json!({ "public": public }))
+            .send()
+            .await
+            .map_err(|e| net("登记读者", e))?;
+        let raw = Self::read_bytes(resp, 32 * 1024)
+            .await
+            .map_err(byte_error)?;
+        match raw.status {
+            200 => serde_json::from_slice(&raw.body)
+                .map(Some)
+                .map_err(|e| net("解析读者答复", e)),
+            404 => Ok(None),
+            503 if error_code(&raw.body).as_deref() == Some("not_ready") => Ok(None),
+            status => Err(net("登记读者", status)),
+        }
     }
 
     /// 把封好的几条整份交回去，空列表即清空。连接的用途要能写回。

@@ -62,6 +62,8 @@ Commands:
   pair        Signed invitation pairing (start | join | approve | status | resume | cancel | revoke)
   nodes       List this Agent's devices and how each is connected
   sayit       Product: connect --projects id,id (or --all-projects) | reauthorize | status | disconnect | cancel | pull [--home DIR]
+              connect --give-back also lets SayIt use what he knows about you, sealed to your own SayIt devices;
+              giving lists exactly what would be sent and opens the SayIt page where you agree
   jellit      Product: connect | reauthorize | status | disconnect | cancel; --purpose behavior|feedback
               Product data pull is not connected in this build.
 
@@ -1930,13 +1932,14 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
     let usage = || {
         GleanItError::invalid_id(
             "Product",
-            "connect | reauthorize | status | disconnect | cancel（仅取消尚未请求目标的新连接）；SayIt pull 仅接受可选 --home DIR；SayIt connect 必须 --projects id,id 或 --all-projects；JellIt 必须 --purpose behavior|feedback",
+            "connect | reauthorize | status | disconnect | cancel（仅取消尚未请求目标的新连接）；SayIt pull 与 giving 仅接受可选 --home DIR；SayIt connect 必须 --projects id,id 或 --all-projects，加 --give-back 同意把一部分交回；JellIt 必须 --purpose behavior|feedback",
         )
     };
     let action = args.first().map(String::as_str).ok_or_else(usage)?;
     if action == "pull" && !sayit {
         return gleanit_daemon::product_connections::data_unavailable();
     }
+    let mut give_back = false;
     let (mut home, mut scope, mut purpose) = (
         None,
         None,
@@ -1961,6 +1964,7 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
                     },
                 )
             }
+            "--give-back" if sayit && action == "connect" => give_back = true,
             "--all-projects" if sayit && action == "connect" && scope.is_none() => {
                 scope = Some(
                     serde_json::from_value(serde_json::json!({"project_ids":null}))
@@ -2008,6 +2012,9 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
             _ => Err(usage()),
         };
     }
+    if action == "giving" && sayit {
+        return show_giving(&client);
+    }
     let call = |command| -> Result<gleanit_daemon::product_connections::View> {
         match client.call(&IpcRequest::ProductConnection { purpose, command })? {
             IpcResponse::ProductConnection(view) => Ok(view),
@@ -2032,6 +2039,7 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
     let started = call(ProductCommand::Begin {
         kind,
         resource_scope: scope,
+        give_back,
     })?;
     if started.state == "revoked" {
         return print_json(&started);
@@ -2043,6 +2051,7 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
         eprintln!("当前 Agent: {}；数据拉取尚未接通。", operation.agent_id);
     }
     let consent = match purpose {
+        Purpose::GleanItStructure if started.give_back => WirePurpose::GleanItStructureContext,
         Purpose::GleanItStructure => WirePurpose::GleanItStructure,
         Purpose::Behavior => WirePurpose::Behavior,
         Purpose::Feedback => WirePurpose::Feedback,
@@ -2054,6 +2063,43 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
         owner,
         grant,
     })?)
+}
+
+/// `glit sayit giving`：逐条列出会交回 SayIt 的内容；还没配对就在浏览器里打开同意页。
+fn show_giving(client: &IpcClient) -> Result<()> {
+    let view = match client.call(&IpcRequest::SayItGiving)? {
+        IpcResponse::SayItGiving(view) => view,
+        IpcResponse::Error { code, detail } => return Err(map_ipc_error_code(&code, detail)),
+        other => {
+            return Err(GleanItError::StorageError {
+                detail: format!("未知的 IPC 响应: {other:?}"),
+            });
+        }
+    };
+    if !view.allowed {
+        println!(
+            "现在没有东西交回 SayIt。要让 SayIt 也认得你：glit sayit connect --all-projects --give-back（接过的先 glit sayit disconnect）"
+        );
+        return Ok(());
+    }
+    for item in view.items.iter().filter(|item| !item.refused) {
+        println!("{}", item.text);
+    }
+    println!(
+        "以上 {} 条会封好交给 SayIt，只有你的 SayIt 设备打得开。给哪几类在 glit web 的「工具」页拨。",
+        view.items.iter().filter(|item| !item.refused).count()
+    );
+    if view.refused > 0 {
+        println!("你在 SayIt 里删过的不会再送。");
+    }
+    if view.paused {
+        println!("你在 SayIt 里停用了交回来的内容，现在什么都不送。");
+    }
+    if let Some(url) = view.pairing_url {
+        eprintln!("还差一步：在打开的 SayIt 页面里点同意。点过之后才会开始送。");
+        open_product_consent(zeroize::Zeroizing::new(url))?;
+    }
+    Ok(())
 }
 
 /// 读口令：`--passphrase-stdin` 时读标准输入的第一行；否则在终端上提示输入（不回显）。

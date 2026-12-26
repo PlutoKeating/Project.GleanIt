@@ -48,6 +48,9 @@ pub enum Command {
     Begin {
         kind: Kind,
         resource_scope: Option<wire::ResourceScope>,
+        /// 只用于新连接：同意把一部分交回 SayIt。
+        #[serde(default)]
+        give_back: bool,
     },
     Authorize {
         operation: OperationRef,
@@ -69,6 +72,9 @@ pub struct View {
     pub data_pull: String,
     pub target_attempt: Option<TargetAttempt>,
     pub cancellable: bool,
+    /// 这条连接可以把一部分交回去。
+    #[serde(default)]
+    pub give_back: bool,
 }
 
 /// Durable uncertainty boundary; this is not a claim that the target committed.
@@ -111,6 +117,9 @@ struct Record {
     prior_metadata: Option<Metadata>,
     // Only a validated target reply may replace the authoritative expected tuple.
     metadata: Option<Metadata>,
+    /// 没有这一项的是以前的连接：只读。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    give_back: bool,
 }
 
 /// Data progress binding only; never a credential or a source of authority.
@@ -134,13 +143,17 @@ pub(crate) struct SayItContext {
 }
 
 impl SayItContext {
+    pub(crate) fn gives_back(&self) -> bool {
+        self.record.give_back
+    }
+
     pub(crate) fn check_me(&self, me: &gleanit_fabric::sayit::SayItAccount) -> Result<()> {
         let metadata = self.record.metadata.as_ref().ok_or_else(storage)?;
         if me.connection_id != metadata.id
             || me.consumer_id != self.consumer_id
             || me.agent_id != self.binding.agent_id.to_string()
             || me.generation != metadata.generation
-            || me.scopes != wire::Purpose::GleanItStructure.scopes()
+            || me.scopes != granted(&self.record).scopes()
             || me.project_ids.as_deref() != self.scope.project_ids()
         {
             return Err(denied("SayIt Product me 与权威管理绑定不一致"));
@@ -182,6 +195,14 @@ fn wire_purpose(p: Purpose) -> wire::Purpose {
         Purpose::GleanItStructure => wire::Purpose::GleanItStructure,
         Purpose::Behavior => wire::Purpose::Behavior,
         Purpose::Feedback => wire::Purpose::Feedback,
+    }
+}
+/// 这条连接实际向产品申请的用途。
+fn granted(record: &Record) -> wire::Purpose {
+    if record.give_back {
+        wire::Purpose::GleanItStructureContext
+    } else {
+        wire_purpose(record.purpose)
     }
 }
 fn slot(p: Purpose) -> usize {
@@ -277,6 +298,7 @@ fn view(purpose: Purpose, record: Option<&Record>) -> View {
         .into(),
         target_attempt: record.map(|r| r.target_attempt),
         cancellable: record.is_some_and(Record::cancellable),
+        give_back: record.is_some_and(|r| r.give_back),
     }
 }
 
@@ -291,6 +313,7 @@ fn contract(record: &Record, subject: &str) -> Result<wire::Contract> {
                 .ok_or_else(storage)?
                 .project_ids()
                 .map(<[String]>::to_vec),
+            record.give_back,
         ),
         _ => wire::Contract::jellit(wire_purpose(record.purpose)),
     }
@@ -319,7 +342,7 @@ fn operation(record: &Record, subject: &str) -> Result<wire::Operation> {
 
 // Only a rejection filter. The exact Bearer must also be verified by the fixed
 // Product target before its response can become authoritative metadata.
-fn reject_mismatched_grant(token: &str, subject: &str, purpose: Purpose) -> Result<()> {
+fn reject_mismatched_grant(token: &str, subject: &str, purpose: wire::Purpose) -> Result<()> {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     #[derive(Deserialize)]
     struct Claims {
@@ -343,7 +366,7 @@ fn reject_mismatched_grant(token: &str, subject: &str, purpose: Purpose) -> Resu
     claims.scp.sort();
     if claims.sub != subject
         || claims.client_id != "gleanit-runtime"
-        || claims.scp != wire_purpose(purpose).scopes()
+        || claims.scp != purpose.scopes()
         || claims.aud.is_some_and(|v| !v.is_empty())
         || claims.azp.is_some()
         || claims.nonce.is_some()
@@ -513,6 +536,7 @@ impl SharedDaemonCore {
             Command::Begin {
                 kind,
                 resource_scope,
+                give_back,
             } => {
                 let mut state = self.state.lock().map_err(|_| storage())?;
                 let mut prior = self.product_record(&mut state, purpose)?;
@@ -521,7 +545,8 @@ impl SharedDaemonCore {
                 }
                 if let Some(r) = prior.as_ref().filter(|r| r.phase == Phase::Pending) {
                     if r.kind != kind
-                        || (resource_scope.is_some() && r.resource_scope != resource_scope)
+                        || (resource_scope.is_some()
+                            && (r.resource_scope != resource_scope || r.give_back != give_back))
                     {
                         return Err(denied("此连接有未完成授权；保持原操作和范围"));
                     }
@@ -540,6 +565,9 @@ impl SharedDaemonCore {
                 }
                 if purpose != Purpose::GleanItStructure && resource_scope.is_some() {
                     return Err(denied("JellIt 不接受 SayIt 项目范围"));
+                }
+                if give_back && (purpose != Purpose::GleanItStructure || kind != Kind::Connect) {
+                    return Err(denied("只有新接 SayIt 时能选择交回；已经接上的先断开再接"));
                 }
                 let scope = if kind == Kind::Connect {
                     resource_scope
@@ -567,6 +595,11 @@ impl SharedDaemonCore {
                     kind,
                     phase: Phase::Pending,
                     target_attempt: TargetAttempt::NotAttempted,
+                    give_back: if kind == Kind::Connect {
+                        give_back
+                    } else {
+                        prior.as_ref().is_some_and(|r| r.give_back)
+                    },
                     prior_metadata: if kind == Kind::Connect {
                         None
                     } else {
@@ -589,6 +622,7 @@ impl SharedDaemonCore {
                             .ok_or_else(|| denied("SayIt 连接必须明确选择项目范围"))?
                             .project_ids()
                             .map(<[String]>::to_vec),
+                        record.give_back,
                     )
                     .map_err(transport)?;
                 }
@@ -632,9 +666,9 @@ impl SharedDaemonCore {
                         return Err(denied("授权账号与已确认的本机所有者不一致"));
                     }
                     let token = oauth
-                        .redeem(Consent::Product(wire_purpose(purpose)), &grant)
+                        .redeem(Consent::Product(granted(&record)), &grant)
                         .await?;
-                    reject_mismatched_grant(&token, &subject, purpose)?;
+                    reject_mismatched_grant(&token, &subject, granted(&record))?;
                     let op = operation(&record, &subject)?;
                     let access = wire::AccessToken::new(token).map_err(transport)?;
                     // Commit uncertainty BEFORE any target I/O. Failed writes leave the
@@ -702,6 +736,12 @@ impl SharedDaemonCore {
                         self.cleanup_product(&mut state, &mut completed)?;
                     }
                     Err(error) => return Err(transport(error)),
+                }
+                let home = &self.config.gleanit_home;
+                if completed.phase == Phase::Revoked {
+                    crate::access::forget_product(home, crate::product_giving::SAYIT)?;
+                } else if completed.give_back {
+                    crate::access::note_stranger(home, crate::product_giving::SAYIT)?;
                 }
                 Ok(view(purpose, Some(&completed)))
             }

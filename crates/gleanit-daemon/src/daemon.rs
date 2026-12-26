@@ -2154,6 +2154,10 @@ impl SharedDaemonCore {
                     false,
                 ),
             },
+            IpcRequest::SayItGiving => match self.sayit_giving() {
+                Ok(view) => (IpcResponse::SayItGiving(view), false),
+                Err(err) => ipc_error_response(err),
+            },
             IpcRequest::ExploreNow => match self.explore_if_due(true) {
                 Ok(report) => (IpcResponse::Reflection(report), false),
                 Err(err) => ipc_error_response(err),
@@ -2962,6 +2966,7 @@ mod product_token_recovery_boundary_tests {
             command: Command::Begin {
                 kind: Kind::Connect,
                 resource_scope: Some(serde_json::from_str(r#"{"project_ids":["project-a"]}"#)?),
+                give_back: false,
             },
         })?;
         assert!(

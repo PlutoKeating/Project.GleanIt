@@ -1233,7 +1233,11 @@ impl SharedDaemonCore {
             crate::access::other_hosts(home)
                 .into_iter()
                 .map(|host| HostView {
-                    name: host.clone(),
+                    name: match host.as_str() {
+                        "sayit" => String::from("SayIt"),
+                        "jellit" => String::from("JellIt"),
+                        _ => host.clone(),
+                    },
                     installed: true,
                     version: None,
                     connected: true,

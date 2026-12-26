@@ -105,6 +105,8 @@ pub enum IpcRequest {
     ExploreNow,
     /// 从 SayIt 拉一次（平时每隔几分钟自己拉）。
     SayItPull,
+    /// 交回 SayIt 的是哪几条、配对到哪一步。
+    SayItGiving,
     ProductConnection {
         purpose: crate::product_connections::Purpose,
         command: crate::product_connections::Command,
@@ -256,6 +258,7 @@ pub enum IpcResponse {
     HostStatusLine(HostStatusLineView),
     Reflection(crate::reflection::ReflectionReport),
     SayItPull(crate::sayit_pull::SayItPullReport),
+    SayItGiving(crate::product_giving::GivingView),
     ProductConnection(crate::product_connections::View),
     JellitBehavior(String),
     Approvals(Vec<crate::approvals::ApprovalView>),
