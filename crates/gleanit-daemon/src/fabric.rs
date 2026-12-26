@@ -714,6 +714,41 @@ mod membership_restore_tests {
     }
 
     #[test]
+    fn a_long_history_comes_in_bounded_pages_without_gaps() -> TestResult {
+        let (home, mut spine, _root) = genesis()?;
+        for _ in 0..6 {
+            // 压缩不动的内容，每个包约 1.5 MiB。
+            let noise = (0..60_000)
+                .map(|_| uuid::Uuid::new_v4().simple().to_string())
+                .collect::<String>();
+            spine.append_event(
+                gleanit_crypto::PackCompartment::Core,
+                &serde_json::json!({ "kind": "synthetic", "noise": noise }).to_string(),
+                now_unix_ms(),
+            )?;
+            spine.seal_checkpoint(None, now_unix_ms())?;
+        }
+        let local = spine.local_device().device_id();
+        let (mut seen, mut pages, mut got) = (0, 0, Vec::new());
+        loop {
+            let page =
+                history_page_from_store(&home.0, vec![(local, seen)], spine.agent_id(), local)?
+                    .concat();
+            let Some(last) = page.last() else { break };
+            assert!(page.iter().map(|p| p.ciphertext.len()).sum::<usize>() < 2 * PAGE_BYTES);
+            seen = last.aad.last_seq;
+            pages += 1;
+            got.extend(page);
+        }
+        assert!(pages > 1);
+        got.sort_by_key(|p| p.aad.first_seq);
+        let mut all = spine.store().list_packfiles()?;
+        all.sort_by_key(|p| p.aad.first_seq);
+        assert_eq!(got, all);
+        Ok(())
+    }
+
+    #[test]
     fn rejected_persisted_membership_never_publishes_partial_state() -> TestResult {
         let (home, spine, root) = genesis()?;
         let local = spine.local_device().clone();

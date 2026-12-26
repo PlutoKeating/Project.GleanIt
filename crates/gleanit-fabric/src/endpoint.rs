@@ -718,6 +718,7 @@ impl FabricNode {
 
                             diagnostic.stage("RESPONSE_WRITE");
                             let result = async {
+                                history.scope(&stream_conn)?;
                                 write_rpc_frame(&mut send, &resp).await?;
                                 history.send(&stream_conn, &mut send, groups).await?;
                                 finish(&mut send)
@@ -1030,6 +1031,7 @@ impl FabricNode {
         received: &AtomicU64,
     ) -> Result<u64> {
         let conn = self.data_connection(peer).await?;
+        self.history.scope(&conn)?;
         let req = FabricRpcRequest::PullPackfiles {
             agent_id: self.agent_id,
             sender_device_id: self.device_id,

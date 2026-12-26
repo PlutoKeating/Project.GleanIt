@@ -34,8 +34,9 @@ const FIN: u8 = 1;
 const RST: u8 = 2;
 /// 单条消息的载荷上限；加上首字节后不超过各实现都接受的 16KiB。
 const CHUNK: usize = 16 * 1024 - 1;
-/// 在途与待发的字节上限，与 SCTP 默认的 1 MiB 接收窗口一致。再小，跨公网时每个往返只能送出这么多。
-const SEND_WINDOW: usize = 1 << 20;
+/// 在途与待发字节的上限，与 SCTP 默认的 1 MiB 接收窗口一致。
+const MAX_BACKLOG: usize = 1 << 20;
+const MIN_BACKLOG: usize = 64 << 10;
 const HASH: &str = "sha-256";
 
 fn lost(reason: &str) -> io::Error {
@@ -777,8 +778,38 @@ struct Chan {
     local: bool,
 }
 
+/// 发送积压：只放进线路一秒能送完的量。快线因此跑得满，慢线上新开的流也只需等一秒左右。
+struct Backlog {
+    limit: usize,
+    /// 累计交给 SCTP 的字节。
+    accepted: usize,
+    /// 积压到顶时开始计时：时刻，以及当时已送达的字节。
+    full_since: Option<(Instant, usize)>,
+}
+
+impl Backlog {
+    /// `queued` 是此刻在途与待发的字节。还能不能再放一条。
+    fn has_room(&mut self, queued: usize, now: Instant) -> bool {
+        let delivered = self.accepted.saturating_sub(queued);
+        if let Some((since, before)) = self.full_since {
+            let sent = delivered.saturating_sub(before);
+            if sent >= self.limit {
+                let per_second = sent as f64 / (now - since).as_secs_f64();
+                self.limit = (per_second as usize).clamp(MIN_BACKLOG, MAX_BACKLOG);
+                self.full_since = None;
+            }
+        }
+        if queued < self.limit {
+            return true;
+        }
+        self.full_since.get_or_insert((now, delivered));
+        false
+    }
+}
+
 struct Peer {
     serial: u64,
+    backlog: Backlog,
     rtc: Rtc,
     deadline: Instant,
     /// 连通前的截止时刻与等待者；连通后为 `None`。被动建连时没有等待者。
@@ -936,7 +967,18 @@ impl Driver {
             let mut failed = None;
             if let Some(peer) = self.peers.get_mut(&id) {
                 // 先重试被发送缓冲拒绝的写入，保持各通道内的顺序。
-                while let Some((chan, msg, reply)) = peer.writes.pop_front() {
+                while !peer.writes.is_empty() {
+                    let queued = peer
+                        .chans
+                        .keys()
+                        .filter_map(|chan| Some(peer.rtc.channel(*chan)?.buffered_amount()))
+                        .sum();
+                    if !peer.backlog.has_room(queued, Instant::now()) {
+                        break;
+                    }
+                    let Some((chan, msg, reply)) = peer.writes.pop_front() else {
+                        break;
+                    };
                     let accepted = match peer.rtc.channel(chan) {
                         Some(mut channel) => channel.write(true, &msg),
                         None => {
@@ -946,6 +988,7 @@ impl Driver {
                     };
                     match accepted {
                         Ok(true) => {
+                            peer.backlog.accepted += msg.len();
                             let _ = reply.send(Ok(()));
                         }
                         Ok(false) => {
@@ -1337,6 +1380,11 @@ impl Driver {
                 chans: HashMap::new(),
                 opening: HashMap::new(),
                 writes: VecDeque::new(),
+                backlog: Backlog {
+                    limit: MIN_BACKLOG,
+                    accepted: 0,
+                    full_since: None,
+                },
                 remote: None,
                 closing: None,
                 via,
@@ -1536,7 +1584,7 @@ impl Driver {
         let mut rtc = RtcConfig::new()
             .set_crypto_provider(self.provider.clone())
             .set_dtls_cert(self.cert.clone())
-            .set_sctp_max_buffered_amount(SEND_WINDOW)
+            .set_sctp_max_buffered_amount(MAX_BACKLOG)
             .set_local_ice_credentials(creds(&pairing.local_ice))
             // 这一层不预先比对指纹，见下方 `set_remote_fingerprint` 处的说明。
             .set_fingerprint_verification(false)

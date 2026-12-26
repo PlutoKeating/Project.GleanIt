@@ -34,7 +34,7 @@ pub(super) struct HistoryPlane {
 
 impl HistoryPlane {
     /// 对端此刻仍在名册上、连接仍直连时，返回当前纪元。
-    fn scope(&self, conn: &Connection) -> Result<u64> {
+    pub(super) fn scope(&self, conn: &Connection) -> Result<u64> {
         require_direct(conn)?;
         let dir = self.peers.read().map_err(|_| refused())?;
         if dir.authorized(conn.remote_id().as_bytes()).is_none() {
@@ -109,11 +109,13 @@ impl HistoryPlane {
             room = room.checked_sub(left).ok_or_else(refused)?;
             let mut body = Vec::new();
             while left > 0 {
-                let part = &mut step[..left.min(STEP)];
-                idle(stream.read_exact(part)).await?;
-                body.extend_from_slice(part);
-                left -= part.len();
-                received.fetch_add(part.len() as u64, Ordering::Relaxed);
+                let want = left.min(STEP);
+                let n = idle(stream.read(&mut step[..want]))
+                    .await?
+                    .ok_or_else(waiting_direct)?;
+                body.extend_from_slice(&step[..n]);
+                left -= n;
+                received.fetch_add(n as u64, Ordering::Relaxed);
             }
             if self.scope(conn)? != epoch || tag != self.tag(epoch, local, &body)? {
                 return Err(refused());
@@ -151,22 +153,37 @@ mod tests {
         _ends: (Endpoint, Endpoint),
     }
 
-    /// 转发两端之间的 UDP 包，每个都晚到 `delay`。
-    async fn slow_road(to: SocketAddr, delay: Duration) -> TestResult<SocketAddr> {
+    /// 一段线路：单程延迟，和发起方上行每秒能过的字节。
+    #[derive(Clone, Copy)]
+    struct Road {
+        delay: Duration,
+        upload: f64,
+    }
+
+    /// 经这段线路转发两端之间的 UDP 包。上行在路由器里最多排两秒的队，排不下就丢。
+    async fn slow_road(to: SocketAddr, road: Road) -> TestResult<SocketAddr> {
         let socket = Arc::new(tokio::net::UdpSocket::bind(("127.0.0.1", 0)).await?);
         let at = socket.local_addr()?;
         tokio::spawn(async move {
             let (mut from, mut buf) = (None, vec![0u8; 2048]);
+            let mut free = Instant::now();
             while let Ok((n, source)) = socket.recv_from(&mut buf).await {
+                let mut due = Instant::now();
                 if source != to {
                     from = Some(source);
+                    free = free.max(due) + Duration::from_secs_f64(n as f64 / road.upload);
+                    if free > due + Duration::from_secs(2) {
+                        free -= Duration::from_secs_f64(n as f64 / road.upload);
+                        continue;
+                    }
+                    due = free;
                 }
                 let Some(target) = (if source == to { from } else { Some(to) }) else {
                     continue;
                 };
                 let (socket, packet) = (socket.clone(), buf[..n].to_vec());
                 tokio::spawn(async move {
-                    tokio::time::sleep(delay).await;
+                    tokio::time::sleep_until((due + road.delay).into()).await;
                     let _ = socket.send_to(&packet, target).await;
                 });
             }
@@ -174,11 +191,20 @@ mod tests {
         Ok(at)
     }
 
+    /// 压缩不动的内容，传输量才等于看上去的大小。
+    fn noise(len: usize, seed: u64) -> Vec<u8> {
+        let mut out = vec![0; len];
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&seed.to_be_bytes());
+        hasher.finalize_xof().fill(&mut out);
+        out
+    }
+
     async fn pair() -> TestResult<Pair> {
         pair_over(None).await
     }
 
-    async fn pair_over(delay: Option<Duration>) -> TestResult<Pair> {
+    async fn pair_over(road: Option<Road>) -> TestResult<Pair> {
         let agent = AgentId::new_v4();
         let root = AccountRootKey::generate()?;
         let a = DeviceIdentity::generate(DeviceId::new_v4())?;
@@ -194,8 +220,8 @@ mod tests {
         };
         let ea = Endpoint::bind_local(a.ed25519_seed(), &[FABRIC_ALPN]).await?;
         let eb = Endpoint::bind_local(b.ed25519_seed(), &[FABRIC_ALPN]).await?;
-        let road = match delay {
-            Some(delay) => slow_road(eb.local_addr(), delay).await?,
+        let road = match road {
+            Some(road) => slow_road(eb.local_addr(), road).await?,
             None => eb.local_addr(),
         };
         let out = ea
@@ -244,7 +270,7 @@ mod tests {
             .collect::<TestResult<Vec<_>>>()?;
         // 比一段大得多的包，以及必须一起验证的一组。
         groups.push(vec![
-            pair.pack(151, &vec![7; 3 << 20])?,
+            pair.pack(151, &noise(3 << 20, 151))?,
             pair.pack(152, b"x")?,
         ]);
         let expected = groups.concat();
@@ -271,9 +297,13 @@ mod tests {
     /// 往返 200 毫秒。取件的往返次数不能随包数增长：逐包来回的话，这一页要一分钟以上。
     #[tokio::test]
     async fn many_small_packs_cost_few_round_trips_on_a_slow_road() -> TestResult {
-        let pair = pair_over(Some(Duration::from_millis(100))).await?;
+        let pair = pair_over(Some(Road {
+            delay: Duration::from_millis(100),
+            upload: 10e6,
+        }))
+        .await?;
         let groups = (1..=300)
-            .map(|seq| Ok(vec![pair.pack(seq, &[7; 4 << 10])?]))
+            .map(|seq| Ok(vec![pair.pack(seq, &noise(4 << 10, seq))?]))
             .collect::<TestResult<Vec<_>>>()?;
         let (mut send, _r) = pair.out.open_bi().await?;
         let (mut packs, received) = (Vec::new(), AtomicU64::new(0));
@@ -295,6 +325,44 @@ mod tests {
         let took = begin.elapsed();
         println!("{} bytes in {took:?}", received.load(Ordering::Relaxed));
         assert!(took < Duration::from_secs(10), "{took:?}");
+        Ok(())
+    }
+
+    /// 上行只有每秒 100 KB：正在发历史时，发送方自己的同步照样能开流，连接不断。
+    #[tokio::test]
+    async fn a_slow_upload_leaves_room_for_other_streams() -> TestResult {
+        let pair = pair_over(Some(Road {
+            delay: Duration::from_millis(50),
+            upload: 100e3,
+        }))
+        .await?;
+        let groups = (1..=15)
+            .map(|seq| Ok(vec![pair.pack(seq, &noise(60 << 10, seq))?]))
+            .collect::<TestResult<Vec<_>>>()?;
+        let (mut send, _r) = pair.out.open_bi().await?;
+        let (mut packs, received) = (Vec::new(), AtomicU64::new(0));
+        let serve = async {
+            pair.sender.send(&pair.out, &mut send, groups).await?;
+            finish(&mut send)
+        };
+        let pull = async {
+            let (_s, mut recv) = pair.inn.accept_bi().await.map_err(|_| refused())?;
+            pair.receiver
+                .receive(&pair.inn, pair.local, &mut recv, &mut packs, &received)
+                .await
+        };
+        let other = async {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let begin = Instant::now();
+            pair.out.open_bi().await.map(|_| begin.elapsed())
+        };
+        let (served, pulled, opened) = tokio::join!(serve, pull, other);
+        served?;
+        pulled?;
+        assert_eq!(packs.len(), 15);
+        let opened = opened?;
+        println!("opened in {opened:?}");
+        assert!(opened < Duration::from_secs(2), "{opened:?}");
         Ok(())
     }
 
