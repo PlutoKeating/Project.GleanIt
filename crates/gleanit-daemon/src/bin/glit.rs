@@ -47,7 +47,7 @@ Commands:
   agents      Discover installed Coding Agents (<10ms parallel probe)
   delegate    Hand one task to a local coding agent in an isolated worktree; verified in the clean room
   export      Export readable Markdown + Spine ZIP; with a passphrase it also carries a recovery bundle
-  import      Restore an export into an empty home (asks for the export passphrase)
+  import      Restore an export into an empty home (asks for the export passphrase; --open reads the open format, no passphrase)
   approve     List what waits for your decision; approve <id> applies it, --deny drops it
   identity    Show his name and how he describes himself; he writes both
   bring       Bring in notes, host rule files, chat exports and character cards as memories;
@@ -2432,10 +2432,12 @@ fn run_import(args: &[String]) -> Result<()> {
     let mut home: Option<PathBuf> = None;
     let mut zip_path: Option<PathBuf> = None;
     let mut from_stdin = false;
+    let mut open = false;
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
             "--passphrase-stdin" => from_stdin = true,
+            "--open" => open = true,
             "--home" => home = Some(PathBuf::from(parse_flag_value(args, &mut i, "--home")?)),
             other if zip_path.is_none() => zip_path = Some(PathBuf::from(other)),
             other => {
@@ -2447,11 +2449,19 @@ fn run_import(args: &[String]) -> Result<()> {
         i += 1;
     }
     let zip_path = zip_path.ok_or_else(|| GleanItError::StorageError {
-        detail: String::from("用法: glit import <导出包> [--passphrase-stdin]"),
+        detail: String::from("用法: glit import <导出包> [--passphrase-stdin | --open]"),
     })?;
     let glit_home = resolve_gleanit_home(home);
+    if open {
+        let report = restore_offline(&glit_home, &zip_path, None)?;
+        println!(
+            "读回来了：{}，{} 条往事，{} 条记录。这台是新的身份，要同步先 glit login。运行 glit up 启动。",
+            report.agent_name, report.memories, report.events_imported
+        );
+        return Ok(());
+    }
     let passphrase = read_passphrase(from_stdin, "导出时的口令: ")?;
-    let report = restore_offline(&glit_home, &zip_path, &passphrase)?;
+    let report = restore_offline(&glit_home, &zip_path, Some(&passphrase))?;
     println!(
         "{} 回来了：{} 条往事，{} 条记录。运行 glit up 启动，然后打开你的编程工具。",
         report.agent_name, report.memories, report.events_imported
@@ -2529,7 +2539,10 @@ fn run_export(args: &[String]) -> Result<()> {
             target_zip.display()
         );
     } else {
-        println!("已导出到 {}（只能阅读，不能恢复）。", target_zip.display());
+        println!(
+            "已导出到 {}。没有封口令，用 glit import --open 可以凭它重新开始。",
+            target_zip.display()
+        );
     }
     Ok(())
 }

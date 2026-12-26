@@ -1417,7 +1417,7 @@ fn a_lost_machine_comes_back_from_an_export_and_signs_in_again() -> TestResult {
     assert!(keys["root_key_sealed"].is_object());
 
     let new = Home::new()?;
-    restore_offline(&new.0, &zip, "fixture-passphrase")?;
+    restore_offline(&new.0, &zip, Some("fixture-passphrase"))?;
     assert!(new.cli(&["up"])?.status.success());
     assert_eq!(
         successful(fixture.login(&new)?)?["state"],

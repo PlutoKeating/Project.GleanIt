@@ -324,7 +324,7 @@ fn offline_writers_use_the_same_home_process_lock() -> TestResult {
             None,
         )
         .err(),
-        restore_offline(&home.0, &zip, "fixture-passphrase").err(),
+        restore_offline(&home.0, &zip, Some("fixture-passphrase")).err(),
     ];
     for error in errors {
         assert!(

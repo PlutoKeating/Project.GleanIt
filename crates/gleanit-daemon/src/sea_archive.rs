@@ -1,10 +1,11 @@
 //! 带走与恢复。
 //!
-//! 导出包里有三样东西：
+//! 导出包里有四样东西：
 //! 1. **人读得懂的海**（`海/*.md`）：他是谁、关于你、往事、底线。不靠任何软件也读得到。
 //! 2. **签名的事件**（`.gleanit-spine/`）：用纪元密钥加密，与原来逐条一致。
 //! 3. **恢复包**（`.gleanit-recovery/bundle.json`）：身份、密钥与每个条目的钥匙，
-//!    用本人口令封存。没有口令，这份导出只能读、不能恢复。
+//!    用本人口令封存。
+//! 4. **公开格式**（`open/`）：字段写在 `spec/export.md`，不用口令也能完整读回，见 `open_archive`。
 //!
 //! 恢复只放进一个空目录：在新机器上以同一个身份继续，原来那台不再使用。
 
@@ -138,7 +139,9 @@ pub(crate) fn readable_sea_files(conscience: &Conscience) -> Vec<(String, Vec<u8
          - `关于你.md`：他对你的了解。\n\
          - `往事.md`：他记得的事，最新的在前。\n\
          - `底线.md`：他给自己立的底线，以及自带的约束。\n\n\
-         要在另一台机器上把他原样恢复，用 `glit import <这份导出>`，并输入导出时的口令。"
+         要在另一台机器上把他原样恢复，用 `glit import <这份导出>`，并输入导出时的口令。\n\n\
+         `open/gleanit.jsonl` 是同一份内容，一行一条 JSON，给别的程序读；字段写在 GleanIt 仓库的 \
+         `spec/export.md`。没有口令时，用 `glit import --open <这份导出>` 也能凭它重新开始。"
     );
     files.push((String::from("海/README.md"), readme.into_bytes()));
 
@@ -264,6 +267,16 @@ pub fn restore_from_archive(
     zip_path: &Path,
     passphrase: &str,
 ) -> Result<RestoreReport> {
+    in_empty_home(glit_home, |staging| {
+        restore_into(staging, zip_path, passphrase)
+    })
+}
+
+/// 全部在暂存目录里做完、核对过，再搬进家目录；中途失败什么都不留下，可以直接重来。
+pub(crate) fn in_empty_home(
+    glit_home: &Path,
+    restore: impl FnOnce(&Path) -> Result<RestoreReport>,
+) -> Result<RestoreReport> {
     let occupied = [
         "identity/sovereign_state.json",
         "identity/keys.json",
@@ -279,7 +292,6 @@ pub fn restore_from_archive(
             ),
         });
     }
-    // 全部在暂存目录里做完、核对过，再搬进家目录；中途失败什么都不留下，可以直接重来。
     let staging = glit_home.join(RESTORE_STAGING);
     let storage = |what: &str, err: &std::io::Error| GleanItError::StorageError {
         detail: format!("{what}: {err}"),
@@ -287,7 +299,7 @@ pub fn restore_from_archive(
     if staging.exists() {
         fs::remove_dir_all(&staging).map_err(|e| storage("清不掉上次没做完的恢复", &e))?;
     }
-    let restored = restore_into(&staging, zip_path, passphrase).and_then(|report| {
+    let restored = restore(&staging).and_then(|report| {
         install_restored(&staging, glit_home)
             .map_err(|e| storage("恢复好的内容搬不进家目录", &e))?;
         Ok(report)

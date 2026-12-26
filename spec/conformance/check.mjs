@@ -2,6 +2,7 @@
 // 不依赖仓库里的 Rust 代码，也不需要安装任何包。
 import { readFileSync } from "node:fs";
 import * as sealed from "./envelope.mjs";
+import * as exported from "./export.mjs";
 import { Redactor, VERSION, withoutPlaceholders } from "./redaction.mjs";
 
 const vectors = (name) => JSON.parse(readFileSync(new URL(`../vectors/${name}.json`, import.meta.url), "utf8"));
@@ -72,6 +73,27 @@ const checks = {
       same(`pairing/${c.id}/tag`, await sealed.pairingTag(c.product, secret, reader, sealed.unb64(c.library_public)), c.tag);
     }
   },
+};
+
+checks.export = () => {
+  const text = readFileSync(new URL("../vectors/export_v1.jsonl", import.meta.url), "utf8");
+  const all = exported.read(text);
+  same("export/name", all.name, all.records.identity.find((block) => block.id === "name").value);
+  same("export/memories", exported.memories(all).map((m) => m.content), ["他们约好发版前先看一遍变更说明", "鸢尾花计划的发布日是周四"]);
+  const refuses = (id, broken) => {
+    let said = "没有报错";
+    try {
+      exported.read(broken);
+    } catch (error) {
+      said = error instanceof exported.ExportError ? "refused" : String(error);
+    }
+    same(`export/${id}`, said, "refused");
+  };
+  const lines = text.trimEnd().split("\n");
+  refuses("one-line-missing", lines.slice(0, -1).join("\n"));
+  refuses("one-line-twice", [...lines, lines.at(-1)].join("\n"));
+  refuses("no-header", lines.slice(1).join("\n"));
+  refuses("unknown-format", text.replace("export.v1", "export.v9"));
 };
 
 const wanted = process.argv.slice(2);

@@ -21,6 +21,7 @@ pub mod local_ipc;
 pub mod naming;
 pub mod network_account;
 pub mod notes_import;
+mod open_archive;
 mod origin;
 pub mod owner_identity;
 pub mod pair_adopt;

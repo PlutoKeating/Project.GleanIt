@@ -93,7 +93,7 @@ glit doctor     # 看每个编程工具接得通不通
 | `glit bring --undo <批次>` | 撤回一整批 |
 | `glit bring --watch <目录>` | 持续读取一个笔记目录；`--unwatch <目录>` 停止 |
 | `glit export <文件.zip>` | 导出可读内容和加密的恢复包；`--readable-only` 只导出可读内容 |
-| `glit import <文件.zip>` | 在还没有数据的机器上恢复 |
+| `glit import <文件.zip>` | 在还没有数据的机器上恢复；加 `--open` 不用口令，凭公开格式重新开始 |
 
 **后台任务和回想**
 

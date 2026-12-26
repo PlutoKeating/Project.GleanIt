@@ -594,7 +594,7 @@ fn default_operator_directives(now_ms: u64) -> Vec<ProtectedDirective> {
 }
 
 /// 出厂良知：底线为空，由他自己写；部署约束只有一条中性条款；核心价值只有诚实这一条。
-fn default_seed_conscience(now_ms: u64) -> Result<Conscience> {
+pub(crate) fn default_seed_conscience(now_ms: u64) -> Result<Conscience> {
     let root_directives: Vec<ProtectedDirective> = Vec::new();
     let operator_directives = default_operator_directives(now_ms);
     let prov = ProvenanceRecord {
@@ -1118,6 +1118,18 @@ fn export_sea(
 ) -> Result<bool> {
     let (spine, conscience, graph, persisted) = parts;
     let mut extra = crate::sea_archive::readable_sea_files(conscience);
+    let own_terms = crate::owner_identity::own_terms(glit_home)
+        .into_iter()
+        .map(|term| term.text)
+        .collect();
+    extra.push((
+        String::from(crate::open_archive::OPEN_PATH),
+        crate::open_archive::write(conscience, own_terms, now_unix_ms())?,
+    ));
+    extra.push((
+        String::from(crate::open_archive::OPEN_GRAPH_PATH),
+        graph.to_json_v2()?.into_bytes(),
+    ));
     if let Some(passphrase) = passphrase {
         crate::sea_governance::require_owner_passphrase(glit_home, passphrase)?;
     }
@@ -2826,11 +2838,24 @@ pub fn export_offline_or_via_ipc(
     Ok((false, recoverable))
 }
 
-/// 把一份导出恢复进一个空的家目录（守护进程不能在运行）。
+/// 在一个空目录里开一片新的海，带上给的检索图。身份与钥匙都是新生成的。
+pub(crate) fn begin_sea(
+    glit_home: &Path,
+    graph: Option<&SerpentineGraph>,
+) -> Result<(SpineEngine<RusqliteWalStore>, Conscience)> {
+    let (spine, conscience, _, mut persisted, _) = load_or_init_sovereign_bundle(glit_home)?;
+    if let Some(graph) = graph {
+        save_graph_snapshot(glit_home, &mut persisted, graph)?;
+    }
+    Ok((spine, conscience))
+}
+
+/// 把一份导出恢复进一个空的家目录（守护进程不能在运行）。给了口令，就以原来的身份恢复；
+/// 没给，就凭公开格式重新开始。
 pub fn restore_offline(
     glit_home: &Path,
     zip_path: &Path,
-    passphrase: &str,
+    passphrase: Option<&str>,
 ) -> Result<crate::sea_archive::RestoreReport> {
     if IpcClient::connect_from_home(glit_home)?.is_some() {
         return Err(GleanItError::PermissionDenied {
@@ -2841,7 +2866,12 @@ pub fn restore_offline(
     }
     let _lock = HomeLock::acquire(glit_home)?;
     crate::pair_adopt::resume_adoption(glit_home)?;
-    crate::sea_archive::restore_from_archive(glit_home, zip_path, passphrase)
+    match passphrase {
+        Some(passphrase) => {
+            crate::sea_archive::restore_from_archive(glit_home, zip_path, passphrase)
+        }
+        None => crate::open_archive::restore(glit_home, zip_path),
+    }
 }
 
 #[cfg(test)]

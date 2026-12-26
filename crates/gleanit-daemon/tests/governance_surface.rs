@@ -326,16 +326,16 @@ fn an_export_carries_him_to_an_empty_home_and_only_the_passphrase_opens_it() -> 
     assert!(!readable.contains(&erased_text), "抹除的不在导出里");
 
     // 口令不对打不开；对了，空目录里他原样回来。
-    assert!(gleanit_daemon::restore_offline(&home_b, &zip, "湖边第四棵柳树下面").is_err());
+    assert!(gleanit_daemon::restore_offline(&home_b, &zip, Some("湖边第四棵柳树下面")).is_err());
     assert!(!home_b.join("identity").exists(), "没恢复成就什么都不留下");
     // 上次恢复到一半断了电：重来一次就好。
     fs::create_dir_all(home_b.join(".restoring/identity"))?;
     fs::write(home_b.join(".restoring/identity/sovereign_state.json"), "{")?;
-    let report = gleanit_daemon::restore_offline(&home_b, &zip, "湖边第三棵柳树下面")?;
+    let report = gleanit_daemon::restore_offline(&home_b, &zip, Some("湖边第三棵柳树下面"))?;
     assert_eq!(report.agent_name, "青羽");
     assert!(!home_b.join(".restoring").exists());
     assert!(
-        gleanit_daemon::restore_offline(&home_b, &zip, "湖边第三棵柳树下面").is_err(),
+        gleanit_daemon::restore_offline(&home_b, &zip, Some("湖边第三棵柳树下面")).is_err(),
         "已经有一片海的目录不接受恢复"
     );
 
@@ -345,7 +345,7 @@ fn an_export_carries_him_to_an_empty_home_and_only_the_passphrase_opens_it() -> 
         !restored_state.contains(&erased_text),
         "抹除的正文不得留在恢复后的图快照里: {erased_text}"
     );
-    let daemon_b = GleanItDaemon::start(DaemonConfig::new(home_b.clone()))?;
+    let mut daemon_b = GleanItDaemon::start(DaemonConfig::new(home_b.clone()))?;
     let client_b =
         IpcClient::from_runtime_info(daemon_b.runtime_info(), daemon_b.ipc_token().to_owned());
     let found = call(
@@ -372,6 +372,67 @@ fn an_export_carries_him_to_an_empty_home_and_only_the_passphrase_opens_it() -> 
         !everything.to_string().contains(&erased_text),
         "抹除的没有回来"
     );
+    daemon_b.shutdown()?;
+
+    // 公开格式：不用口令，在另一个空目录里重新开始；再导出一次，每一行都还在。
+    let content = |zip: &PathBuf| -> Result<Vec<String>, Box<dyn Error>> {
+        let raw =
+            gleanit_spine::read_archive_entry(zip, "open/gleanit.jsonl")?.ok_or("公开格式")?;
+        Ok(String::from_utf8(raw)?
+            .lines()
+            .skip(1)
+            // 出厂约束跟着程序走，立下的时间是新的。
+            .filter(|line| !line.starts_with(r#"{"type":"constraint""#))
+            .map(String::from)
+            .collect())
+    };
+    let original = content(&zip)?;
+    assert!(
+        !original.join("\n").contains(&erased_text),
+        "抹除的不在公开格式里"
+    );
+    let home_c = home_b.with_extension("open");
+    let report = gleanit_daemon::restore_offline(&home_c, &zip, None)?;
+    assert_eq!(report.agent_name, "青羽");
+    let ids = |home: &PathBuf| -> Result<(String, String), Box<dyn Error>> {
+        let state: serde_json::Value =
+            serde_json::from_slice(&fs::read(home.join("identity/sovereign_state.json"))?)?;
+        Ok((
+            state["agent_id"].to_string(),
+            state["device_id"].to_string(),
+        ))
+    };
+    assert_ne!(ids(&home_a)?.0, ids(&home_c)?.0, "身份是新的");
+    let mut daemon_c = GleanItDaemon::start(DaemonConfig::new(home_c.clone()))?;
+    let client_c =
+        IpcClient::from_runtime_info(daemon_c.runtime_info(), daemon_c.ipc_token().to_owned());
+    let again = home_c.join("again.zip");
+    call(
+        &client_c,
+        &IpcRequest::Export {
+            zip_path: again.clone(),
+            include_sealed_spine: false,
+            passphrase: None,
+        },
+    )?;
+    let (mut before, mut after) = (original, content(&again)?);
+    before.sort();
+    after.sort();
+    assert_eq!(before, after, "读回以后一条不差");
+    daemon_c.shutdown()?;
+
+    // 少了一行就不收，什么都不留下。
+    let cut = home_c.join("cut.jsonl");
+    let raw = gleanit_spine::read_archive_entry(&zip, "open/gleanit.jsonl")?.ok_or("公开格式")?;
+    let text = String::from_utf8(raw)?;
+    let kept_lines = text.lines().count() - 1;
+    fs::write(
+        &cut,
+        text.lines().take(kept_lines).collect::<Vec<_>>().join("\n"),
+    )?;
+    let home_d = home_b.with_extension("cut");
+    assert!(gleanit_daemon::restore_offline(&home_d, &cut, None).is_err());
+    assert!(!home_d.join("identity").exists());
     Ok(())
 }
 

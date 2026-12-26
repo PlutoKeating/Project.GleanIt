@@ -216,10 +216,12 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
 | 内容 | 说明 |
 | --- | --- |
 | `海/*.md` | 可读的名字、自述、底线、关于用户的内容与往事 |
+| `open/gleanit.jsonl` | 同一份内容，一行一条 JSON，格式公开，见 [公开导出 v1](../spec/export.md) |
+| `open/graph.json` | 检索图，eWave v2 快照 |
 | `.gleanit-spine/` | 加密的签名事件与清单 |
 | `.gleanit-recovery/bundle.json` | 可选，用口令封存的身份、根密钥、纪元钥匙、条目钥匙、历史和索引 |
 
-第一次设口令要输入两遍。没有口令时，导出只能阅读，不能恢复。`glit import ./sea.zip` 只恢复到空目录，沿用原来的身份；
+第一次设口令要输入两遍。没有口令时，`glit import --open ./sea.zip` 凭公开格式重新开始：内容全在，身份与钥匙是新的。`glit import ./sea.zip` 只恢复到空目录，沿用原来的身份；
 原设备不应继续使用。云端没有恢复用的副本。
 
 ## 10. SayIt 拉取
