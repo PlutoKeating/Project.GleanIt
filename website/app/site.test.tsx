@@ -178,9 +178,15 @@ describe("page shell", () => {
       if (["/", "/download", "/about"].includes(page.bare)) expect(page.text, page.path).toContain(zh ? "免费" : page.bare === "/about" ? "free" : "Free");
       if (page.bare !== "/privacy") continue;
       for (const said of zh
-        ? ["默认不上报任何东西", "180 天", "90 天", "30 天", "Cloudflare", "随机编号", "给的是原文", "没有加密", "认不出哪一份是你打的"]
-        : ["reports nothing by default", "180 days", "90", "30 more days", "Cloudflare", "random number", "original text is given", "not encrypted", "cannot tell which rating is yours"])
+        ? ["默认不上报任何东西", "180 天", "90 天", "30 天", "Cloudflare", "随机编号", "给的是原文", "没有加密", "4.3.0 起", "更早的版本送出去的是原文", "可能猜得出来"]
+        : ["reports nothing by default", "180 days", "90", "30 more days", "Cloudflare", "random number", "original text is given", "not encrypted", "From 4.3.0", "Earlier versions send the original text", "could hint at who"])
         expect(page.text, page.path).toContain(said);
+    }
+  });
+  it("never calls the license open source, and does not promise what is not open yet", () => {
+    for (const page of pages) {
+      expect(page.text, page.path).not.toMatch(/开源|open[ -]source/i);
+      expect(page.text, page.path).not.toMatch(/交回|give something back|JellIt/i);
     }
   });
   it("puts the grain first, draws no light layer, and wraps the content in .gleanit-page", () => {

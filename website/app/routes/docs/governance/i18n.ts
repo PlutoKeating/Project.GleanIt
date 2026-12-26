@@ -1,3 +1,4 @@
+import { NEXT } from "~/i18n/core";
 import type { Messages } from "~/lib/content";
 
 export const messages: Messages = {
@@ -18,10 +19,10 @@ export const messages: Messages = {
           cells: [
             { num: "01", title: "他", text: "他是谁，看重什么。" },
             { num: "02", title: "我", text: "他眼里的你。" },
-            { num: "03", title: "我们", text: "你们之间，你也能亲手写一条。" },
+            { num: "03", title: "我们", text: `你们之间。${NEXT} 起你也能亲手写一条。` },
             { num: "04", title: "往事", text: "聊过的事，每一条都带出处。" },
             { num: "05", title: "底线", text: "他无论如何不做的事。" },
-            { num: "06", title: "工具", text: "每个工具看多少由你拨，还有大家的评分。" },
+            { num: "06", title: `工具（${NEXT} 起）`, text: "每个工具看多少由你拨，还有大家的评分。" },
             { num: "07", title: "设备", text: "他在哪些设备上。" },
             { num: "08", title: "记录", text: "发生过什么，按时间排开。" },
           ],
@@ -49,10 +50,10 @@ export const messages: Messages = {
           cells: [
             { num: "01", title: "Agent", text: "Who your agent is, and what it values." },
             { num: "02", title: "Me", text: "You, as your agent sees you." },
-            { num: "03", title: "Us", text: "What is between you. You can write an entry yourself." },
+            { num: "03", title: "Us", text: `What is between you. From ${NEXT} you can write an entry yourself.` },
             { num: "04", title: "Memories", text: "What was said, each item with its source." },
             { num: "05", title: "Bottom lines", text: "What your agent will never do." },
-            { num: "06", title: "Tools", text: "Set how much each tool may see, and check its rating." },
+            { num: "06", title: `Tools (from ${NEXT})`, text: "Set how much each tool may see, and check its rating." },
             { num: "07", title: "Devices", text: "The devices your agent lives on." },
             { num: "08", title: "Records", text: "What happened, in order of time." },
           ],
