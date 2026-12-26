@@ -25,5 +25,31 @@
       "macOS 和 Windows 有了安装包。"
     ],
     "minGlibc": "2.35"
+  },
+  "macos": {
+    "version": "4.4.0",
+    "versionCode": 40400,
+    "minSupportedCode": 40400,
+    "date": "2026-12-27",
+    "notes": [
+      "macOS 的第一个安装包。",
+      "在「工具」里点一下就接上 JellIt 和 SayIt，看到什么、停用、断开都在那里。",
+      "别人的名字也先在本机抹掉，再送去整理；送出去的样子随时看得到，也能关。",
+      "换个说法问，他也想得起来，全在本机算。"
+    ],
+    "minMacos": "14"
+  },
+  "windows": {
+    "version": "4.4.0",
+    "versionCode": 40400,
+    "minSupportedCode": 40400,
+    "date": "2026-12-27",
+    "notes": [
+      "Windows 的第一个安装包。",
+      "在「工具」里点一下就接上 JellIt 和 SayIt，看到什么、停用、断开都在那里。",
+      "别人的名字也先在本机抹掉，再送去整理；送出去的样子随时看得到，也能关。",
+      "换个说法问，他也想得起来，全在本机算。"
+    ],
+    "minWindows": "10"
   }
 }

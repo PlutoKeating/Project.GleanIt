@@ -76,15 +76,25 @@ public sealed partial class MainWindow : Window
         _ = sender;
         _ = e;
         StatusText.Text = TryRunGlitOpen()
-            ? "已请求打开本机管理页。"
-            : "没有找到 glit 命令；请在终端运行 glit open。";
+            ? "已经在浏览器里打开。"
+            : "没有找到 glit，重新安装 GleanIt 再试。";
+    }
+
+    /// <summary>安装包把窗口放在 window\，命令行放在旁边的 bin\；从源码运行时用 PATH 里的。</summary>
+    private static string Glit
+    {
+        get
+        {
+            var installed = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "bin", "glit.exe"));
+            return File.Exists(installed) ? installed : "glit";
+        }
     }
 
     private static bool TryRunGlitOpen()
     {
         try
         {
-            var start = new ProcessStartInfo("glit", "open")
+            var start = new ProcessStartInfo(Glit, "open")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,

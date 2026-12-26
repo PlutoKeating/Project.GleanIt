@@ -253,7 +253,7 @@ debug 构建设置 `GLEANIT_SYNC_DIAGNOSTIC=stages` 后，把同步阶段、计�
 
 - **管理页**：Web 版在 `surfaces/web`，Linux 原生版在 `surfaces/linux`。可以查看，可以修改、压下或抹除条目，
   亲手写一条「我们」，改自述，拨每个工具的开关，调整偏重与节律，移除设备。名字和底线只读。
-- **系统外壳**：`surfaces/macos` 登记自启、接上编程工具并打开管理页；Windows 由托盘与安装包承担同样的事。
+- **系统外壳**：`surfaces/macos` 登记自启、接上编程工具并打开管理页；Windows 的登记与接入由安装包做，`surfaces/windows` 的窗口与托盘打开管理页。
 - **托盘**：显示后台程序状态，可以启动、停止或打开管理页。
 
 这些界面都没有聊天输入框。

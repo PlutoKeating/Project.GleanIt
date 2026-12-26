@@ -8,10 +8,12 @@ GleanIt 的安装包用共用发行工具 `@plutokeating/release-kit`（规范 v
 
 | 文件 | 内容 |
 |---|---|
-| [`release-kit.json`](../release-kit.json) | 产品 `gleanit`、正式域、源码仓与存档仓、两个平台 `linuxx64` / `linuxarm64`（`tar` 格式，主程序 `glit`，安装脚本 `/install`）、构建命令、SBOM 登记的锁文件、签名清单公钥 |
+| [`release-kit.json`](../release-kit.json) | 产品 `gleanit`、正式域、源码仓与存档仓、四个平台 `linuxx64` / `linuxarm64`（`tar`，主程序 `glit`，安装脚本 `/install`）、`macos`（`dmg`）、`windows`（`exe`），构建命令、SBOM 登记的锁文件、签名清单公钥 |
 | [`release.json`](../release.json) | 本次发行：版本、`versionCode`（主×10000+次×100+修订）、日期与说明。不写包的大小与摘要 |
 | [`scripts/releases/check.mjs`](../scripts/releases/check.mjs) | 发版前核对：版本等于 `Cargo.toml` 的 workspace 版本；`versionCode` 符合规则；`scripts/install.sh`、`crates/gleanit-install` 与 `release-kit.json` 的公钥相同 |
 | [`scripts/releases/linux.sh`](../scripts/releases/linux.sh) | 一个架构的构建：cargo-zigbuild 以 glibc 2.35 为下限构建四个程序（arm64 交叉编译），连同 网页管理页、图标、`LICENSE` 与 `VERSION` 打成 `gleanit-<版本>-linux-<架构>.tar.gz`。固定版本的 zig 与 cargo-zigbuild 装在被忽略的 `target/release-tools` |
+| [`scripts/releases/windows.sh`](../scripts/releases/windows.sh) | Windows 安装包：窗口程序在 Windows 构建机上测试并构建（[`surfaces/windows/build.ps1`](../surfaces/windows/build.ps1)），四个程序在本机用 mingw-w64 交叉编译，固定版本的 Inno Setup（核对摘要）在 wine 里封包 |
+| [`surfaces/macos/build.sh`](../surfaces/macos/build.sh) | macOS 磁盘映像：在 Mac 构建机上编译 arm64 与 x86_64，合成 `GleanIt.app` |
 | [`scripts/releases/check-standing-keys.mjs`](../scripts/releases/check-standing-keys.mjs) | 发版前核对：[`spec/standing-keys.json`](../spec/standing-keys.json) 里从本季起四季都有每个工具的评分公钥。装好的程序只认自己带着的公钥 |
 
 ## 2. 信任根与凭据
@@ -27,14 +29,14 @@ GleanIt 的安装包用共用发行工具 `@plutokeating/release-kit`（规范 v
 
 ## 3. 发版
 
-在与标签一致的干净 checkout 上、仓库根执行（`npm ci` 装好 release-kit）。需要 `bw`、`gh`、Rust 工具链（`rust-toolchain.toml`）、Node、Docker（验收），以及发行机器上 `~/.config/release-kit/builders.json` 的 `linux` 镜像。
+在与标签一致的干净 checkout 上、仓库根执行（`npm ci` 装好 release-kit）。需要 `bw`、`gh`、Rust 工具链（`rust-toolchain.toml`）、Node、Docker（验收），mingw-w64、wine、`7z`、`wrestool`（icoutils），以及发行机器上 `~/.config/release-kit/builders.json` 的 `linux` 镜像、`macos.ssh`（Xcode、rustup）与 `windows.ssh`（PowerShell 7、.NET 9 SDK）。
 
 1. 改 `Cargo.toml` 的 workspace 版本（及 `Cargo.lock` 里的本仓库 crate）、`release.json`、`CHANGELOG.md`，提交，在该提交打标签 `gleanit-<版本>`；`gleanit-api` 有改动时先部署。
-2. `npx release-kit release --dry-run`：不取密钥、不构建，校验配置与声明、运行检查、用一次性密钥演练签名与封存。
-3. `npx release-kit release`：构建两个架构 → 封存并签名清单 → 推送标签 → 存档到 `PlutoKeating/GleanIt-releases` → 上传到 R2 preview。中途失败修好原因后 `npx release-kit github` 或 `npx release-kit r2` 只重跑失败的一步。
+2. `npx release-kit release --dry-run`：不取密钥、不构建，校验配置与声明、运行检查、用一次性密钥演练签名与封存。四个包已经构建好时加 `--from <放包的目录>`，连包的身份、版本与架构一起核对。
+3. `npx release-kit release`：构建四个包 → 封存并签名清单 → 推送标签 → 存档到 `PlutoKeating/GleanIt-releases` → 上传到 R2 preview。中途失败修好原因后 `npx release-kit github` 或 `npx release-kit r2` 只重跑失败的一步。
 4. 用本次的安装包接上真实的 Claude Code、Codex、OpenCode 与 dsh，各走一遍[规范第 7 节](../spec/README.md)的第 1、3、7 条；不通过的先从担保名册撤下或修好。
-5. `npx release-kit accept`：在与包同架构的一次性 Ubuntu 容器里（arm64 经 binfmt 模拟），以普通用户用线上 `/install` 先装 stable、再装本次，运行 `glit --version` 核对版本，证据写到批次旁。
-6. `npx release-kit promote`：两个平台都有本批次的通过证据才把 preview 晋升 stable，证据附到存档。
+5. `npx release-kit accept`：在与包同架构的一次性 Ubuntu 容器里（arm64 经 binfmt 模拟），以普通用户用线上 `/install` 先装 stable、再装本次，运行 `glit --version` 核对版本；macOS 在 Mac 构建机上装一遍、打开一遍；证据写到批次旁。
+6. `npx release-kit promote`：四个平台都有本批次的通过证据才把 preview 晋升 stable，证据附到存档。
 7. **安装包能下载到以后才合并官网。** 官网跟随 `main` 自动上线，文案里写「X.Y.Z 起」的功能要等那一版在 `/dl/latest/` 里拿得到。先合并并发出安装包，确认 `https://gleanit.causally.xyz/dl/latest/linuxx64` 跳到新版本，再合并 `website/` 的改动。版本号是 `website/app/i18n/core.ts` 的 `NEXT`，要与发出的一致。
 8. `npx release-kit cleanup`：删除退场对象。
 
@@ -42,26 +44,16 @@ GleanIt 的安装包用共用发行工具 `@plutokeating/release-kit`（规范 v
 
 ### Windows 与 macOS 安装包
 
-两个安装包能构建，还没有列进 `release-kit.json`，所以 `release-kit release` 不会发它们。
+| 平台 | 产物 | 装完是什么样 |
+|---|---|---|
+| Windows 10 / 11 x64 | `gleanit-setup-<版本>.exe` | 装进 `%LOCALAPPDATA%\GleanIt.App`（`bin\` 是四个程序与管理页，`window\` 是窗口），不需要管理员；登记登录自启、加进用户 PATH、接上编程工具，开始菜单的 GleanIt 打开窗口。卸载时全部撤下，记忆留着 |
+| macOS 14+ | `gleanit-<版本>-macos.dmg` | `GleanIt.app` 拖进「应用程序」；第一次打开时登记登录自启、接上编程工具 |
 
-| 平台 | 构建 | 产物 | 内容 |
-|---|---|---|---|
-| Windows x64 | `RELEASE_VERSION=<版本> RELEASE_RUN_DIR=<目录> scripts/releases/windows.sh`，在 Linux 上用 mingw-w64 交叉编译，Inno Setup（固定版本，核对摘要）在 wine 里封包 | `target/release-kit/gleanit-setup-<版本>.exe` | 四个程序与管理页，装进 `%LOCALAPPDATA%\GleanIt.App`，不需要管理员；登记登录自启、加进用户 PATH、接上编程工具。卸载时全部撤下，记忆留着 |
-| macOS 14+ | 先在 `surfaces/web` 里 `npm ci && npm run build`，再在 Mac 上 `surfaces/macos/build.sh`（要 Xcode 与 rustup） | `target/release-kit/gleanit-<版本>-macos.dmg` | `GleanIt.app`（arm64 与 x86_64），第一次打开时登记登录自启、接上编程工具 |
+单独出一个包：Windows 用 `RELEASE_VERSION=<版本> RELEASE_TAG=gleanit-<版本> RELEASE_COMMIT=$(git rev-parse HEAD) RELEASE_RUN_DIR=<空目录> scripts/releases/windows.sh`；macOS 先在 `surfaces/web` 里 `npm ci && npm run build`，再在 Mac 上 `surfaces/macos/build.sh`。
 
-Windows 包用 `bash scripts/tests/windows_installer.test.sh <安装包>` 在一次性的 wine 目录里验收安装、升级、接入与卸载。两个包都没有平台证书签名：Windows 会提示「未知发布者」，macOS 第一次要在「系统设置 → 隐私与安全性」里允许打开。来源由签名清单证明。
+Windows 包先用 `bash scripts/tests/windows_installer.test.sh <安装包>` 在一次性的 wine 目录里走完安装、升级、接入与卸载，窗口要在真的 Windows 上看。两个包都没有平台证书签名：Windows 会提示「未知发布者」，macOS 第一次要在「系统设置 → 隐私与安全性」里允许打开。来源由签名清单证明。
 
-列进发行之前要在真机或虚拟机上各走一遍：装、重新登录后自启、真实的编程工具里收得到核心与往事、卸载。通过后在 `release-kit.json` 的 `platforms` 加这两项，`release.json` 加同名声明，并在官网 `website/shared/releases.ts` 的平台表里加上：
-
-```json
-"windows": { "format": "exe", "title": "Windows", "file": "gleanit-setup-{version}.exe", "arch": "x64", "package": "GleanIt",
-  "build": "scripts/releases/windows.sh", "output": "target/release-kit/gleanit-setup-{version}.exe" },
-"macos": { "format": "dmg", "title": "macOS", "file": "gleanit-{version}-macos.dmg", "arch": "universal", "package": "org.gleanit.mac",
-  "build": { "ssh": "macos", "prepare": "npm --prefix surfaces/web ci && npm --prefix surfaces/web run build", "ship": ["surfaces/web/dist"], "command": "surfaces/macos/build.sh" },
-  "output": "target/release-kit/gleanit-{version}-macos.dmg" }
-```
-
-release-kit 对 `exe` 的验收跑在 GitHub 的 Windows 运行器上，要仓库里有它的 `release-accept.yml`。仓库现行规定是不放 GitHub Actions，所以加 Windows 之前，维护者要先改这条规定，或者让 release-kit 改用 Windows 虚拟机验收。macOS 没有这一步。
+release-kit 只要配置里有 `exe`，`release` 与 `accept` 就要求默认分支上有它的 `release-accept.yml`，在 GitHub 的 Windows 运行器上验收。本仓库不放 GitHub Actions，所以这两步在 release-kit 能改用 `windows.ssh` 验收之前会停下。
 
 ## 4. Linux 安装脚本合同
 
@@ -126,7 +118,7 @@ sha256sum -c "$ASSET.sha256"      # macOS: shasum -a 256 -c "$ASSET.sha256"
 
 ## 6. 已知限制
 
-- 只发 Linux x64 / arm64 运行时（四个程序与 `bin/web`）。Windows、macOS 与 Linux 桌面包在本地构建与测试，不在发行范围。各编程工具的插件内嵌在 `glit` 里，随它一起发。
+- Linux 包只有运行时（四个程序与 `bin/web`），Linux 桌面界面不在发行范围。各编程工具的插件内嵌在 `glit` 里，随它一起发。
 - arm64 包是交叉编译，验收在 binfmt 模拟的 arm64 容器里运行，没有 arm64 真机。
 
 ## 7. 回滚

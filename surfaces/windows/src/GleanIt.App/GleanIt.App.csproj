@@ -10,9 +10,14 @@
     <Platforms>x64</Platforms>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>
-    <EnableMsixTooling>false</EnableMsixTooling>
+    <!-- 让 WindowsAppSDK 自带的工具生成资源索引；不打 MSIX 包时，程序按 resources.pri 这个名字找它。 -->
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <ProjectPriFileName>resources.pri</ProjectPriFileName>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <ApplicationIcon>..\..\..\..\crates\gleanit-tray\resources\gleanit.ico</ApplicationIcon>
+    <Product>GleanIt</Product>
     <PublishSingleFile>false</PublishSingleFile>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
@@ -20,11 +25,5 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.260224002" />
   </ItemGroup>
-
-  <Target Name="GlitRequireAppxMsBuildTools" BeforeTargets="PrepareForBuild" Condition="'$(UseWinUI)' == 'true'">
-    <Error
-      Condition="'$(AppxMSBuildToolsPath)' == '' or !Exists('$(AppxMSBuildToolsPath)Microsoft.Build.AppxPackage.dll')"
-      Text="WinUI 3 构建需要 Visual Studio Build Tools 的 Appx/PRI MSBuild 任务（Microsoft.Build.AppxPackage.dll）。请安装 VS 2022 Build Tools 工作负载 Microsoft.VisualStudio.Workload.UniversalBuildTools，或设置 AppxMSBuildToolsPath 指向含该 DLL 的 AppxPackage 目录。" />
-  </Target>
 
 </Project>

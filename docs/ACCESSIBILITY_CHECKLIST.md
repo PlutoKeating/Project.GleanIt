@@ -1,6 +1,6 @@
 # 管理页无障碍检查清单
 
-适用于 4.3.0 的网页版和 Linux 桌面版。没有做过的实机走查一律标记 `Deferred`。
+适用于 4.4.0 的网页版和 Linux 桌面版。没有做过的实机走查一律标记 `Deferred`。
 
 ## 0. 总览
 
@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- |
 | 网页版 | `surfaces/web/tests` | Playwright，含真实 `gleanitd` | 延后（NVDA / JAWS / Safari VoiceOver） | 是 |
 | Linux 桌面版 | `surfaces/linux/tests` | `--self-test` | 延后（Orca / AT-SPI） | 否，需从源码构建 |
-| macOS / Windows | 未做 | 未做 | 延后 | 否，只有说明窗口的源码 |
+| macOS / Windows | 未做 | 未做 | 延后 | 是 |
 
 ## 1. 网页版
 
@@ -30,7 +30,7 @@
 
 ## 3. macOS / Windows
 
-只有一个说明窗口和「打开本机管理页」按钮。VoiceOver / Narrator 实机走查延后。
+各有一个窗口：打开管理页、接你的产品、送出去之前。VoiceOver / Narrator 实机走查延后。
 
 ## 4. 每次发版前检查
 

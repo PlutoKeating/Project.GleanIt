@@ -20,7 +20,7 @@
         "kind": "npm"
       }
     ],
-    "note": "The C library (glibc 2.35 or newer) and the Linux user session the programs run in are not inventoried."
+    "note": "The C library (glibc 2.35 or newer) and the Linux user session, the macOS system frameworks, and the .NET and Windows App SDK runtimes inside the Windows installer are not inventoried."
   },
   "signing": {
     "manifest": "ed25519",
@@ -46,6 +46,31 @@
       "installer": "/install",
       "build": "scripts/releases/linux.sh arm64",
       "output": "target/release-kit/gleanit-{version}-linux-arm64.tar.gz"
+    },
+    "macos": {
+      "format": "dmg",
+      "title": "macOS",
+      "file": "gleanit-{version}-macos.dmg",
+      "arch": "universal",
+      "package": "org.gleanit.mac",
+      "build": {
+        "ssh": "macos",
+        "prepare": "npm --prefix surfaces/web ci --no-audit --no-fund && npm --prefix surfaces/web run build",
+        "ship": [
+          "surfaces/web/dist"
+        ],
+        "command": "surfaces/macos/build.sh"
+      },
+      "output": "target/release-kit/gleanit-{version}-macos.dmg"
+    },
+    "windows": {
+      "format": "exe",
+      "title": "Windows",
+      "file": "gleanit-setup-{version}.exe",
+      "arch": "x64",
+      "package": "GleanIt",
+      "build": "scripts/releases/windows.sh",
+      "output": "target/release-kit/gleanit-setup-{version}.exe"
     }
   }
 }

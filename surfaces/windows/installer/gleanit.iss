@@ -1,7 +1,8 @@
 ; GleanIt for Windows: a per-user installer that needs no administrator (Inno Setup 7).
 ; Built by scripts/releases/windows.sh: iscc /DAppVersion=<X.Y.Z> /DSourceDir=<staged programs> /DOutputDir=<folder> gleanit.iss
-; Programs go to %LOCALAPPDATA%\GleanIt.App\bin and memories stay in the data folder glit uses. After copying, glit registers
-; the sign-in start and connects the coding tools on this machine. Uninstalling undoes both and keeps the memories.
+; Programs go to bin and the window to window, both under %LOCALAPPDATA%\GleanIt.App; memories stay in the data folder glit
+; uses. After copying, glit registers the sign-in start and connects the coding tools on this machine. Uninstalling undoes
+; both and keeps the memories.
 
 #ifndef AppVersion
   #error AppVersion is required
@@ -53,19 +54,21 @@ Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\bin\web"
+Type: filesandordirs; Name: "{app}\window"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{userprograms}\GleanIt"; Filename: "{app}\bin\glit.exe"; Parameters: "open"; WorkingDir: "{app}\bin"; IconFilename: "{app}\bin\gleanit-tray.exe"; Flags: runminimized
+Name: "{userprograms}\GleanIt"; Filename: "{app}\window\GleanIt.App.exe"; WorkingDir: "{app}\window"
 
 [Run]
 Filename: "{app}\bin\glit.exe"; Parameters: "install --runtime-root ""{app}"" --version {#AppVersion} --entry installer --register --daemon ""{app}\bin\gleanitd.exe"" --tray ""{app}\bin\gleanit-tray.exe"""; Flags: runhidden waituntilterminated
 Filename: "{app}\bin\glit.exe"; Parameters: "connect"; Flags: runhidden waituntilterminated
-Filename: "{app}\bin\glit.exe"; Parameters: "open"; Description: "{cm:LaunchProgram,GleanIt}"; Flags: runminimized nowait postinstall skipifsilent
+Filename: "{app}\window\GleanIt.App.exe"; Description: "{cm:LaunchProgram,GleanIt}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM GleanIt.App.exe"; Flags: runhidden waituntilterminated; RunOnceId: "GleanItWindow"
 Filename: "{app}\bin\glit.exe"; Parameters: "uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "GleanItUninstall"
 
 [Code]
@@ -103,14 +106,14 @@ begin
   else RegWriteExpandStringValue(HKCU, EnvironmentKey, 'Path', Rest);
 end;
 
-// The background service and the tray hold their files open, so they stop before files are replaced.
+// The background service, the tray and the window hold their files open, so they stop before files are replaced.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
 begin
   if FileExists(BinDir() + '\glit.exe') then
     Exec(BinDir() + '\glit.exe', 'down', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM gleanit-tray.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM gleanit-tray.exe /IM GleanIt.App.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := '';
 end;
 

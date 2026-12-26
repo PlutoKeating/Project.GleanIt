@@ -9,9 +9,18 @@ GleanIt 给你的 AI 一份属于他自己的记忆和性格，换工具、换�
 - **他自己长大。** 名字、自述、底线都由他自己写，你在管理页里看得到。
 - **不占你的窗口。** GleanIt 没有聊天框，想和他说话，打开你平时用的编程工具就行。
 
-当前版本 `4.4.0`，提供 Linux x64 和 arm64 安装包。命令叫 `glit`，后台程序叫 `gleanitd`，数据默认放在 `~/.gleanit`（可用 `GLEANIT_HOME` 改）。
+当前版本 `4.4.0`，提供 Linux（x64、arm64）、macOS 14+ 和 Windows 10 / 11（x64）安装包。命令叫 `glit`，后台程序叫 `gleanitd`，数据默认放在 `~/.gleanit`（可用 `GLEANIT_HOME` 改）。
 
 ## 1. 安装
+
+**macOS、Windows**：到 [gleanit.causally.xyz/download](https://gleanit.causally.xyz/download) 下载，打开就装。
+
+- macOS：把 GleanIt 拖进「应用程序」再打开。第一次打开会被系统拦下，到「系统设置 → 隐私与安全性」里点「仍要打开」。
+- Windows：系统提示「未知发布者」时点「更多信息 → 仍要运行」。不需要管理员，装完从开始菜单打开 GleanIt。
+
+第一次打开时后台程序会启动，本机上找得到的编程工具也会接好。Windows 上 `glit` 已经在 PATH 里；macOS 上它在 `/Applications/GleanIt.app/Contents/Resources/bin/glit`。
+
+**Linux**：
 
 ```bash
 curl -fsSL https://gleanit.causally.xyz/install | bash
@@ -35,9 +44,9 @@ glit doctor     # 看每个编程工具接得通不通
 | `--uninstall` | 卸载，保留 `~/.gleanit` 里的记忆 |
 | `--uninstall --purge` | 卸载，并删掉全部记忆 |
 
-升级就是重跑一次安装命令。有多台设备时，请都升到同一个版本。各版本的变化见 [CHANGELOG.md](CHANGELOG.md)。
+升级就是重跑一次安装命令，或者装一遍新的安装包。有多台设备时，请都升到同一个版本。各版本的变化见 [CHANGELOG.md](CHANGELOG.md)。
 
-安装包里有命令行、后台程序、托盘和网页版管理页。Linux 桌面界面只有源码，不在安装包里。Windows 与 macOS 的安装包能从源码构建，做法见[发版手册](docs/RELEASE.md)。
+安装包里有命令行、后台程序和网页版管理页；Linux 与 Windows 带托盘，macOS 与 Windows 带窗口。Linux 桌面界面只有源码，不在安装包里。
 
 ## 2. 支持的编程工具
 
