@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 在一次性的 wine 目录里走完 Windows 安装包的一生：装、升级、接上一个假的 Claude Code、卸载。
 # 用法：bash scripts/tests/windows_installer.test.sh target/release-kit/gleanit-setup-X.Y.Z.exe
-# 需要 wine 与 xvfb-run；缺了退出 77，不算通过。真实的编程工具与登录自启仍要在 Windows 上验收。
+# 需要 wine 与 xvfb-run；缺了退出 77，不算通过。窗口、真实的编程工具与登录自启仍要在 Windows 上验收。
 set -euo pipefail
 
 setup=$(realpath "${1:?用法：windows_installer.test.sh <安装包>}")
@@ -36,6 +36,8 @@ for round in 首次安装 升级; do
 done
 shows 'gleanitd.exe' reg query "$run_key" || fail "没有登记登录自启"
 shows 'GleanIt.App' reg query 'HKCU\Environment' /v Path || fail "PATH 里没有 glit"
+[ -f "$app/window/GleanIt.App.exe" ] || fail "没有装上窗口程序"
+[ -f "$user/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/GleanIt.lnk" ] || fail "开始菜单里没有 GleanIt"
 grep -q 'plugin install gleanit@gleanit-local' "$user/calls.txt" || fail "没有接上编程工具"
 grep -q "GleanIt.App..bin..glit.exe' statusline" "$user/.claude/settings.json" || fail "状态栏命令不对"
 ! grep -rqF '\\\\?\\' "$user/AppData/Local/GleanIt/hosts" "$user/.claude/settings.json" || fail "写进配置的路径带了系统前缀"
