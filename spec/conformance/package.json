@@ -1,6 +1,6 @@
 {
   "name": "@gleanit/redaction",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "抹除与还原 v1（gleanit.redaction.v1）的 JavaScript 实现",
   "private": true,
   "type": "module",

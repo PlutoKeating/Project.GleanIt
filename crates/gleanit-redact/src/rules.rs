@@ -45,8 +45,108 @@ impl Boundary {
     }
 }
 
-/// 住址从这些字之后开始；「住宅」的住不算。
-pub(crate) const ADDRESS_LEADS: &str = "在到于是往去寄住送址的";
+/// 住址从这些字之后开始；没有进括号的几个是地名自己带着的字，不算。
+static ADDRESS_LEADS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"让胡路|从化|离石|住宅|看丹|(路过|经过|穿过|看房?|见面|碰面|集合|出发|[我你他她们]家|[在到于是往去寄住送址的从离搬租找给把被让陪跟了我你他她们])").ok()
+});
+/// 紧挨在住址前面的时间与动作。
+static ADDRESS_BEFORE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"^(?:(?:上|下|这|本)?个?(?:周|星期|礼拜)[一二三四五六日天末]|[上下]个?(?:周|月)|月[底初]|[今明昨前后][天晚早年]|早上|上午|中午|下午|傍晚|晚上|夜里|凌晨|刚才|刚刚|现在|以后|之前|平时|每天|每周|[0-9]{1,2}月(?:[0-9]{1,2}[日号])?|(?:[0-9]{1,2}|[一二两三四五六七八九十]{1,3})点(?:半|钟|[0-9]{1,2}分?)?|约|见|看|帮|请)").ok()
+});
+/// 门牌已经写全的一截。
+static ADDRESS_WHOLE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"(?:路|街|道|巷|胡同|弄|小区|花园|公寓|家园|新村|苑|大厦|校区|宿舍|公馆|山庄|村) ?[0-9A-Za-z].*(?:弄|号|室|房|户|单元|栋|幢|座|层|楼|期|[0-9])").ok()
+});
+/// 「北京东路」「中山北路」里的地名是路名，不是住址的开头。
+static ROAD_NAME: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^[东南西北中]?[一二三四五0-9]?(?:路|街|大街|道|大道|巷)").ok());
+/// 省与常见的城市：前面紧挨着人名时，靠它看出住址从哪里开始。
+const REGIONS: &[&str] = &[
+    "北京",
+    "上海",
+    "天津",
+    "重庆",
+    "河北",
+    "山西",
+    "辽宁",
+    "吉林",
+    "黑龙江",
+    "江苏",
+    "浙江",
+    "安徽",
+    "福建",
+    "江西",
+    "山东",
+    "河南",
+    "湖北",
+    "湖南",
+    "广东",
+    "海南",
+    "四川",
+    "贵州",
+    "云南",
+    "陕西",
+    "甘肃",
+    "青海",
+    "台湾",
+    "内蒙古",
+    "广西",
+    "西藏",
+    "宁夏",
+    "新疆",
+    "香港",
+    "澳门",
+    "石家庄",
+    "太原",
+    "沈阳",
+    "大连",
+    "长春",
+    "哈尔滨",
+    "南京",
+    "苏州",
+    "无锡",
+    "常州",
+    "南通",
+    "徐州",
+    "扬州",
+    "杭州",
+    "宁波",
+    "温州",
+    "嘉兴",
+    "绍兴",
+    "金华",
+    "合肥",
+    "福州",
+    "厦门",
+    "泉州",
+    "南昌",
+    "济南",
+    "青岛",
+    "烟台",
+    "郑州",
+    "洛阳",
+    "武汉",
+    "长沙",
+    "广州",
+    "深圳",
+    "珠海",
+    "佛山",
+    "东莞",
+    "惠州",
+    "中山",
+    "南宁",
+    "桂林",
+    "海口",
+    "三亚",
+    "成都",
+    "贵阳",
+    "昆明",
+    "西安",
+    "兰州",
+    "西宁",
+    "银川",
+    "乌鲁木齐",
+];
 
 /// 自我介绍里，名字从第三个字起遇到这些字就结束。
 const NAME_STOPS: &str = "的是在今住来和也就从了吗呢吧啊呀不很说给跟与及或把被让这那你我他她它个";
@@ -450,6 +550,42 @@ fn chinese_address(found: &Found<'_>) -> Option<usize> {
     keep_if(found, !not_road)
 }
 
+/// 规则找到的一段里，住址本身从哪里到哪里：前面的时间、动作与人名不算，后面另起的话也不算。
+pub(crate) fn address_span(found: &str) -> (usize, usize) {
+    let (mut start, mut end) = (0, found.len());
+    if let Some(leads) = ADDRESS_LEADS.as_ref() {
+        for lead in leads.captures_iter(found).filter_map(|c| c.get(1)) {
+            let whole = ADDRESS_WHOLE
+                .as_ref()
+                .and_then(|whole| whole.find(&found[start..lead.start()]));
+            if let Some(whole) = whole {
+                end = start + whole.end();
+                break;
+            }
+            start = lead.end();
+        }
+    }
+    if let Some(before) = ADDRESS_BEFORE.as_ref() {
+        while let Some(word) = before.find(&found[start..end]) {
+            start += word.end();
+        }
+    }
+    let address = &found[start..end];
+    let region = REGIONS
+        .iter()
+        .filter_map(|name| address.find(name).map(|at| (at, name.len())))
+        .min();
+    if let Some((at, len)) = region
+        && !address[..at].contains(|c| "省市区县镇乡".contains(c))
+        && !ROAD_NAME
+            .as_ref()
+            .is_some_and(|road| road.is_match(&address[at + len..]))
+    {
+        start += at;
+    }
+    (start, end)
+}
+
 fn is_han(c: char) -> bool {
     ('\u{4e00}'..='\u{9fff}').contains(&c)
 }
@@ -706,7 +842,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         rule(Kind::Phone, r"0(?:10|2[0-9]|[3-9][0-9]{2})[2-8][0-9]{6,7}", 0, Digit, whole),
         rule(Kind::Phone, r"07[0-9]{3}[ -]?[0-9]{3}[ -]?[0-9]{3}", 0, Digit, whole),
         rule(Kind::Phone, r"(?i:电话|手机|座机|联系方式|号码|phone|mobile|cell|tel)(?i:号码|号| number| no\.?)?[^0-9A-Za-z，。；\n]{0,4}(?i:is )?([0-9][0-9 -]{5,14}[0-9])", 1, Digit, told_phone),
-        rule(Kind::Address, concat!("[", han!(), "0-9]{2,30}(?:路|街|道|巷|胡同|弄) ?[0-9]{1,5}(?:[-之][0-9]{1,4})? ?(?:弄|号)(?: ?[", han!(), "0-9A-Za-z-]{0,20}? ?[0-9]{1,5} ?(?:室|房|户|单元|号楼|栋|幢|座|层|楼))*(?: ?[0-9]{3,5})?"), 0, Digit, chinese_address),
+        rule(Kind::Address, concat!("[", han!(), "0-9]{2,30}(?:路|街|道|巷|胡同|弄) ?[0-9]{1,5}(?:[-之][0-9]{1,4})? ?(?:弄|号)(?: ?[0-9]{1,5} ?号)?(?: ?[", han!(), "0-9A-Za-z-]{0,20}? ?[0-9]{1,5} ?(?:室|房|户|单元|号楼|栋|幢|座|层|楼))*(?: ?[0-9]{3,5})?"), 0, Digit, chinese_address),
         rule(Kind::Address, concat!("[", han!(), "]{2,16}(?:小区|花园|公寓|家园|新村|苑|大厦|校区|宿舍|公馆|山庄|村) ?(?:[0-9]{1,3}-[0-9]{1,3}(?:-[0-9]{2,5})?|(?:[A-Za-z0-9]{1,4} ?(?:号楼|栋|幢|座|单元|号院|号|楼|期) ?){1,3}(?:[0-9]{2,5} ?(?:室|房|户)?)?)"), 0, Digit, whole),
         rule(Kind::Address, r"(?:(?:Flat|Apt|Unit) [0-9A-Z]{1,4}, )?[0-9]{1,5}[A-Za-z]? (?:(?:N|S|E|W)\.? )?(?:[A-Z][A-Za-z']+ ){1,3}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Drive|Dr|Boulevard|Blvd|Court|Ct|Square|Sq|Way|Close|Terrace|Place|Pl)(?:\.?,? (?:Apt|Apartment|Unit|Suite|Ste|Flat|Room)\.? ?[A-Za-z0-9-]{1,6})?", 0, Word, whole),
         rule(Kind::Address, r"[0-9]{1,5}[a-z]? [a-z]{3,} (?:street|avenue|boulevard)", 0, Word, whole),
