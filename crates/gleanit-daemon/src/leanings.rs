@@ -33,6 +33,18 @@ pub(crate) fn same_meaning(left: &str, right: &str) -> bool {
     shared >= 2 && shared * 2 >= left.union(&right).count()
 }
 
+/// 说的是不是同一件事：两个字以上的词至少有两个相同。
+#[must_use]
+pub(crate) fn same_subject(left: &str, right: &str) -> bool {
+    let words = |text: &str| -> BTreeSet<String> {
+        lexical_terms(text)
+            .into_iter()
+            .filter(|word| word.chars().count() >= 2)
+            .collect()
+    };
+    words(left).intersection(&words(right)).count() >= 2
+}
+
 /// 又看到一次。`known_id` 是模型认出的那一条；没认出时按意思对。返回这条看法现在的样子。
 pub(crate) fn seen_again(
     leanings: &mut Vec<Leaning>,

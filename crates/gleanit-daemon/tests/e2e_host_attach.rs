@@ -1395,7 +1395,9 @@ fn he_finds_the_host_outside_path_and_never_skips_a_talk_that_failed() -> TestRe
     let status = rig.glit(&["status"], None, &[])?;
     let status = String::from_utf8_lossy(&status.stdout).into_owned();
     assert!(
-        status.contains("没能回想") && status.contains("额度用完了"),
+        status.contains("没能回想")
+            && status.contains("多半是额度用完或没有登录")
+            && !status.contains("额度用完了"),
         "失败要看得见: {status}"
     );
 
@@ -2048,6 +2050,152 @@ fn what_an_agent_sees_follows_the_switches() -> TestResult {
     let (text, refused) = third.tool("remember", json!({"text": "周五要开会"}))?;
     assert!(refused, "关了就不能记: {text}");
     daemon.shutdown()?;
+    Ok(())
+}
+
+/// 自动送出去的一律抹过：开场、随一句话带入的、回想时的；占位能换回来，换不回的不收；词表坏了就停。
+#[cfg(unix)]
+#[test]
+fn whatever_leaves_on_its_own_carries_no_identity() -> TestResult {
+    use gleanit_daemon::access::Category;
+    use gleanit_daemon::{IpcRequest, IpcResponse};
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new("mask")?;
+    let sent = rig.root.join("sent.txt");
+    let fake_host = rig.fake_claude_dir.join("claude-headless");
+    fs::write(
+        &fake_host,
+        format!(
+            "#!/bin/sh\ncat > '{}'\necho '{{\"result\":\"{{\\\"memories\\\":[]}}\"}}'\n",
+            sent.display()
+        ),
+    )?;
+    fs::set_permissions(&fake_host, fs::Permissions::from_mode(0o755))?;
+    let host_bin = fake_host.to_string_lossy().into_owned();
+    let up = rig.glit(
+        &["up"],
+        None,
+        &[
+            ("GLEANIT_DAEMON_BIN", env!("CARGO_BIN_EXE_gleanitd")),
+            ("GLEANIT_REFLECT_HOST_BIN", host_bin.as_str()),
+        ],
+    )?;
+    assert!(up.status.success());
+    let _guard = DaemonProcessGuard(&rig);
+    assert!(rig.glit(&["connect"], None, &[])?.status.success());
+    let client = IpcClient::connect_from_home(&rig.glit_home)?.ok_or("client")?;
+
+    let first = Session::start(&rig, "m-1")?;
+    first.say("记住：我的名字是沈书宁，工作电话 13705718866，绿植计划周四发布，体检结果别再提")?;
+    let (reply, refused) = first.tool(
+        "remember",
+        json!({"text": "用户的名字是沈书宁", "about": "user", "topic": "名字", "evidence": "我的名字是沈书宁"}),
+    )?;
+    assert!(!refused && reply.contains("USER_PREF"), "{reply}");
+    for text in ["沈书宁的工作电话是 13705718866", "绿植计划的发布日是周四"] {
+        let (reply, refused) = first.tool("remember", json!({"text": text, "about": "user"}))?;
+        assert!(!refused, "{reply}");
+    }
+    let (reply, _) = first.tool("remember", json!({"text": "绿植计划期间体检结果偏高"}))?;
+    let quiet = entry_id_in(&reply)?;
+    client.call(&IpcRequest::SeaEntryMute {
+        id: quiet,
+        muted: true,
+    })?;
+    client.call(&IpcRequest::SeaSelfWrite {
+        about: String::from("我和沈书宁一起过日子，他的电话是 13705718866。"),
+    })?;
+    first.end_turn()?;
+
+    let second = Session::start(&rig, "m-2")?;
+    let opening = second
+        .rig
+        .fire(
+            "SessionStart",
+            &json!({"hook_event_name": "SessionStart", "session_id": "m-2", "source": "compact"}),
+            &[],
+        )
+        .map(|out| injected_context(&out))??;
+    let brought = second.say("沈书宁的工作电话还在用吗")?;
+    for text in [&opening, &brought] {
+        assert!(!text.contains("沈书宁"), "{text}");
+        assert!(!text.contains("13705718866"), "{text}");
+    }
+    assert!(opening.contains("⟦NAME_"), "{opening}");
+    let phone = brought
+        .split("⟦PHONE_")
+        .filter_map(|rest| rest.split('⟧').next())
+        // 说明文字里举的例子是 1；真的从一个随机的大数编起。
+        .find(|number| number.parse::<u32>().is_ok_and(|n| n > 100))
+        .ok_or_else(|| format!("没有带入抹过的电话: {brought}"))?
+        .to_owned();
+
+    // 换得回的记成原文，换不回的不收。
+    second.say("记住，这个工作电话周末关机")?;
+    let (reply, refused) = second.tool(
+        "remember",
+        json!({"text": format!("工作电话 [phone {phone}] 周末关机")}),
+    )?;
+    assert!(!refused, "{reply}");
+    let (found, _) = second.tool("recall", json!({"query": "电话 周末关机"}))?;
+    assert!(found.contains("工作电话 13705718866 周末关机"), "{found}");
+    for text in [
+        "⟦PHONE_9999⟧ 是新号码",
+        "密码是 ⟦SECRET_1⟧",
+        "NAME_7 是新同事",
+    ] {
+        let (reply, refused) = second.tool("remember", json!({"text": text}))?;
+        assert!(refused, "{text}: {reply}");
+    }
+    second.end_turn()?;
+
+    // 回想：抹过、不带静音的；关掉「关于你」以后也不带那一类。
+    let reflect = || -> Result<String, Box<dyn Error>> {
+        let out = rig.glit(&["reflect"], None, &[])?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(fs::read_to_string(&sent)?)
+    };
+    let asked = reflect()?;
+    for private in ["沈书宁", "13705718866", "偏高"] {
+        assert!(!asked.contains(private), "{private}: {asked}");
+    }
+    let third = Session::start(&rig, "m-3")?;
+    third.say("绿植计划的发布日还没变")?;
+    third.end_turn()?;
+    match client.call(&IpcRequest::SeaHostAccessSet {
+        host: String::from("claude-code"),
+        category: Some(Category::AboutYou),
+        allowed: false,
+    })? {
+        IpcResponse::SeaHostAccessSet(_) => {}
+        other => return Err(format!("{other:?}").into()),
+    }
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        fs::write(&sent, "")?;
+        seen.push(reflect()?);
+    }
+    let about_plan = seen
+        .iter()
+        .find(|asked| asked.contains("还没变"))
+        .ok_or("没有回想到第三段")?;
+    assert!(!about_plan.contains("发布日是周四"), "{about_plan}");
+
+    // 词表坏了：不知道该抹什么，就什么都不送。
+    fs::create_dir_all(rig.glit_home.join("privacy"))?;
+    fs::write(rig.glit_home.join("privacy/terms.json"), "[{")?;
+    let fourth = Session::start(&rig, "m-4")?;
+    let brought = fourth.say("绿植计划怎么样了")?;
+    assert!(brought.contains("没有带入任何记忆"), "{brought}");
+    assert!(!brought.contains("周四"), "{brought}");
+    fourth.end_turn()?;
+    fs::write(&sent, "")?;
+    assert!(!rig.glit(&["reflect"], None, &[])?.status.success());
+    assert_eq!(fs::read_to_string(&sent)?, "", "词表坏了不该送出去");
     Ok(())
 }
 

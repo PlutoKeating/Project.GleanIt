@@ -1145,7 +1145,7 @@ fn export_sea(
 ) -> Result<bool> {
     let (spine, conscience, graph, persisted) = parts;
     let mut extra = crate::sea_archive::readable_sea_files(conscience);
-    let own_terms = crate::owner_identity::own_terms(glit_home)
+    let own_terms = crate::owner_identity::own_terms(glit_home)?
         .into_iter()
         .map(|term| term.text)
         .collect();
@@ -2193,6 +2193,10 @@ impl SharedDaemonCore {
                     false,
                 ),
             },
+            IpcRequest::SayItLink { step } => match self.sayit_link(step) {
+                Ok(view) => (IpcResponse::SayItGiving(view), false),
+                Err(err) => ipc_error_response(err),
+            },
             IpcRequest::SayItGiving => match self.sayit_giving() {
                 Ok(view) => (IpcResponse::SayItGiving(view), false),
                 Err(err) => ipc_error_response(err),
@@ -2211,7 +2215,10 @@ impl SharedDaemonCore {
                     false,
                 ),
             },
-            IpcRequest::SeaOverview => (self.sea_overview(), false),
+            IpcRequest::SeaOverview => {
+                self.looked_at();
+                (self.sea_overview(), false)
+            }
             IpcRequest::SeaSelf => (self.sea_self(), false),
             IpcRequest::SeaUser => (self.sea_user(), false),
             IpcRequest::SeaUs => (self.sea_us(), false),
@@ -2227,7 +2234,10 @@ impl SharedDaemonCore {
             IpcRequest::SeaMemory { id } => (self.sea_memory(&id), false),
             IpcRequest::SeaBaseline => (self.sea_baseline(), false),
             IpcRequest::SeaHosts => (self.sea_hosts(), false),
-            IpcRequest::SeaDevices => (self.sea_devices(), false),
+            IpcRequest::SeaDevices => {
+                self.looked_at();
+                (self.sea_devices(), false)
+            }
             IpcRequest::SeaAudit { cursor, limit } => {
                 (self.sea_audit(cursor.as_deref(), limit), false)
             }
@@ -2820,10 +2830,10 @@ impl GleanItDaemon {
                 &shared_core,
                 |core| {
                     if let Err(error) = core.reflect_if_due(false) {
-                        eprintln!("gleanitd reflection: {error}");
+                        eprintln!("gleanitd reflection: {}", error.code());
                     }
                     if let Err(error) = core.explore_if_due(false) {
-                        eprintln!("gleanitd explore: {error}");
+                        eprintln!("gleanitd explore: {}", error.code());
                     }
                 },
             )?);

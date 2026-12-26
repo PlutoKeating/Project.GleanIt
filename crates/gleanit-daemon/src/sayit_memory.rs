@@ -7,8 +7,8 @@ use std::fs;
 use std::path::Path;
 
 use gleanit_ewave::{
-    Authority, Conscience, EwaveSnapshot, MemoryEntry, MemoryKind, Mutability, NodeSnapshot,
-    ProvenanceRecord, SayItSourceKey, SourceDependency,
+    Authority, EwaveSnapshot, MemoryEntry, MemoryKind, Mutability, NodeSnapshot, ProvenanceRecord,
+    SayItSourceKey, SourceDependency,
 };
 use gleanit_types::{GleanItError, Result};
 use serde::{Deserialize, Serialize};
@@ -194,9 +194,14 @@ fn remembered(
     }
 }
 
-/// 在良知上写好这一条；没有要改的返回假。
-fn place(conscience: &mut Conscience, mark: &mut Mark, next: MemoryEntry, erased: bool) -> bool {
-    if let Some(entry) = conscience.memories.iter_mut().find(|m| m.id == next.id) {
+/// 在往事里写好这一条；没有要改的返回假。
+fn place(
+    memories: &mut Vec<MemoryEntry>,
+    mark: &mut Mark,
+    next: MemoryEntry,
+    erased: bool,
+) -> bool {
+    if let Some(entry) = memories.iter_mut().find(|m| m.id == next.id) {
         mark.written = true;
         // 用户改过的那条已经被新的接替，来源再改也不盖回去。
         if entry.invalid_at_ms.is_some() || entry.provenance.written_by != WRITER {
@@ -217,7 +222,7 @@ fn place(conscience: &mut Conscience, mark: &mut Mark, next: MemoryEntry, erased
         return false;
     }
     mark.written = true;
-    conscience.memories.push(next);
+    memories.push(next);
     true
 }
 
@@ -246,9 +251,34 @@ impl DaemonMutableState {
             .any(|(_, gone)| *gone == id);
         let next = remembered(key, id, composed, rev, snapshot_sha256, at_ms);
         let before = self.conscience.clone();
-        if place(&mut self.conscience, mark, next, erased) {
+        if place(&mut self.conscience.memories, mark, next, erased) {
             self.finish_sea_write(glit_home, before, WRITER, "从 SayIt 记下一条", now_ms)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Mark, place, remembered};
+    use gleanit_ewave::SayItSourceKey;
+
+    #[test]
+    fn a_late_older_revision_never_covers_the_newer_one() {
+        let key = SayItSourceKey {
+            user_hash: String::from("u"),
+            slice_id: String::from("p"),
+            session_id: String::from("s"),
+        };
+        let at = |rev: u64, text: &str| {
+            let composed = (String::from("搬家"), String::from(text));
+            remembered(&key, String::from("m"), composed, rev, "sha", 1)
+        };
+        let (mut memories, mut mark) = (Vec::new(), Mark::default());
+        assert!(place(&mut memories, &mut mark, at(5, "春天再搬"), false));
+        assert!(!place(&mut memories, &mut mark, at(4, "下个月搬"), false));
+        assert_eq!(memories[0].content, "春天再搬");
+        assert!(place(&mut memories, &mut mark, at(6, "不搬了"), false));
+        assert_eq!(memories[0].content, "不搬了");
     }
 }

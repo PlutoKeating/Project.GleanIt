@@ -17,11 +17,11 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use gleanit_redact::Redactor;
+use gleanit_redact::{Redactor, has_placeholder};
 
 use gleanit_ewave::{
-    Authority, Conscience, ModelRef, ModelRole, Proposal, ProposalStatus, RecalledMemory,
-    ReflectorAttestation, SignalKind, compute_evidence_hash, search_memories,
+    Authority, Conscience, MemoryEntry, ModelRef, ModelRole, Proposal, ProposalStatus,
+    RecalledMemory, ReflectorAttestation, SignalKind, compute_evidence_hash, search_memories,
 };
 use gleanit_harness::{MANAGED_RUN_ENV, find_host_program, host_search_paths};
 use gleanit_types::{GleanItError, Result};
@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::daemon::{DaemonMutableState, SharedDaemonCore, now_unix_ms};
 use crate::host_connect_dsh::{DshRunner, dsh_runner};
-use crate::leanings::{Leaning, READY_EPISODES, seen_again};
+use crate::leanings::{Leaning, READY_EPISODES, same_subject, seen_again};
 use crate::sea_ops::{About, Note, clean_phrasings};
 use crate::transcript::{ReadMark, TranscriptChunk, read_chunk};
 
@@ -106,6 +106,9 @@ pub(crate) struct ReflectionLedger {
     /// 正在成形的看法：攒够证据之前不算他的核心。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub leanings: Vec<Leaning>,
+    /// 想提起的话与好奇的事各出自哪一段相处；抹除往事时据此一起清掉。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub origins: BTreeMap<String, String>,
     /// 用户在管理页改过他的自述，还没告诉他。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owner_rewrote_about: bool,
@@ -209,6 +212,42 @@ impl ReflectionLedger {
         Ok(out)
     }
 
+    /// 抹除一条往事时，把由它长出来的一起清掉：同一段相处给出的看法证据、说的是同一件事的看法、
+    /// 想提起的话与好奇的事。
+    pub(crate) fn forget(&mut self, erased: &MemoryEntry) {
+        let episodes: BTreeSet<String> = erased
+            .provenance
+            .source_event_ids
+            .iter()
+            .filter_map(|source| {
+                if source.starts_with("ep-") {
+                    return Some(source.clone());
+                }
+                let (host, session) = source.strip_prefix("host:")?.split_once('/')?;
+                Some(format!("ep-{host}-{session}"))
+            })
+            .collect();
+        self.leanings.retain_mut(|leaning| {
+            leaning
+                .episodes
+                .retain(|episode| !episodes.contains(episode));
+            !leaning.episodes.is_empty() && !same_subject(&leaning.statement, &erased.content)
+        });
+        let origins = std::mem::take(&mut self.origins);
+        let from_it = |text: &String| {
+            origins
+                .get(text)
+                .is_some_and(|episode| episodes.contains(episode))
+                || same_subject(text, &erased.content)
+        };
+        self.bring_up = self.bring_up.take().filter(|text| !from_it(text));
+        self.curious.retain(|text| !from_it(text));
+        self.origins = origins
+            .into_iter()
+            .filter(|(_, episode)| !episodes.contains(episode))
+            .collect();
+    }
+
     /// 这段相处该从哪里接着读。
     ///
     /// 旧账本只记「回想过」：Claude Code 的当时读过，从现在的末尾接着读；
@@ -289,7 +328,7 @@ impl ReflectionOutput {
     fn restored(mut self, redactor: &Redactor) -> Self {
         let whole = |text: &mut String| {
             *text = redactor.restore(text);
-            !text.contains('⟦')
+            !has_placeholder(text)
         };
         for items in [&mut self.memories, &mut self.temperament, &mut self.values] {
             items.retain_mut(|item| {
@@ -464,6 +503,14 @@ impl ReflectionHost {
             .ok_or_else(|| host_failed("本机没有找到能用来回想的 Claude Code 或 DeepSeek Harness"))
     }
 
+    /// 开关按哪个 agent 的算：回想的内容送到它那里去。
+    const fn agent(&self) -> &'static str {
+        match self {
+            Self::Claude(_) => "claude-code",
+            Self::Dsh(_) => "dsh",
+        }
+    }
+
     fn program(&self) -> &Path {
         match self {
             Self::Claude(bin) => bin,
@@ -555,18 +602,13 @@ fn run_headless(
         .map_err(|_| host_failed("读取编程工具回答的线程异常退出"))?
         .map_err(|e| host_failed(format!("读不到编程工具的回答: {e}")))?;
     // 额度用完、未登录时宿主也会给出一段 JSON，但标明这是错误。
+    // 它说的原话里可能带着摘录，不记下来。
     let refused = serde_json::from_str::<serde_json::Value>(answer.trim())
-        .ok()
-        .filter(|v| v.get("is_error").and_then(serde_json::Value::as_bool) == Some(true));
-    if let Some(refused) = refused {
-        let why: String = refused
-            .get("result")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("没有说明原因")
-            .chars()
-            .take(160)
-            .collect();
-        return Err(host_failed(format!("编程工具拒绝了这次回想：{why}")));
+        .is_ok_and(|v| v.get("is_error").and_then(serde_json::Value::as_bool) == Some(true));
+    if refused {
+        return Err(host_failed(
+            "编程工具拒绝了这次回想，多半是额度用完或没有登录：在终端里打开它看一眼",
+        ));
     }
     if !status.success() {
         return Err(host_failed(format!("编程工具异常退出（{status}）")));
@@ -836,7 +878,7 @@ impl DaemonMutableState {
     }
 }
 
-/// 送出去之前抹掉身份信息的那几段。返回抹过的核心、看法、往事与摘录。
+/// 送出去之前抹掉身份信息的那几段。先把全部段落里的名字收齐，再逐段抹。返回抹过的摘录。
 fn redact_brief(
     redactor: &mut Redactor,
     core: &mut [String],
@@ -844,6 +886,13 @@ fn redact_brief(
     known: &mut [RecalledMemory],
     excerpt: &str,
 ) -> String {
+    redactor.learn(
+        core.iter()
+            .chain(leanings.iter().map(|(_, statement)| statement))
+            .chain(known.iter().map(|memory| &memory.content))
+            .map(String::as_str)
+            .chain([excerpt]),
+    );
     for line in core {
         *line = redactor.redact(line);
     }
@@ -988,7 +1037,7 @@ impl SharedDaemonCore {
         let mut accepted = 0usize;
         for note in parsed.notes.iter().take(4) {
             let text = redactor.restore(note.text.trim());
-            if text.is_empty() || text.contains('⟦') {
+            if text.is_empty() || has_placeholder(&text) {
                 continue;
             }
             let with_source = if note.source.trim().is_empty() {
@@ -1028,10 +1077,7 @@ impl SharedDaemonCore {
         let guard = self.state.lock().map_err(|_| GleanItError::StorageError {
             detail: String::from("后台程序状态锁中毒"),
         })?;
-        Ok(crate::owner_identity::redactor_for(
-            glit_home,
-            &guard.conscience,
-        ))
+        crate::owner_identity::redactor_for(glit_home, &guard.conscience)
     }
 
     /// 到时候了就回想一轮；`force` 为真时不看在场、间隔与每日上限，只回想一段（供命令与测试使用）。
@@ -1178,7 +1224,14 @@ impl SharedDaemonCore {
                 detail: String::from("后台程序状态锁中毒"),
             })?;
             let conscience: &Conscience = &guard.conscience;
-            let core: Vec<String> = conscience
+            // 替他回想的工具看得到哪几类，这里就只给哪几类；用户说别再提的一条也不给。
+            let access = crate::access::access_of(glit_home, host.agent());
+            let mut seen = access.view_of(conscience);
+            seen.memories.retain(|memory| !memory.muted);
+            if !access.myself {
+                leanings.clear();
+            }
+            let core: Vec<String> = seen
                 .values
                 .iter()
                 .filter(|v| {
@@ -1190,8 +1243,8 @@ impl SharedDaemonCore {
             (
                 crate::host_sessions::agent_name_of(conscience),
                 core,
-                search_memories(conscience, &chunk.text, 12),
-                crate::owner_identity::redactor_for(glit_home, conscience),
+                search_memories(&seen, &chunk.text, 12),
+                crate::owner_identity::redactor_for(glit_home, conscience)?,
             )
         };
         let workdir = glit_home.join("reflection/work");
@@ -1278,13 +1331,22 @@ impl SharedDaemonCore {
                 && recent
                 && let Some(said) = short(&output.bring_up)
             {
+                ledger.origins.insert(said.clone(), episode_id.clone());
                 ledger.bring_up = Some(said);
             }
             if ledger.curious.len() < 20
                 && let Some(topic) = short(&output.curious_about)
             {
+                ledger.origins.insert(topic.clone(), episode_id.clone());
                 ledger.curious.push(topic);
             }
+            let ReflectionLedger {
+                origins,
+                bring_up,
+                curious,
+                ..
+            } = ledger;
+            origins.retain(|text, _| bring_up.as_ref() == Some(text) || curious.contains(text));
         })?;
         Ok(ReflectionReport {
             ran: true,
@@ -1299,7 +1361,78 @@ impl SharedDaemonCore {
 
 #[cfg(test)]
 mod tests {
-    use super::{ReflectionCorrection, ReflectionItem, parse_output};
+    use super::{ReflectionCorrection, ReflectionItem, ReflectionLedger, parse_output};
+    use crate::leanings::seen_again;
+    use crate::sea_ops::{Note, new_entry};
+
+    fn memory(text: &str, source: &str) -> gleanit_ewave::MemoryEntry {
+        let note = Note {
+            text,
+            source,
+            ..Note::default()
+        };
+        new_entry(&note, String::from(text), "owner", 1)
+    }
+
+    #[test]
+    fn a_name_told_in_the_talk_is_hidden_in_everything_sent_along() {
+        let mut redactor = gleanit_redact::Redactor::default();
+        let mut core = vec![String::from("沈书宁忙不过来时我往前站")];
+        let mut leanings = vec![(String::from("l-1"), String::from("对沈书宁直说"))];
+        let mut known = vec![gleanit_ewave::RecalledMemory {
+            id: String::from("m-1"),
+            layer: String::from("MEMORY"),
+            content: String::from("沈书宁的手机是 13705718866"),
+            valid_from_ms: 1,
+            untrusted: false,
+            muted: false,
+            score: 1.0,
+        }];
+        let excerpt = super::redact_brief(
+            &mut redactor,
+            &mut core,
+            &mut leanings,
+            &mut known,
+            "用户：我是沈书宁",
+        );
+        let sent = format!("{core:?}{leanings:?}{}{excerpt}", known[0].content);
+        for private in ["沈书宁", "13705718866"] {
+            assert!(!sent.contains(private), "漏了 {private}: {sent}");
+        }
+    }
+
+    #[test]
+    fn what_grew_from_an_erased_memory_goes_with_it() {
+        let mut ledger = ReflectionLedger::default();
+        for (text, episodes) in [
+            ("先查证再开口", &["ep-codex-a", "ep-codex-b"][..]),
+            ("只在这一段里看到的看法", &["ep-codex-a"]),
+            ("腿伤复查的日子要记牢", &["ep-codex-c"]),
+        ] {
+            for episode in episodes {
+                seen_again(&mut ledger.leanings, None, text, episode, 1);
+            }
+        }
+        ledger.bring_up = Some(String::from("最近还好吗"));
+        ledger.curious = vec![String::from("康复训练怎么排"), String::from("图着色")];
+        for (text, episode) in [
+            ("最近还好吗", "ep-codex-a"),
+            ("康复训练怎么排", "ep-codex-a"),
+            ("图着色", "ep-codex-b"),
+        ] {
+            ledger.origins.insert(text.into(), episode.into());
+        }
+        ledger.forget(&memory("用户的腿伤要复查", "host:codex/a"));
+        let kept: Vec<(&str, usize)> = ledger
+            .leanings
+            .iter()
+            .map(|l| (l.statement.as_str(), l.episodes.len()))
+            .collect();
+        assert_eq!(kept, [("先查证再开口", 1)]);
+        assert_eq!(ledger.bring_up, None);
+        assert_eq!(ledger.curious, ["图着色"]);
+        assert_eq!(ledger.origins.len(), 1);
+    }
 
     #[test]
     fn reflection_correction_parses_and_stays_optional() {

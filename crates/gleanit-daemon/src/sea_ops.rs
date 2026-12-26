@@ -186,7 +186,12 @@ pub(crate) fn clean_phrasings(also: &[String]) -> Vec<String> {
 }
 
 /// 一条新的往事。关于用户的落在 `USER_PREF` 这一层。
-fn new_entry(note: &Note<'_>, content: String, written_by: &str, now_ms: u64) -> MemoryEntry {
+pub(crate) fn new_entry(
+    note: &Note<'_>,
+    content: String,
+    written_by: &str,
+    now_ms: u64,
+) -> MemoryEntry {
     let (authority, mutability) = if note.about == About::User {
         (Authority::UserPref, Mutability::user_pref_default())
     } else {
@@ -718,6 +723,20 @@ impl DaemonMutableState {
         if !self.conscience.memories.iter().any(|m| m.id == id) {
             return Err(invalid(format!("没有找到编号为 {id} 的往事。")));
         }
+        let mut erased = Vec::new();
+        let mut next = Some(String::from(id));
+        while let Some(memory) =
+            next.and_then(|id| self.conscience.memories.iter().find(|m| m.id == id))
+        {
+            next = memory.provenance.supersedes.clone();
+            erased.push(memory.clone());
+        }
+        // 先清由它长出来的：这一步没写成就什么都不抹，再试一次就好。
+        crate::reflection::ReflectionLedger::update(glit_home, |ledger| {
+            for memory in &erased {
+                ledger.forget(memory);
+            }
+        })?;
         let before = self.conscience.clone();
         let mut next = Some(String::from(id));
         while let Some(id) = next {
