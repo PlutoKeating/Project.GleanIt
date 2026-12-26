@@ -270,6 +270,22 @@ impl HomeLock {
         file.try_lock().map_err(|_| denied())?;
         Ok(Self { file })
     }
+
+    /// 家目录被删掉，或者删掉后又有别的后台程序在原处建了新的：手里这把锁已经锁不住那里。
+    fn is_lost(&self, glit_home: &Path) -> bool {
+        match fs::symlink_metadata(glit_home.join("daemon.lock")) {
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            #[cfg(unix)]
+            Ok(there) => {
+                use std::os::unix::fs::MetadataExt;
+                self.file
+                    .metadata()
+                    .is_ok_and(|mine| (mine.dev(), mine.ino()) != (there.dev(), there.ino()))
+            }
+            #[cfg(not(unix))]
+            Ok(_) => false,
+        }
+    }
 }
 
 /// 内存里的主权状态：身份、密钥材料与记忆图快照。
@@ -2379,7 +2395,7 @@ struct DaemonLifetime {
     home: PathBuf,
     scratch: PathBuf,
     cleanup_pending: bool,
-    _home_lock: HomeLock,
+    home_lock: HomeLock,
 }
 impl DaemonLifetime {
     fn cleanup(&mut self) -> Result<()> {
@@ -2516,13 +2532,26 @@ impl DaemonHandle {
         &self.ipc_token
     }
 
+    /// 等到有人叫停。家目录没了就地结束整个进程：再没有东西可守，也没有人找得到它。
+    /// 这时不做收尾：收尾按路径删文件，会删到在原处新建的那一份。
     pub fn wait_until_stopped(&mut self) -> Result<()> {
+        let mut checked = std::time::Instant::now();
         while self
             .ipc_handle
             .as_ref()
             .is_some_and(|ipc| !ipc.is_stopped())
         {
             thread::sleep(Duration::from_millis(25));
+            if checked.elapsed() < Duration::from_secs(1) {
+                continue;
+            }
+            checked = std::time::Instant::now();
+            if let Some(lifetime) = &self.lifetime
+                && lifetime.home_lock.is_lost(&lifetime.home)
+            {
+                eprintln!("gleanitd: 家目录已经不在，后台程序退出");
+                std::process::exit(0);
+            }
         }
         self.shutdown()
     }
@@ -2628,7 +2657,7 @@ impl GleanItDaemon {
             home: config.gleanit_home.clone(),
             scratch: sandbox_scratch_root(agent_id),
             cleanup_pending: true,
-            _home_lock: home_lock,
+            home_lock,
         });
 
         let kernel_sandbox = SandboxManager::new(SandboxConfig::new(&config.gleanit_home));
