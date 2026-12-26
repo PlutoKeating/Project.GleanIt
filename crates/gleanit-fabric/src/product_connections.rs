@@ -16,17 +16,46 @@ pub enum Target {
 }
 
 impl Target {
-    pub const fn origin(self) -> &'static str {
+    pub const fn default_origin(self) -> &'static str {
         match self {
-            Self::SayIt => "https://sayit.plutokeating.beer",
-            Self::JellIt => "https://jellit.plutokeating.beer",
+            Self::SayIt => "https://sayit.causally.xyz",
+            Self::JellIt => "https://jellit.causally.xyz",
         }
     }
+
+    /// 改地址用的环境变量，由启动后台程序的那个环境给出。
+    pub const fn origin_variable(self) -> &'static str {
+        match self {
+            Self::SayIt => "GLEANIT_SAYIT_ORIGIN",
+            Self::JellIt => "GLEANIT_JELLIT_ORIGIN",
+        }
+    }
+
+    /// 实际连的地址。写错的地址直接报错，不悄悄换回默认。
+    pub fn origin(self) -> Result<String, TransportError> {
+        match std::env::var(self.origin_variable()) {
+            Ok(value) => parse_origin(&value),
+            Err(std::env::VarError::NotPresent) => Ok(self.default_origin().into()),
+            Err(_) => Err(TransportError::InvalidInput),
+        }
+    }
+}
+
+/// 只收 https 的源站：带路径、账号、查询串的都不收，产品令牌不会被送到别处。
+fn parse_origin(value: &str) -> Result<String, TransportError> {
+    let url = reqwest::Url::parse(value).map_err(|_| TransportError::InvalidInput)?;
+    let origin = url.origin().ascii_serialization();
+    if url.scheme() != "https" || (value != origin && value != format!("{origin}/")) {
+        return Err(TransportError::InvalidInput);
+    }
+    Ok(origin)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     GleanItStructure,
+    /// 读结构，另可把用户同意的几条交回 SayIt。
+    GleanItStructureContext,
     Behavior,
     Feedback,
 }
@@ -35,6 +64,7 @@ impl Purpose {
     pub const fn name(self) -> &'static str {
         match self {
             Self::GleanItStructure => "gleanit_structure",
+            Self::GleanItStructureContext => "gleanit_structure_context",
             Self::Behavior => "behavior",
             Self::Feedback => "feedback",
         }
@@ -42,6 +72,11 @@ impl Purpose {
     pub const fn scopes(self) -> &'static [&'static str] {
         match self {
             Self::GleanItStructure => &["sayit.cursor.write", "sayit.records.read"],
+            Self::GleanItStructureContext => &[
+                "sayit.context.write",
+                "sayit.cursor.write",
+                "sayit.records.read",
+            ],
             Self::Behavior => &["jellit.behavior.read"],
             Self::Feedback => &["jellit.feedback.write"],
         }
@@ -213,6 +248,7 @@ impl Contract {
         verified_subject: &str,
         agent_id: &str,
         project_ids: Option<Vec<String>>,
+        give_back: bool,
     ) -> Result<Self, TransportError> {
         if verified_subject.is_empty()
             || !safe_id(agent_id)
@@ -230,7 +266,11 @@ impl Contract {
         hash.update(verified_subject.as_bytes());
         Ok(Self {
             target: Target::SayIt,
-            purpose: Purpose::GleanItStructure,
+            purpose: if give_back {
+                Purpose::GleanItStructureContext
+            } else {
+                Purpose::GleanItStructure
+            },
             sayit: Some(SayItContext {
                 subject_hash: gleanit_crypto::hex_encode(&hash.finalize()),
                 agent_id: agent_id.into(),
@@ -239,7 +279,10 @@ impl Contract {
         })
     }
     pub fn jellit(purpose: Purpose) -> Result<Self, TransportError> {
-        if purpose == Purpose::GleanItStructure {
+        if matches!(
+            purpose,
+            Purpose::GleanItStructure | Purpose::GleanItStructureContext
+        ) {
             return Err(TransportError::InvalidInput);
         }
         Ok(Self {
@@ -571,7 +614,7 @@ impl Client {
         access: &AccessToken,
     ) -> Result<ConnectionReply, TransportError> {
         let intent = &op.intent;
-        let origin = intent.contract.target.origin().to_owned();
+        let origin = intent.contract.target.origin()?;
         #[cfg(any(test, feature = "product-test-support"))]
         let origin = self
             .test_origin
@@ -768,10 +811,11 @@ mod tests {
 
     fn contract(purpose: Purpose) -> Contract {
         match purpose {
-            Purpose::GleanItStructure => Contract::sayit(
+            Purpose::GleanItStructure | Purpose::GleanItStructureContext => Contract::sayit(
                 SUBJECT,
                 AGENT,
                 Some(vec!["project-a".into(), "project-b".into()]),
+                purpose == Purpose::GleanItStructureContext,
             )
             .unwrap(),
             _ => Contract::jellit(purpose).unwrap(),
@@ -790,12 +834,20 @@ mod tests {
                 "gleanit_structure",
                 vec!["sayit.cursor.write", "sayit.records.read"],
             ),
+            Purpose::GleanItStructureContext => (
+                "gleanit_structure_context",
+                vec![
+                    "sayit.context.write",
+                    "sayit.cursor.write",
+                    "sayit.records.read",
+                ],
+            ),
             Purpose::Behavior => ("behavior", vec!["jellit.behavior.read"]),
             Purpose::Feedback => ("feedback", vec!["jellit.feedback.write"]),
         };
         let mut value = json!({"connection_id":ID,"generation":generation,"purpose":name,
             "scopes":scopes,"expires_at":now_ms().unwrap()/1000*1000+2_592_000_000_u64,"product_token":PRODUCT});
-        if purpose == Purpose::GleanItStructure {
+        if contract(purpose).target() == Target::SayIt {
             value["agent_id"] = json!(AGENT);
             value["resource_scope"] = json!({"project_ids":["project-a","project-b"]});
             // Independent known vector from producer's two SHA-256 derivations.
@@ -871,12 +923,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn origins_are_the_live_hosts_and_only_https_origins_can_replace_them() {
+        assert_eq!(Target::SayIt.default_origin(), "https://sayit.causally.xyz");
+        assert_eq!(
+            Target::JellIt.default_origin(),
+            "https://jellit.causally.xyz"
+        );
+        for good in ["https://sayit.example", "https://sayit.example:8443/"] {
+            assert_eq!(
+                parse_origin(good).as_deref(),
+                Ok(good.trim_end_matches('/'))
+            );
+        }
+        for bad in [
+            "",
+            "sayit.example",
+            "http://sayit.example",
+            "https://sayit.example/v1",
+            "https://user@sayit.example",
+            "https://sayit.example/?x=1",
+        ] {
+            assert!(parse_origin(bad).is_err(), "{bad}");
+        }
+    }
+
     #[tokio::test]
     async fn product_connections_capture_all_create_contracts_and_replays() {
-        assert_eq!(Target::SayIt.origin(), "https://sayit.plutokeating.beer");
-        assert_eq!(Target::JellIt.origin(), "https://jellit.plutokeating.beer");
         for purpose in [
             Purpose::GleanItStructure,
+            Purpose::GleanItStructureContext,
             Purpose::Behavior,
             Purpose::Feedback,
         ] {
@@ -902,7 +978,7 @@ mod tests {
             assert!(headers.contains(&format!("idempotency-key: {KEY}\r\n")));
             assert!(!headers.lines().next().unwrap().contains(ACCESS));
             let mut expected = json!({"schema_version":"product.connection.v1","purpose":value["purpose"],"scopes":value["scopes"]});
-            if purpose == Purpose::GleanItStructure {
+            if contract(purpose).target() == Target::SayIt {
                 expected["agent_id"] = json!(AGENT);
                 expected["resource_scope"] = json!({"project_ids":["project-a","project-b"]});
             }
@@ -1032,7 +1108,7 @@ mod tests {
                 ("product_token", json!("")),
                 ("product_token", json!("x".repeat(MAX_TOKEN_BYTES + 1))),
             ];
-            if purpose == Purpose::GleanItStructure {
+            if contract(purpose).target() == Target::SayIt {
                 changes.extend([
                     ("agent_id", json!("other")),
                     ("consumer_id", json!("gsi_wrong")),
@@ -1093,7 +1169,7 @@ mod tests {
                     assert!(!formatted.contains(secret));
                 }
             }
-            let gone = if purpose == Purpose::GleanItStructure {
+            let gone = if contract(purpose).target() == Target::SayIt {
                 json!({"error":"connection_gone","message":"Connection gone"})
             } else {
                 json!({"detail":"connection_gone"})
@@ -1202,12 +1278,13 @@ mod tests {
             assert!(ConnectionId::parse(id).is_err());
         }
         assert!(Contract::jellit(Purpose::GleanItStructure).is_err());
+        assert!(Contract::jellit(Purpose::GleanItStructureContext).is_err());
     }
 
     #[tokio::test]
     async fn product_connections_missing_null_scope_is_not_an_explicit_grant() {
         let op = Operation::create(
-            Contract::sayit(SUBJECT, AGENT, None).unwrap(),
+            Contract::sayit(SUBJECT, AGENT, None, false).unwrap(),
             OperationKey::parse(KEY).unwrap(),
         );
         let mut value = fixture(Purpose::GleanItStructure, 1);
@@ -1277,7 +1354,7 @@ mod tests {
             vec!["a".into(), "a".into()],
             vec!["x/y".into()],
         ] {
-            assert!(Contract::sayit(SUBJECT, AGENT, Some(projects)).is_err());
+            assert!(Contract::sayit(SUBJECT, AGENT, Some(projects), false).is_err());
         }
         assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
     }

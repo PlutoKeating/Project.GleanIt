@@ -2,7 +2,6 @@
 use gleanit_types::{GleanItError, Result};
 use sha2::{Digest, Sha256};
 
-const EDGE: &str = "https://jellit.plutokeating.beer/v1/behavior";
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 pub struct BehaviorClient(
@@ -227,6 +226,14 @@ fn failure(reason: &str) -> GleanItError {
     }
 }
 
+fn sensitive(token: &str) -> Result<reqwest::header::HeaderValue> {
+    let value = zeroize::Zeroizing::new(format!("Product {token}"));
+    let mut header = reqwest::header::HeaderValue::from_str(&value)
+        .map_err(|_| failure("invalid credential"))?;
+    header.set_sensitive(true);
+    Ok(header)
+}
+
 pub fn deletion_capability(verified_subject: &str) -> String {
     gleanit_crypto::hex_encode(&Sha256::digest(verified_subject.as_bytes()))
 }
@@ -264,9 +271,14 @@ impl BehaviorClient {
     }
 
     async fn get(&self, path: &str, token: Option<&str>) -> Result<Reply> {
-        let mut request = self.0.get(format!("{EDGE}/{path}"));
+        let edge = crate::product_connections::Target::JellIt
+            .origin()
+            .map_err(|_| failure("地址无效"))?;
+        #[cfg(feature = "product-test-support")]
+        let edge = self.1.map_or(edge, |addr| format!("http://{addr}"));
+        let mut request = self.0.get(format!("{edge}/v1/behavior/{path}"));
         if let Some(token) = token {
-            request = request.bearer_auth(token);
+            request = request.header("authorization", sensitive(token)?);
         }
         // Never format request errors (URL can contain the deletion capability).
         let mut response = request.send().await.map_err(|_| failure("read failed"))?;

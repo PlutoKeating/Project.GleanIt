@@ -1,6 +1,6 @@
 //! SayIt 对外只读接口 v1 的客户端：按修订号增量取记录、上报游标。
 //!
-//! 只读；全部接口里唯一的写是上报游标，不写任何内容。
+//! 写只有两处：上报游标，以及用户同意后把封好的几条交回去（`PUT /v1/context`）。
 
 use gleanit_crypto::hex_encode;
 use gleanit_types::{GleanItError, Result};
@@ -58,6 +58,12 @@ pub enum SayItChange {
     VocabDeleted {
         rev: u64,
         term: String,
+    },
+    /// 用户在 SayIt 里删掉了这边交回去的一条。
+    ContextDeleted {
+        rev: u64,
+        id: String,
+        digest: String,
     },
     #[serde(other)]
     Unknown,
@@ -173,6 +179,24 @@ fn required_projects<'de, D: serde::Deserializer<'de>>(
     Option::<Vec<String>>::deserialize(d)
 }
 
+/// 交回去的一条。`id` 与 `digest` 对方看得到，都不透出内容；`sealed` 是信封。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SayItContextItem {
+    pub id: String,
+    pub digest: String,
+    pub sealed: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct SayItContextReply {
+    pub stored: usize,
+    /// 用户删过、没有收下的编号。
+    pub refused: Vec<String>,
+    /// 用户在 SayIt 里停用了交回来的内容。
+    #[serde(default)]
+    pub paused: bool,
+}
+
 /// Product-only reader. Credentials are opaque and are never exposed by Debug/serde.
 ///
 /// ```compile_fail
@@ -221,7 +245,9 @@ impl SayItClient {
             .map_err(|e| net("客户端初始化", e))?;
         Ok(Self {
             http,
-            base_url: crate::product_connections::Target::SayIt.origin().into(),
+            base_url: crate::product_connections::Target::SayIt
+                .origin()
+                .map_err(|_| net("地址", "invalid"))?,
             authorization,
         })
     }
@@ -352,6 +378,31 @@ impl SayItClient {
             return Err(net("身份核对", raw.status));
         }
         serde_json::from_slice(&raw.body).map_err(|e| net("解析身份", e))
+    }
+
+    /// 把封好的几条整份交回去，空列表即清空。连接的用途要能写回。
+    pub async fn put_context(&self, items: &[SayItContextItem]) -> Result<SayItContextReply> {
+        let resp = self
+            .http
+            .put(format!("{}/v1/context", self.base_url))
+            .header(reqwest::header::AUTHORIZATION, self.authorization.clone())
+            .json(&serde_json::json!({ "items": items }))
+            .send()
+            .await
+            .map_err(|e| net("交回", e))?;
+        let raw = Self::read_bytes(resp, 32 * 1024)
+            .await
+            .map_err(byte_error)?;
+        match raw.status {
+            200 => serde_json::from_slice(&raw.body).map_err(|e| net("解析交回结果", e)),
+            409 if error_code(&raw.body).as_deref() == Some("context_paused") => {
+                Ok(SayItContextReply {
+                    paused: true,
+                    ..SayItContextReply::default()
+                })
+            }
+            status => Err(net("交回", status)),
+        }
     }
 
     /// 已经合并并落盘之后才调用。

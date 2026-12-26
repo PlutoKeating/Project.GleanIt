@@ -69,7 +69,8 @@ token 或 callback 参数。CLI 打开系统浏览器并从隐藏输入接收准
 ## 请求边界
 
 - `Target` 只含 SayIt / JellIt；生产入口只有 `Client::new()`，没有可注入 base URL 或客户端的公开构造器。
-  固定 HTTPS origin 为 `https://sayit.plutokeating.beer` 与 `https://jellit.plutokeating.beer`。
+  默认地址为 `https://sayit.causally.xyz` 与 `https://jellit.causally.xyz`。启动后台程序时可用环境变量
+  `GLEANIT_SAYIT_ORIGIN`、`GLEANIT_JELLIT_ORIGIN` 换成自己部署的；只收 https 的源站，写错直接报错，不换回默认。
 - TLS 使用既有 fabric rustls 配置，按固定域名执行 CA / hostname 验证；没有另设 SPKI / 证书指纹 pin。
   禁止 redirect、自动 retry 与代理环境变量；总请求超时 30 秒。跨 crate 测试注入仅在非默认
   `product-test-support` feature 下存在，构造器严格限制 loopback；发布不得启用该 feature。
