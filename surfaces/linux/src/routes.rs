@@ -77,7 +77,7 @@ pub const PAGES: [PageInfo; 9] = [
         key: PageKey::Hosts,
         slug: "hosts",
         label: "工具",
-        lead: "他住在哪些工具里，每一步通不通。",
+        lead: "他住在哪些工具里，每个能看多少，每一步通不通。",
         sentence: "选一项检查，这里会写明它查的是什么，结果是什么。",
     },
     PageInfo {

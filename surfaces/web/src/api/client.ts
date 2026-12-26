@@ -20,6 +20,7 @@ import type {
   SeaSelf,
   SeaUs,
   SeaUser,
+  StandingView,
 } from "./types.js";
 
 /** 守护进程联系不上：没在运行、握手被拒，或请求没有回来。 */
@@ -73,6 +74,9 @@ export interface SeaApi {
   devices(): Promise<DevicesView>;
   audit(query?: AuditQuery): Promise<AuditPage>;
   privateTerms(): Promise<PrivateTerms>;
+  standing(refresh: boolean): Promise<StandingView>;
+  agentRate(agent: string, score: number, reasons: string[]): Promise<StandingView>;
+  agentRateWithhold(agent: string): Promise<StandingView>;
   entryAdd(about: EntryAbout, text: string): Promise<EntryWrite>;
   selfWrite(about: string): Promise<SeaSelf>;
   /** 拨一个开关；`category` 为空表示看过了、就这样。 */
@@ -173,6 +177,18 @@ export class SeaClient implements SeaApi {
 
   privateTerms(): Promise<PrivateTerms> {
     return this.call("sea_private_terms", null);
+  }
+
+  standing(refresh: boolean): Promise<StandingView> {
+    return this.call("sea_standing", { refresh });
+  }
+
+  agentRate(agent: string, score: number, reasons: string[]): Promise<StandingView> {
+    return this.call("sea_agent_rate", { agent, score, reasons });
+  }
+
+  agentRateWithhold(agent: string): Promise<StandingView> {
+    return this.call("sea_agent_rate_withhold", { agent });
   }
 
   entryAdd(about: EntryAbout, text: string): Promise<EntryWrite> {

@@ -285,9 +285,40 @@ export interface PrivateTerms {
   terms: string[];
 }
 
+/** 各个工具的担保与评分。 */
+export interface StandingView {
+  /** 上一次取评分的时间；没取过为空。 */
+  fetched_ms: number | null;
+  /** 满多少份才公布。 */
+  enough: number;
+  reasons: { id: string; good: boolean; text: string }[];
+  agents: AgentStanding[];
+}
+
+export interface AgentStanding {
+  id: string;
+  name: string;
+  vouched_on: string;
+  why: string[];
+  rated: {
+    total: number;
+    /** 1 分到 5 分各有几份。 */
+    scores: number[];
+    score: number;
+    reasons: { text: string; good: boolean; count: number }[];
+  } | null;
+  mine: {
+    score: number;
+    reasons: string[];
+    send_by_ms: number | null;
+    sent: boolean;
+    problem: string | null;
+  } | null;
+}
+
 export type EntryAbout = "user" | "us" | "world";
 
-/** 十一个读，其余是写。`params: null` 表示这个方法没有参数，请求体不带 `params`。 */
+/** 十二个读，其余是写。`params: null` 表示这个方法没有参数，请求体不带 `params`。 */
 export interface SeaMethods {
   sea_overview: { params: null; result: SeaOverview };
   sea_self: { params: null; result: SeaSelf };
@@ -300,6 +331,9 @@ export interface SeaMethods {
   sea_devices: { params: null; result: DevicesView };
   sea_audit: { params: AuditQuery; result: AuditPage };
   sea_private_terms: { params: null; result: PrivateTerms };
+  sea_standing: { params: { refresh: boolean }; result: StandingView };
+  sea_agent_rate: { params: { agent: string; score: number; reasons: string[] }; result: StandingView };
+  sea_agent_rate_withhold: { params: { agent: string }; result: StandingView };
   sea_entry_add: { params: { about: EntryAbout; text: string }; result: EntryWrite };
   sea_self_write: { params: { about: string }; result: SeaSelf };
   sea_host_access_set: {
@@ -332,9 +366,12 @@ export const SEA_READ_METHODS = [
   "sea_devices",
   "sea_audit",
   "sea_private_terms",
+  "sea_standing",
 ] as const satisfies readonly SeaMethod[];
 
 export const SEA_WRITE_METHODS = [
+  "sea_agent_rate",
+  "sea_agent_rate_withhold",
   "sea_entry_add",
   "sea_self_write",
   "sea_host_access_set",

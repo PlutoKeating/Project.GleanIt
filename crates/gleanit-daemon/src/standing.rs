@@ -42,8 +42,9 @@ struct Vouched {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reason {
     pub id: String,
+    /// 投票时的二进制位；只在后台用，不随接口送出。
     #[serde(skip_serializing, default)]
-    bit: u8,
+    pub bit: u8,
     pub good: bool,
     pub text: String,
 }

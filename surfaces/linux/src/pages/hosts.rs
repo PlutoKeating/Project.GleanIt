@@ -9,6 +9,7 @@ use std::rc::{Rc, Weak};
 use gleanit_daemon::access::{Category, HostAccess, Origin};
 use gleanit_daemon::product_giving::GivingView;
 use gleanit_daemon::sea_governance::{HostCheck, HostView, HostsView};
+use gleanit_daemon::standing::{AgentStanding, MineView, StandingView};
 use gtk::prelude::*;
 use gtk4 as gtk;
 
@@ -16,6 +17,7 @@ use crate::api::ApiError;
 use crate::aside::Provenance;
 use crate::ctx::{Ctx, Page, upgrade};
 use crate::routes::PageKey;
+use crate::timefmt::format_date_time;
 use crate::ui::{
     Fact, Situation, Step, Tone, actions, amber_hint, button_outline, button_text, cell, code_chip,
     command_block, hbox, heading, line, rail, rail_head, section, state_word, text, vbox,
@@ -166,6 +168,88 @@ fn giving_block(name: &str, giving: &GivingView) -> gtk::Box {
     block
 }
 
+/// 五根柱子，从 1 分到 5 分；人数写在读屏文字里。
+fn spread(scores: [u32; 5]) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.set_content_width(94);
+    area.set_content_height(36);
+    area.set_valign(gtk::Align::Center);
+    let words = scores
+        .iter()
+        .enumerate()
+        .map(|(index, count)| format!("{} 分 {count} 份", index + 1))
+        .collect::<Vec<_>>()
+        .join("，");
+    area.update_property(&[gtk::accessible::Property::Label(&words)]);
+    area.set_draw_func(move |area, canvas, _, height| {
+        let ink = area.color();
+        canvas.set_source_rgba(
+            f64::from(ink.red()),
+            f64::from(ink.green()),
+            f64::from(ink.blue()),
+            f64::from(ink.alpha()),
+        );
+        let most = f64::from(scores.iter().copied().max().unwrap_or(1).max(1));
+        let height = f64::from(height);
+        let mut left = 0.0;
+        for count in scores {
+            let tall = (f64::from(count) / most * height).max(2.0);
+            canvas.rectangle(left, height - tall, 14.0, tall);
+            left += 20.0;
+        }
+        let _ = canvas.fill();
+    });
+    area
+}
+
+fn mine_words(mine: &MineView) -> String {
+    let score = format!("你打了 {} 分", mine.score);
+    match (&mine.problem, mine.send_by_ms, mine.sent) {
+        (Some(problem), _, _) => format!("{score}。{problem}"),
+        (None, Some(at), _) => format!("{score}，{} 匿名送出。", format_date_time(at)),
+        (None, None, true) => format!("{score}，已经匿名送出。"),
+        (None, None, false) => format!("{score}，没有送出。"),
+    }
+}
+
+/// 正在给谁打分，选到哪里了。
+#[derive(Clone, Default)]
+struct Draft {
+    agent: String,
+    score: Option<u8>,
+    reasons: Vec<String>,
+    problem: Option<String>,
+}
+
+/// 一排按得下去的按钮。
+fn toggles(names: Vec<(String, String, bool)>, act: Rc<dyn Fn(usize)>) -> gtk::FlowBox {
+    let row = gtk::FlowBox::new();
+    row.set_selection_mode(gtk::SelectionMode::None);
+    row.set_max_children_per_line(7);
+    row.set_column_spacing(8);
+    row.set_row_spacing(8);
+    row.set_halign(gtk::Align::Start);
+    for (index, (name, label, on)) in names.into_iter().enumerate() {
+        let button = button_outline(&label, true);
+        button.set_widget_name(&name);
+        if on {
+            button.add_css_class("is-pressed");
+        }
+        button.update_state(&[gtk::accessible::State::Pressed(if on {
+            gtk::AccessibleTristate::True
+        } else {
+            gtk::AccessibleTristate::False
+        })]);
+        let act = act.clone();
+        button.connect_clicked(move |_| act(index));
+        let child = gtk::FlowBoxChild::new();
+        child.set_focusable(false);
+        child.set_child(Some(&button));
+        row.insert(&child, -1);
+    }
+    row
+}
+
 pub struct HostsPage {
     ctx: Rc<Ctx>,
     frame: Frame,
@@ -173,6 +257,9 @@ pub struct HostsPage {
     failure: RefCell<Option<ApiError>>,
     picked: RefCell<Option<(String, &'static str)>>,
     access_failure: RefCell<Option<(String, String)>>,
+    standing: RefCell<Option<StandingView>>,
+    draft: RefCell<Option<Draft>>,
+    standing_failure: RefCell<Option<String>>,
     me: Weak<HostsPage>,
 }
 
@@ -185,6 +272,9 @@ impl HostsPage {
             failure: RefCell::new(None),
             picked: RefCell::new(None),
             access_failure: RefCell::new(None),
+            standing: RefCell::new(None),
+            draft: RefCell::new(None),
+            standing_failure: RefCell::new(None),
             me: me.clone(),
         })
     }
@@ -328,6 +418,279 @@ impl HostsPage {
             });
     }
 
+    fn edit(&self, draft: Option<Draft>) {
+        *self.draft.borrow_mut() = draft;
+        self.render();
+    }
+
+    /// 信不信得过：满了人数看大家的评分，不满由我们写明凭什么担保；自己也能匿名打一份。
+    fn standing_block(&self, view: &StandingView, agent: &AgentStanding) -> gtk::Box {
+        let block = vbox(8);
+        block.set_widget_name(&format!("standing-{}", agent.id));
+        block.set_margin_top(16);
+        let note = |words: &str| text(words, &["gleanit-section-note"]);
+        match &agent.rated {
+            None => {
+                block.append(&note(&format!(
+                    "评分还不足 {} 份，由我们担保：",
+                    view.enough
+                )));
+                for why in &agent.why {
+                    block.append(&note(why));
+                }
+            }
+            Some(rated) => {
+                let row = hbox(16);
+                row.append(&spread(rated.scores));
+                let words = vbox(4);
+                words.append(&note(&format!(
+                    "{:.1} 分，{} 份匿名评分。",
+                    rated.score, rated.total
+                )));
+                if !rated.reasons.is_empty() {
+                    words.append(&note(
+                        &rated
+                            .reasons
+                            .iter()
+                            .map(|reason| format!("{} {}", reason.text, reason.count))
+                            .collect::<Vec<_>>()
+                            .join(" · "),
+                    ));
+                }
+                row.append(&words);
+                block.append(&row);
+            }
+        }
+        let draft = self
+            .draft
+            .borrow()
+            .clone()
+            .filter(|draft| draft.agent == agent.id);
+        if let Some(draft) = draft {
+            block.append(&self.rate_form(view, agent, &draft));
+            return block;
+        }
+        let row = actions();
+        if let Some(mine) = &agent.mine {
+            row.append(&note(&mine_words(mine)));
+        }
+        let open = button_text(if agent.mine.is_some() {
+            "改"
+        } else {
+            "给它打分"
+        });
+        open.set_widget_name(&format!("rate-{}", agent.id));
+        let weak = self.me.clone();
+        let start = Draft {
+            agent: agent.id.clone(),
+            score: agent.mine.as_ref().map(|mine| mine.score),
+            reasons: agent
+                .mine
+                .as_ref()
+                .map(|mine| mine.reasons.clone())
+                .unwrap_or_default(),
+            problem: None,
+        };
+        open.connect_clicked(move |_| {
+            let start = start.clone();
+            upgrade(&weak, |page| page.edit(Some(start)));
+        });
+        row.append(&self.ctx.guard(open));
+        if agent
+            .mine
+            .as_ref()
+            .is_some_and(|mine| mine.send_by_ms.is_some())
+        {
+            let stop = button_text("不送了");
+            stop.set_widget_name(&format!("rate-withhold-{}", agent.id));
+            let weak = self.me.clone();
+            let id = agent.id.clone();
+            stop.connect_clicked(move |_| {
+                upgrade(&weak, |page| {
+                    let done = page.take_standing("这一份不送了。");
+                    page.ctx.api.agent_rate_withhold(id.clone(), done);
+                });
+            });
+            row.append(&self.ctx.guard(stop));
+        }
+        block.append(&row);
+        block
+    }
+
+    fn rate_form(&self, view: &StandingView, agent: &AgentStanding, draft: &Draft) -> gtk::Box {
+        let form = vbox(8);
+        form.set_widget_name("rate-form");
+        let note = |words: &str| text(words, &["gleanit-section-note"]);
+        form.append(&note("几分"));
+        let (weak, now) = (self.me.clone(), draft.clone());
+        form.append(&toggles(
+            (1..=5_u8)
+                .map(|score| {
+                    (
+                        format!("score-{score}"),
+                        score.to_string(),
+                        draft.score == Some(score),
+                    )
+                })
+                .collect(),
+            Rc::new(move |index| {
+                let mut next = now.clone();
+                next.score = u8::try_from(index + 1).ok();
+                next.problem = None;
+                upgrade(&weak, |page| page.edit(Some(next)));
+            }),
+        ));
+        form.append(&note("凭什么，可以不选"));
+        let (weak, now) = (self.me.clone(), draft.clone());
+        let ids: Vec<String> = view.reasons.iter().map(|r| r.id.clone()).collect();
+        form.append(&toggles(
+            view.reasons
+                .iter()
+                .map(|reason| {
+                    (
+                        format!("reason-{}", reason.id),
+                        reason.text.clone(),
+                        draft.reasons.contains(&reason.id),
+                    )
+                })
+                .collect(),
+            Rc::new(move |index| {
+                let mut next = now.clone();
+                let Some(id) = ids.get(index) else { return };
+                if next.reasons.contains(id) {
+                    next.reasons.retain(|other| other != id);
+                } else {
+                    next.reasons.push(id.clone());
+                }
+                upgrade(&weak, |page| page.edit(Some(next)));
+            }),
+        ));
+        if let Some(score) = draft.score {
+            let picked: String = view
+                .reasons
+                .iter()
+                .filter(|reason| draft.reasons.contains(&reason.id))
+                .map(|reason| reason.text.as_str())
+                .collect::<Vec<_>>()
+                .join("、");
+            let why = if picked.is_empty() {
+                String::new()
+            } else {
+                format!("，{picked}")
+            };
+            let preview = note(&format!(
+                "会送出：{}，{score} 分{why}。先用账号领一张认不出是谁的票，半天之内再不带账号地投出去。",
+                agent.name
+            ));
+            preview.set_widget_name("rate-preview");
+            form.append(&preview);
+        }
+        if let Some(problem) = &draft.problem {
+            form.append(&amber_hint(problem));
+        }
+        let row = actions();
+        let send = button_outline("匿名送出", true);
+        send.set_widget_name("rate-send");
+        let (weak, now) = (self.me.clone(), draft.clone());
+        send.connect_clicked(move |_| {
+            let now = now.clone();
+            upgrade(&weak, |page| page.send_rating(now));
+        });
+        row.append(&self.ctx.guard(send));
+        let cancel = button_text("取消");
+        let weak = self.me.clone();
+        cancel.connect_clicked(move |_| upgrade(&weak, |page| page.edit(None)));
+        row.append(&cancel);
+        form.append(&row);
+        form
+    }
+
+    fn send_rating(&self, draft: Draft) {
+        let Some(score) = draft.score else {
+            self.ctx.alert("先选几分。");
+            self.edit(Some(Draft {
+                problem: Some(String::from("先选几分。")),
+                ..draft
+            }));
+            return;
+        };
+        let weak = self.me.clone();
+        let ctx = self.ctx.clone();
+        self.ctx.api.agent_rate(
+            draft.agent.clone(),
+            score,
+            draft.reasons.clone(),
+            move |result| {
+                ctx.note(&result);
+                upgrade(&weak, |page| match result {
+                    Ok(view) => {
+                        *page.standing.borrow_mut() = Some(view);
+                        page.ctx.say("记下了，晚一点匿名送出。");
+                        page.edit(None);
+                    }
+                    Err(error) => {
+                        let problem = error.describe();
+                        page.ctx.alert(&problem);
+                        page.edit(Some(Draft {
+                            problem: Some(problem),
+                            ..draft
+                        }));
+                    }
+                });
+            },
+        );
+    }
+
+    fn take_standing(
+        &self,
+        said: &'static str,
+    ) -> impl FnOnce(Result<StandingView, ApiError>) + 'static {
+        let (weak, ctx) = (self.me.clone(), self.ctx.clone());
+        move |result| {
+            ctx.note(&result);
+            upgrade(&weak, |page| {
+                *page.standing_failure.borrow_mut() = match result {
+                    Ok(view) => {
+                        *page.standing.borrow_mut() = Some(view);
+                        page.ctx.say(said);
+                        None
+                    }
+                    Err(error) => {
+                        let problem = error.describe();
+                        page.ctx.alert(&problem);
+                        Some(problem)
+                    }
+                };
+                page.render();
+            });
+        }
+    }
+
+    /// 评分只在点的时候去取。
+    fn ratings(&self, view: &StandingView) -> gtk::Box {
+        let block = vbox(8);
+        let row = actions();
+        let refresh = button_outline("取最新的", true);
+        refresh.set_widget_name("ratings-refresh");
+        let weak = self.me.clone();
+        refresh.connect_clicked(move |_| {
+            upgrade(&weak, |page| {
+                let done = page.take_standing("取到了最新的评分。");
+                page.ctx.api.standing(true, done);
+            });
+        });
+        row.append(&self.ctx.guard(refresh));
+        block.append(&row);
+        if let Some(problem) = self.standing_failure.borrow().as_ref() {
+            block.append(&amber_hint(problem));
+        }
+        let fetched = view.fetched_ms.map_or_else(
+            || String::from("还没有取过。"),
+            |at| format!("{} 取的。", format_date_time(at)),
+        );
+        section("大家的评分", true, Some(&fetched), &block)
+    }
+
     fn host_group(&self, host: &HostView) -> gtk::Box {
         let group = vbox(0);
         group.set_widget_name(&format!("host-{}", host.host));
@@ -381,6 +744,11 @@ impl HostsPage {
             note.append(&code_chip("glit connect"));
             note.append(&text("，四项检查会列在这里。", &["gleanit-section-note"]));
             group.append(&note);
+        }
+        if let Some(view) = self.standing.borrow().as_ref()
+            && let Some(agent) = view.agents.iter().find(|agent| agent.id == host.host)
+        {
+            group.append(&self.standing_block(view, agent));
         }
         group
     }
@@ -440,6 +808,9 @@ impl HostsPage {
         }));
         for host in &data.hosts {
             body.append(&self.host_group(host));
+        }
+        if let Some(view) = self.standing.borrow().as_ref() {
+            body.append(&self.ratings(view));
         }
         let doctor = command_block("逐个编程工具查这四项：", "glit doctor");
         body.append(&section(
@@ -505,6 +876,17 @@ impl Page for HostsPage {
     }
 
     fn load(&self) {
+        let weak = self.me.clone();
+        self.ctx.api.standing(false, move |result| {
+            upgrade(&weak, |page| {
+                if let Ok(view) = result
+                    && page.standing.borrow().as_ref() != Some(&view)
+                {
+                    *page.standing.borrow_mut() = Some(view);
+                    page.render();
+                }
+            });
+        });
         let weak = self.me.clone();
         let ctx = self.ctx.clone();
         self.ctx.api.hosts(move |result| {

@@ -2384,6 +2384,17 @@ html[dir="rtl"] .gleanit-rail.is-grid > .gleanit-cell {
   background: var(--gleanit-fill-active);
 }
 
+/* How people rate a host: five bars beside the sentence */
+.gleanit-standing {
+  display: flex;
+  align-items: center;
+  gap: var(--gleanit-space-4);
+  color: var(--gleanit-ink-support);
+}
+.gleanit-standing > svg {
+  flex-shrink: 0;
+}
+
 /* Quiet text button: cancel, back, expand */
 .gleanit-btn-text {
   appearance: none;

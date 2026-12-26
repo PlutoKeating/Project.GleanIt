@@ -9,7 +9,7 @@ GleanIt 的云端元数据与发行 Worker。静态官网、文档与 `/install`
 ## 两阶段部署边界
 
 1. **仅发行**：默认 `wrangler.jsonc` 不声明 D1、DO 或迁移。设备开关缺省或不等于字符串 `1` 时，连账号删除回调在内的元数据路由均不注册。获准后仅绑定私有 `RELEASES`、两个发行 Secret（`RELEASE_PUBLISH_TOKEN`、`RELEASE_PROMOTE_TOKEN`）和下述窄发行 Route。release-kit 的路由只接收桶与这两个令牌，不传入整个 Worker 环境。
-2. **启用设备**：另获批准后，在保留阶段一绑定和路由的同一部署配置上，加入 `wrangler.devices.example.jsonc` 的 D1、`DEVICE_REGISTRY`、DO migration 与 CausallyID 参数，应用 D1 0000–0003，再设置 `DEVICE_METADATA_ENABLED="1"` 并开放已验收的元数据路由。不要把仅设备的示例配置直接覆盖发行配置。发行 token 不代替设备 JWT/scope 或删除事件签名；产品开始持有设备数据后，回滚必须保留删除回路及 DO 命名空间。
+2. **启用设备**：另获批准后，在保留阶段一绑定和路由的同一部署配置上，加入 `wrangler.devices.example.jsonc` 的 D1、`DEVICE_REGISTRY`、DO migration 与 CausallyID 参数，应用 D1 0000–0004，再设置 `DEVICE_METADATA_ENABLED="1"` 并开放已验收的元数据路由。不要把仅设备的示例配置直接覆盖发行配置。发行 token 不代替设备 JWT/scope 或删除事件签名；产品开始持有设备数据后，回滚必须保留删除回路及 DO 命名空间。
 
 ## 边界
 
@@ -47,6 +47,9 @@ GleanIt 云端只保存账号、设备登记、签名名册与会合元数据。
 | GET | `/api/devices` | scope `gleanit.devices.read`；只列本账号活跃设备 |
 | DELETE | `/api/devices/:id` | scope `gleanit.devices.write`；删除本账号设备，跨账号 404 |
 | POST | `/api/devices/:id/revoke` | scope `gleanit.devices.write`；撤销本账号设备，跨账号 404；保留公钥/显示名并写独立撤销指纹 |
+| GET | `/api/standing` | 免登录；当前季各工具的公钥与评分。不足 20 份时不给分布；缓存 5 分钟 |
+| POST | `/api/standing/tickets` | scope `gleanit.devices.write`；`{agent, blinded}`。账号登记满 7 天、每季每个工具一张；同一个盲化值可重取，换一个 409 |
+| POST | `/api/standing/ratings` | 不带账号；`{agent, season, nonce, ticket, score, reasons}`。验票后入账，同一张票只算一次 |
 | GET | `/api/version`、`/api/releases/channels` | release-kit：各平台推荐包（默认 stable，缺平台时补位 preview；`?channel=preview`），完整渠道索引 |
 | GET | `/dl/latest/{linuxx64,linuxarm64}` | release-kit：302 到推荐包（安装器用）；`/dl/choose/:platform` 是给人看的选择页 |
 | GET/HEAD | `/dl/<文件名>`、`/dl/gleanit-<版本>.SHA256SUMS(.sig)` | release-kit：槽内原件，支持 Range 与条件请求；不在任一槽的版本 404 |
@@ -116,11 +119,17 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 | 自定义域 | `gleanit.plutokeating.beer` |
 | CausallyID issuer | `https://id.causally.xyz` |
 | 客户端 ID | `gleanit-runtime`, `gleanit-web` |
-| 迁移 | `0000_meta.sql` 至 `0003_registry_anchors.sql`；DO migration `registry-v1` |
+| 迁移 | `0000_meta.sql` 至 `0004_agent_ratings.sql`；DO migration `registry-v1` |
 
 `DEVICE_REGISTRY` 是每账号一个 SQLite-backed DO，只存公开签名日志、成员公钥索引和短效发现元数据；不存用户 payload。
 
 发行读取仅依赖私有 R2 `RELEASES`，桶布局（`channels.json` 索引、`files/<标签>/` 下的原件、写入端收据）与校验规则见 release-kit 规范 §4–§5：每次读取都按当前索引重新核对对象的 R2 SHA-256；读取失败或不一致为 503，未授权的文件为 404；所有响应禁止共享缓存，包括 Range 与条件请求。不读取用户桶或账号库，不需要 GitHub 或 npm。
+
+### 评分
+
+`STANDING_SEED` 是 64 位小写十六进制的 Worker Secret，各工具各季的盖章密钥由它派生。没有配置时三个评分接口返回 503，其他接口不受影响。换掉它会让还没投出的票失效，已经入账的评分不变。
+
+领票与投票分成两次请求，用 RFC 9497 的盲化盖章连起来：领票时云端看不见票面，投票时认不出领票的账号。`agent_ratings` 表里没有账号、设备或地址。领票记号存在账号自己的 DO 里，注销时一起清除；已经入账的评分对不上任何账号，留在总数里。协议与向量见 [`spec/`](../../spec/README.md)。
 
 ## 还没有做或没有验收的
 
@@ -152,7 +161,7 @@ npm run start:node
 - 一个 `GLEANIT_HOME` 只运行一个实例。目录 0700，数据库 0600；`metadata.sqlite` 使用 WAL、FULL
   同步、5 秒 busy timeout，禁用 SQLite 扩展。`instance.sqlite` 的长期排他锁由操作系统在崩溃后释放，
   不使用 pidfile。数据目录必须在支持 SQLite 文件锁的本地磁盘，不跨主机共享。
-- 原 0000–0003 迁移内容不变，启动按 SHA-256 摘要记录、只执行一次，摘要变化拒绝启动。
+- 已发布的迁移内容不变，启动按 SHA-256 摘要记录、只执行一次，摘要变化拒绝启动。
   `node_kv(owner,key)` 与 `node_alarms` 只承载公开名册和短效发现元数据，不存用户 payload。
 - 普通 SQL、所有账号 registry、alarm 共用一个 FIFO 队列。registry 回调使用专属非排队 db；
   登记和删除分步持久化，不用 Node 外层事务掩盖 D1/DO 跨存储边界。每个 batch/KV transaction/多键 put 原子提交；失败保留此前已提交步骤，串行门不让另一请求插入步骤之间。

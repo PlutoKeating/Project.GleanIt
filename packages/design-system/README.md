@@ -24,12 +24,12 @@ Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964` 是 Git 对象 ID�
   "directory": "Quetzalcoatl design system",
   "commit": "bee7e7bd17dbdf5f2da674034c3d5265c735d0a2",
   "gitTree": "e08476f2e00d3a63790d2c29d8abe52e56b11964",
-  "fileSetSha256": "71be96c40ce96d3b226b1d36a38d803cf1d3ac0c3e1be13e5d56894ee69f5b79",
+  "fileSetSha256": "f959a2739354670c181cb2a315f71e9c3083f3e928a74c1085721c409ce897a3",
   "files": [
     {
       "path": "components/components.css",
-      "bytes": 74777,
-      "sha256": "1cb61a67838f640732e6769d3a50c68d61e8719dab5f9361478eb00038a2593b"
+      "bytes": 75423,
+      "sha256": "e88fc1693d780462b438bb072267f1c1a0fc6e1e8dfc87c215715b2738eb8760"
     },
     {
       "path": "fonts/LICENSE-jetbrains-mono.txt",

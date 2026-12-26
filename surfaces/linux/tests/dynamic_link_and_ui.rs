@@ -38,6 +38,9 @@ use gleanit_daemon::sea_governance::{
     Baseline, Device, DeviceSummary, DevicesView, HostCheck, HostView, HostsView, HubSummary,
     SeaUser,
 };
+use gleanit_daemon::standing::{
+    AgentStanding, CountedReason, MineView, RatedView, Reason, StandingView,
+};
 use gleanit_daemon::{DaemonConfig, GleanItDaemon, IpcClient, IpcRequest, IpcResponse};
 use gleanit_desktop::app::{self, DesktopOptions};
 use gleanit_desktop::config::{DesktopConfig, Theme};
@@ -1832,6 +1835,36 @@ fn contract_hosts(products: bool, origin: Origin) -> HostsView {
     }
 }
 
+fn contract_standing(mine: Option<MineView>) -> StandingView {
+    StandingView {
+        fetched_ms: Some(1_766_700_000_000),
+        enough: 20,
+        reasons: vec![Reason {
+            bit: 0,
+            id: String::from("listens"),
+            good: true,
+            text: String::from("听得进纠正"),
+        }],
+        agents: vec![AgentStanding {
+            id: String::from("opencode"),
+            name: String::from("OpenCode"),
+            vouched_on: String::from("2026-12-26"),
+            why: Vec::new(),
+            rated: Some(RatedView {
+                total: 86,
+                scores: [3, 5, 12, 30, 36],
+                score: 3.9,
+                reasons: vec![CountedReason {
+                    text: String::from("听得进纠正"),
+                    good: true,
+                    count: 31,
+                }],
+            }),
+            mine,
+        }],
+    }
+}
+
 fn contract_devices(revoked: bool) -> DevicesView {
     let this = Device {
         id: String::from("dev-this"),
@@ -1974,6 +2007,18 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
                     Origin::CarriedOver,
                 )))
             }
+            IpcRequest::SeaStanding { .. } => {
+                Some(IpcResponse::SeaStanding(contract_standing(None)))
+            }
+            IpcRequest::SeaAgentRate { score, reasons, .. } => Some(IpcResponse::SeaStanding(
+                contract_standing(Some(MineView {
+                    score,
+                    reasons,
+                    send_by_ms: Some(1_766_800_000_000),
+                    sent: false,
+                    problem: None,
+                })),
+            )),
             IpcRequest::SeaHostAccessSet {
                 category: Some(Category::Products),
                 allowed: false,
@@ -2129,6 +2174,16 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
             text.contains("看不到：SayIt 与 JellIt 来的。") && !text.contains("沿用以前的范围")
         });
 
+    let rating = visible_text(&hosts).contains("3.9 分，86 份匿名评分。")
+        && click_named(&hosts, "rate-opencode")
+        && click_named(&hosts, "score-4")
+        && click_named(&hosts, "reason-listens")
+        && visible_text(&hosts).contains("会送出：OpenCode，4 分，听得进纠正。")
+        && capture("rating") == capture_requested
+        && click_named(&hosts, "rate-send")
+        && app::pump_until(4_000, || visible_text(&hosts).contains("你打了 4 分，"))
+        && find_named(&hosts, "rate-withhold-opencode").is_some();
+
     let theme_button = find_named(&window, "theme-choice")
         .and_then(|widget| widget.downcast::<gtk::CheckButton>().ok());
     let theme_control = theme_button
@@ -2167,6 +2222,7 @@ fn probe_contract(out: &Path, morning: bool) -> serde_json::Value {
         "device_revoke_succeeded": device_revoke_succeeded,
         "host_status": host_status,
         "access_switch": access_switch,
+        "rating": rating,
     })
 }
 
@@ -2793,6 +2849,7 @@ fn required_governance_states_render_and_fail_closed_in_both_themes() {
             "device_revoke_succeeded",
             "host_status",
             "access_switch",
+            "rating",
         ] {
             assert_eq!(
                 report[marker],

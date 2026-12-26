@@ -190,6 +190,41 @@ function excerpt(text, max = 20) {
   return chars.length <= max ? text : `${chars.slice(0, max).join("")}…`;
 }
 
+const STANDING = {
+  fetched_ms: null,
+  enough: 20,
+  reasons: [
+    { id: "listens", good: true, text: "听得进纠正" },
+    { id: "pushy", good: false, text: "老在推着我" },
+  ],
+  agents: [
+    {
+      id: "claude-code",
+      name: "Claude Code",
+      vouched_on: "2026-12-26",
+      why: ["接入代码在 GleanIt 仓库里公开，由我们写、由我们维护。", "插件只调用本机的 glit 命令，不另外联网。"],
+      rated: null,
+      mine: null,
+    },
+    {
+      id: "codex",
+      name: "Codex",
+      vouched_on: "2026-12-26",
+      why: ["接入代码在 GleanIt 仓库里公开，由我们写、由我们维护。"],
+      rated: {
+        total: 86,
+        scores: [3, 5, 12, 30, 36],
+        score: 3.9,
+        reasons: [
+          { text: "听得进纠正", good: true, count: 31 },
+          { text: "老在推着我", good: false, count: 9 },
+        ],
+      },
+      mine: null,
+    },
+  ],
+};
+
 function buildFull(now) {
   const since = now - 213 * DAY;
   const entries = new Map();
@@ -562,6 +597,7 @@ function buildFull(now) {
         },
       },
     ],
+    standing: structuredClone(STANDING),
     thisDevice,
     devices,
     hub: { url: "https://hub.example.invalid", connected: true },
@@ -603,6 +639,7 @@ function buildFresh(now) {
     focus: { self_weight: 0.5, us_weight: 0.5, floor_self: 0.2, floor_locked: true },
     baseline: { directives: [], deployment: DEPLOYMENT },
     hosts: [],
+    standing: structuredClone(STANDING),
     thisDevice,
     devices: [{ ...thisDevice, last_seen_ms: now }],
     hub: { url: null, connected: false },
@@ -809,6 +846,23 @@ const METHODS = {
     const page = state.audit.slice(offset, offset + limit);
     const next = offset + limit < state.audit.length ? String(offset + limit) : null;
     return { items: page.map((item) => ({ ...item })), next_cursor: next };
+  },
+
+  sea_standing(params) {
+    if (params.refresh) state.standing.fetched_ms = Date.now();
+    return structuredClone(state.standing);
+  },
+
+  sea_agent_rate({ agent, score, reasons }) {
+    const found = state.standing.agents.find((item) => item.id === agent);
+    found.mine = { score, reasons, send_by_ms: Date.now() + 6 * HOUR, sent: false, problem: null };
+    return structuredClone(state.standing);
+  },
+
+  sea_agent_rate_withhold({ agent }) {
+    const found = state.standing.agents.find((item) => item.id === agent);
+    if (found.mine) found.mine.send_by_ms = null;
+    return structuredClone(state.standing);
   },
 
   sea_private_terms() {

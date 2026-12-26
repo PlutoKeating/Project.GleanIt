@@ -1,11 +1,13 @@
 // 工具：每个工具先是六个开关（它看得到哪几类、能不能记），再是四格检查——送核心、送往事、收新事、压缩后不丢。
 // 状态都写成字：通的说一句现状，不通的说下一步怎么做。
-import type { AccessCategory, Giving, HostCheck, HostCheckKey, HostView, HostsView as HostsPayload } from "../api/types.js";
+import type { AccessCategory, Giving, HostCheck, HostCheckKey, HostView, HostsView as HostsPayload, StandingView } from "../api/types.js";
 import { viewInfo } from "../shell/routes.js";
 import { byData, cls, h, redraw, uniqueId, type Child } from "../ui/dom.js";
 import { command, stateWord } from "../ui/marks.js";
+import { formatDateTime } from "../ui/format.js";
 import { commandBlock, describeError, situation } from "../ui/situation.js";
 import { BaseView, type ViewContext } from "./base.js";
+import { standingBlock, type RatingDraft } from "./standing.js";
 
 interface CheckInfo {
   key: HostCheckKey;
@@ -38,16 +40,19 @@ interface Picked {
   key: HostCheckKey;
 }
 
-export class HostsView extends BaseView<HostsPayload> {
+export class HostsView extends BaseView<HostsPayload & { standing: StandingView }> {
   #picked: Picked | null = null;
   #failure: { host: string; text: string } | null = null;
+  #draft: RatingDraft | null = null;
+  #refreshProblem: string | null = null;
 
   constructor(ctx: ViewContext) {
     super(ctx, viewInfo("hosts"));
   }
 
-  protected fetch(): Promise<HostsPayload> {
-    return this.ctx.api.hosts();
+  protected async fetch(): Promise<HostsPayload & { standing: StandingView }> {
+    const [hosts, standing] = await Promise.all([this.ctx.api.hosts(), this.ctx.api.standing(false)]);
+    return { ...hosts, standing };
   }
 
   protected render(): void {
@@ -84,7 +89,8 @@ export class HostsView extends BaseView<HostsPayload> {
       failing === 0 ? stateWord("ice", "每一步都通") : stateWord("amber", `${failing} 步不通`),
     );
     redraw(this.body, [
-      ...data.hosts.map((host) => this.#host(host)),
+      ...data.hosts.map((host) => this.#host(host, data.standing)),
+      this.#ratings(data.standing),
       h(
         "section",
         { class: "gleanit-view-section", "data-gleanit-lit": true, "aria-labelledby": "sea-hosts-doctor" },
@@ -107,7 +113,8 @@ export class HostsView extends BaseView<HostsPayload> {
     }));
   }
 
-  #host(host: HostView): HTMLElement {
+  #host(host: HostView, standing: StandingView): HTMLElement {
+    const agent = standing.agents.find((item) => item.id === host.host);
     const headingId = uniqueId("host");
     const state = !host.installed
       ? stateWord("neutral", "未安装")
@@ -152,7 +159,106 @@ export class HostsView extends BaseView<HostsPayload> {
             command("glit connect"),
             "，四项检查会列在这里。",
           ),
+      agent === undefined
+        ? null
+        : standingBlock(
+            {
+              ctx: this.ctx,
+              view: standing,
+              draft: this.#draft,
+              edit: (draft) => {
+                this.#draft = draft;
+                this.render();
+              },
+              send: (draft) => void this.#rate(draft),
+              withhold: (id) => void this.#withhold(id),
+            },
+            agent,
+          ),
     );
+  }
+
+  /** 评分只在点的时候去取。 */
+  #ratings(standing: StandingView): HTMLElement {
+    return h(
+      "section",
+      { class: "gleanit-view-section", "aria-labelledby": "sea-hosts-ratings" },
+      h(
+        "div",
+        { class: "gleanit-view-section-head" },
+        h("h2", { class: "gleanit-view-section-title is-minor", id: "sea-hosts-ratings" }, "大家的评分"),
+        h(
+          "p",
+          { class: "gleanit-view-section-note", "data-role": "ratings-fetched" },
+          standing.fetched_ms === null ? "还没有取过。" : `${formatDateTime(standing.fetched_ms)} 取的。`,
+        ),
+      ),
+      h(
+        "div",
+        { class: "gleanit-actions" },
+        this.ctx.guard(
+          h(
+            "button",
+            {
+              type: "button",
+              class: "gleanit-btn-outline is-compact",
+              "data-action": "ratings-refresh",
+              "data-focus-key": "ratings-refresh",
+              onclick: () => void this.#refresh(),
+            },
+            "取最新的",
+          ),
+        ),
+      ),
+      this.#refreshProblem === null
+        ? null
+        : h("p", { class: "gleanit-field-hint is-amber", "data-role": "ratings-error" }, this.#refreshProblem),
+    );
+  }
+
+  async #refresh(): Promise<void> {
+    try {
+      this.#show(await this.ctx.api.standing(true));
+      this.#refreshProblem = null;
+      this.ctx.say("取到了最新的评分。");
+    } catch (error) {
+      this.#refreshProblem = describeError(error);
+      this.ctx.alert(this.#refreshProblem);
+    }
+    this.render();
+  }
+
+  #show(standing: StandingView): void {
+    if (this.data) this.data = { ...this.data, standing };
+  }
+
+  async #rate(draft: RatingDraft): Promise<void> {
+    if (draft.score === null) {
+      this.#draft = { ...draft, problem: "先选几分。" };
+      this.ctx.alert("先选几分。");
+      this.render();
+      return;
+    }
+    try {
+      this.#show(await this.ctx.api.agentRate(draft.agent, draft.score, draft.reasons));
+      this.#draft = null;
+      this.ctx.say("记下了，晚一点匿名送出。");
+    } catch (error) {
+      const problem = describeError(error);
+      this.#draft = { ...draft, problem };
+      this.ctx.alert(problem);
+    }
+    this.render();
+  }
+
+  async #withhold(agent: string): Promise<void> {
+    try {
+      this.#show(await this.ctx.api.agentRateWithhold(agent));
+      this.ctx.say("这一份不送了。");
+    } catch (error) {
+      this.ctx.alert(describeError(error));
+    }
+    this.render();
   }
 
   /** 会交回去的每一条原文，和还差的那一步。 */
@@ -267,7 +373,8 @@ export class HostsView extends BaseView<HostsPayload> {
     label: string,
   ): Promise<void> {
     try {
-      this.data = await this.ctx.api.hostAccessSet(host.host, category, allowed);
+      const hosts = await this.ctx.api.hostAccessSet(host.host, category, allowed);
+      if (this.data) this.data = { ...this.data, ...hosts };
       this.#failure = null;
       this.ctx.say(
         category === null
