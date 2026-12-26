@@ -32,9 +32,11 @@ GleanIt 的安装包用共用发行工具 `@plutokeating/release-kit`（规范 v
 1. 改 `Cargo.toml` 的 workspace 版本（及 `Cargo.lock` 里的本仓库 crate）、`release.json`、`CHANGELOG.md`，提交，在该提交打标签 `gleanit-<版本>`；`gleanit-api` 有改动时先部署。
 2. `npx release-kit release --dry-run`：不取密钥、不构建，校验配置与声明、运行检查、用一次性密钥演练签名与封存。
 3. `npx release-kit release`：构建两个架构 → 封存并签名清单 → 推送标签 → 存档到 `PlutoKeating/GleanIt-releases` → 上传到 R2 preview。中途失败修好原因后 `npx release-kit github` 或 `npx release-kit r2` 只重跑失败的一步。
-4. `npx release-kit accept`：在与包同架构的一次性 Ubuntu 容器里（arm64 经 binfmt 模拟），以普通用户用线上 `/install` 先装 stable、再装本次，运行 `glit --version` 核对版本，证据写到批次旁。
-5. `npx release-kit promote`：两个平台都有本批次的通过证据才把 preview 晋升 stable，证据附到存档。
-6. `npx release-kit cleanup`：删除退场对象。
+4. 用本次的安装包接上真实的 Claude Code、Codex、OpenCode 与 dsh，各走一遍[规范第 7 节](../spec/README.md)的第 1、3、7 条；不通过的先从担保名册撤下或修好。
+5. `npx release-kit accept`：在与包同架构的一次性 Ubuntu 容器里（arm64 经 binfmt 模拟），以普通用户用线上 `/install` 先装 stable、再装本次，运行 `glit --version` 核对版本，证据写到批次旁。
+6. `npx release-kit promote`：两个平台都有本批次的通过证据才把 preview 晋升 stable，证据附到存档。
+7. **安装包能下载到以后才合并官网。** 官网跟随 `main` 自动上线，文案里写「X.Y.Z 起」的功能要等那一版在 `/dl/latest/` 里拿得到。先合并并发出安装包，确认 `https://gleanit.plutokeating.beer/dl/latest/linuxx64` 跳到新版本，再合并 `website/` 的改动。版本号是 `website/app/i18n/core.ts` 的 `NEXT`，要与发出的一致。
+8. `npx release-kit cleanup`：删除退场对象。
 
 `npx release-kit status` 显示写入端状态与验收情况。提交前的本地门禁见 `AGENTS.md`。
 

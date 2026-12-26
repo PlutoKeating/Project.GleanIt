@@ -14,7 +14,7 @@
 
 ## 发布来源清单
 
-Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964` 是 Git 对象 ID，不是 SHA-256。2026-11-28 的历史导入提交是 `52c6cd5b3e49cf34481a4f807ae0a9dfe65a484b`；发布来源仍是完整的 `bee7e7bd17dbdf5f2da674034c3d5265c735d0a2`。当前 GleanIt 制品明确包含产品例外：`components/components.css`、`styles.css`、`tokens/base.css`、`tokens/colors.css`、`tokens/optics.css` 是治理面扩展，`scripts/theme.js` 与 `tokens/product.css` 是新增产品文件。其余列出的上游文件保持获批字节。2026-12-12 按 eWave 产品家族定稿统一配色、字体与字标，`components/components.css`、`tokens/colors.css`、`tokens/morning.css`、`tokens/optics.css`、`tokens/product.css`、`tokens/typography.css` 随之改动，`fileSetSha256` 与 `SHA256SUMS` 已重算；上游 `tokens/morning.css` 与 `tokens/typography.css` 因此也成为产品例外。2026-12-26 `components/components.css` 加了工具评分的五档条与几处表单间距，摘要随之重算。下面的 `fileSetSha256` 锁定含这些已记录例外的本地发布制品，按排序后的 `path\0sha256\n` 行计算。
+Git tree object ID `e08476f2e00d3a63790d2c29d8abe52e56b11964` 是 Git 对象 ID，不是 SHA-256。2026-11-28 的历史导入提交是 `52c6cd5b3e49cf34481a4f807ae0a9dfe65a484b`；发布来源仍是完整的 `bee7e7bd17dbdf5f2da674034c3d5265c735d0a2`。当前 GleanIt 制品明确包含产品例外：`components/components.css`、`styles.css`、`tokens/base.css`、`tokens/colors.css`、`tokens/optics.css` 是治理面扩展，`scripts/theme.js` 与 `tokens/product.css` 是新增产品文件。其余列出的上游文件保持获批字节。2026-12-12 按 eWave 产品家族定稿统一配色、字体与字标，`components/components.css`、`tokens/colors.css`、`tokens/morning.css`、`tokens/optics.css`、`tokens/product.css`、`tokens/typography.css` 随之改动，`fileSetSha256` 与 `SHA256SUMS` 已重算；上游 `tokens/morning.css` 与 `tokens/typography.css` 因此也成为产品例外。2026-12-26 `components/components.css` 加了工具评分的五档条与几处表单间距，`.gleanit-deflist dd` 加 `position: relative`（开关里看不见的勾选框以它定位，不再把页面撑长），摘要随之重算。下面的 `fileSetSha256` 锁定含这些已记录例外的本地发布制品，按排序后的 `path\0sha256\n` 行计算。
 
 <!-- design-source-v1 -->
 ```json

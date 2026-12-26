@@ -218,8 +218,8 @@ debug 构建设置 `GLEANIT_SYNC_DIAGNOSTIC=stages` 后，把同步阶段、计�
 - `glit bring --undo <批次>` 抹除整批内容。
 - `glit export` 带走，`glit import` 恢复到空目录，见 [PROTOCOL.md](PROTOCOL.md#92-本地导出与恢复)。
 - `glit sayit pull` 从 SayIt 拉取授权范围内的结构，合进图，并让每条记录成为一条往事（`sayit_memory.rs`）。
-- 用 `--give-back` 接上时，`product_giving.rs` 把用户拨开的几类封给他的 SayIt 设备，云端打不开。
-- JellIt 可以管理连接，本版本不拉取数据。
+- 本版本只从 SayIt 读，不往回送。`product_giving.rs` 里有交回的实现，正式版里入口关着。
+- JellIt 还没开放连接；以前建立的可以查看和断开。
   产品连接的字段与失败处理见 [Product connections](contracts/product-connections.md)。
 
 ## 11. 编程工具接入
