@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+// 登录任务拉起它时不弹出终端窗口；输出仍写进交给它的句柄。
+#![cfg_attr(windows, windows_subsystem = "windows")]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 
 //! `gleanitd` — GleanIt 本机后台独占脊柱守护进程可执行入口。

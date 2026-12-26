@@ -971,6 +971,7 @@ fn write_ipc_http_json<W: Write>(stream: &mut W, status: u16, resp: &IpcResponse
 /// 薄客户端本地 IPC 调用器（优先走 POSIX `0600` Unix Domain Socket，回退 `127.0.0.1` 回环 TCP）。
 pub struct IpcClient {
     http_addr: SocketAddr,
+    #[cfg_attr(not(unix), allow(dead_code))]
     unix_socket: Option<PathBuf>,
     ipc_token: String,
     timeout: Duration,

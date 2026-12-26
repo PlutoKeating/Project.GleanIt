@@ -314,13 +314,7 @@ pub(crate) fn dsh_local_state(glit_home: &Path) -> crate::host_connect::ClaudeCo
             profile: connected_profile(glit_home),
         })
     });
-    let on_path = std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|dir| {
-            dir.join("dsh").is_file()
-                || dir.join("dsh.cmd").is_file()
-                || dir.join("dsh.exe").is_file()
-        })
-    });
+    let on_path = gleanit_harness::find_host_program("dsh").is_some();
     crate::host_connect::ClaudeCodeLocalState {
         installed: on_path || connected,
         connected,

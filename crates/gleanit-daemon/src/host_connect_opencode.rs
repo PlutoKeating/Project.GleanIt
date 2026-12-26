@@ -51,7 +51,7 @@ pub fn opencode_config_dir() -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .or_else(|| gleanit_harness::user_home().map(|home| home.join(".config")))
         .map(|base| base.join("opencode"))
 }
 
@@ -140,10 +140,7 @@ pub(crate) fn opencode_local_state(glit_home: &Path) -> crate::host_connect::Cla
                 .map(PathBuf::from)
         });
     let connected = plugin_dir.as_deref().is_some_and(ours);
-    let on_path = std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|dir| dir.join("opencode").is_file())
-    }) || std::env::var_os("HOME")
-        .is_some_and(|home| PathBuf::from(home).join(".opencode/bin/opencode").is_file());
+    let on_path = gleanit_harness::find_host_program("opencode").is_some();
     crate::host_connect::ClaudeCodeLocalState {
         installed: on_path || connected,
         connected,

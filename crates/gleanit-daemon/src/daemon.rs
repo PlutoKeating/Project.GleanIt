@@ -494,6 +494,19 @@ pub(crate) fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// 让一个文件或目录项真正落盘。
+///
+/// Windows 不允许打开目录来刷盘，改名由文件系统日志保证；文件要以可写方式打开才能刷。
+pub(crate) fn sync_path(path: &Path) -> std::io::Result<()> {
+    if cfg!(unix) {
+        return fs::File::open(path)?.sync_all();
+    }
+    if path.is_dir() {
+        return Ok(());
+    }
+    fs::OpenOptions::new().write(true).open(path)?.sync_all()
+}
+
 /// 原子写一个私有文件：先写同目录临时文件、同步到磁盘，再改名覆盖目标。
 ///
 /// 崩溃或写盘失败时目标文件保持旧内容，不会留下被截断的半份。已存在的目录不改权限：
@@ -502,6 +515,7 @@ pub(crate) fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<()>
     use std::io::Write;
 
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+    #[cfg(unix)]
     let parent_created = path.parent().is_some_and(|parent| !parent.exists());
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| GleanItError::StorageError {
@@ -867,13 +881,10 @@ pub(crate) fn write_peer_adopted_identity(
         },
         "身份文件",
     )?;
-    #[cfg(unix)]
     for directory in [home.join("identity"), home.to_path_buf()] {
-        fs::File::open(directory)
-            .and_then(|file| file.sync_all())
-            .map_err(|_| GleanItError::StorageError {
-                detail: "cannot sync adopted identity directory".into(),
-            })?;
+        sync_path(&directory).map_err(|_| GleanItError::StorageError {
+            detail: "cannot sync adopted identity directory".into(),
+        })?;
     }
     Ok(())
 }

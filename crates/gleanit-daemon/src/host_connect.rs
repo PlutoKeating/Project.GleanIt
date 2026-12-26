@@ -552,8 +552,7 @@ pub(crate) fn host_local_state(
             .and_then(Value::as_array)
             .is_some_and(|entries| !entries.is_empty())
     };
-    let on_path = std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(binary).is_file()));
+    let on_path = gleanit_harness::find_host_program(binary).is_some();
     let connected = host_dir.join("connect.json").is_file();
     ClaudeCodeLocalState {
         installed: on_path || connected,

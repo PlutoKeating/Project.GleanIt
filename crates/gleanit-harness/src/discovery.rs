@@ -79,6 +79,15 @@ const USER_PROGRAM_DIRS: &[&str] = &[
     ".cargo/bin",
 ];
 
+/// 用户的主目录：`HOME`，Windows 上没有时用 `USERPROFILE`。
+#[must_use]
+pub fn user_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+}
+
 /// 找宿主程序时要看的目录：先按 `PATH`，再补上用户自己的程序目录。
 ///
 /// 守护进程由登录服务拉起时，`PATH` 里通常没有 `~/.local/bin`，只看 `PATH` 会找不到
@@ -88,10 +97,7 @@ pub fn host_search_paths() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|paths| std::env::split_paths(&paths).collect())
         .unwrap_or_default();
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|home| !home.is_empty())
-        .map(PathBuf::from);
+    let home = user_home();
     let user_dirs = home
         .iter()
         .flat_map(|home| USER_PROGRAM_DIRS.iter().map(|dir| home.join(dir)))
@@ -110,10 +116,7 @@ pub fn host_search_paths() -> Vec<PathBuf> {
 /// 在 [`host_search_paths`] 里找一个宿主程序。
 #[must_use]
 pub fn find_host_program(name: &str) -> Option<PathBuf> {
-    host_search_paths()
-        .into_iter()
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
+    find_executable_in_paths(name, &host_search_paths())
 }
 
 /// 嗅探配置（默认共享并发截止时间 `6ms`，保证全流程严格 `<10ms`）。
@@ -252,9 +255,13 @@ fn is_executable_file(path: &Path) -> bool {
 
 fn find_executable_in_paths(binary_name: &str, search_paths: &[PathBuf]) -> Option<PathBuf> {
     for dir in search_paths {
-        let candidate = dir.join(binary_name);
-        if is_executable_file(&candidate) {
-            return Some(candidate);
+        // Windows 上 npm 会同时放一个没有扩展名的 shell 脚本，系统启动不了它，所以只认带扩展名的。
+        #[cfg(not(windows))]
+        {
+            let candidate = dir.join(binary_name);
+            if is_executable_file(&candidate) {
+                return Some(candidate);
+            }
         }
         #[cfg(windows)]
         {

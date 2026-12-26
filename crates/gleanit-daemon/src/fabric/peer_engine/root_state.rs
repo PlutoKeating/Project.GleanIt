@@ -79,8 +79,7 @@ impl PeerEngine {
                 self.home.join("fabric"),
                 self.home.clone(),
             ] {
-                std::fs::File::open(directory)
-                    .and_then(|file| file.sync_all())
+                crate::daemon::sync_path(&directory)
                     .map_err(|_| invalid("root state directory sync failed"))?;
             }
             Ok(())

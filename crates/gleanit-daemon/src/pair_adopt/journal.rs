@@ -151,7 +151,7 @@ fn io<T>(r: std::io::Result<T>) -> Result<T> {
     r.map_err(|_| invalid("durable filesystem operation failed"))
 }
 fn sync(path: &Path) -> Result<()> {
-    io(io(fs::File::open(path))?.sync_all())
+    io(crate::daemon::sync_path(path))
 }
 fn save(home: &Path, journal: &Journal, device: &DeviceIdentity) -> Result<()> {
     let bytes =

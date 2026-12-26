@@ -219,11 +219,9 @@ pub(crate) fn persist_membership(
             detail: format!("编码 fabric 成员状态失败: {e}"),
         })?;
     crate::daemon::write_private_file_atomic(&glit_home.join(FABRIC_MEMBERSHIP_REL_PATH), &bytes)?;
-    fs::File::open(glit_home.join("fabric"))
-        .and_then(|directory| directory.sync_all())
-        .map_err(|_| GleanItError::StorageError {
-            detail: "sync membership directory failed".into(),
-        })
+    crate::daemon::sync_path(&glit_home.join("fabric")).map_err(|_| GleanItError::StorageError {
+        detail: "sync membership directory failed".into(),
+    })
 }
 
 /// `glit status` 中的 fabric 段落。

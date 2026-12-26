@@ -191,5 +191,5 @@ pub fn codex_home_dir() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
+        .or_else(|| gleanit_harness::user_home().map(|home| home.join(".codex")))
 }
