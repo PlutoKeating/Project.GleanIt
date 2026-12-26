@@ -1,12 +1,13 @@
 #![forbid(unsafe_code)]
 //! GleanIt 安装核心。
 //!
-//! 被两个入口调用：Windows 的 Velopack `Setup.exe` 首启与 dsh 适配包的首启引导。
+//! 被三个入口调用：Windows 安装器、macOS 应用的首次打开与 dsh 适配包的首启引导。
 //! 职责只有四件事：用内置发布公钥验签 `SHA256SUMS`、按镜像顺序下载并逐个核对摘要、
-//! 读写安装回执 `receipt.json`、登记 Windows 自启任务。布局函数给出两个平台的目录约定。
+//! 读写安装回执 `receipt.json`、登记登录自启（Windows `Run` 键、systemd 用户服务、launchd 用户代理）。布局函数给出两个平台的目录约定。
 
 mod autostart;
 mod fetch;
+mod launchd;
 mod layout;
 mod manifest;
 mod receipt;
@@ -16,6 +17,9 @@ use std::fmt;
 
 pub use autostart::{register_logon_task, remove_logon_task};
 pub use fetch::{download_verified, fetch_first_verified};
+pub use launchd::{
+    LAUNCHD_LABEL, install_macos_user_agent, remove_macos_user_agent, write_macos_user_agent,
+};
 pub use layout::{Layout, linux_layout, windows_layout};
 pub use manifest::{Manifest, ManifestEntry, verify_file, verify_manifest, verify_manifest_for};
 pub use receipt::{Entry, Receipt, read_receipt, write_receipt};
@@ -39,7 +43,7 @@ pub enum InstallError {
     Digest { name: String },
     /// 文件系统、网络或外部命令失败。
     Io(String),
-    /// 当前平台不支持该操作（例如非 Windows 上登记计划任务）。
+    /// 当前平台不支持该操作（例如非 Windows 上登记 Windows 自启）。
     Unsupported,
     /// 清单内容格式不合法（签名已通过之后才会报告）。
     Manifest(String),

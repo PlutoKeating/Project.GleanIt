@@ -37,6 +37,8 @@ Commands:
   up          Start local gleanitd daemon and wait until it is ready
   install     Register an unpacked runtime (internal: used by the Windows installer);
               writes install/receipt.json and, on Windows, the logon task
+  uninstall   Undo the sign-in start and every host connection, then stop the daemon; memories stay
+              (Windows and macOS; on Linux use install.sh --uninstall)
   connect     Attach to the hosts on this machine (Claude Code, Codex, OpenCode, DeepSeek Harness);
               --undo detaches cleanly; --profile <p> picks the dsh profile (default web)
   doctor      Check, host by host, that his core, memories and signals get through
@@ -284,7 +286,7 @@ fn launchd_plist_manages(plist: &str, glit_home: &Path) -> bool {
     plist.contains(&want)
 }
 
-const LAUNCHD_LABEL: &str = "beer.plutokeating.gleanit";
+use gleanit_install::LAUNCHD_LABEL;
 
 /// 有管这个家目录的用户服务就让服务起守护进程，返回用的是哪一个；没有或起不来时返回 `None`。
 fn start_user_service(glit_home: &Path) -> Option<&'static str> {
@@ -1288,6 +1290,23 @@ fn run_host_mcp(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// 正在运行的 `glit` 的真实路径，写进各编程工具的配置。
+///
+/// Windows 的规范路径带 `\\?\` 前缀，命令行解释器认不得，去掉它。
+fn own_path() -> Result<PathBuf> {
+    let path = std::env::current_exe()
+        .and_then(fs::canonicalize)
+        .map_err(|e| GleanItError::StorageError {
+            detail: format!("无法确定 glit 自身的路径: {e}"),
+        })?;
+    Ok(
+        match path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+            Some(plain) => PathBuf::from(plain),
+            None => path,
+        },
+    )
+}
+
 /// 找到本机的 Claude Code 并拼出接入所需的全部位置；找不到时返回 `None`。
 fn locate_claude_code_target(glit_home: &Path) -> Result<Option<ClaudeCodeTarget>> {
     // 这是用户主动执行的命令，不在热路径上：给宿主的版本探测留足时间。
@@ -1302,15 +1321,11 @@ fn locate_claude_code_target(glit_home: &Path) -> Result<Option<ClaudeCodeTarget
     else {
         return Ok(None);
     };
-    let glit_bin = std::env::current_exe()
-        .and_then(fs::canonicalize)
-        .map_err(|e| GleanItError::StorageError {
-            detail: format!("无法确定 glit 自身的路径: {e}"),
-        })?;
+    let glit_bin = own_path()?;
     let claude_config_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude")))
+        .or_else(|| gleanit_harness::user_home().map(|home| home.join(".claude")))
         .ok_or_else(|| GleanItError::StorageError {
             detail: String::from("无法确定 Claude Code 的配置目录（缺少 HOME）"),
         })?;
@@ -1336,11 +1351,7 @@ fn locate_codex_target(
     else {
         return Ok(None);
     };
-    let glit_bin = std::env::current_exe()
-        .and_then(fs::canonicalize)
-        .map_err(|e| GleanItError::StorageError {
-            detail: format!("无法确定 glit 自身的路径: {e}"),
-        })?;
+    let glit_bin = own_path()?;
     let Some(codex_home) = gleanit_daemon::host_connect_codex::codex_home_dir() else {
         return Ok(None);
     };
@@ -1366,11 +1377,7 @@ fn locate_opencode_target(
     {
         return Ok(None);
     }
-    let glit_bin = std::env::current_exe()
-        .and_then(fs::canonicalize)
-        .map_err(|e| GleanItError::StorageError {
-            detail: format!("无法确定 glit 自身的路径: {e}"),
-        })?;
+    let glit_bin = own_path()?;
     let Some(config_dir) = gleanit_daemon::host_connect_opencode::opencode_config_dir() else {
         return Ok(None);
     };
@@ -1399,11 +1406,7 @@ fn locate_dsh_target(
         return Ok(None);
     };
     let dsh_bin = agent.binary_path.clone();
-    let glit_bin = std::env::current_exe()
-        .and_then(fs::canonicalize)
-        .map_err(|e| GleanItError::StorageError {
-            detail: format!("无法确定 glit 自身的路径: {e}"),
-        })?;
+    let glit_bin = own_path()?;
     let Some(dsh_home) = gleanit_daemon::host_connect_dsh::dsh_home_dir() else {
         return Ok(None);
     };
@@ -1437,6 +1440,39 @@ fn velopack_hook(args: &[String]) -> Option<VelopackHook> {
         "--veloapp-updated" | "--veloapp-obsolete" => Some(VelopackHook::Ignored),
         _ => None,
     }
+}
+
+/// `glit uninstall`：撤下自启与各编程工具里的接入，停掉后台程序。记忆留在原处。
+fn run_uninstall() -> Result<()> {
+    #[cfg(windows)]
+    {
+        for task in ["GleanIt Daemon", "GleanIt Tray"] {
+            if let Err(err) = gleanit_install::remove_logon_task(task) {
+                eprintln!("删除自启任务失败：{err}");
+            }
+        }
+        let _ = std::process::Command::new("taskkill")
+            .args(["/IM", "gleanit-tray.exe", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME")
+        && let Err(err) = gleanit_install::remove_macos_user_agent(Path::new(&home))
+    {
+        eprintln!("删除登录自启失败：{err}");
+    }
+    if cfg!(target_os = "linux") {
+        return Err(GleanItError::StorageError {
+            detail: String::from("Linux 上用安装脚本卸载：bash install.sh --uninstall"),
+        });
+    }
+    if let Err(err) = run_connect(&[String::from("--undo")]) {
+        eprintln!("撤下编程工具失败：{err}");
+    }
+    run_down(&[])
 }
 
 /// 执行 Velopack 钩子。钩子必须在时限内退出，且不能弹界面，所以：只做登记与接上，
@@ -1509,25 +1545,8 @@ fn run_velopack_hook(hook: VelopackHook) -> Result<()> {
             Ok(())
         }
         VelopackHook::Uninstall => {
-            #[cfg(windows)]
-            {
-                for task in ["GleanIt Daemon", "GleanIt Tray"] {
-                    if let Err(err) = gleanit_install::remove_logon_task(task) {
-                        eprintln!("删除自启任务失败：{err}");
-                    }
-                }
-                let _ = std::process::Command::new("taskkill")
-                    .args(["/IM", "gleanit-tray.exe", "/F"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            }
-            if let Err(err) = run_connect(&[String::from("--undo")]) {
-                eprintln!("撤下编程工具失败：{err}");
-            }
             // 数据目录（海）保留；只停止守护进程。
-            let _ = run_down(&[]);
+            let _ = run_uninstall();
             Ok(())
         }
     }
@@ -1660,11 +1679,7 @@ fn run_install(args: &[String]) -> Result<()> {
         detail: String::from("glit install 需要 --version <版本>"),
     })?;
     let glit_home = resolve_gleanit_home(home);
-    let glit_bin = std::env::current_exe()
-        .and_then(fs::canonicalize)
-        .map_err(|e| GleanItError::StorageError {
-            detail: format!("无法确定 glit 自身的路径: {e}"),
-        })?;
+    let glit_bin = own_path()?;
     let entry = match entry.as_str() {
         "installer" => gleanit_install::Entry::Installer,
         "dsh-bootstrap" => gleanit_install::Entry::DshBootstrap,
@@ -1714,11 +1729,21 @@ fn run_install(args: &[String]) -> Result<()> {
                 detail: e.to_string(),
             })?;
         }
-        #[cfg(all(not(windows), not(target_os = "linux")))]
+        #[cfg(target_os = "macos")]
         {
-            let _ = daemon;
-            let _ = tray;
+            let user_home = std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| {
+                GleanItError::StorageError {
+                    detail: String::from("没有 HOME，无法登记登录自启"),
+                }
+            })?;
+            gleanit_install::install_macos_user_agent(&user_home, &glit_home, &daemon).map_err(
+                |e| GleanItError::StorageError {
+                    detail: e.to_string(),
+                },
+            )?;
         }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        let _ = daemon;
     }
     let receipt = gleanit_install::Receipt {
         version,
@@ -2735,6 +2760,7 @@ fn dispatch_cli(raw_args: Vec<String>) -> Result<()> {
         "delegate" => run_delegate(rest),
         "connect" => run_connect(rest),
         "install" => run_install(rest),
+        "uninstall" => run_uninstall(),
         "doctor" => run_doctor(rest),
         "hook" => run_host_hook(rest),
         "mcp" => run_host_mcp(rest),

@@ -522,3 +522,27 @@ fn linux_units_cover_daemon_and_tray_without_touching_systemctl() {
     assert!(tray_service.contains("[Unit]\nDescription=GleanIt native system tray\nConditionEnvironment=DBUS_SESSION_BUS_ADDRESS"));
     assert!(tray_service.contains("Environment=GLEANIT_HOME="));
 }
+
+/// launchd 用户代理只认它自己的数据目录；路径里的特殊字符不会破坏属性表。
+#[test]
+fn macos_user_agent_runs_the_daemon_for_one_home() {
+    let user = std::env::temp_dir().join(format!("gleanit-launchd-{}", std::process::id()));
+    let home = user.join("a&b <海>");
+    let daemon = Path::new("/Applications/GleanIt.app/Contents/Resources/bin/gleanitd");
+    let path = gleanit_install::write_macos_user_agent(&user, &home, daemon).expect("写属性表");
+    assert_eq!(
+        path,
+        user.join("Library/LaunchAgents/beer.plutokeating.gleanit.plist")
+    );
+    let text = std::fs::read_to_string(&path).expect("读属性表");
+    assert!(text.contains(&format!(
+        "<key>GLEANIT_HOME</key><string>{}/a&amp;b &lt;海&gt;</string>",
+        user.display()
+    )));
+    assert!(text.contains(&format!(
+        "<array><string>{}</string></array>",
+        daemon.display()
+    )));
+    assert!(gleanit_install::write_macos_user_agent(&user, Path::new("/a\nb"), daemon).is_err());
+    std::fs::remove_dir_all(&user).expect("清理");
+}

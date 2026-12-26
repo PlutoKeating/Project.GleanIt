@@ -1,4 +1,4 @@
-//! Linux 的 systemd 用户服务。与 Windows 的计划任务承担同一职责：登录后启动守护进程，
+//! Linux 的 systemd 用户服务。与 Windows 的 `Run` 键承担同一职责：登录后启动守护进程，
 //! 有桌面会话时启动托盘。无 DBus 的无头环境只写 unit，不调用 systemctl。
 
 use std::fs;
