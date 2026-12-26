@@ -8,10 +8,6 @@ export const HTML_LANG: Record<Lang, string> = { zh: "zh-CN", en: "en" };
 
 export const SITE_ORIGIN = "https://gleanit.plutokeating.beer";
 export const GITHUB_URL = "https://github.com/PlutoKeating/Project.GleanIt";
-/** 还没到用户手里的功能从哪一版开始有。新版安装包就位以后才合并官网，见 docs/RELEASE.md。 */
-export const NEXT = "4.3.0";
-/** 匿名反馈的网页。官网自己不提交，也不带别的参数。 */
-export const feedbackUrl = (lang: Lang) => `https://id.causally.xyz/experience?product=gleanit&platform=web&lang=${lang}`;
 export const INSTALL_COMMAND = `curl -fsSL ${SITE_ORIGIN}/install | bash`;
 export const SOURCE_BUILD_COMMAND = `git clone ${GITHUB_URL} && cd Project.GleanIt && cargo build -p gleanit-daemon --release`;
 
@@ -45,7 +41,7 @@ type Chrome = {
   langName: Record<Lang, string>;
   /** 导航栏触发器上的短名：窄屏放不下全称 */
   langShort: string;
-  footer: { license: string; label: string; source: string; feedback: string };
+  footer: { license: string; label: string; source: string };
   copy: { idle: string; done: string };
   docs: {
     sections: { start: string; guide: string; advanced: string; reference: string };
@@ -65,7 +61,7 @@ const zh: Chrome = {
   nav: { label: "主导航", docs: "文档", download: "下载", language: "语言" },
   langName: { zh: "中文", en: "English" },
   langShort: "中文",
-  footer: { license: "MITNC-1.0", label: "页脚", source: "GitHub", feedback: "说说用得怎么样" },
+  footer: { license: "MITNC-1.0", label: "页脚", source: "GitHub" },
   copy: { idle: "复制", done: "已复制" },
   docs: {
     sections: { start: "开始", guide: "使用", advanced: "进阶", reference: "参考" },
@@ -91,7 +87,7 @@ const en: Chrome = {
   nav: { label: "Main navigation", docs: "Docs", download: "Download", language: "Language" },
   langName: { zh: "中文", en: "English" },
   langShort: "EN",
-  footer: { license: "MITNC-1.0", label: "Footer", source: "GitHub", feedback: "Tell us how it feels" },
+  footer: { license: "MITNC-1.0", label: "Footer", source: "GitHub" },
   copy: { idle: "Copy", done: "Copied" },
   docs: {
     sections: { start: "Start", guide: "Use", advanced: "Advanced", reference: "Reference" },

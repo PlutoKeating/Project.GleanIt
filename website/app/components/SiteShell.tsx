@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router";
-import { HTML_LANG, alternatePath, chrome, feedbackUrl, langFromPath, localized } from "~/i18n/core";
+import { HTML_LANG, alternatePath, chrome, langFromPath, localized } from "~/i18n/core";
 import { FOOTER_PAGES, isKnownPath, isReadingPath } from "~/lib/pages";
 import { BrandMark } from "./BrandMark";
 
@@ -56,7 +56,6 @@ function SiteFooter() {
     <footer className="site-footer">
       <nav className="site-frame site-footer-links" aria-label={t.footer.label} lang="en">
         {FOOTER_PAGES.map(({ path, label }) => <Link key={path} to={localized(lang, path)}>{label}</Link>)}
-        <a href={feedbackUrl(lang)} lang={HTML_LANG[lang]}>{t.footer.feedback}</a>
       </nav>
     </footer>
   );

@@ -32,7 +32,7 @@ const zh: DownloadMessages = {
   metaDescription: "选择 GleanIt 版本，在 Linux 上安装，再接入你常用的 AI 工具。稳定版与预览版分别提供安装命令。",
   title: { before: "下载 ", after: "" },
   lead: "在 Linux 上安装 GleanIt。3.0 与 2.3.x 无法互相同步。请升级全部设备，再运行 glit login 并重新配对。",
-  under: ["免费", "x64 与 arm64 自动识别", "先验签，后安装"],
+  under: ["x64 与 arm64 自动识别", "先验签，后安装"],
   steps: {
     title: "从安装到第一条记忆",
     lead: "对话仍在 Claude Code、Codex、OpenCode 等工具里进行。",
@@ -76,7 +76,7 @@ const en: DownloadMessages = {
     "Choose a GleanIt release, install on Linux, then connect your usual AI tool. Stable and preview have separate install commands.",
   title: { before: "Download ", after: "" },
   lead: "Install GleanIt on Linux. Version 3.0 cannot sync with 2.3.x. Upgrade all devices, then run glit login and pair them again.",
-  under: ["Free", "x64 and arm64 detected for you", "verified before it installs"],
+  under: ["x64 and arm64 detected for you", "verified before it installs"],
   steps: {
     title: "From installation to your first memory",
     lead: "Keep chatting in tools such as Claude Code, Codex and OpenCode.",
