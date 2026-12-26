@@ -13,10 +13,12 @@ use gleanit_spine::MaterializedStore;
 use gleanit_types::{DeviceId, GleanItError, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::access::{Category, HostAccess};
 use crate::daemon::{DaemonMutableState, SEA_ACTOR_SYSTEM, SharedDaemonCore, now_unix_ms};
 use crate::host_sessions::agent_name_of;
 use crate::local_ipc::IpcResponse;
-use crate::sea_ops::{SEA_ACTOR_OWNER, SEA_ACTOR_OWNER_EVIDENCE};
+use crate::origin::origin_of;
+use crate::sea_ops::{About, Note, SEA_ACTOR_OWNER, is_about_us, is_about_user};
 
 /// 本人口令的核对记录放在这里（只有派生值与盐）。
 const PASSPHRASE_FILE: &str = "identity/owner_passphrase.json";
@@ -78,6 +80,7 @@ pub struct IdentityItem {
     pub text: String,
     pub layer: String,
     pub since_ms: u64,
+    pub source: MemorySource,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -87,6 +90,7 @@ pub struct CoreValue {
     pub rationale: Option<String>,
     pub since_ms: u64,
     pub evidence_count: usize,
+    pub source: MemorySource,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -94,6 +98,7 @@ pub struct TemperamentItem {
     pub id: String,
     pub statement: String,
     pub since_ms: u64,
+    pub source: MemorySource,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -145,6 +150,7 @@ fn identity_items(blocks: &[gleanit_ewave::IdentityBlock]) -> Vec<IdentityItem> 
             text: block.value.clone(),
             layer: String::from(block.authority.as_str()),
             since_ms: block.provenance.at_ms,
+            source: origin_of(&block.provenance),
         })
         .collect()
 }
@@ -214,7 +220,8 @@ pub struct Preference {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MemorySource {
-    /// `host` / `import` / `sayit` / `explore` / `owner`。
+    /// `owner` / `owner_evidence` / `self` / `host` / `reflection` / `explore` / `sayit` / `jellit` /
+    /// `import` / `system`。
     pub kind: String,
     pub label: String,
 }
@@ -274,6 +281,9 @@ pub struct Focus {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SeaUs {
+    /// 你们之间的约定、共同经历与默契，最近的在前。
+    #[serde(default)]
+    pub moments: Vec<MemoryItem>,
     pub relations: Vec<Relation>,
     pub focus: Focus,
 }
@@ -310,6 +320,8 @@ pub struct HostView {
     pub version: Option<String>,
     pub connected: bool,
     pub checks: Vec<HostCheck>,
+    /// 他在这个工具里看得到哪几类、能不能记。
+    pub access: HostAccess,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -353,7 +365,7 @@ pub struct AuditItem {
     pub at_ms: u64,
     pub kind: String,
     pub summary: String,
-    /// `owner` / `owner_evidence` / `arbiter` / `import` / `system`。
+    /// `owner` / `owner_evidence` / `self` / `arbiter` / `import` / `system`。
     pub actor: String,
     pub entry_id: Option<String>,
 }
@@ -402,59 +414,6 @@ fn by_owner(written_by: &str) -> bool {
     written_by == SEA_ACTOR_OWNER
 }
 
-fn memory_source(entry: &MemoryEntry) -> MemorySource {
-    let written_by = entry.provenance.written_by.as_str();
-    let first_source = entry
-        .provenance
-        .source_event_ids
-        .first()
-        .map(String::as_str)
-        .unwrap_or_default();
-    let (kind, label) = if let Some(rest) = first_source.strip_prefix("import:") {
-        let batch = rest.split(':').next().unwrap_or_default();
-        ("import", format!("你带进来的笔记（批次 {batch}）"))
-    } else if first_source.starts_with("sayit") {
-        ("sayit", String::from("SayIt"))
-    } else if written_by.contains("import") || first_source.starts_with("v1") {
-        ("import", String::from("从 V1 导入"))
-    } else if written_by.contains("explore") {
-        ("explore", String::from("他自己读到的"))
-    } else if let Some(host) = first_source.strip_prefix("host:") {
-        let host = host.split('/').next().unwrap_or(host);
-        if by_owner(written_by) {
-            ("owner", format!("你在 {} 里说的", host_display_name(host)))
-        } else if written_by == SEA_ACTOR_OWNER_EVIDENCE {
-            (
-                "owner_evidence",
-                format!("来自你在 {} 里的原话", host_display_name(host)),
-            )
-        } else {
-            (
-                "host",
-                format!("{} 里的模型记下的", host_display_name(host)),
-            )
-        }
-    } else if by_owner(written_by) {
-        ("owner", String::from("你亲手写的"))
-    } else {
-        ("host", String::from(written_by))
-    };
-    MemorySource {
-        kind: String::from(kind),
-        label,
-    }
-}
-
-fn host_display_name(host: &str) -> &str {
-    match host {
-        "claude-code" => "Claude Code",
-        "opencode" => "OpenCode",
-        "codex" => "Codex",
-        "dsh" => "DeepSeek Harness",
-        other => other,
-    }
-}
-
 fn memory_item(entry: &MemoryEntry) -> MemoryItem {
     MemoryItem {
         id: entry.id.clone(),
@@ -466,12 +425,8 @@ fn memory_item(entry: &MemoryEntry) -> MemoryItem {
         muted: entry.muted,
         untrusted: entry.untrusted,
         by_owner: by_owner(&entry.provenance.written_by),
-        source: memory_source(entry),
+        source: origin_of(&entry.provenance),
     }
-}
-
-fn is_about_user(entry: &MemoryEntry) -> bool {
-    entry.authority == Authority::UserPref || entry.about.iter().any(|a| a == "user")
 }
 
 fn directive_view(directive: &ProtectedDirective) -> Directive {
@@ -516,7 +471,14 @@ fn focus_of(conscience: &Conscience) -> Focus {
 }
 
 fn us_of(conscience: &Conscience) -> SeaUs {
+    let mut moments: Vec<&MemoryEntry> = conscience
+        .memories
+        .iter()
+        .filter(|memory| memory.invalid_at_ms.is_none() && is_about_us(memory))
+        .collect();
+    moments.sort_by_key(|memory| std::cmp::Reverse(memory.valid_from_ms));
     SeaUs {
+        moments: moments.into_iter().map(memory_item).collect(),
         relations: conscience
             .relationships
             .iter()
@@ -660,6 +622,7 @@ impl DaemonMutableState {
                     rationale: value.rationale.clone(),
                     since_ms: value.valid_from_ms,
                     evidence_count: value.provenance.source_event_ids.len(),
+                    source: origin_of(&value.provenance),
                 })
                 .collect(),
             temperament: active_values
@@ -668,6 +631,7 @@ impl DaemonMutableState {
                     id: value.id.clone(),
                     statement: value.statement.clone(),
                     since_ms: value.valid_from_ms,
+                    source: origin_of(&value.provenance),
                 })
                 .collect(),
             changes: conscience
@@ -787,11 +751,7 @@ impl DaemonMutableState {
             let Ok(current) = serde_json::from_value::<MemoryEntry>(version.value) else {
                 continue;
             };
-            let by = if version.actor == SEA_ACTOR_OWNER {
-                String::from("你")
-            } else {
-                version.actor.clone()
-            };
+            let by = version.actor.clone();
             let action = match &previous {
                 None => Some(if current.provenance.supersedes.is_some() {
                     "corrected"
@@ -850,7 +810,9 @@ impl DaemonMutableState {
                     kind: change_kind(&change),
                     summary: change.summary.clone(),
                     actor: match change.actor.as_str() {
-                        "owner" | "owner_evidence" | "arbiter" | "import" => change.actor.clone(),
+                        "owner" | "owner_evidence" | "self" | "arbiter" | "import" => {
+                            change.actor.clone()
+                        }
                         _ => String::from(SEA_ACTOR_SYSTEM),
                     },
                     entry_id: single_entry_of(&change),
@@ -1237,8 +1199,9 @@ impl SharedDaemonCore {
                         "压缩之后核心会丢：在终端运行 glit connect",
                     ),
                 ],
+                access: crate::access::access_of(home, host),
             };
-        vec![
+        let mut views = vec![
             view(
                 crate::host_hook::HOST_CLAUDE_CODE,
                 "Claude Code",
@@ -1264,7 +1227,92 @@ impl SharedDaemonCore {
                 "DeepSeek Harness",
                 crate::host_connect_dsh::dsh_local_state(home),
             ),
-        ]
+        ];
+        // 自己连上来的工具：没有接入状态可查，但开关一样归你。
+        views.extend(
+            crate::access::other_hosts(home)
+                .into_iter()
+                .map(|host| HostView {
+                    name: host.clone(),
+                    installed: true,
+                    version: None,
+                    connected: true,
+                    checks: Vec::new(),
+                    access: crate::access::access_of(home, &host),
+                    host,
+                }),
+        );
+        views
+    }
+
+    /// 你拨一个工具的开关；`category` 不给时表示看过了、就这样。
+    pub(crate) fn sea_host_access_set(
+        &self,
+        host: &str,
+        change: Option<(Category, bool)>,
+    ) -> IpcResponse {
+        match crate::access::change_access(&self.config.gleanit_home, host, change) {
+            Ok(_) => IpcResponse::SeaHostAccessSet(HostsView {
+                hosts: self.sea_host_views(),
+            }),
+            Err(err) => from_error(&err),
+        }
+    }
+
+    /// 你在管理页里亲手写下一条：关于你、你们之间，或者别的往事。
+    pub(crate) fn sea_entry_add(&self, about: &str, text: &str) -> IpcResponse {
+        let home = self.config.gleanit_home.clone();
+        let note = Note {
+            text,
+            about: About::parse(Some(about)),
+            source: "governance",
+            ..Note::default()
+        };
+        match self.with_state(|state| state.owner_remember(&home, &note, now_unix_ms())) {
+            Some(Ok(entry)) => IpcResponse::SeaEntryAdd(EntryWrite {
+                audit_seq: entry.audit_seq.unwrap_or_default(),
+                id: entry.id,
+            }),
+            Some(Err(err)) => from_error(&err),
+            None => error("STORAGE_ERROR", BUSY),
+        }
+    }
+
+    /// 你改他的自述。改动记在你名下，他下一次见面就会知道。
+    pub(crate) fn sea_self_write(&self, about: &str) -> IpcResponse {
+        let home = self.config.gleanit_home.clone();
+        match self.with_state(|state| {
+            state.owner_rewrite_about(&home, about, now_unix_ms())?;
+            crate::reflection::ReflectionLedger::update(&home, |ledger| {
+                ledger.owner_rewrote_about = true;
+            })
+        }) {
+            Some(Ok(())) => match self.sea_self() {
+                IpcResponse::SeaSelf(view) => IpcResponse::SeaSelfWrite(view),
+                other => other,
+            },
+            Some(Err(err)) => from_error(&err),
+            None => error("STORAGE_ERROR", BUSY),
+        }
+    }
+
+    /// 送往云端模型前会抹掉的、你自己加的词。
+    pub(crate) fn sea_private_terms(&self) -> IpcResponse {
+        IpcResponse::SeaPrivateTerms {
+            terms: crate::owner_identity::own_terms(&self.config.gleanit_home)
+                .into_iter()
+                .map(|term| term.text)
+                .collect(),
+        }
+    }
+
+    pub(crate) fn sea_private_term_set(&self, text: &str, keep: bool) -> IpcResponse {
+        match crate::owner_identity::change_own_terms(&self.config.gleanit_home, text, keep) {
+            Ok(terms) => IpcResponse::SeaPrivateTermSet {
+                terms: terms.into_iter().map(|term| term.text).collect(),
+            },
+            Err(err) => from_error(&err),
+        }
     }
 
     fn root_needs_passphrase(&self) -> bool {

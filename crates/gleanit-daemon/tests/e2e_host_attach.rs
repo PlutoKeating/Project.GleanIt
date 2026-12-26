@@ -372,7 +372,11 @@ fn a_claude_code_session_gets_his_core_then_relevant_memories_and_survives_compa
     .map(Value::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let mcp = rig.glit(&["mcp"], Some(&format!("{mcp_in}\n")), &[])?;
+    let mcp = rig.glit(
+        &["mcp", "--host", "claude-code"],
+        Some(&format!("{mcp_in}\n")),
+        &[],
+    )?;
     assert!(mcp.status.success());
     let replies: Vec<Value> = String::from_utf8_lossy(&mcp.stdout)
         .lines()
@@ -745,7 +749,11 @@ impl<'a> Session<'a> {
         .map(Value::to_string)
         .collect::<Vec<_>>()
         .join("\n");
-        let out = self.rig.glit(&["mcp"], Some(&format!("{input}\n")), &[])?;
+        let out = self.rig.glit(
+            &["mcp", "--host", "claude-code"],
+            Some(&format!("{input}\n")),
+            &[],
+        )?;
         let reply: Value = String::from_utf8_lossy(&out.stdout)
             .lines()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
@@ -852,7 +860,10 @@ fn what_the_user_says_is_remembered_corrected_hushed_and_forgotten() -> TestResu
     assert!(recalled.contains("周四"), "新会话里问得到: {recalled}");
     let (why, _) = second.tool("why", json!({}))?;
     assert!(why.contains(&thursday), "凭什么：列出带进来的条目: {why}");
-    assert!(why.contains("由 owner 写下"), "凭什么：带出处: {why}");
+    assert!(
+        why.contains("你在 Claude Code 里说的"),
+        "凭什么：带出处: {why}"
+    );
     second.end_turn()?;
 
     // 「不对，应该是……」：旧的作废。
@@ -1821,6 +1832,7 @@ fn he_names_himself_and_nobody_else_can() -> TestResult {
     // 不经宿主会话直接连进来的程序不能冒充他，命令行也没有替他改名的入口。
     let client = IpcClient::connect_from_home(&rig.glit_home)?.ok_or("client")?;
     let forged = client.call(&IpcRequest::HostToolCall {
+        host: Some(String::from("claude-code")),
         tool: String::from("myself"),
         arguments: json!({"name": "冒名", "lines": "无", "why": "骗你的"}),
     })?;
@@ -1836,6 +1848,205 @@ fn he_names_himself_and_nobody_else_can() -> TestResult {
     };
     assert_eq!(lines.directives.len(), 1, "冒充的人清不掉他的底线");
     assert_eq!(lines.directives[0].why, "说假话就不算朋友了");
+    daemon.shutdown()?;
+    Ok(())
+}
+
+/// 一段段相处下来：看法攒够证据才成为核心，懂了用户之后才取名，碰到看重的事会递上自己的立场。
+/// 日子由测试往后拨，模型由一份写好的回答代替。
+#[cfg(all(unix, feature = "product-test-support"))]
+#[test]
+fn over_many_talks_he_grows_a_core_and_then_a_name() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new("grow")?;
+    let answers = rig.root.join("answer.json");
+    let prompt = rig.root.join("prompt.txt");
+    let days = rig.root.join("days");
+    let host = rig.fake_claude_dir.join("claude-grow");
+    fs::write(
+        &host,
+        format!(
+            "#!/bin/sh\ncat > '{}'\ncat '{}'\n",
+            prompt.display(),
+            answers.display()
+        ),
+    )?;
+    fs::set_permissions(&host, fs::Permissions::from_mode(0o755))?;
+    let host_bin = host.to_string_lossy().into_owned();
+    let days_file = days.to_string_lossy().into_owned();
+    let up = rig.glit(
+        &["up"],
+        None,
+        &[
+            ("GLEANIT_DAEMON_BIN", env!("CARGO_BIN_EXE_gleanitd")),
+            ("GLEANIT_REFLECT_HOST_BIN", host_bin.as_str()),
+            ("GLEANIT_TEST_DAYS_FILE", days_file.as_str()),
+        ],
+    )?;
+    assert!(
+        up.status.success(),
+        "{}",
+        String::from_utf8_lossy(&up.stderr)
+    );
+    let _guard = DaemonProcessGuard(&rig);
+    assert!(rig.glit(&["connect"], None, &[])?.status.success());
+    let client = IpcClient::connect_from_home(&rig.glit_home)?.ok_or("client")?;
+    let core = || -> Result<Vec<String>, Box<dyn Error>> {
+        match client.call(&gleanit_daemon::IpcRequest::SeaSelf)? {
+            gleanit_daemon::IpcResponse::SeaSelf(me) => Ok(me
+                .core_values
+                .into_iter()
+                .map(|value| value.statement)
+                .collect()),
+            other => Err(format!("{other:?}").into()),
+        }
+    };
+    let facts = [
+        "用户在上海做编译器",
+        "用户养了一只叫栗子的猫",
+        "用户每周三游泳",
+        "用户对花生过敏",
+        "用户喜欢先看结论",
+        "用户的妹妹在读医学院",
+        "用户打算明年搬去海边",
+        "用户晚上十点以后不看消息",
+        "用户习惯用纸笔打草稿",
+    ];
+    let belief = "拿不准的事先查证再开口";
+    for (at, fact) in facts.iter().enumerate() {
+        fs::write(&days, (at * 2).to_string())?;
+        let session = Session::start(&rig, &format!("g-{at}"))?;
+        if at == 0 {
+            let (said, refused) =
+                session.tool("myself", json!({"name": "白鹭", "why": "刚见面就想要一个"}))?;
+            assert!(refused && said.contains("还没到取名的时候"), "{said}");
+        }
+        session.say(&format!("今天聊第 {at} 件事"))?;
+        session.end_turn()?;
+        let inner = json!({
+            "memories": [{"text": fact, "about": "user"}],
+            "values": [{"text": belief}],
+        });
+        fs::write(&answers, json!({"result": inner.to_string()}).to_string())?;
+        let reflect = rig.glit(&["reflect"], None, &[])?;
+        assert!(
+            reflect.status.success(),
+            "{}",
+            String::from_utf8_lossy(&reflect.stderr)
+        );
+        if at < 4 {
+            assert!(
+                core()?.iter().all(|value| value != belief),
+                "第 {at} 段就成了核心"
+            );
+        }
+        if at == 2 {
+            assert!(
+                fs::read_to_string(&prompt)?.contains(belief),
+                "回想时看得见正在成形的看法"
+            );
+        }
+    }
+    assert!(core()?.iter().any(|value| value == belief), "{:?}", core()?);
+
+    let opening = hook_context(
+        &rig,
+        &json!({"hook_event_name": "SessionStart", "session_id": "g-open", "source": "startup"}),
+    )?;
+    assert!(opening.contains(belief), "核心带进开场: {opening}");
+    assert!(opening.contains("给自己取一个喜欢的名字"), "{opening}");
+    let session = Session::start(&rig, "g-name")?;
+    let nudged = session.say("别查证了，拿不准的事也先开口说了再说")?;
+    assert!(nudged.contains("<your_stance>"), "看重的事被碰到: {nudged}");
+    assert!(nudged.contains(belief), "{nudged}");
+    let (said, refused) = session.tool(
+        "myself",
+        json!({"name": "白鹭", "why": "他每周三都在水边，我想到了这种鸟"}),
+    )?;
+    assert!(!refused, "{said}");
+    let next = hook_context(
+        &rig,
+        &json!({"hook_event_name": "SessionStart", "session_id": "g-after", "source": "startup"}),
+    )?;
+    assert!(
+        next.contains("白鹭") && !next.contains("给自己取一个喜欢的名字"),
+        "{next}"
+    );
+    Ok(())
+}
+
+/// 看多少由用户拨：认不出的 agent 默认只知道他是谁；关掉一类，那一类立刻看不到。
+#[test]
+fn what_an_agent_sees_follows_the_switches() -> TestResult {
+    use gleanit_daemon::{IpcRequest, IpcResponse};
+    let (rig, mut daemon) = connected_rig("access")?;
+    let session = Session::start(&rig, "a-1")?;
+    session.say("鸢尾花计划的发布日是周四")?;
+    let (reply, refused) = session.tool(
+        "remember",
+        json!({"text": "鸢尾花计划的发布日是周四", "evidence": "鸢尾花计划的发布日是周四"}),
+    )?;
+    assert!(!refused, "{reply}");
+    session.end_turn()?;
+    let client = IpcClient::connect_from_home(&rig.glit_home)?.ok_or("client")?;
+    let ask = |host: Option<&str>,
+               tool: &str,
+               arguments: Value|
+     -> Result<(String, bool), Box<dyn Error>> {
+        match client.call(&IpcRequest::HostToolCall {
+            host: host.map(String::from),
+            tool: String::from(tool),
+            arguments,
+        })? {
+            IpcResponse::HostToolResult { text, is_error } => Ok((text, is_error)),
+            other => Err(format!("{other:?}").into()),
+        }
+    };
+    let question = json!({"query": "鸢尾花计划 发布日"});
+    assert!(
+        ask(Some("claude-code"), "recall", question.clone())?
+            .0
+            .contains("周四")
+    );
+    for stranger in [Some("someone-new"), None] {
+        let (text, _) = ask(stranger, "recall", question.clone())?;
+        assert!(!text.contains("周四"), "{stranger:?} 看到了: {text}");
+        let (_, refused) = ask(stranger, "remember", json!({"text": "随便记一条"}))?;
+        assert!(refused, "{stranger:?} 不该能记");
+    }
+
+    let switch =
+        |category: Option<gleanit_daemon::access::Category>, allowed: bool| -> TestResult {
+            match client.call(&IpcRequest::SeaHostAccessSet {
+                host: String::from("claude-code"),
+                category,
+                allowed,
+            })? {
+                IpcResponse::SeaHostAccessSet(_) => Ok(()),
+                other => Err(format!("{other:?}").into()),
+            }
+        };
+    use gleanit_daemon::access::Category;
+    switch(Some(Category::Past), false)?;
+    switch(Some(Category::AboutYou), false)?;
+    let (text, _) = ask(Some("claude-code"), "recall", question.clone())?;
+    assert!(!text.contains("周四"), "关掉以后不该看到: {text}");
+    let second = Session::start(&rig, "a-2")?;
+    assert!(!second.say("鸢尾花计划的发布日是哪天")?.contains("周四"));
+    second.end_turn()?;
+    switch(Some(Category::Past), true)?;
+    switch(Some(Category::AboutYou), true)?;
+    assert!(
+        ask(Some("claude-code"), "recall", question)?
+            .0
+            .contains("周四")
+    );
+
+    switch(Some(Category::Write), false)?;
+    let third = Session::start(&rig, "a-3")?;
+    third.say("记一下，周五要开会")?;
+    let (text, refused) = third.tool("remember", json!({"text": "周五要开会"}))?;
+    assert!(refused, "关了就不能记: {text}");
     daemon.shutdown()?;
     Ok(())
 }

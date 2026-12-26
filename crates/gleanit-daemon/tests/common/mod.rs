@@ -29,6 +29,7 @@ pub fn write_myself(
         arguments: arguments.clone(),
     })?;
     match client.call(&IpcRequest::HostToolCall {
+        host: Some(String::from("claude-code")),
         tool: String::from("myself"),
         arguments,
     })? {

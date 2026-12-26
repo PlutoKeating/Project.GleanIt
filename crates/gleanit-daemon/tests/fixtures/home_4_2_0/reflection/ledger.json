@@ -1,0 +1,23 @@
+{
+  "progress": {
+    "ep-claude-code-s-1": {
+      "offset": 103,
+      "off_record": false
+    }
+  },
+  "failures": {},
+  "last_ok_ms": 1798263208842,
+  "last_error": null,
+  "spent_day": 20813,
+  "spent_chunks": 1,
+  "transcripts": {
+    "ep-claude-code-s-1": "/tmp/gleanit-old-fixture/root/t.jsonl"
+  },
+  "last_run_ms": 1798263208842,
+  "bring_up": "变更说明写完了吗",
+  "last_brought_up_ms": 0,
+  "quiet": false,
+  "curious": [],
+  "last_explore_ms": 0,
+  "quiet_hours": null
+}

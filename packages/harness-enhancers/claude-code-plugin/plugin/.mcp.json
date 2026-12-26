@@ -2,7 +2,7 @@
   "mcpServers": {
     "gleanit": {
       "command": "{{GLIT_BIN_RAW}}",
-      "args": ["mcp"]
+      "args": ["mcp", "--host", "claude-code"]
     }
   }
 }

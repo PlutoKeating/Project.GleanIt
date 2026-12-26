@@ -63,10 +63,25 @@ fn resolve_gleanit_home_with(
 }
 
 pub(crate) fn now_unix_ms() -> u64 {
-    SystemTime::now()
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-        .unwrap_or(1_795_400_000_000)
+        .unwrap_or(1_795_400_000_000);
+    now.saturating_add(test_days_ahead() * 24 * 60 * 60 * 1_000)
+}
+
+/// 测试里把日子往后拨：`GLEANIT_TEST_DAYS_FILE` 指向一个写着天数的文件。
+#[cfg(feature = "product-test-support")]
+fn test_days_ahead() -> u64 {
+    std::env::var_os("GLEANIT_TEST_DAYS_FILE")
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|days| days.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+#[cfg(not(feature = "product-test-support"))]
+const fn test_days_ahead() -> u64 {
+    0
 }
 
 /// 「宿主没有可用凭据」的唯一错误出口：受管运行直接复用本机宿主已有的登录，
@@ -2176,6 +2191,20 @@ impl SharedDaemonCore {
             IpcRequest::SeaEntryUpdate { id, text } => (self.sea_entry_update(&id, &text), false),
             IpcRequest::SeaEntryMute { id, muted } => (self.sea_entry_mute(&id, muted), false),
             IpcRequest::SeaEntryErase { id } => (self.sea_entry_erase(&id), false),
+            IpcRequest::SeaEntryAdd { about, text } => (self.sea_entry_add(&about, &text), false),
+            IpcRequest::SeaSelfWrite { about } => (self.sea_self_write(&about), false),
+            IpcRequest::SeaHostAccessSet {
+                host,
+                category,
+                allowed,
+            } => (
+                self.sea_host_access_set(&host, category.map(|category| (category, allowed))),
+                false,
+            ),
+            IpcRequest::SeaPrivateTerms => (self.sea_private_terms(), false),
+            IpcRequest::SeaPrivateTermSet { text, keep } => {
+                (self.sea_private_term_set(&text, keep), false)
+            }
             IpcRequest::SeaFocusSet { self_weight } => (self.sea_focus_set(self_weight), false),
             IpcRequest::SeaRhythmSet {
                 speak_first,
@@ -2198,13 +2227,14 @@ impl SharedDaemonCore {
                 host: _,
                 session_id,
             } => (self.handle_host_status_line(session_id.as_deref()), false),
-            IpcRequest::HostToolCall { tool, arguments } => {
-                if tool == crate::host_sessions::TOOL_DELEGATE {
-                    (self.host_tool_delegate(&arguments), false)
-                } else {
-                    (self.handle_host_tool_call(&tool, &arguments), false)
-                }
-            }
+            IpcRequest::HostToolCall {
+                host,
+                tool,
+                arguments,
+            } => (
+                self.handle_host_tool_call(host.as_deref(), &tool, &arguments),
+                false,
+            ),
             IpcRequest::Export {
                 zip_path,
                 include_sealed_spine,
@@ -2654,6 +2684,7 @@ impl GleanItDaemon {
             ..placeholder_info
         };
 
+        crate::access::carry_over(&config.gleanit_home, &conscience)?;
         let shared_core = Arc::new(SharedDaemonCore {
             config,
             runtime_info: runtime_info.clone(),

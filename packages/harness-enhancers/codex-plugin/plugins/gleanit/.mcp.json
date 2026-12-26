@@ -3,7 +3,9 @@
     "gleanit": {
       "command": "{{GLIT_BIN_RAW}}",
       "args": [
-        "mcp"
+        "mcp",
+        "--host",
+        "codex"
       ]
     }
   }

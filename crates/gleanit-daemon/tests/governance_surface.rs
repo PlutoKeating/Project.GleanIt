@@ -114,7 +114,7 @@ fn the_governance_surface_can_look_and_sign_but_never_talk() -> TestResult {
     assert_eq!(detail["data"]["supersedes"], id.as_str());
     assert_eq!(detail["data"]["by_owner"], true);
     assert_eq!(detail["data"]["history"][0]["action"], "corrected");
-    assert_eq!(detail["data"]["history"][0]["by"], "你");
+    assert_eq!(detail["data"]["history"][0]["by"], "owner");
     let expired = call(
         &client,
         &IpcRequest::SeaMemories {
@@ -594,5 +594,180 @@ fn a_watched_notes_folder_keeps_flowing_in_and_follows_edits_and_deletions() -> 
     let now = all(&client)?;
     assert!(!now.contains("绿萝"), "删了的抹除: {now}");
     assert!(now.contains("改到下周一"), "{now}");
+    Ok(())
+}
+
+/// 亲手写的两处：「我们」的一条，和他的自述。私密词能加能去。
+#[test]
+fn the_owner_can_write_into_us_and_into_his_about() -> TestResult {
+    let root = common::temp_root("gov-write")?;
+    let _guard = TempGuard(root.clone());
+    let mut daemon = GleanItDaemon::start(DaemonConfig::new(root.join("h")))?;
+    let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
+    common::seed_sea(&client)?;
+
+    let added = call(
+        &client,
+        &IpcRequest::SeaEntryAdd {
+            about: String::from("us"),
+            text: String::from("我们约好每次发版之前先一起看一遍变更说明"),
+        },
+    )?;
+    let id = added["data"]["id"].as_str().ok_or("编号")?.to_owned();
+    let us = call(&client, &IpcRequest::SeaUs)?;
+    let moment = us["data"]["moments"]
+        .as_array()
+        .and_then(|moments| moments.iter().find(|moment| moment["id"] == id.as_str()))
+        .ok_or("「我们」里有这一条")?
+        .clone();
+    assert_eq!(moment["source"]["kind"], "owner");
+    assert!(
+        call_err(
+            &client,
+            &IpcRequest::SeaEntryAdd {
+                about: String::from("us"),
+                text: String::from("  "),
+            }
+        )
+        .is_ok(),
+        "空的写不进去"
+    );
+
+    call(
+        &client,
+        &IpcRequest::SeaSelfWrite {
+            about: String::from("我是青羽，说话直接，也肯听人说。"),
+        },
+    )?;
+    let me = call(&client, &IpcRequest::SeaSelf)?;
+    let about = me["data"]["identity"]
+        .as_array()
+        .and_then(|items| {
+            items.iter().find(|item| {
+                item["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("肯听人说"))
+            })
+        })
+        .ok_or("自述已经改了")?
+        .clone();
+    assert_eq!(about["source"]["kind"], "owner");
+    for value in me["data"]["core_values"].as_array().ok_or("核心")? {
+        assert!(value["source"]["label"].is_string(), "问得到来历: {value}");
+    }
+
+    let set = |keep| IpcRequest::SeaPrivateTermSet {
+        text: String::from("栗子路 8 号"),
+        keep,
+    };
+    assert_eq!(
+        call(&client, &set(true))?["data"]["terms"],
+        serde_json::json!(["栗子路 8 号"])
+    );
+    assert_eq!(
+        call(&client, &set(false))?["data"]["terms"],
+        serde_json::json!([])
+    );
+    daemon.shutdown()?;
+    Ok(())
+}
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> TestResult {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+/// 4.2.0 写下的家目录（合成数据，钥匙也是为它单独生成的）换上新版本照样打开：
+/// 内容一条不少，名字不动，接过的工具沿用原来的范围并标出来，每条都问得到来历。
+#[test]
+fn a_home_written_by_4_2_0_opens_unchanged() -> TestResult {
+    let root = common::temp_root("old-home")?;
+    let _guard = TempGuard(root.clone());
+    let home = root.join("h");
+    copy_tree(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/home_4_2_0"),
+        &home,
+    )?;
+    let mut daemon = GleanItDaemon::start(DaemonConfig::new(home.clone()))?;
+    let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
+
+    let me = call(&client, &IpcRequest::SeaSelf)?;
+    let identity = me["data"]["identity"].to_string();
+    assert!(
+        identity.contains("青羽") && identity.contains("也肯听人说"),
+        "{identity}"
+    );
+    assert_eq!(me["data"]["temperament"][0]["statement"], "说话直接");
+    for list in ["identity", "core_values", "temperament"] {
+        for item in me["data"][list].as_array().ok_or(list)? {
+            assert!(item["source"]["label"].is_string(), "{item}");
+        }
+    }
+    let baseline = call(&client, &IpcRequest::SeaBaseline)?;
+    assert!(
+        baseline.to_string().contains("不确定就说不确定"),
+        "{baseline}"
+    );
+    let page = call(
+        &client,
+        &IpcRequest::SeaMemories {
+            query: None,
+            state: None,
+            cursor: None,
+            limit: None,
+        },
+    )?;
+    let items = page["data"]["items"].as_array().ok_or("往事")?;
+    for kept in ["鸢尾花计划的发布日是周四", "他们约好发版前先看一遍变更说明"]
+    {
+        let item = items
+            .iter()
+            .find(|item| item["text"] == kept)
+            .ok_or_else(|| format!("少了「{kept}」: {page}"))?;
+        assert!(item["source"]["label"].is_string(), "{item}");
+    }
+
+    let hosts = call(&client, &IpcRequest::SeaHosts)?;
+    let list = hosts["data"]["hosts"].as_array().ok_or("工具")?;
+    let access = |host: &str| {
+        list.iter()
+            .find(|item| item["host"] == host)
+            .map(|item| item["access"].clone())
+            .ok_or_else(|| format!("没有 {host}: {hosts}"))
+    };
+    let claude = access("claude-code")?;
+    assert_eq!(claude["origin"], "carried_over");
+    for category in ["myself", "about_you", "us", "past", "products", "write"] {
+        assert_eq!(claude[category], true, "{category} 不该悄悄断掉");
+    }
+    assert_eq!(access("codex")?["origin"], "default");
+    assert_eq!(access("codex")?["products"], false, "没接过的不沿用");
+
+    // 只标一次：重启之后还是原样，不会把用户拨过的改回去。
+    call(
+        &client,
+        &IpcRequest::SeaHostAccessSet {
+            host: String::from("claude-code"),
+            category: Some(gleanit_daemon::access::Category::Products),
+            allowed: false,
+        },
+    )?;
+    daemon.shutdown()?;
+    let mut daemon = GleanItDaemon::start(DaemonConfig::new(home))?;
+    let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
+    let hosts = call(&client, &IpcRequest::SeaHosts)?;
+    let claude = &hosts["data"]["hosts"][0]["access"];
+    assert_eq!(claude["origin"], "chosen");
+    assert_eq!(claude["products"], false);
+    daemon.shutdown()?;
     Ok(())
 }

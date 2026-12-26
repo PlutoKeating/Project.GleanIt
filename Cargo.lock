@@ -1462,6 +1462,7 @@ dependencies = [
  "gleanit-harness",
  "gleanit-install",
  "gleanit-kernel",
+ "gleanit-redact",
  "gleanit-sandbox",
  "gleanit-spine",
  "gleanit-types",

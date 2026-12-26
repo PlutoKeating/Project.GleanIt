@@ -176,6 +176,29 @@ pub enum IpcRequest {
     SeaEntryErase {
         id: String,
     },
+    /// 亲手写下一条；`about` 是 `user` / `us` / `world`。
+    SeaEntryAdd {
+        about: String,
+        text: String,
+    },
+    /// 改他的自述。
+    SeaSelfWrite {
+        about: String,
+    },
+    /// 拨一个工具的开关；不给 `category` 表示看过了、就这样。
+    SeaHostAccessSet {
+        host: String,
+        #[serde(default)]
+        category: Option<crate::access::Category>,
+        #[serde(default)]
+        allowed: bool,
+    },
+    /// 送往云端模型前要抹掉的、本人自己加的词。
+    SeaPrivateTerms,
+    SeaPrivateTermSet {
+        text: String,
+        keep: bool,
+    },
     SeaFocusSet {
         self_weight: f64,
     },
@@ -201,6 +224,9 @@ pub enum IpcRequest {
     },
     /// 宿主会话里的一次工具调用（由 `glit mcp` 从宿主的 MCP 请求里取出工具名与参数后转交）。
     HostToolCall {
+        /// 接入时写在 `glit mcp --host` 里的工具名。
+        #[serde(default)]
+        host: Option<String>,
         tool: String,
         arguments: serde_json::Value,
     },
@@ -250,6 +276,15 @@ pub enum IpcResponse {
     SeaEntryUpdate(crate::sea_governance::EntryWrite),
     SeaEntryMute(crate::sea_governance::EntryWrite),
     SeaEntryErase(crate::sea_governance::EntryWrite),
+    SeaEntryAdd(crate::sea_governance::EntryWrite),
+    SeaSelfWrite(crate::sea_governance::SeaSelf),
+    SeaHostAccessSet(crate::sea_governance::HostsView),
+    SeaPrivateTerms {
+        terms: Vec<String>,
+    },
+    SeaPrivateTermSet {
+        terms: Vec<String>,
+    },
     SeaFocusSet(crate::sea_governance::SeaUs),
     SeaRhythmSet(crate::sea_governance::SeaSelf),
     SeaDeviceRevoke(crate::sea_governance::DevicesView),

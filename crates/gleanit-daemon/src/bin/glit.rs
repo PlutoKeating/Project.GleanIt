@@ -1137,11 +1137,18 @@ fn run_host_status_line(args: &[String]) -> Result<()> {
 
 /// `glit mcp`：宿主会话里的工具通道（标准输入输出上的 MCP 服务）。
 fn run_host_mcp(args: &[String]) -> Result<()> {
-    let (home, _) = lenient_home_and_host(args);
+    let (home, host) = lenient_home_and_host(args);
+    // 没写明是谁就照实说没写明，不当成 Claude Code。
+    let named = args.iter().any(|arg| arg == "--host").then_some(host);
     let glit_home = resolve_gleanit_home(home);
     let stdin = io::stdin();
     let stdout = io::stdout();
-    let _ = gleanit_daemon::host_mcp::serve_stdio(&glit_home, stdin.lock(), stdout.lock());
+    let _ = gleanit_daemon::host_mcp::serve_stdio(
+        &glit_home,
+        named.as_deref(),
+        stdin.lock(),
+        stdout.lock(),
+    );
     Ok(())
 }
 

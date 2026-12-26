@@ -561,6 +561,7 @@ fn account_is_master_only_and_offline_host_memory_is_available() -> TestResult {
         IpcResponse::HostContext { .. }
     ));
     let tool = master.call(&IpcRequest::HostToolCall {
+        host: Some(String::from("claude-code")),
         tool: "account".into(),
         arguments: serde_json::json!({"action":"status"}),
     })?;

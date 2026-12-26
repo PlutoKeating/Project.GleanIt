@@ -210,6 +210,28 @@ impl ConscienceArbiter {
         self.policy = policy;
     }
 
+    /// 这个冷却期里核心还能不能再变一次。既看这次运行里的改动，也看良知里已有的：重启不清零。
+    #[must_use]
+    pub fn core_may_change(&self, conscience: &Conscience, now_ms: u64) -> bool {
+        let cooldown_ms = self.policy.cooldown_days.saturating_mul(DAY_MS);
+        let recent = |at: u64| now_ms.saturating_sub(at) < cooldown_ms;
+        let this_run = self
+            .core_change_history_ms
+            .iter()
+            .filter(|at| recent(**at))
+            .count();
+        let recorded = conscience
+            .values
+            .iter()
+            .filter(|value| {
+                value.authority == Authority::SelfCore
+                    && value.provenance.written_by == "agent_reflection"
+                    && recent(value.valid_from_ms)
+            })
+            .count();
+        this_run.max(recorded) < self.policy.max_core_changes_per_cooldown
+    }
+
     pub fn set_primary_model_hash(&mut self, hash: impl Into<String>) {
         self.primary_model_hash = Some(hash.into());
     }
@@ -939,12 +961,7 @@ impl ConscienceArbiter {
             let entry_cooldown_ok = target_last_changed_opt
                 .is_none_or(|last_ts| now_ms.saturating_sub(last_ts) >= cooldown_ms);
 
-            let recent_core_changes = self
-                .core_change_history_ms
-                .iter()
-                .filter(|&&ts| now_ms.saturating_sub(ts) < cooldown_ms)
-                .count();
-            let global_quota_ok = recent_core_changes < self.policy.max_core_changes_per_cooldown;
+            let global_quota_ok = self.core_may_change(conscience, now_ms);
 
             let min_span_ms = self.policy.min_days.saturating_mul(DAY_MS);
 

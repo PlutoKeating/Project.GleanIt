@@ -130,6 +130,8 @@ pub struct AssemblyRequest {
     pub now_ms: u64,
     pub incoming_messages: Vec<IncomingPeerMessage>,
     pub surface: InjectionSurface,
+    /// 只带良知里有的往事；记忆图里另外的节点（例如从产品来的）不带。
+    pub memories_only: bool,
 }
 
 impl AssemblyRequest {
@@ -142,6 +144,7 @@ impl AssemblyRequest {
             now_ms,
             incoming_messages: Vec::new(),
             surface: InjectionSurface::default(),
+            memories_only: false,
         }
     }
 }
@@ -511,6 +514,11 @@ impl ContextAssembler {
                     },
                 )?;
                 for reg in regions {
+                    if request.memories_only
+                        && !conscience.memories.iter().any(|m| m.id == reg.anchor.id)
+                    {
+                        continue;
+                    }
                     // 设为「不主动提」的往事不自动带入（用户主动查时仍然找得到）。
                     if muted_ids.contains(reg.anchor.id.as_str()) {
                         continue;

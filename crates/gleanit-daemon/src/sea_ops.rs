@@ -101,33 +101,107 @@ fn clean_text(text: &str) -> Result<String> {
     Ok(trimmed.to_owned())
 }
 
-/// 一条新的往事。`about_user` 为真时落在「关于我」这一层。
-fn new_entry(
-    content: String,
-    about_user: bool,
-    topic: Option<&str>,
-    source: &str,
-    written_by: &str,
-    now_ms: u64,
-) -> MemoryEntry {
-    let (authority, mutability, about) = if about_user {
-        (
-            Authority::UserPref,
-            Mutability::user_pref_default(),
-            vec![String::from("user")],
+/// 一条往事是谁的事。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum About {
+    /// 关于用户本人。
+    User,
+    /// 你们之间：约定、共同经历、处出来的默契。
+    Us,
+    /// 其余的事。
+    #[default]
+    World,
+}
+
+impl About {
+    /// 记在条目 `about` 里的标签。
+    pub(crate) fn tags(self) -> Vec<String> {
+        match self {
+            Self::User => vec![String::from("user")],
+            Self::Us => vec![String::from("us")],
+            Self::World => Vec::new(),
+        }
+    }
+
+    pub(crate) fn parse(text: Option<&str>) -> Self {
+        match text {
+            Some("user") => Self::User,
+            Some("us") => Self::Us,
+            _ => Self::World,
+        }
+    }
+}
+
+pub(crate) fn is_about_user(entry: &MemoryEntry) -> bool {
+    entry.authority == Authority::UserPref || entry.about.iter().any(|about| about == "user")
+}
+
+pub(crate) fn is_about_us(entry: &MemoryEntry) -> bool {
+    entry.about.iter().any(|about| about == "us")
+}
+
+/// 一条往事是从哪一款产品来的（SayIt、JellIt）；别的来源为空。
+pub(crate) fn product_of(entry: &MemoryEntry) -> Option<&str> {
+    const PRODUCTS: &[&str] = &["sayit", "jellit"];
+    entry
+        .provenance
+        .dependencies
+        .iter()
+        .map(|dependency| dependency.product.as_str())
+        .chain(
+            entry
+                .provenance
+                .source_event_ids
+                .iter()
+                .map(|source| source.split(':').next().unwrap_or_default()),
         )
+        .find(|product| PRODUCTS.contains(product))
+}
+
+/// 要记下的一件事。
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Note<'a> {
+    pub text: &'a str,
+    pub about: About,
+    pub topic: Option<&'a str>,
+    pub source: &'a str,
+    /// 同一件事别的说法，换个问法时也找得到。
+    pub also: Vec<String>,
+}
+
+const MAX_OTHER_PHRASINGS: usize = 6;
+const MAX_PHRASING_CHARS: usize = 40;
+
+/// 别的说法只留短的、不重复的几个。
+pub(crate) fn clean_phrasings(also: &[String]) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for phrase in also.iter().map(|phrase| phrase.trim()) {
+        let length = phrase.chars().count();
+        if (2..=MAX_PHRASING_CHARS).contains(&length) && !kept.iter().any(|k| k == phrase) {
+            kept.push(String::from(phrase));
+        }
+    }
+    kept.truncate(MAX_OTHER_PHRASINGS);
+    kept
+}
+
+/// 一条新的往事。关于用户的落在 `USER_PREF` 这一层。
+fn new_entry(note: &Note<'_>, content: String, written_by: &str, now_ms: u64) -> MemoryEntry {
+    let (authority, mutability) = if note.about == About::User {
+        (Authority::UserPref, Mutability::user_pref_default())
     } else {
-        (Authority::Memory, Mutability::memory_free(), Vec::new())
+        (Authority::Memory, Mutability::memory_free())
     };
     MemoryEntry {
         id: new_memory_id(),
         kind: MemoryKind::Fact,
-        topic: topic
+        topic: note
+            .topic
             .map(str::trim)
             .filter(|t| !t.is_empty())
             .map(String::from),
         content,
-        about,
+        about: note.about.tags(),
         salience: 0.9,
         evidence_count: 1,
         constant: false,
@@ -138,11 +212,11 @@ fn new_entry(
         mutability,
         valid_from_ms: now_ms,
         invalid_at_ms: None,
-        triggers: Vec::new(),
+        triggers: clean_phrasings(&note.also),
         provenance: ProvenanceRecord {
             written_by: String::from(written_by),
             at_ms: now_ms,
-            source_event_ids: vec![String::from(source)],
+            source_event_ids: vec![String::from(note.source)],
             model: None,
             supersedes: None,
             dependencies: Vec::new(),
@@ -255,6 +329,52 @@ impl DaemonMutableState {
         source: &str,
         now_ms: u64,
     ) -> Result<()> {
+        if name.is_none() && about.is_none() && lines.is_none() {
+            return Err(invalid("没有给出名字、自述或底线。"));
+        }
+        let before = self.conscience.clone();
+        self.put_identity(name, about, why, SEA_ACTOR_SELF, source, now_ms)?;
+        if let Some(lines) = lines {
+            let old = std::mem::take(&mut self.conscience.root_directives);
+            self.conscience.root_directives = lines
+                .into_iter()
+                .enumerate()
+                .map(|(index, (title, content))| {
+                    // 原样留下的那几条，还是当初立下的时间和缘由。
+                    let kept = old
+                        .iter()
+                        .find(|line| line.title == title && line.content == content);
+                    ProtectedDirective {
+                        id: format!("root-{}", index + 1),
+                        authority: Authority::Root,
+                        title,
+                        content,
+                        created_at_ms: kept.map_or(now_ms, |line| line.created_at_ms),
+                        why: kept.map_or_else(|| String::from(why), |line| line.why.clone()),
+                    }
+                })
+                .collect();
+        }
+        self.finish_sea_write(
+            glit_home,
+            before,
+            SEA_ACTOR_SELF,
+            "他改了自己的名字、自述或底线",
+            now_ms,
+        )
+        .map(|_| ())
+    }
+
+    /// 换上新的名字、自述。没给的那一项不动；写得不合规矩时什么都不改。
+    fn put_identity(
+        &mut self,
+        name: Option<&str>,
+        about: Option<&str>,
+        why: &str,
+        written_by: &str,
+        source: &str,
+        now_ms: u64,
+    ) -> Result<()> {
         let mut blocks = Vec::new();
         for (id, label, limit, text) in [
             (AGENT_NAME_IDENTITY_ID, "名字", MAX_NAME_CHARS, name),
@@ -277,7 +397,7 @@ impl DaemonMutableState {
                 mutability: Mutability::self_soft_default(),
                 pinned: true,
                 provenance: ProvenanceRecord {
-                    written_by: String::from(SEA_ACTOR_SELF),
+                    written_by: String::from(written_by),
                     at_ms: now_ms,
                     source_event_ids: vec![String::from(source)],
                     model: None,
@@ -285,31 +405,6 @@ impl DaemonMutableState {
                     dependencies: Vec::new(),
                 },
             });
-        }
-        if blocks.is_empty() && lines.is_none() {
-            return Err(invalid("没有给出名字、自述或底线。"));
-        }
-        let before = self.conscience.clone();
-        if let Some(lines) = lines {
-            let old = std::mem::take(&mut self.conscience.root_directives);
-            self.conscience.root_directives = lines
-                .into_iter()
-                .enumerate()
-                .map(|(index, (title, content))| {
-                    // 原样留下的那几条，还是当初立下的时间和缘由。
-                    let kept = old
-                        .iter()
-                        .find(|line| line.title == title && line.content == content);
-                    ProtectedDirective {
-                        id: format!("root-{}", index + 1),
-                        authority: Authority::Root,
-                        title,
-                        content,
-                        created_at_ms: kept.map_or(now_ms, |line| line.created_at_ms),
-                        why: kept.map_or_else(|| String::from(why), |line| line.why.clone()),
-                    }
-                })
-                .collect();
         }
         for block in blocks {
             match self
@@ -322,14 +417,7 @@ impl DaemonMutableState {
                 None => self.conscience.identity.push(block),
             }
         }
-        self.finish_sea_write(
-            glit_home,
-            before,
-            SEA_ACTOR_SELF,
-            "他改了自己的名字、自述或底线",
-            now_ms,
-        )
-        .map(|_| ())
+        Ok(())
     }
 
     /// 几台设备上的他不一样时，他定下以哪一版为准。
@@ -343,76 +431,67 @@ impl DaemonMutableState {
         gleanit_ewave::journal::settle_core(self.kernel.spine_mut(), keep, SEA_ACTOR_SELF, now_ms)
     }
 
-    /// 本人让他记下一件事。`about_user` 为真时落在「关于我」这一层。
-    #[allow(clippy::too_many_arguments)]
+    /// 本人让他记下一件事。
     pub(crate) fn owner_remember(
         &mut self,
         glit_home: &Path,
-        text: &str,
-        about_user: bool,
-        topic: Option<&str>,
-        source: &str,
+        note: &Note<'_>,
         now_ms: u64,
     ) -> Result<WrittenEntry> {
-        self.remember_written_by(
-            glit_home,
-            text,
-            about_user,
-            topic,
-            source,
-            SEA_ACTOR_OWNER,
-            now_ms,
-        )
+        self.remember_written_by(glit_home, note, SEA_ACTOR_OWNER, now_ms)
     }
 
     /// 本人原话提供了逐字证据，Agent 据此记下一条。
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn owner_evidence_remember(
         &mut self,
         glit_home: &Path,
-        text: &str,
-        about_user: bool,
-        topic: Option<&str>,
-        source: &str,
+        note: &Note<'_>,
         now_ms: u64,
     ) -> Result<WrittenEntry> {
-        self.remember_written_by(
-            glit_home,
-            text,
-            about_user,
-            topic,
-            source,
-            SEA_ACTOR_OWNER_EVIDENCE,
-            now_ms,
-        )
+        self.remember_written_by(glit_home, note, SEA_ACTOR_OWNER_EVIDENCE, now_ms)
     }
 
     /// 记下一条往事，写明是谁写下的（本人亲口说的，或者从本人自己的另一个工具里带进来的）。
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn remember_written_by(
+    fn remember_written_by(
         &mut self,
         glit_home: &Path,
-        text: &str,
-        about_user: bool,
-        topic: Option<&str>,
-        source: &str,
+        note: &Note<'_>,
         written_by: &str,
         now_ms: u64,
     ) -> Result<WrittenEntry> {
-        let text = clean_text(text)?;
+        let text = clean_text(note.text)?;
         let before = self.conscience.clone();
-        let entry = new_entry(text.clone(), about_user, topic, source, written_by, now_ms);
-        let written = WrittenEntry {
+        let entry = new_entry(note, text.clone(), written_by, now_ms);
+        let mut written = WrittenEntry {
             id: entry.id.clone(),
             layer: String::from(entry.authority.as_str()),
             text,
             audit_seq: None,
         };
         self.conscience.memories.push(entry);
-        let mut written = written;
         written.audit_seq =
             self.finish_sea_write(glit_home, before, written_by, "记下一条", now_ms)?;
         Ok(written)
+    }
+
+    /// 本人在管理页上改他的自述。改过之后，他下一次见面就知道。
+    pub(crate) fn owner_rewrite_about(
+        &mut self,
+        glit_home: &Path,
+        about: &str,
+        now_ms: u64,
+    ) -> Result<()> {
+        let before = self.conscience.clone();
+        self.put_identity(
+            None,
+            Some(about),
+            "你在管理页里改的",
+            SEA_ACTOR_OWNER,
+            "governance",
+            now_ms,
+        )?;
+        self.finish_owner_write(glit_home, before, "本人改了他的自述", now_ms)
+            .map(|_| ())
     }
 
     /// 成批记下。按正文大小分成若干条变更事件，每条事件要么整批落盘、要么什么都没留下。
@@ -427,14 +506,17 @@ impl DaemonMutableState {
         let entries = items
             .into_iter()
             .map(|item| {
-                new_entry(
-                    item.text,
-                    about_user,
-                    Some(&item.topic),
-                    &item.source,
-                    written_by,
-                    now_ms,
-                )
+                let note = Note {
+                    about: if about_user {
+                        About::User
+                    } else {
+                        About::World
+                    },
+                    topic: Some(&item.topic),
+                    source: &item.source,
+                    ..Note::default()
+                };
+                new_entry(&note, item.text, written_by, now_ms)
             })
             .collect();
         self.add_memories(glit_home, entries, written_by, now_ms)
@@ -771,11 +853,10 @@ impl DaemonMutableState {
     pub(crate) fn model_remember(
         &mut self,
         glit_home: &Path,
-        text: &str,
-        source: &str,
+        note: &Note<'_>,
         now_ms: u64,
     ) -> Result<Option<WrittenEntry>> {
-        let text = clean_text(text)?;
+        let text = clean_text(note.text)?;
         let before = self.conscience.clone();
         let target_id = new_memory_id();
         let proposal = Proposal {
@@ -786,7 +867,7 @@ impl DaemonMutableState {
             rationale: None,
             signal: SignalKind::S8,
             evidence_episode_ids: Vec::new(),
-            reflector: host_model_ref(source),
+            reflector: host_model_ref(note.source),
             additional_agreements: Vec::new(),
             evidence_hash: String::new(),
             policy_version: String::from("host-session/v1"),
@@ -822,6 +903,17 @@ impl DaemonMutableState {
         if !accepted {
             self.conscience = before;
             return Ok(None);
+        }
+        // 仲裁器只管放不放行；是谁的事、别的说法、从哪来的在这里补上。
+        if let Some(entry) = self
+            .conscience
+            .memories
+            .iter_mut()
+            .find(|memory| memory.id == target_id)
+        {
+            entry.about = note.about.tags();
+            entry.triggers = clean_phrasings(&note.also);
+            entry.provenance.source_event_ids = vec![String::from(note.source)];
         }
         self.finish_sea_write(
             glit_home,

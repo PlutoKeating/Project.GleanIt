@@ -736,7 +736,7 @@ fn myself(client: &IpcClient) -> TestResult<gleanit_daemon::sea_governance::SeaS
 fn ticket(client: &IpcClient, arguments: &serde_json::Value) -> TestResult {
     client.call(&IpcRequest::HostToolTicket {
         host: String::from("claude-code"),
-        session_id: String::from("self"),
+        session_id: String::from("seed"),
         tool: String::from("myself"),
         arguments: arguments.clone(),
     })?;
@@ -745,6 +745,7 @@ fn ticket(client: &IpcClient, arguments: &serde_json::Value) -> TestResult {
 
 fn redeem(client: &IpcClient, arguments: serde_json::Value) -> TestResult {
     match client.call(&IpcRequest::HostToolCall {
+        host: Some(String::from("claude-code")),
         tool: String::from("myself"),
         arguments,
     })? {

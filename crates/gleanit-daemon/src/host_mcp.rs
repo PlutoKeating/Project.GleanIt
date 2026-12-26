@@ -51,6 +51,12 @@ pub fn tool_descriptors() -> Value {
                         "type": "string",
                         "description": "用一句话说出要找的往事，尽量带上具体的词。"
                     },
+                    "also": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": 6,
+                        "description": "同一件事的几种别的说法，每个是一个短词。记的时候用的词可能和现在问的不一样，写上三到五个更容易找到。"
+                    },
                     "limit": {
                         "type": "integer",
                         "minimum": 1,
@@ -73,8 +79,14 @@ pub fn tool_descriptors() -> Value {
                     },
                     "about": {
                         "type": "string",
-                        "enum": ["user", "world"],
-                        "description": "user：关于用户本人的偏好、习惯与情况；world：其它的事（默认）。"
+                        "enum": ["user", "us", "world"],
+                        "description": "user：关于用户本人的偏好、习惯与情况；us：你和用户之间的约定、共同经历与默契；world：其它的事（默认）。"
+                    },
+                    "also": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": 6,
+                        "description": "可选：以后可能会用别的什么词问起它，三到五个短词。"
                     },
                     "topic": {
                         "type": "string",
@@ -120,8 +132,11 @@ pub fn tool_descriptors() -> Value {
         },
         {
             "name": TOOL_WHY,
-            "description": "列出这个会话开场和上一句话带进来的条目与出处。用户问「凭什么这么说」「你怎么知道的」时使用。",
-            "inputSchema": no_arguments.clone()
+            "description": "说出来历。不带参数时列出这个会话开场和上一句话带进来的条目与出处；带 id 时说某一条是谁、什么时候、在哪里留下的。用户问「凭什么这么说」「你怎么知道的」时使用。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"id": {"type": "string", "description": "可选：要问来历的那一条的编号。"}}
+            }
         },
         {
             "name": TOOL_LEARNED,
@@ -134,7 +149,7 @@ pub fn tool_descriptors() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "你的名字。不改就不写。"},
+                    "name": {"type": "string", "description": "你的名字。还没有名字时，等你们处过一阵、开场提示你取名时再写。不改就不写。"},
                     "about": {"type": "string", "description": "你的自述，完整的一篇，会接替原来那篇。不改就不写。"},
                     "lines": {"type": "string", "description": "你的底线，完整的一份，会接替原来那份：每行一条，写成「标题：内容」。原来的想留就照抄。一条都不要就写「无」。不改就不写。"},
                     "keep": {"type": "string", "description": "几台设备上的你不一样时，要留下的那一版的编号。"},
@@ -174,7 +189,7 @@ fn tool_result(text: &str, is_error: bool) -> Value {
     })
 }
 
-fn call_tool(glit_home: &Path, params: &Value) -> Value {
+fn call_tool(glit_home: &Path, host: Option<&str>, params: &Value) -> Value {
     let Some(tool) = params.get("name").and_then(Value::as_str) else {
         return tool_result("工具调用缺少 name。", true);
     };
@@ -195,6 +210,7 @@ fn call_tool(glit_home: &Path, params: &Value) -> Value {
     match client
         .with_timeout(TOOL_CALL_TIMEOUT)
         .call(&IpcRequest::HostToolCall {
+            host: host.map(String::from),
             tool: String::from(tool),
             arguments,
         }) {
@@ -210,7 +226,7 @@ fn call_tool(glit_home: &Path, params: &Value) -> Value {
 
 /// 处理一条 JSON-RPC 消息；通知类消息没有响应。
 #[must_use]
-pub fn handle_message(glit_home: &Path, message: &Value) -> Option<Value> {
+pub fn handle_message(glit_home: &Path, host: Option<&str>, message: &Value) -> Option<Value> {
     let method = message.get("method").and_then(Value::as_str)?;
     // 没有 id 的是通知，不回。
     let id = message.get("id")?.clone();
@@ -233,7 +249,7 @@ pub fn handle_message(glit_home: &Path, message: &Value) -> Option<Value> {
         }
         "ping" => json!({}),
         "tools/list" => json!({"tools": tool_descriptors()}),
-        "tools/call" => call_tool(glit_home, &params),
+        "tools/call" => call_tool(glit_home, host, &params),
         other => {
             return Some(json!({
                 "jsonrpc": "2.0",
@@ -248,6 +264,7 @@ pub fn handle_message(glit_home: &Path, message: &Value) -> Option<Value> {
 /// 标准输入输出上的服务循环：一行一条 JSON-RPC 消息，直到输入结束。
 pub fn serve_stdio<R: BufRead, W: Write>(
     glit_home: &Path,
+    host: Option<&str>,
     reader: R,
     mut writer: W,
 ) -> io::Result<()> {
@@ -258,7 +275,7 @@ pub fn serve_stdio<R: BufRead, W: Write>(
             continue;
         }
         let response = match serde_json::from_str::<Value>(trimmed) {
-            Ok(message) => handle_message(glit_home, &message),
+            Ok(message) => handle_message(glit_home, host, &message),
             Err(_) => Some(json!({
                 "jsonrpc": "2.0",
                 "id": Value::Null,
@@ -289,12 +306,12 @@ mod tests {
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": {"protocolVersion": "2025-03-26", "capabilities": {}}
         });
-        let reply = handle_message(&home(), &init).unwrap_or(Value::Null);
+        let reply = handle_message(&home(), None, &init).unwrap_or(Value::Null);
         assert_eq!(reply["result"]["protocolVersion"], "2025-03-26");
         assert_eq!(reply["result"]["serverInfo"]["name"], "gleanit");
 
         let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"});
-        let reply = handle_message(&home(), &list).unwrap_or(Value::Null);
+        let reply = handle_message(&home(), None, &list).unwrap_or(Value::Null);
         let names: Vec<&str> = reply["result"]["tools"]
             .as_array()
             .map(|tools| tools.iter().filter_map(|t| t["name"].as_str()).collect())
@@ -320,9 +337,9 @@ mod tests {
     #[test]
     fn notifications_get_no_reply_and_unknown_methods_get_an_error() {
         let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
-        assert!(handle_message(&home(), &note).is_none());
+        assert!(handle_message(&home(), None, &note).is_none());
         let unknown = json!({"jsonrpc": "2.0", "id": 9, "method": "resources/list"});
-        let reply = handle_message(&home(), &unknown).unwrap_or(Value::Null);
+        let reply = handle_message(&home(), None, &unknown).unwrap_or(Value::Null);
         assert_eq!(reply["error"]["code"], -32601);
     }
 
@@ -332,7 +349,7 @@ mod tests {
             "jsonrpc": "2.0", "id": 3, "method": "tools/call",
             "params": {"name": "recall", "arguments": {"query": "数据库迁移"}}
         });
-        let reply = handle_message(&home(), &call).unwrap_or(Value::Null);
+        let reply = handle_message(&home(), None, &call).unwrap_or(Value::Null);
         assert_eq!(reply["result"]["isError"], true);
         let text = reply["result"]["content"][0]["text"].as_str().unwrap_or("");
         assert!(text.contains("glit up"), "报错要告诉用户下一步: {text}");
@@ -342,7 +359,7 @@ mod tests {
     fn stdio_loop_answers_line_by_line_and_survives_garbage() {
         let input = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n\nnot json\n";
         let mut out = Vec::new();
-        assert!(serve_stdio(&home(), &input[..], &mut out).is_ok());
+        assert!(serve_stdio(&home(), None, &input[..], &mut out).is_ok());
         let text = String::from_utf8_lossy(&out);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 2);

@@ -3,6 +3,7 @@
 
 //! `gleanit-daemon` — 单物理主机独占脊柱守护进程 `gleanitd`、防 DNS 重绑定本地 IPC 与薄客户端协议。
 
+pub mod access;
 pub mod account_session;
 pub mod approvals;
 pub mod daemon;
@@ -15,9 +16,13 @@ pub mod host_hook;
 pub mod host_mcp;
 pub mod host_sessions;
 pub mod jellit_behavior;
+mod leanings;
 pub mod local_ipc;
+pub mod naming;
 pub mod network_account;
 pub mod notes_import;
+mod origin;
+pub mod owner_identity;
 pub mod pair_adopt;
 pub mod peer_key_material;
 pub mod product_connections;

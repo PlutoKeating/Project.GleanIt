@@ -8,18 +8,18 @@
 
 | 问题 | 页 | 能做的事 |
 | --- | --- | --- |
-| 他现在是谁？最近变了什么？ | 他 | 看名字、自述、核心价值与性情；看每一次变化从哪些相处里来；调整他什么时候可以先开口 |
-| 他眼里的我是什么样？ | 我 | 看他记下的偏好与事实；改、不主动提、抹除 |
-| 我们走到哪了？ | 我们 | 看共同的承诺；调节他更迎合「他自己」还是「我们」 |
+| 他现在是谁？最近变了什么？ | 他 | 看名字、自述、核心价值与性情，每一条都看得到来历；改自述；看每一次变化从哪些相处里来；调整他什么时候可以先开口 |
+| 他眼里的我是什么样？ | 我 | 看他记下的偏好与事实；改、不主动提、抹除；写下不离开这台机器的词 |
+| 我们走到哪了？ | 我们 | 看约定、共同经历与共同的承诺；亲手写一条；改、不主动提、抹除；调节他更迎合「他自己」还是「我们」 |
 | 他记得那件事吗？记对了吗？ | 往事 | 搜索，看来历；改、不主动提、抹除 |
 | 他无论如何不做什么？ | 底线 | 只看：每条写了什么、什么时候立的、为什么 |
-| 他接上了哪些工具？每一步通吗？ | 工具 | 看每个编程工具的四项：送核心、送往事、收信号、压缩后不丢 |
+| 他接上了哪些工具？每个能看多少？ | 工具 | 拨每个工具的六个开关；看四项检查：送核心、送往事、收信号、压缩后不丢 |
 | 哪些设备上有他？丢了怎么办？ | 设备 | 看设备与同步状态；吊销 |
 | 这条是谁、什么时候写的？ | 记录 | 按时间看每一次写入 |
 
 第一眼看到的是总览，回答三件事：接了哪些工具、有没有事等你、同步得怎么样。
 
-名字、自述和底线由他自己写，经编程工具里的 `myself` 工具改动。管理页没有修改它们的入口。
+名字、自述和底线由他自己写，经编程工具里的 `myself` 工具改动。管理页可以改自述：旧的一版留在记录里，下次开场会告诉他你改过。名字和底线没有修改入口。
 
 ## 2. 版面
 
@@ -69,7 +69,7 @@
 
 ## 3. 接口
 
-管理页经本机认证通道调用后台程序，不另开端口。共十六个方法：十个读，六个写。
+管理页经本机认证通道调用后台程序，不另开端口。共二十一个方法：十一个读，十个写。
 
 请求体形如 `{"method": "<方法名>", "params": {…}}`，响应体形如 `{"kind": "<方法名>", "data": {…}}`，失败时是 `{"kind": "error", "data": {"code": "…", "detail": "…"}}`。时间一律是毫秒时间戳。
 
@@ -87,6 +87,7 @@
 | `sea_hosts` | 无 | `{hosts: HostView[]}` |
 | `sea_devices` | 无 | `DevicesView` |
 | `sea_audit` | `{cursor?, limit?}` | `{items: AuditItem[], next_cursor: string \| null}` |
+| `sea_private_terms` | 无 | `{terms: string[]}` |
 
 `state` 取 `active`（默认）、`muted`、`expired`、`all`。「我」页两栏的每一条都是往事，所以 `sea_memory` 与三个写方法对它们同样适用。`limit` 默认 50，上限 200。
 
@@ -97,9 +98,15 @@
 | `sea_entry_update` | `{id, text}` | `{id, audit_seq}` |
 | `sea_entry_mute` | `{id, muted}` | `{id, audit_seq}` |
 | `sea_entry_erase` | `{id}` | `{id, audit_seq}` |
+| `sea_entry_add` | `{about: "user" \| "us" \| "world", text}` | `{id, audit_seq}` |
+| `sea_self_write` | `{about}` | `SeaSelf` |
+| `sea_host_access_set` | `{host, category?, allowed}` | `{hosts: HostView[]}` |
+| `sea_private_term_set` | `{text, keep}` | `{terms: string[]}` |
 | `sea_focus_set` | `{self_weight}` | `SeaUs` |
 | `sea_rhythm_set` | `{speak_first, quiet_hours: [开始, 结束] \| null}` | `SeaSelf` |
 | `sea_device_revoke` | `{device_id, passphrase}` | `DevicesView` |
+
+`sea_host_access_set` 不给 `category` 表示看过了、就这样。`sea_private_term_set` 的 `keep` 为假是去掉这个词。
 
 写方法都由你在管理页上亲手触发，按你本人的意思处理。无参方法的请求体可以不带 `params`。
 
@@ -119,9 +126,9 @@ SeaOverview {
 }
 
 SeaSelf {
-  identity:     [{ id, label, text, layer, since_ms }]
-  core_values:  [{ id, statement, rationale | null, since_ms, evidence_count }]
-  temperament:  [{ id, statement, since_ms }]
+  identity:     [{ id, label, text, layer, since_ms, source }]
+  core_values:  [{ id, statement, rationale | null, since_ms, evidence_count, source }]
+  temperament:  [{ id, statement, since_ms, source }]
   changes:      [{ id, target_id, summary, at_ms, acknowledged, evidence: [{ episode_id, host, at_ms }] }]
   lately:       { last_reflected_ms | null, last_explored_ms | null, curious: string[], bring_up | null,
                   read: [{ id, text, at_ms }], speak_first, quiet_hours: [开始, 结束] | null }
@@ -134,6 +141,7 @@ SeaUser {
 }
 
 SeaUs {
+  moments:   MemoryItem[]      // 约定、共同经历与默契，最近的在前
   relations: [{ id, peer, commitments: string[], their_model: string[], trust }]
   focus:     { self_weight, us_weight, floor_self, floor_locked }
 }
@@ -142,7 +150,13 @@ MemoryItem {
   id, text, layer, topic | null,
   since_ms, valid_until_ms | null,
   muted, untrusted, by_owner,
-  source: { kind: "host" | "import" | "sayit" | "explore" | "owner" | "owner_evidence", label }
+  source: Source
+}
+
+Source {
+  kind: "owner" | "owner_evidence" | "self" | "host" | "reflection" | "explore"
+      | "sayit" | "jellit" | "import" | "system",
+  label      // 一句人话，例如「你在 Claude Code 里说的」
 }
 
 MemoryDetail = MemoryItem + {
@@ -157,7 +171,8 @@ Baseline {
 
 HostView {
   host, name, installed, version | null, connected,
-  checks: [{ key: "core" | "recall" | "signal" | "compaction", ok, detail }]
+  checks: [{ key: "core" | "recall" | "signal" | "compaction", ok, detail }],
+  access: { myself, about_you, us, past, products, write, origin: "default" | "carried_over" | "chosen" }
 }
 
 DevicesView {
@@ -171,6 +186,28 @@ AuditItem { seq, at_ms, kind, summary, actor: "self" | "owner" | "owner_evidence
 ```
 
 `actor` 为 `self` 表示这一条是他自己写的。`by_owner` 为真表示这一条由本人亲手写过或改过，界面上用琥珀色标记「你说的」。
+
+### 3.4 每个工具的开关
+
+开关记在本机的 `hosts/access.json`，拨了立刻生效，不同步到别的设备。
+
+| 开关 | 开着时 |
+| --- | --- |
+| `myself` | 看得到他的名字、自述、底线、核心与性情 |
+| `about_you` | 看得到关于你的偏好与事实 |
+| `us` | 看得到你们的约定、共同经历与关系 |
+| `past` | 看得到其余往事 |
+| `products` | 看得到从 SayIt、JellIt 来的内容 |
+| `write` | 能记下新的、改已有的、让他改自己 |
+
+默认值：
+
+- `glit connect` 认得的四个（Claude Code、Codex、OpenCode、DeepSeek Harness）：`products` 关着，其余开着。
+- 别的工具，和没有写明自己是谁的调用：只开 `myself`。第一次出现就会列在这一页。
+- 有这组开关之前就接上的：第一次启动新版本时六项全开，标成 `carried_over`，页面请你看一眼。范围不会变宽也不会变窄，拨过或点「就这样」以后标成 `chosen`。
+- 文件读不懂时，全部工具按「别的工具」处理。
+
+一次调用属于哪个工具，先看编程工具钩子登记的那一次，再看 `glit mcp --host <名字>` 写明的名字。
 
 ## 4. 各端落地
 
