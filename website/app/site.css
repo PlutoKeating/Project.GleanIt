@@ -1,109 +1,38 @@
 /* 官网的版面胶水。
-   视觉语言全部来自 packages/design-system（tokens 与 .gleanit-* 组件）；这里只放设计系统尚未提供的
-   「怎么摆」：文档三栏的栅格与吸顶、图的宽窄两版切换、几处间距。规则：
+   视觉语言全部来自 packages/design-system（tokens 与 .gleanit-* 组件）；官网各页共用的骨架在 family.css；
+   这里只放设计系统尚未提供的「怎么摆」：文档三栏的栅格与吸顶、图的宽窄两版切换、几处间距。规则：
    - 只用 --gleanit-* token，不出现颜色字面量；
    - 只定义 .site-* 类，不改写任何 .gleanit-* 组件。
    这些版面一旦稳定，应回写进设计系统（见 website/README.md 的「缺口」一节）。 */
 
-/* 锚点跳转时，标题不被吸顶的导航盖住 */
+/* 锚点跳转时，标题上方留一点空 */
 html {
-  scroll-padding-top: calc(var(--gleanit-nav-height) + var(--gleanit-space-6));
+  scroll-padding-top: var(--gleanit-space-6);
 }
 
-/* ── 跳到正文 ───────────────────────────────────────────────────────── */
-
-.site-skip {
-  position: absolute;
-  top: var(--gleanit-space-3);
-  inset-inline-start: var(--gleanit-gutter-compact);
-  z-index: var(--gleanit-z-popover);
-  background: var(--gleanit-void);
-  opacity: 0;
-  pointer-events: none;
-}
-
-.site-skip:focus {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.site-main {
-  flex: 1 0 auto;
-  display: flex;
-  flex-direction: column;
-}
-
-/* 文档保留阅读模式的导航背景；全站使用同一导航高度。 */
-
-.site-reading {
-  --gleanit-glass-nav: var(--gleanit-glass-nav-reading);
-  --gleanit-blur-nav: var(--gleanit-blur-nav-reading);
-}
-
-.site-header { height: auto; }
-.site-frame {
-  width: 100%;
-  max-width: 1320px;
-  margin-inline: auto;
-  padding-inline: clamp(20px, 4vw, 3.5rem);
-}
-.site-header-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  min-height: 79px;
-}
-.site-header-links { gap: clamp(8px, 2vw, 28px); }
-.site-header-row .site-brand-icon { width: 34px; height: 34px; }
-.site-theme {
-  color: inherit;
-  font: inherit;
-  background: transparent;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-}
-html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3.5a9 9 0 1 0 10.8 10.8Z"); }
-.site-footer { border-top: 1px solid var(--gleanit-hairline); padding-block: 32px; }
-.site-footer-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 24px; font-size: 1rem; }
-.site-footer-links a:hover { text-decoration: underline; }
-@media (max-width: 450px) {
-  .site-header-links { gap: 6px; font-size: 0.875rem; }
-}
-@media (max-width: 355px) {
-  .site-header-links { flex-basis: 100%; justify-content: space-between; }
-  html { scroll-padding-top: calc(88px + var(--gleanit-space-6)); }
-}
-
-/* ── 文档三栏：侧栏 / 正文 / 目录 ───────────────────────────────────── */
+/* ── 文档三栏 ───────────────────────────────────────────────────────── */
 
 .site-docs {
   flex: 1 0 auto;
   display: grid;
-  grid-template-columns: var(--gleanit-read-sidebar) minmax(0, 1fr) calc(var(--gleanit-read-sidebar) - var(--gleanit-space-9));
+  grid-template-columns: 15rem minmax(0, 1fr) 12rem;
 }
 
 .site-docs-main {
   min-width: 0;
-  padding: var(--gleanit-space-8) var(--gleanit-gutter) var(--gleanit-space-10);
+  padding: var(--gleanit-space-7) var(--gleanit-gutter) 0;
 }
 
 /* 侧栏与目录各自吸在导航下面，内容超出时自己滚 */
 .site-sticky {
   position: sticky;
-  top: calc(var(--gleanit-nav-height) + var(--gleanit-space-7));
-  max-height: calc(100vh - var(--gleanit-nav-height) - var(--gleanit-space-7));
+  top: var(--gleanit-space-6);
+  max-height: calc(100vh - var(--gleanit-space-6) * 2);
   overflow-y: auto;
 }
 
 .site-docs-toc {
-  padding: var(--gleanit-space-7) var(--gleanit-space-6) var(--gleanit-space-9) 0;
+  padding-top: var(--gleanit-space-7);
 }
 
 /* 窄屏上代替侧栏的那一行：分组名 + 「全部文档」菜单 */
@@ -124,7 +53,7 @@ html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3
 }
 
 /* 正文流里不属于长文的块（发丝线栅格、图） */
-.site-block {
+.site-docs-block {
   max-width: var(--gleanit-read-content);
   margin-top: var(--gleanit-read-paragraph-gap);
 }
@@ -170,21 +99,7 @@ html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3
   }
 }
 
-/* 舞台里的线框图：分栏堆叠成单列后不跟着放大，保持在一栏的宽度 */
-.site-stage-art {
-  width: 100%;
-  max-width: 30rem;
-}
-
 /* ── 小间距 ─────────────────────────────────────────────────────────── */
-
-.site-gap {
-  margin-top: var(--gleanit-space-7);
-}
-
-.site-gap-lg {
-  margin-top: var(--gleanit-space-8);
-}
 
 /* 单元格标题里的方向箭头 */
 .site-inline-arrow {
@@ -200,21 +115,9 @@ html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3
   margin-top: var(--gleanit-space-3);
 }
 
-/* 单元格末尾的一个次级操作 */
-.site-cell-action {
-  display: flex;
-  margin-top: var(--gleanit-space-4);
-}
-
-/* 分段控件切换出来的内容整块换，不做过渡 */
-.site-panel {
-  width: 100%;
-  text-align: start;
-}
-
 @media (max-width: 1360px) {
   .site-docs {
-    grid-template-columns: var(--gleanit-read-sidebar) minmax(0, 1fr);
+    grid-template-columns: 15rem minmax(0, 1fr);
   }
 
   .site-docs-toc {
@@ -238,70 +141,6 @@ html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3
 
 @media (max-width: 720px) {
   .site-docs-main {
-    padding: var(--gleanit-space-7) var(--gleanit-gutter-compact) var(--gleanit-space-9);
+    padding: var(--gleanit-space-6) 0 0;
   }
-}
-
-/* 关于、隐私和使用条款 */
-.site-info {
-  width: min(912px, 100% - 48px);
-  margin: 10px auto 64px;
-}
-.site-info-head { position: relative; padding-inline: 36px; }
-.site-info-head a {
-  position: absolute;
-  inset-inline-start: -10px;
-  top: 0;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-}
-.site-info-head h1 {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin: 0;
-  font: inherit;
-  font-size: 24px;
-  line-height: 36px;
-  text-align: center;
-}
-.site-info-head h1::before, .site-info-head h1::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--gleanit-border-strong);
-}
-.site-info-crumbs {
-  display: flex;
-  gap: 4px;
-  margin: 34px 0 28px;
-  font-size: 14px;
-  line-height: 21px;
-  color: var(--gleanit-ice);
-}
-.site-info-body {
-  padding: 16px;
-  border: 1px solid var(--gleanit-line-frame);
-  background: var(--gleanit-surface);
-  color: var(--gleanit-ink-soft);
-  font-size: 16px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-.site-info-body h2 {
-  margin: 24px 0 12px;
-  padding-inline-start: 12px;
-  border-inline-start: 4px solid var(--gleanit-ice);
-  color: var(--gleanit-ink);
-  font: inherit;
-  font-size: 20px;
-  line-height: 32px;
-}
-.site-info-body p { margin: 0 0 12px; }
-.site-info-body p a { color: var(--gleanit-ice); }
-.site-info-body p a, .site-info-crumbs a:hover, .site-info-body h2 a {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
 }

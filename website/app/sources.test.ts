@@ -50,21 +50,25 @@ describe("the site uses the design system and nothing else", () => {
     expect(existsSync(join(site, "app", "design-system"))).toBe(false);
   });
 
-  it("has exactly one stylesheet of its own, and it defines no colour and restyles no component", () => {
+  it("has two stylesheets of its own, which define no colour and restyle no component", () => {
     const sheets = sources.filter((path) => path.endsWith(".css")).map(rel);
-    expect(sheets).toEqual(["app/site.css"]);
-    const css = read(join(site, "app", "site.css")).replace(/\/\*[\s\S]*?\*\//g, "");
-    expect(css.match(COLOR) ?? []).toEqual([]);
-    expect(css).not.toMatch(/\.gleanit-/);
-    expect(css).not.toMatch(/box-shadow|text-shadow|backdrop-filter|transform|transition|animation|@keyframes|font-weight|border-radius/);
-    for (const selector of css.matchAll(/(^|[\s,}])\.([a-z][\w-]*)/g)) expect(selector[2]?.startsWith("site-"), selector[2]).toBe(true);
+    expect(sheets.sort()).toEqual(["app/family.css", "app/site.css"]);
+    for (const sheet of sheets) {
+      const css = read(join(site, sheet)).replace(/\/\*[\s\S]*?\*\//g, "");
+      expect(css.match(COLOR) ?? [], sheet).toEqual([]);
+      expect(css, sheet).not.toMatch(/\.gleanit-/);
+      for (const selector of css.matchAll(/(^|[\s,}])\.([a-z][\w-]*)/g)) expect(/^(?:site|is)-/.test(selector[2] ?? ""), selector[2]).toBe(true);
+    }
+    // 圆角、动效与字重归共用骨架，版面胶水里不另写一套。
+    expect(read(join(site, "app", "site.css"))).not.toMatch(/box-shadow|text-shadow|backdrop-filter|transform|transition|animation|@keyframes|font-weight|border-radius/);
   });
 
-  it("references only custom properties that the design system defines", () => {
+  it("references only custom properties that the design system or the shared skeleton defines", () => {
+    const family = read(join(site, "app", "family.css"));
     for (const path of authored) {
       for (const match of read(path).matchAll(/var\((--[\w-]+)/g)) {
         const name = match[1] ?? "";
-        expect(systemCss.includes(`${name}:`), `${rel(path)}: ${name}`).toBe(true);
+        expect((name.startsWith("--site-") ? family : systemCss).includes(`${name}:`), `${rel(path)}: ${name}`).toBe(true);
       }
     }
     const css = read(join(site, "app", "site.css"));

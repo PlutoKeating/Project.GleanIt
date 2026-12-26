@@ -1,6 +1,6 @@
 import { Link } from "react-router";
-import { Rail } from "~/components/Blocks";
-import { ArrowRight } from "~/components/icons";
+import art from "@brand/gleanit-square.svg?url&no-inline";
+import { Arrow, ArrowLink, Faq, Feats, SiteBlock } from "~/components/Family";
 import { langFromPath, localized, useLang } from "~/i18n/core";
 import { pageMeta } from "~/lib/meta";
 import { messages } from "./i18n";
@@ -16,72 +16,66 @@ export default function Home() {
   const link = (path: string) => localized(lang, path);
   return (
     <>
-      <section className="gleanit-hero" data-gleanit-lit>
-        <div className="gleanit-container gleanit-hero-inner">
-          <h1 className="gleanit-display">{m.hero.title}</h1>
-          <p className="gleanit-lead">{m.hero.lead}</p>
-          <div className="gleanit-action-stack">
-            <div className="gleanit-action-row">
-              <Link to={link("/download")} className="gleanit-btn-white">
-                <span>{m.hero.start}</span>
-              </Link>
-              <Link to={link("/docs/guide/in-host")} className="gleanit-link-arrow">
-                <span>{m.hero.docs}</span><ArrowRight />
-              </Link>
-            </div>
-            <p className="gleanit-meta-line">{m.hero.meta}</p>
-          </div>
-          <div className="gleanit-hero-stage">
-            <div className="gleanit-stage-wrap" data-gleanit-rim>
-              <div className="gleanit-stage-rim" aria-hidden="true" />
-              <div role="group" aria-label={m.stage.label}>
-                <Rail cols={2} cells={m.stage.cells} lang={lang} />
-              </div>
-            </div>
-          </div>
+      <section className="site-hero" data-skel="hero">
+        <img className="site-hero-icon" src="/favicon.svg" alt="" width={112} height={112} data-skel="hero-icon" />
+        <h1 className="site-h1" data-skel="hero-title">{m.hero.title}</h1>
+        <p className="site-lead" data-skel="hero-sub">{m.hero.lead}</p>
+        <div className="site-actions is-center">
+          <Link to={link("/download")} className="site-btn" data-skel="btn-primary">{m.hero.download}</Link>
+          <Link to={link("/docs")} className="site-btn is-ghost" data-skel="btn-secondary">{m.hero.docs} <Arrow /></Link>
         </div>
+        <p className="site-meta" data-skel="hero-micro">{m.hero.meta}</p>
       </section>
 
-      <section id="highlights" className="gleanit-section" data-gleanit-lit>
-        <div className="gleanit-container">
-          <div className="gleanit-section-head">
-            <h2 className="gleanit-title">{m.examples.title}</h2>
-            <p>{m.examples.lead}</p>
+      <SiteBlock id="how" head={m.how}>
+        <div className="site-demo" data-skel="demo">
+          <div className="site-demo-said">
+            <p className="site-label">{m.how.saidLabel}</p>
+            <blockquote>
+              <p>
+                <span className="site-quote" aria-hidden="true">{m.how.quote[0]}</span>
+                {m.how.said}
+                <span className="site-quote" aria-hidden="true">{m.how.quote[1]}</span>
+              </p>
+            </blockquote>
           </div>
-          <Rail cols={3} cells={m.examples.cells} lang={lang} />
-        </div>
-      </section>
-
-      <section className="gleanit-section" data-gleanit-lit>
-        <div className="gleanit-container">
-          <div className="gleanit-section-head">
-            <h2 className="gleanit-title">{m.control.title}</h2>
-            <p>{m.control.lead}</p>
-          </div>
-          <Rail cols={3} cells={m.control.cells} lang={lang} />
-          <div className="gleanit-actions site-gap">
-            <Link to={link("/docs/guide/in-host")} className="gleanit-link-arrow">
-              <span>{m.control.all}</span><ArrowRight />
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      <section className="gleanit-close" data-gleanit-lit>
-        <div className="gleanit-container gleanit-close-inner">
-          <h2 className="gleanit-monument">{m.close.title}</h2>
-          <p className="gleanit-close-note">{m.close.note}</p>
-          <div className="gleanit-action-stack">
-            <div className="gleanit-action-row">
-              <Link to={link("/docs/start/install")} className="gleanit-btn-outline">
-                <span>{m.close.install}</span><ArrowRight />
-              </Link>
-              <Link to={link("/download")} className="gleanit-link-arrow">
-                <span>{m.close.download}</span><ArrowRight />
-              </Link>
+          <div className="site-demo-got">
+            <p className="site-label">{m.how.gotLabel}</p>
+            <div className="site-note-head">
+              <p className="site-note-project">{m.how.project}</p>
+              <h3 className="site-note-title">{m.how.ask}</h3>
             </div>
+            <dl className="site-note-rows">
+              {m.how.rows.map(([name, text]) => (
+                <div key={name}><dt>{name}</dt><dd>{text}</dd></div>
+              ))}
+            </dl>
+            <p className="site-label is-todo">{m.how.moreLabel}</p>
+            <ul className="site-todos">
+              {m.how.more.map(([name, text]) => (
+                <li key={name}><span className="site-todo-when">{name}</span><span>{text}</span></li>
+              ))}
+            </ul>
           </div>
         </div>
+      </SiteBlock>
+
+      <SiteBlock id="features" head={m.features}><Feats cells={m.features.cells} lang={lang} /></SiteBlock>
+      <SiteBlock id="control" head={m.control}><Feats cells={m.control.cells} lang={lang} /></SiteBlock>
+      <SiteBlock id="faq" head={m.faq}><Faq items={m.faq.items} lang={lang} /></SiteBlock>
+
+      <section id="start" className="site-start" data-skel="band">
+        <div className="site-start-text">
+          <p className="site-eyebrow">{m.start.eyebrow}</p>
+          <h2 className="site-start-title" data-skel="band-title">{m.start.title}</h2>
+          <p className="site-start-sub">{m.start.text}</p>
+          <div className="site-actions">
+            <Link to={link("/download")} className="site-btn">{m.hero.download}</Link>
+            <Link to={link("/docs")} className="site-btn is-ghost">{m.hero.docs} <Arrow /></Link>
+          </div>
+          <ArrowLink to={link("/docs/start/connect")} text={m.start.extra} className="site-accent-link site-start-extra" />
+        </div>
+        <div className="site-start-art" aria-hidden="true" data-skel="band-art"><img src={art} alt="" width={400} height={400} /></div>
       </section>
     </>
   );

@@ -80,17 +80,14 @@ export const SECTION_ORDER: DocSection[] = ["start", "guide"];
 /** 已删除页面的去向：旧地址 → 新地址（postbuild 读同一份 moved.json 写进 _redirects，两种语言各一条）。 */
 export const MOVED: [string, string][] = moved.map(([from = "", to = ""]): [string, string] => [from, to]);
 
-export const FOOTER_PAGES = [
-  { path: "/about", label: "About Us" },
-  { path: "/terms", label: "Terms & Conditions" },
-  { path: "/privacy", label: "Privacy Policy" },
-] as const;
+/** 页脚「条款」一栏的三页，名称在 i18n/core.ts。 */
+export const INFO_PAGES = ["/about", "/privacy", "/terms"] as const;
 
 /** 除文档外的页面：路径 → app/routes/ 下的模块。 */
 export const TOP_PAGES: { path: string; file: string }[] = [
   { path: "/", file: "routes/home/route.tsx" },
   { path: "/download", file: "routes/download/route.tsx" },
-  ...FOOTER_PAGES.map(({ path }) => ({ path, file: "routes/info/route.tsx" })),
+  ...INFO_PAGES.map((path) => ({ path, file: "routes/info/route.tsx" })),
 ];
 
 export const PAGE_PATHS: string[] = [...TOP_PAGES.map((p) => p.path), ...DOC_NAV.map((d) => d.path)];
@@ -131,10 +128,4 @@ const bareOf = (pathname: string): string => {
 /** 这个地址是不是站内的一个页面（不带语言前缀比较）。 */
 export function isKnownPath(pathname: string): boolean {
   return PAGE_PATHS.includes(bareOf(pathname));
-}
-
-/** 文档页用阅读模式：光学地平线换成更高更柔的那一版，导航换成阅读刻度。 */
-export function isReadingPath(pathname: string): boolean {
-  const bare = bareOf(pathname);
-  return DOC_NAV.some((d) => d.path === bare);
 }

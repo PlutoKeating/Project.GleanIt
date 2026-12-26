@@ -4,11 +4,12 @@ import { isRouteErrorResponse, Link, Links, Meta, Outlet, Scripts, ScrollRestora
 import sora400 from "@design/fonts/sora-latin-400-normal.woff2?url";
 import sora500 from "@design/fonts/sora-latin-500-normal.woff2?url";
 import opticsSrc from "@design/scripts/optics.js?url&no-inline";
-import themeSrc from "./theme.js?url&no-inline";
 import systemHref from "@design/styles.css?url";
+import { PageHead } from "./components/Family";
 import { Grain, SiteShell } from "./components/SiteShell";
 import { HTML_LANG, SITE_ORIGIN, alternatePath, chrome, langFromPath, localized } from "./i18n/core";
 import { isKnownPath } from "./lib/pages";
+import familyHref from "./family.css?url";
 import siteHref from "./site.css?url";
 
 export function links() {
@@ -20,6 +21,7 @@ export function links() {
     { rel: "preload", href: sora500, as: "font", type: "font/woff2", crossOrigin: "anonymous" as const },
     { rel: "preload", href: sora400, as: "font", type: "font/woff2", crossOrigin: "anonymous" as const },
     { rel: "stylesheet", href: systemHref },
+    { rel: "stylesheet", href: familyHref },
     { rel: "stylesheet", href: siteHref },
   ];
 }
@@ -46,12 +48,11 @@ export function Layout({ children }: { children: ReactNode }) {
   const enHref = `${SITE_ORIGIN}${alternatePath(pathname, "en")}`;
   useOpticsOnNavigation(pathname);
   return (
-    <html lang={HTML_LANG[lang]} dir="ltr" data-theme="dark" suppressHydrationWarning>
+    <html lang={HTML_LANG[lang]} dir="ltr">
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta name="color-scheme" content="dark light" />
-        <script src={themeSrc} />
+        <meta name="color-scheme" content="dark" />
         {isKnownPath(pathname) ? (
           <>
             <link rel="alternate" hrefLang="zh-CN" href={zhHref} />
@@ -88,18 +89,10 @@ export function ErrorBoundary() {
   const t = chrome[lang];
   const missing = isRouteErrorResponse(error) && error.status === 404;
   return (
-    <section className="gleanit-hero">
-      <div className="gleanit-container gleanit-hero-inner">
-        <h1 className="gleanit-display">{missing ? t.notFound.title : t.error.title}</h1>
-        <p className="gleanit-lead">{missing ? t.notFound.lead : t.error.lead}</p>
-        <div className="gleanit-action-stack">
-          <div className="gleanit-action-row">
-            <Link to={localized(lang, "/")} className="gleanit-btn-outline">
-              {t.notFound.home}
-            </Link>
-          </div>
-        </div>
+    <PageHead title={missing ? t.notFound.title : t.error.title} lead={missing ? t.notFound.lead : t.error.lead}>
+      <div className="site-actions">
+        <Link to={localized(lang, "/")} className="site-btn">{t.notFound.home}</Link>
       </div>
-    </section>
+    </PageHead>
   );
 }

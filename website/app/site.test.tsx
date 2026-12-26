@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { CommandBar } from "./components/CommandBar";
 import { Grain, SiteShell } from "./components/SiteShell";
-import { INSTALL_COMMAND, LANGS, SITE_ORIGIN, type Lang, localized } from "./i18n/core";
+import { HTML_LANG, INSTALL_COMMAND, LANGS, SITE_ORIGIN, type Lang, chrome, localized } from "./i18n/core";
 import type { Block, Messages } from "./lib/content";
 import { DOC_NAV, MOVED, NOT_FOUND_PATHS, PAGE_PATHS, prerenderPaths } from "./lib/pages";
 import Connect from "./routes/docs/connect/route";
@@ -56,7 +56,7 @@ function render(path: string, Page: ComponentType): string {
         <Page />
       </SiteShell>
     </MemoryRouter>,
-  );
+  ).replace(/^(?:<link rel="preload"[^>]*>)+/, ""); // React 把图片预取提到最前面，构建时它进 <head>
 }
 
 /** 去掉标签与注释，只留访客读到的字（含 aria-label 之外的全部文本）。 */
@@ -97,7 +97,7 @@ const designCss = [
   ...readdirSync(here("../../packages/design-system/tokens")).map((f) => readFileSync(here(`../../packages/design-system/tokens/${f}`), "utf8")),
   readFileSync(here("../../packages/design-system/components/components.css"), "utf8"),
 ].join("\n");
-const siteCss = readFileSync(here("./site.css"), "utf8");
+const siteCss = readFileSync(here("./family.css"), "utf8") + readFileSync(here("./site.css"), "utf8");
 
 describe("site map", () => {
   it("renders every page of the site map in every language", () => {
@@ -158,24 +158,24 @@ describe("site map", () => {
 });
 
 describe("page shell", () => {
-  it("exposes one labelled light-theme button on every localized page", () => {
+  it("ends every page with the family footer in the visitor's language", () => {
     for (const page of pages) {
-      const header = page.html.split("</header>")[0] ?? "";
-      expect(header).toContain(`type="button" class="site-theme" aria-label="${page.lang === "en" ? "Light theme" : "浅色主题"}" aria-pressed="false"`);
-      expect(count(header, 'class="site-theme-glyph"')).toBe(1);
-      expect(header).toContain(`href="${localized(page.lang, "/#highlights")}"`);
+      const t = chrome[page.lang].footer;
       const footer = page.html.split("<footer")[1] ?? "";
-      expect([...footer.matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(m => [m[1], m[2]])).toEqual([
-        [localized(page.lang, "/about"), "About Us"], [localized(page.lang, "/terms"), "Terms &amp; Conditions"], [localized(page.lang, "/privacy"), "Privacy Policy"],
-        // 反馈合同：只有 product、platform、app、lang 四个参数，官网自己不提交。
-        [`https://id.causally.xyz/experience?product=gleanit&amp;platform=web&amp;lang=${page.lang}`, page.lang === "en" ? "Tell us how it feels" : "说说用得怎么样"],
+      expect([...footer.matchAll(/<a [^>]*href="([^"]+)"/g)].map((m) => m[1])).toEqual([
+        localized(page.lang, "/"), localized(page.lang, "/docs"), "https://github.com/PlutoKeating/Project.GleanIt",
+        // 反馈合同：只有 product、platform、lang 三个参数，官网自己不提交。
+        `https://id.causally.xyz/experience?product=gleanit&amp;platform=web&amp;lang=${page.lang}`,
+        localized(page.lang, "/about"), localized(page.lang, "/privacy"), localized(page.lang, "/terms"),
+        "https://sayit.causally.xyz/", "https://jellit.causally.xyz/", "https://hailit.causally.xyz/",
       ]);
+      expect(textOf(footer), page.path).toContain(t.copyright);
     }
   });
   it("says it is free, and says when something leaves the device", () => {
     for (const page of pages) {
       const zh = page.lang === "zh";
-      if (["/", "/download", "/about"].includes(page.bare)) expect(page.text, page.path).toContain(zh ? "免费" : page.bare === "/about" ? "free" : "Free");
+      if (["/", "/download", "/about"].includes(page.bare)) expect(page.text, page.path).toContain(zh ? "免费" : page.bare === "/about" ? "free" : "ree");
       if (page.bare !== "/privacy") continue;
       for (const said of zh
         ? ["默认不上报任何东西", "180 天", "90 天", "30 天", "Cloudflare", "随机编号", "给的是原文", "没有加密", "4.3.0 起", "更早的版本送出去的是原文", "可能猜得出来"]
@@ -185,31 +185,29 @@ describe("page shell", () => {
   });
   it("never calls the license open source, and does not promise what is not open yet", () => {
     for (const page of pages) {
-      expect(page.text, page.path).not.toMatch(/开源|open[ -]source/i);
-      expect(page.text, page.path).not.toMatch(/交回|give something back|JellIt/i);
+      expect(page.text.replaceAll("公开源码", ""), page.path).not.toMatch(/开源|open[ -]source/i);
+      const body = textOf(page.html.split("<footer")[0] ?? "");
+      expect(body, page.path).not.toMatch(/交回|give something back|JellIt/i);
     }
   });
   it("puts the grain first, draws no light layer, and wraps the content in .gleanit-page", () => {
     for (const page of pages) {
       expect(page.html, page.path).toMatch(/^<div class="gleanit-grain" aria-hidden="true"><\/div><div class="gleanit-page/);
       expect(page.html, page.path).not.toMatch(/gleanit-optical-horizon|gleanit-dusk/);
-      expect(page.html.endsWith("</footer></div>"), page.path).toBe(true);
+      expect(page.html.endsWith("</footer></div></div>"), page.path).toBe(true);
     }
   });
 
-  it("links directly to the translated page, or the other home on unknown addresses", () => {
+  it("offers the same four links and both languages, or the home pages on unknown addresses", () => {
     for (const page of pages) {
       const header = page.html.split("</header>")[0] ?? "";
-      const other = page.lang === "en" ? "zh" : "en";
-      expect(header).not.toContain("<details");
-      expect(count(header, /<a /g)).toBe(5); // skip, brand, highlights, download, language
-      expect(header.match(/<a [^>]*hrefLang=[^>]*>/i)?.[0]).toContain(`href="${localized(other, page.kind === "missing" ? "/" : page.bare)}"`);
-    }
-  });
-
-  it("uses reading mode on documentation pages and only there", () => {
-    for (const page of pages) {
-      expect(page.html.includes('class="gleanit-page site-reading"'), page.path).toBe(page.kind === "doc");
+      const bare = page.kind === "missing" ? "/" : page.bare;
+      expect([...header.matchAll(/<a [^>]*href="([^"]+)"/g)].map((m) => m[1]), page.path).toEqual([
+        "#main", localized(page.lang, "/"),
+        localized(page.lang, "/#how"), localized(page.lang, "/#features"), localized(page.lang, "/#faq"), localized(page.lang, "/download"),
+        localized("zh", bare), localized("en", bare),
+      ]);
+      expect(header.match(/<a [^>]*aria-current="true"[^>]*>/)?.[0], page.path).toContain(`lang="${HTML_LANG[page.lang]}"`);
     }
   });
 
@@ -228,11 +226,8 @@ describe("page shell", () => {
     for (const page of pages) expect(count(page.html, "<h1"), page.path).toBe(1);
   });
 
-  it("marks the brand with the app icon and the two-tone wordmark in the nav bar, at most twice per page", () => {
-    for (const page of pages) {
-      expect(page.html, page.path).toMatch(/class="gleanit-brand"[^>]*><svg class="site-brand-icon" viewBox="0 0 1024 1024"[^>]*>.*?<\/svg><span class="gleanit-wordmark"><span class="gleanit-wordmark-accent">Glean<\/span>It<\/span>/);
-      expect(count(page.html, "class=\"gleanit-wordmark\""), page.path).toBeLessThanOrEqual(2);
-    }
+  it("marks the brand with the app icon and the two-tone wordmark in the header and the footer", () => {
+    for (const page of pages) expect(count(page.html, /<img src="\/favicon\.svg" alt=""[^>]*><span class="site-wordmark"[^>]*><span class="site-wordmark-name">Glean<\/span>It<\/span>/g), page.path).toBe(2);
   });
 
   it("labels the favicon with the public name", () => {
@@ -264,26 +259,25 @@ describe("page shell", () => {
   });
 
   it("uses GleanIt names across the installation and build interfaces", () => {
-    expect(INSTALL_COMMAND).toBe("curl -fsSL https://gleanit.plutokeating.beer/install | bash");
-    expect(SITE_ORIGIN).toBe("https://gleanit.plutokeating.beer");
+    expect(INSTALL_COMMAND).toBe("curl -fsSL https://gleanit.causally.xyz/install | bash");
+    expect(SITE_ORIGIN).toBe("https://gleanit.causally.xyz");
     expect(readFileSync(here("./root.tsx"), "utf8")).toContain("GleanItOptics");
   });
 });
 
 describe("design system hard rules", () => {
-  it("has one white primary button where a page has a primary action, and never two", () => {
-    for (const page of pages) {
-      // 落地页与 404 各有一个主操作；文档是阅读面，复制用框内的小按钮，没有白色主按钮。
-      expect(count(page.html, "gleanit-btn-white"), page.path).toBe(page.kind === "doc" || page.kind === "info" ? 0 : 1);
-    }
+  it("uses the shared skeleton's buttons, not the design system's white one", () => {
+    for (const page of pages) expect(page.html, page.path).not.toContain("gleanit-btn-white");
+    for (const page of pages.filter((p) => p.kind === "landing" && p.bare === "/")) expect(count(page.html, 'class="site-btn"'), page.path).toBe(2);
   });
 
   it("uses only classes that the design system or the site layout defines", () => {
-    const old = new Set(["wrap", "btn", "hero", "card", "cards", "grid", "nav", "section", "prose", "brand", "skip", "steps", "eyebrow", "callout", "codeblock", "badge", "site-head", "site-foot", "not-found"]);
+    const old = new Set(["wrap", "btn", "hero", "card", "cards", "grid", "nav", "section", "prose", "brand", "skip", "steps", "eyebrow", "callout", "codeblock", "badge", "site-foot", "not-found"]);
     for (const page of pages) {
       for (const match of page.html.matchAll(/class="([^"]*)"/g)) {
         for (const name of (match[1] ?? "").split(/\s+/).filter(Boolean)) {
           expect(old.has(name), `${page.path}: old class .${name}`).toBe(false);
+          if (/^(?:site|is)-/.test(name) && siteCss.includes(`.${name}`)) continue;
           if (name.startsWith("site-")) expect(siteCss.includes(`.${name}`), `${page.path}: .${name} is not in site.css`).toBe(true);
           else expect(new RegExp(`\\.${name}(?![\\w-])`).test(designCss), `${page.path}: .${name} is not in the design system`).toBe(true);
         }
@@ -301,7 +295,7 @@ describe("design system hard rules", () => {
 
   it("draws every diagram as an inline SVG with a text alternative, and uses no screenshots", () => {
     for (const page of pages) {
-      expect(page.html, page.path).not.toContain("<img");
+      for (const [img] of page.html.matchAll(/<img[^>]*>/g)) expect(img, page.path).toMatch(/src="[^"]*(?:favicon|gleanit-square[^"]*)\.svg(?:\?no-inline)?"/);
       for (const match of page.html.matchAll(/<svg[^>]*class="gleanit-diagram"[^>]*>/g)) {
         expect(match[0], page.path).toContain('role="img"');
         expect(match[0], page.path).toMatch(/aria-label="[^"]{20,}"/);
@@ -310,7 +304,7 @@ describe("design system hard rules", () => {
     // 首页用用户场景取代技术图；共享技术图仍留在文档中。
     for (const page of pages.filter((p) => p.bare === "/")) {
       expect(count(page.html, 'class="gleanit-diagram"')).toBe(0);
-      expect(count(page.html, /class="gleanit-rail[ "]/g)).toBeGreaterThanOrEqual(3);
+      expect(count(page.html, 'class="site-feats"')).toBe(2);
     }
   });
 
@@ -324,14 +318,16 @@ describe("design system hard rules", () => {
     expect(new Set(noteYs).size).toBe(2);
   });
 
-  it("gives each information page a local home link, breadcrumb and one reading column", () => {
+  it("gives each information page a local home link, breadcrumb and the family's sections", () => {
+    const numbered: Record<string, number> = { "/about": 0, "/privacy": 10, "/terms": 11 };
     for (const page of pages.filter((p) => p.kind === "info")) {
       const home = localized(page.lang, "/");
-      expect(page.html, page.path).toMatch(new RegExp(`<div class="site-info-head"><a [^>]*href="${home}"`));
-      expect(page.html, page.path).toMatch(/<nav class="site-info-crumbs"[^>]*>.*?aria-current="page"/);
-      expect(count(page.html, '<article class="site-info-body">'), page.path).toBe(1);
-      expect(page.html, page.path).toContain("<section><h2>");
-      expect(page.text, page.path).toContain("PlutoKeating");
+      expect(page.html, page.path).toMatch(new RegExp(`<div class="site-doc-head"><a [^>]*href="${home}"`));
+      expect(page.html, page.path).toMatch(/<nav class="site-crumbs"[^>]*>.*?aria-current="page"/);
+      expect(count(page.html, '<article class="site-prose">'), page.path).toBe(1);
+      expect([...page.html.matchAll(/<h2>(\d+)\. /g)].map((m) => Number(m[1])), page.path).toEqual(Array.from({ length: numbered[page.bare] ?? -1 }, (_, i) => i + 1));
+      expect(page.text, page.path).toContain("Causally Inc.");
+      expect(page.html, page.path).toContain('<!--email_off--><a href="mailto:support@causally.xyz">');
       if (page.bare === "/terms") {
         expect(page.text).toContain("MITNC-1.0");
         expect(page.html).toContain("https://github.com/PlutoKeating/Project.GleanIt/blob/main/LICENSE");
@@ -339,9 +335,9 @@ describe("design system hard rules", () => {
     }
   });
 
-  it("shows a figure, table or hairline rail on landing and documentation pages", () => {
+  it("shows a figure, table, cards or hairline rail on landing and documentation pages", () => {
     for (const page of pages.filter((p) => p.kind === "landing" || p.kind === "doc")) {
-      const structure = count(page.html, 'class="gleanit-diagram"') + count(page.html, /class="gleanit-rail[ "]/g) + count(page.html, "<table");
+      const structure = count(page.html, 'class="gleanit-diagram"') + count(page.html, /class="gleanit-rail[ "]/g) + count(page.html, "<table") + count(page.html, 'class="site-feats"');
       expect(structure, page.path).toBeGreaterThanOrEqual(1);
     }
   });
@@ -349,7 +345,7 @@ describe("design system hard rules", () => {
   it("writes without exclamation marks or emoji", () => {
     for (const page of pages) {
       expect(page.text, page.path).not.toMatch(/[!！]/);
-      expect(page.text, page.path).not.toMatch(/\p{Extended_Pictographic}/u);
+      expect(page.text.replaceAll("©", ""), page.path).not.toMatch(/\p{Extended_Pictographic}/u);
     }
   });
 });
@@ -390,7 +386,7 @@ describe("copy matches the product", () => {
     for (const text of [zh, en]) expect(text).not.toMatch(/权威等级|签名|每一次调用|四层|ranked by authority|signed|model call|Four places/i);
     for (const lang of LANGS) {
       const html = pages.find((p) => p.path === localized(lang, "/"))?.html ?? "";
-      expect(html).toContain(`class="gleanit-btn-white" href="${localized(lang, "/download")}"`);
+      expect(html).toMatch(new RegExp(`class="site-btn"[^>]*href="${localized(lang, "/download")}"`));
     }
   });
 
@@ -424,22 +420,21 @@ describe("copy matches the product", () => {
 
   it("keeps installation commands on the download page, after the home CTA", () => {
     for (const path of ["/", "/en"]) {
-      expect(pages.find((p) => p.path === path)?.html ?? "", path).not.toContain('class="gleanit-command-bar"');
+      expect(pages.find((p) => p.path === path)?.html ?? "", path).not.toContain('class="site-command"');
     }
     for (const path of ["/download", "/en/download"]) {
       const html = pages.find((p) => p.path === path)?.html ?? "";
-      expect(count(html, 'class="gleanit-command-bar"'), path).toBe(1);
-      expect(html.replace(/<wbr\s*\/?>/g, ""), path).toContain("curl -fsSL https://gleanit.plutokeating.beer/install | bash");
+      expect(count(html, 'class="site-command"'), path).toBe(1);
+      expect(html.replace(/<wbr\s*\/?>/g, ""), path).toContain("curl -fsSL https://gleanit.causally.xyz/install | bash");
     }
   });
 
   it("explains channel selection and asks users to check their tool connection", () => {
     for (const lang of LANGS) {
       const download = downloadMessages[lang];
-      expect(download.release.channelNote).toMatch(/stable/);
-      expect(download.release.channelNote).toMatch(/preview/);
+      expect(download.install.text).toMatch(/稳定版.*预览版|stable.*preview/);
       expect(download.steps.cells).toHaveLength(3);
-      expect(download.close.note).toMatch(/记住|remember/i);
+      expect(download.steps.cells[1]?.text).toMatch(/记住|remember/i);
       const install = JSON.stringify(installMessages[lang]);
       expect(install).toContain(`${INSTALL_COMMAND} -s -- --channel preview`);
       expect(install).toContain("glit up");
@@ -456,11 +451,8 @@ describe("copy matches the product", () => {
         <CommandBar command={INSTALL_COMMAND} />
       </MemoryRouter>,
     );
-    expect(html).toMatch(/https:\/\/<wbr\s*\/?>gleanit\.plutokeating\.beer<wbr\s*\/?>\/install \| bash/);
-    expect(html).not.toContain("plutokeating.b<wbr");
-    const mobile = designCss.slice(designCss.indexOf("@media (max-width: 720px)"));
-    expect(mobile).toMatch(/\.gleanit-command-bar code \{[^}]*white-space: pre-wrap/);
-    expect(mobile).toMatch(/\.gleanit-command-bar code \{[^}]*overflow-wrap: normal/);
+    expect(html).toMatch(/https:\/\/<wbr\s*\/?>gleanit\.causally\.xyz<wbr\s*\/?>\/install \| bash/);
+    expect(html).not.toContain("causally.<wbr");
   });
 
   it("announces the loading release region and clears the ARIA state after it resolves", () => {

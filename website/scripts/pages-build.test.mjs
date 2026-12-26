@@ -5,27 +5,17 @@ import test from 'node:test';
 
 const output = new URL('../pages-build/client/', import.meta.url);
 const read = (name) => readFileSync(new URL(name, output), 'utf8');
-const canonical = 'https://gleanit.plutokeating.beer';
+const canonical = 'https://gleanit.causally.xyz';
 
-test('the shipped styles contain only the explicit light palette and glyph override', () => {
+test('the shipped styles hold one dark palette', () => {
   const css = readdirSync(new URL('assets/', output)).filter(f => f.endsWith('.css')).map(f => read(`assets/${f}`)).join('\n');
-  assert.doesNotMatch(css, /morning|prefers-color-scheme/i);
-  const rules = [...css.matchAll(/([^{}]*\[data-theme[^{}]*)\{([^{}]*)\}/g)];
-  assert.ok(rules.length >= 2);
-  for (const [, selector, declarations] of rules) {
-    assert.match(selector.trim(), /^html\[data-theme=["']?light["']?\](?: \.site-theme-glyph)?$/);
-    for (const declaration of declarations.split(';').filter(Boolean)) {
-      // Lightning CSS emits these two inert sentinels for color-scheme:light.
-      if (!selector.includes('glyph') && /^--lightningcss-(?:light:initial|dark: )$/.test(declaration)) continue;
-      assert.match(declaration, selector.includes('glyph') ? /^d:/ : /^(?:color-scheme|--gleanit-(?:ink|void|line|glass|stage-glass|fill|surface|well|inline-code|hairline|border|ice|amber|focus|selection|scroll-thumb)[\w-]*):/);
-    }
-  }
+  assert.doesNotMatch(css, /morning|prefers-color-scheme|\[data-theme/i);
 });
 
-test('footer destinations and highlights exist in the static output in both languages', () => {
+test('footer destinations and home sections exist in the static output in both languages', () => {
   for (const prefix of ['', 'en/']) {
     const home = read(`${prefix}index.html`);
-    assert.ok(home.includes('<section id="highlights"'));
+    for (const id of ['how', 'features', 'control', 'faq', 'start']) assert.ok(home.includes(`<section id="${id}"`), id);
     for (const slug of ['about', 'terms', 'privacy']) {
       const path = `${prefix}${slug}`;
       const html = read(`${path}/index.html`);
@@ -85,7 +75,6 @@ test('every page follows the design-system shell and names', () => {
     const html = read(name);
     assert.match(html, /<body[^>]*><div class="gleanit-grain" aria-hidden="true"><\/div><div class="gleanit-page/, name);
     assert.doesNotMatch(html, /gleanit-optical-horizon|gleanit-dusk/, name);
-    assert.ok((html.match(/class="gleanit-btn-white/g) ?? []).length <= 1, `${name} has more than one white primary button`);
     assert.match(html, /<script src="\/assets\/optics-[\w-]+\.js" defer=""><\/script>/, name);
     assert.doesNotMatch(html, /glit chat/, name);
     const title = html.match(/<title>([^<]*)<\/title>/i)?.[1] ?? '';

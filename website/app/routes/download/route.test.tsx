@@ -6,7 +6,7 @@ import type { Channel, Offers } from "@shared/releases";
 import { messages } from "./i18n";
 import { type LoadState, ReleasePanel, loadOffers } from "./route";
 
-const ORIGIN = "https://gleanit.plutokeating.beer";
+const ORIGIN = "https://gleanit.causally.xyz";
 const SHA_X64 = "0123456789abcdef".repeat(4);
 const SHA_ARM = "fedcba9876543210".repeat(4);
 
@@ -41,7 +41,7 @@ async function render(body: unknown, channel: Channel = "stable", lang: "zh" | "
   serve(body);
   const offers: Offers = await loadOffers(channel);
   const state: LoadState = { status: "ready", offers };
-  return markup(<ReleasePanel state={state} channel={channel} m={messages[lang]} lang={lang} onRetry={() => {}} />);
+  return markup(<ReleasePanel state={state} m={messages[lang]} onRetry={() => {}} />);
 }
 
 describe("loadOffers", () => {
@@ -64,9 +64,7 @@ describe("ReleasePanel", () => {
   it("shows both stable packages with version, date, size, SHA-256 and manifest links", async () => {
     const html = await render({ linuxx64: entry("2.3.4", "x64"), linuxarm64: entry("2.3.4", "arm64") });
     const m = messages.zh;
-    expect(html).toContain("v2.3.4");
-    expect(html).toContain(`stable · ${m.release.signed} · 2026-12-21`);
-    expect(html).toContain("v2.3.4 · stable · 2026-12-21");
+    expect(html.split(`${m.release.version} 2.3.4 · 2026-12-21`)).toHaveLength(3);
     expect(html.split(`${m.release.size} 33.1 MiB`)).toHaveLength(3);
     expect(html).toContain(`title="${SHA_X64}"`);
     expect(html).toContain("0123456789ab…");
@@ -84,19 +82,17 @@ describe("ReleasePanel", () => {
       const html = await render({ linuxx64: entry("2.3.4", "x64"), linuxarm64: preview }, "stable", lang);
       const m = messages[lang];
       expect(html, lang).toContain(`${m.release.fallback} 2.4.0-preview.1`);
-      expect(html, lang).toContain("v2.4.0-preview.1 · preview · 2026-12-21");
+      expect(html, lang).toContain(`${m.release.version} 2.4.0-preview.1 · 2026-12-21`);
       expect(html, lang).toContain(`href="${ORIGIN}/dl/gleanit-2.4.0-preview.1-linux-arm64.tar.gz"`);
       expect(html, lang).toContain(`href="${ORIGIN}/dl/gleanit-2.4.0-preview.1.SHA256SUMS"`);
-      // 标题行仍是所选 stable 频道的版本
-      expect(html, lang).toContain(`<span dir="ltr" class="site-nowrap">v2.3.4</span>`);
+      expect(html, lang).toContain(`${m.release.version} 2.3.4 · 2026-12-21`);
     }
   });
 
   it("shows the preview channel when selected", async () => {
     const preview = (arch: "x64" | "arm64") => entry("2.4.0-preview.1", arch, { requestedChannel: "preview", channel: "preview" });
     const html = await render({ linuxx64: preview("x64"), linuxarm64: preview("arm64") }, "preview");
-    expect(html).toContain(`<span dir="ltr" class="site-nowrap">v2.4.0-preview.1</span>`);
-    expect(html).toContain(`preview · ${messages.zh.release.signed} · 2026-12-21`);
+    expect(html.split(`${messages.zh.release.version} 2.4.0-preview.1 · 2026-12-21`)).toHaveLength(3);
     expect(html).not.toContain(messages.zh.release.fallback);
   });
 
@@ -114,13 +110,13 @@ describe("ReleasePanel", () => {
       expect(html, url).not.toContain(messages.zh.release.archive);
     }
     const relative = await render({ linuxx64: entry("2.3.4", "x64", { url: "/dl/gleanit-2.3.4-linux-x64.tar.gz" }), linuxarm64: null });
-    expect(relative).toContain('href="/dl/gleanit-2.3.4-linux-x64.tar.gz"');
+    expect(relative).toContain(`href="${ORIGIN}/dl/gleanit-2.3.4-linux-x64.tar.gz"`);
   });
 
   it("shows loading, then failure with a retry button", () => {
     const m = messages.zh;
     const panel = (state: LoadState) =>
-      markup(<ReleasePanel state={state} channel="stable" m={m} lang="zh" onRetry={() => {}} />);
+      markup(<ReleasePanel state={state} m={m} onRetry={() => {}} />);
     const loading = panel({ status: "loading" });
     expect(loading).toContain(m.release.loading);
     expect(loading).toContain('aria-busy="true"');

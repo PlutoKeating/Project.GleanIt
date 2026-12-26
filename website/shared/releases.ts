@@ -71,11 +71,14 @@ export function parseOffers(data: unknown): Offers {
   return Object.fromEntries(entries) as Offers;
 }
 
-/** 只放行 `<origin>/dl/<文件名>` 或相对的 `/dl/<文件名>`；其他地址返回 null，页面不渲染链接。 */
+/** 发行接口可能仍给出上一个域名的地址；两个域名上是同一份文件。 */
+const FORMER_ORIGIN = "https://gleanit.plutokeating.beer";
+
+/** 只放行官网域名下的 `/dl/<文件名>`，并统一写成 `<origin>/dl/<文件名>`；其他地址返回 null，页面不渲染链接。 */
 export function downloadHref(url: string, origin: string): string | null {
-  const path = url.startsWith(`${origin}/dl/`) ? url.slice(origin.length) : url;
-  if (!path.startsWith("/dl/")) return null;
-  return FILE_RE.test(path.slice(4)) ? url : null;
+  const base = [origin, FORMER_ORIGIN].find((known) => url.startsWith(`${known}/dl/`)) ?? "";
+  const path = url.slice(base.length);
+  return path.startsWith("/dl/") && FILE_RE.test(path.slice(4)) ? `${origin}${path}` : null;
 }
 
 /** 签名清单与签名文件：`/dl/gleanit-<版本>.SHA256SUMS` 与 `.SHA256SUMS.sig`。 */

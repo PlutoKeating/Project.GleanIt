@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router";
 import {
   PLATFORMS,
   downloadHref,
@@ -13,10 +12,9 @@ import {
   type Offers,
   type PlatformId,
 } from "@shared/releases";
-import { Inline, Rail } from "~/components/Blocks";
 import { CommandBar } from "~/components/CommandBar";
-import { ArrowRight } from "~/components/icons";
-import { INSTALL_COMMAND, SITE_ORIGIN, type Lang, langFromPath, localized, useLang } from "~/i18n/core";
+import { Feats, PageHead } from "~/components/Family";
+import { INSTALL_COMMAND, SITE_ORIGIN, langFromPath, useLang } from "~/i18n/core";
 import { pageMeta } from "~/lib/meta";
 import { type DownloadMessages, messages } from "./i18n";
 
@@ -27,15 +25,15 @@ export function meta({ location }: { location: { pathname: string } }) {
 
 const ARCH_LABEL: Record<PlatformId, string> = {
   linuxx64: "Linux x64",
-  linuxarm64: "Linux arm64",
+  linuxarm64: "Linux ARM64",
 };
 
-/** 下载按钮：只接受同源 /dl/ 地址，其他地址什么都不画。 */
+/** 下载按钮：只接受官网的 /dl/ 地址，其他地址什么都不画。 */
 export function AssetDownload({ url, m }: { url: string; m: DownloadMessages }) {
   const href = downloadHref(url, SITE_ORIGIN);
   if (!href) return null;
   return (
-    <a href={href} className="gleanit-btn-outline" rel="noreferrer noopener">
+    <a href={href} className="site-btn" rel="noreferrer noopener">
       {m.release.archive}
     </a>
   );
@@ -71,85 +69,39 @@ export async function loadOffers(channel: Channel): Promise<Offers> {
   return parseOffers(await res.json());
 }
 
-/** 一个架构的安装包：状态行、版本与日期、SHA-256、下载与签名清单。 */
-function PackageCell({ platform, state, m }: { platform: PlatformId; state: LoadState; m: DownloadMessages }) {
+/** 一个架构的安装包：状态、版本与日期、下载、SHA-256 与签名清单。 */
+function PackageCard({ platform, state, m }: { platform: PlatformId; state: LoadState; m: DownloadMessages }) {
   const offer = state.status === "ready" ? state.offers[platform] : null;
   const manifest = offer ? manifestLinks(SITE_ORIGIN, offer.version) : null;
   return (
-    <div className="gleanit-cell">
-      <h3 dir="ltr">{ARCH_LABEL[platform]}</h3>
-      <p>{releaseStatus(state, offer, m)}</p>
+    <article className="site-dl-card">
+      <h3 className="site-card-title">{ARCH_LABEL[platform]}</h3>
+      <p className="site-card-text">{releaseStatus(state, offer, m)}</p>
       {offer && manifest ? (
         <>
-          <p className="gleanit-meta" dir="ltr">
-            {[`v${offer.version}`, offer.channel, offer.date].join(" · ")}
+          <p className="site-dl-version">{`${m.release.version} ${offer.version} · ${offer.date}`}</p>
+          <AssetDownload url={offer.url} m={m} />
+          <p className="site-dl-meta">
+            SHA-256 <span title={offer.sha256}>{shortSha256(offer.sha256)}</span> · <a href={manifest.sums}>SHA256SUMS</a> · <a href={manifest.sig}>SHA256SUMS.sig</a>
           </p>
-          <p className="gleanit-meta">
-            SHA-256{" "}
-            <code dir="ltr" title={offer.sha256}>
-              {shortSha256(offer.sha256)}
-            </code>
-          </p>
-          <p className="gleanit-meta" dir="ltr">
-            <a href={manifest.sums}>SHA256SUMS</a> · <a href={manifest.sig}>SHA256SUMS.sig</a>
-          </p>
-          {downloadHref(offer.url, SITE_ORIGIN) ? (
-            <div className="site-cell-action">
-              <AssetDownload url={offer.url} m={m} />
-            </div>
-          ) : null}
         </>
       ) : null}
-    </div>
+    </article>
   );
 }
 
-/** 版本区：标题行显示所选频道的版本，下面是两个架构的安装包。 */
-export function ReleasePanel({
-  state,
-  channel,
-  m,
-  lang,
-  onRetry,
-}: {
-  state: LoadState;
-  channel: Channel;
-  m: DownloadMessages;
-  lang: Lang;
-  onRetry: () => void;
-}) {
-  const loading = state.status === "loading";
-  const offers = state.status === "ready" ? PLATFORMS.map((p) => state.offers[p]) : [];
-  const current = offers.find((o): o is Offer => !!o && o.channel === channel);
-  const releaseMeta = current
-    ? [channel, m.release.signed, current.date].join(" · ")
-    : loading
-      ? m.release.loading
-      : "";
+/** 两个架构的安装包，并排两张卡。 */
+export function ReleasePanel({ state, m, onRetry }: { state: LoadState; m: DownloadMessages; onRetry: () => void }) {
   return (
-    <div className="gleanit-hero-stage site-panel" {...releaseRegionProps(loading)}>
-      <div className="gleanit-rail-head">
-        <span className="gleanit-caret" dir="ltr" aria-hidden="true">
-          &gt;
-        </span>
-        <span dir="ltr" className="site-nowrap">
-          {current ? `v${current.version}` : "Linux"}
-        </span>
-        {releaseMeta ? <span className="gleanit-meta">{releaseMeta}</span> : null}
-      </div>
-      <div className="gleanit-rail is-2">
-        {PLATFORMS.map((platform) => (
-          <PackageCell key={platform} platform={platform} state={state} m={m} />
-        ))}
-      </div>
+    <div className="site-dl-grid is-2" {...releaseRegionProps(state.status === "loading")}>
+      {PLATFORMS.map((platform) => (
+        <PackageCard key={platform} platform={platform} state={state} m={m} />
+      ))}
       {state.status === "error" ? (
-        <button type="button" className="gleanit-btn-outline site-gap" onClick={onRetry}>
+        <button type="button" className="site-retry" onClick={onRetry}>
           {m.release.retry}
         </button>
       ) : null}
-      <p className="gleanit-meta site-gap">
-        <Inline text={m.release.lead} lang={lang} />
-      </p>
     </div>
   );
 }
@@ -160,7 +112,6 @@ export default function Download() {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [channel, setChannel] = useState<Channel>("stable");
   const [attempt, setAttempt] = useState(0);
-  const link = (path: string) => localized(lang, path);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   useEffect(() => {
@@ -178,78 +129,30 @@ export default function Download() {
 
   return (
     <>
-      {/* 访客此刻想要的只有一样：适合这台机器的那一行命令。版本与安装包就在它下面。 */}
-      <section className="gleanit-hero" data-gleanit-lit>
-        <div className="gleanit-container gleanit-hero-inner">
-          <h1 className="gleanit-display">
-            {m.title.before}
-            <span className="gleanit-wordmark" dir="ltr">
-              <span className="gleanit-wordmark-accent">Glean</span>It
-            </span>
-            {m.title.after}
-          </h1>
-          <p className="gleanit-lead">{m.lead}</p>
+      <PageHead title={m.title} lead={m.lead} />
 
-          <div className="gleanit-action-stack">
-            <div className="gleanit-actions">
-              {(["stable", "preview"] as const).map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  className="gleanit-btn-outline"
-                  aria-pressed={c === channel}
-                  onClick={() => setChannel(c)}
-                >
-                  {m.release[c]}
-                </button>
-              ))}
-            </div>
-            <p className="gleanit-meta">{m.release.channelNote}</p>
-            <div className="gleanit-action-row">
-              <CommandBar command={command} />
-            </div>
-            <p className="gleanit-meta-line">
-              {m.under.flatMap((item, i) => [
-                i > 0 ? (
-                  <span key={`dot-${item}`} aria-hidden="true">
-                    ·
-                  </span>
-                ) : null,
-                <span key={item}>{item}</span>,
-              ])}
-            </p>
-          </div>
-
-          <ReleasePanel state={state} channel={channel} m={m} lang={lang} onRetry={retry} />
+      <section className="site-section">
+        <h2 className="site-h2">{m.install.title}</h2>
+        <p className="site-section-text">{m.install.text}</p>
+        <div className="site-segment" role="group" aria-label={m.install.channel}>
+          {(["stable", "preview"] as const).map((c) => (
+            <button key={c} type="button" aria-pressed={c === channel} onClick={() => setChannel(c)}>
+              {m.release[c]}
+            </button>
+          ))}
         </div>
+        <CommandBar command={command} />
       </section>
 
-      {/* 先选版本，再安装，最后检查实际工具接入。 */}
-      <section className="gleanit-section" data-gleanit-lit>
-        <div className="gleanit-container">
-          <div className="gleanit-section-head">
-            <h2 className="gleanit-title">{m.steps.title}</h2>
-            <p>{m.steps.lead}</p>
-          </div>
-          <Rail cols={3} cells={m.steps.cells} lang={lang} />
-        </div>
+      <section className="site-section">
+        <h2 className="site-h2">{m.packages.title}</h2>
+        <p className="site-section-text">{m.packages.text}</p>
+        <ReleasePanel state={state} m={m} onRetry={retry} />
       </section>
 
-      <section className="gleanit-close" data-gleanit-lit>
-        <div className="gleanit-container gleanit-close-inner">
-          <h2 className="gleanit-monument">{m.close.title}</h2>
-          <p className="gleanit-close-note">
-            <Inline text={m.close.note} lang={lang} />
-          </p>
-          <div className="gleanit-action-stack">
-            <div className="gleanit-action-row">
-              <Link to={link("/docs/start/connect")} className="gleanit-btn-outline">
-                <span>{m.close.connect}</span>
-                <ArrowRight />
-              </Link>
-            </div>
-          </div>
-        </div>
+      <section className="site-section">
+        <h2 className="site-h2">{m.steps.title}</h2>
+        <Feats cells={m.steps.cells} numbered lang={lang} />
       </section>
     </>
   );

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useChrome } from "~/i18n/core";
 
-type Variant = "gleanit-btn-white" | "gleanit-btn-outline" | "gleanit-btn-copy";
+type Variant = "gleanit-btn-copy" | "site-copy";
 
 /** 把 CSS 时长读成毫秒。构建时压缩器会把 1800ms 改写成 1.8s，两种单位都要认。 */
 export function parseDuration(raw: string): number {

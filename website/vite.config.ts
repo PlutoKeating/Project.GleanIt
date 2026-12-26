@@ -9,23 +9,11 @@ const brand = fileURLToPath(new URL("../design/brand", import.meta.url));
 // 视觉语言只有一份：packages/design-system。样式、字体与光学脚本都在构建时从那里取，官网不另存副本。
 export default defineConfig({
   plugins: [reactRouter()],
-  // The shared daylight sheets also redesign the showcase. Import only their
-  // palette into this product; leave every shared stylesheet on disk untouched.
+  // 官网只有一套深色：设计系统里的晨光样式整段不进产物。
   css: { postcss: { plugins: [{
-    postcssPlugin: 'gleanit-site-palette',
+    postcssPlugin: 'gleanit-site-dark-only',
     Once(root) {
-      root.walkRules(rule => {
-        if (!rule.selector.includes('[data-theme="morning"]')) return;
-        if (rule.selector !== 'html[data-theme="morning"]') { rule.remove(); return; }
-        rule.selector = 'html[data-theme="light"]';
-        rule.walkDecls(decl => {
-          if (decl.prop === '--gleanit-stage-glass') {
-            decl.value = 'linear-gradient(180deg, var(--gleanit-glass-control) 0%, var(--gleanit-surface) 65%, transparent 100%)';
-          } else if (!/^(?:color-scheme|--gleanit-(?:ink|void|line|glass|fill|surface|well|inline-code|hairline|border|ice|amber|focus|selection)(?:-[\w-]+)?)$/.test(decl.prop)) {
-            decl.remove();
-          }
-        });
-      });
+      root.walkRules(rule => { if (rule.selector.includes('[data-theme="morning"]')) rule.remove(); });
     },
   }] } },
   resolve: {

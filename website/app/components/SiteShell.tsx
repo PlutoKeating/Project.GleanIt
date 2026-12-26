@@ -1,49 +1,42 @@
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router";
-import { HTML_LANG, alternatePath, chrome, feedbackUrl, langFromPath, localized } from "~/i18n/core";
-import { FOOTER_PAGES, isKnownPath, isReadingPath } from "~/lib/pages";
-import { BrandMark } from "./BrandMark";
+import { GITHUB_URL, HTML_LANG, LANGS, alternatePath, chrome, feedbackUrl, langFromPath, localized } from "~/i18n/core";
+import { INFO_PAGES, isKnownPath } from "~/lib/pages";
+import { BrandLink } from "./BrandMark";
 
 /** 固定在视口里的胶片颗粒：<body> 的第一个子元素。背景不加光效，层次只靠分隔线与留白。 */
 export function Grain() {
   return <div className="gleanit-grain" aria-hidden="true" />;
 }
 
-function ThemeSwitch({ label }: { label: string }) {
-  return (
-    <button type="button" className="site-theme" aria-label={label} aria-pressed={false} suppressHydrationWarning ref={el => {
-      if (el) el.setAttribute('aria-pressed', String(document.documentElement.dataset.theme === 'light'));
-    }}>
-      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-        <path className="site-theme-glyph" d="M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
-      </svg>
-    </button>
-  );
-}
-
-function SiteNav() {
+function SiteHeader() {
   const { pathname, search, hash } = useLocation();
   const lang = langFromPath(pathname);
   const t = chrome[lang];
-  const other = lang === "zh" ? "en" : "zh";
-  const alternate = isKnownPath(pathname) ? alternatePath(pathname, other) + search + hash : localized(other, "/");
   const download = localized(lang, "/download");
   return (
-    <header className="gleanit-nav site-header">
-      <div className="site-frame site-header-row">
-        <Link to={localized(lang, "/")} className="gleanit-brand" aria-label="GleanIt" dir="ltr">
-          <BrandMark className="site-brand-icon" />
-          <span className="gleanit-wordmark"><span className="gleanit-wordmark-accent">Glean</span>It</span>
-        </Link>
-        <nav className="gleanit-nav-links site-header-links" aria-label={t.nav.label}>
-          <Link to={localized(lang, "/#highlights")}>{lang === "zh" ? "亮点" : "Highlights"}</Link>
-          <Link to={download} aria-current={pathname === download ? "page" : undefined}>
-            {t.nav.download}
+    <header className="site-header" data-skel="header">
+      <BrandLink />
+      <nav className="site-nav" aria-label={t.nav.label}>
+        <Link to={localized(lang, "/#how")} data-skel="nav-link">{t.nav.how}</Link>
+        <Link to={localized(lang, "/#features")} data-skel="nav-link">{t.nav.features}</Link>
+        <Link to={localized(lang, "/#faq")} data-skel="nav-link">{t.nav.faq}</Link>
+        <Link to={download} aria-current={pathname === download ? "page" : undefined} data-skel="nav-link">{t.nav.download}</Link>
+      </nav>
+      <nav className="site-lang" aria-label={t.nav.language} data-skel="lang">
+        {LANGS.map((code) => (
+          <Link
+            key={code}
+            to={isKnownPath(pathname) ? alternatePath(pathname, code) + search + hash : localized(code, "/")}
+            hrefLang={HTML_LANG[code]}
+            lang={HTML_LANG[code]}
+            aria-current={code === lang ? "true" : undefined}
+            data-skel="lang-cell"
+          >
+            {chrome[code].langShort}
           </Link>
-          <Link to={alternate} hrefLang={HTML_LANG[other]} lang={HTML_LANG[other]}>{chrome[other].langShort}</Link>
-          <ThemeSwitch label={lang === "zh" ? "浅色主题" : "Light theme"} />
-        </nav>
-      </div>
+        ))}
+      </nav>
     </header>
   );
 }
@@ -51,13 +44,40 @@ function SiteNav() {
 function SiteFooter() {
   const { pathname } = useLocation();
   const lang = langFromPath(pathname);
-  const t = chrome[lang];
+  const t = chrome[lang].footer;
   return (
-    <footer className="site-footer">
-      <nav className="site-frame site-footer-links" aria-label={t.footer.label} lang="en">
-        {FOOTER_PAGES.map(({ path, label }) => <Link key={path} to={localized(lang, path)}>{label}</Link>)}
-        <a href={feedbackUrl(lang)} lang={HTML_LANG[lang]}>{t.footer.feedback}</a>
-      </nav>
+    <footer className="site-footer" data-skel="footer">
+      <div className="site-footer-grid">
+        <div className="site-footer-brand">
+          <BrandLink foot />
+          <p className="site-footer-tagline">{t.tagline}</p>
+          <p className="site-footer-links">
+            <Link to={localized(lang, "/docs")}>{t.docs}</Link>
+            <a href={GITHUB_URL}>GitHub</a>
+            <a href={feedbackUrl(lang)}>{t.feedback}</a>
+          </p>
+        </div>
+        <nav className="site-footer-col" aria-label={t.label}>
+          <p className="site-footer-title" data-skel="foot-title">{t.legal}</p>
+          {INFO_PAGES.map((path) => {
+            const to = localized(lang, path);
+            return <Link key={path} to={to} aria-current={pathname === to ? "page" : undefined} data-skel="foot-link">{t.pages[path]}</Link>;
+          })}
+        </nav>
+        <div className="site-footer-col">
+          <p className="site-footer-title">{t.more}</p>
+          {t.family.map(([name, text]) => (
+            <a key={name} className="site-footer-product" href={`https://${name.toLowerCase()}.causally.xyz/`}>
+              <span>{name}</span>
+              <span className="site-footer-product-text">{text}</span>
+            </a>
+          ))}
+        </div>
+      </div>
+      <div className="site-footer-bottom" data-skel="foot-bottom">
+        <p>{t.copyright}</p>
+        <p className="site-footer-quirk">{t.quirk}</p>
+      </div>
     </footer>
   );
 }
@@ -67,15 +87,17 @@ export function SiteShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const t = chrome[langFromPath(pathname)];
   return (
-    <div className={isReadingPath(pathname) ? "gleanit-page site-reading" : "gleanit-page"}>
-      <a className="gleanit-btn-outline site-skip" href="#main">
+    <div className="gleanit-page site-page">
+      <a className="site-skip" href="#main">
         {t.skip}
       </a>
-      <SiteNav />
-      <main id="main" className="site-main">
-        {children}
-      </main>
-      <SiteFooter />
+      <div className="site-frame">
+        <SiteHeader />
+        <main id="main" className="site-main" data-skel="stack">
+          {children}
+        </main>
+        <SiteFooter />
+      </div>
     </div>
   );
 }

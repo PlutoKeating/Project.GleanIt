@@ -1,12 +1,13 @@
 // 双语与全站通用文案。默认中文，英文在 /en 下。
 import { useLocation } from "react-router";
+import type { INFO_PAGES } from "~/lib/pages";
 
 export const LANGS = ["zh", "en"] as const;
 export type Lang = (typeof LANGS)[number];
 export const DEFAULT_LANG: Lang = "zh";
 export const HTML_LANG: Record<Lang, string> = { zh: "zh-CN", en: "en" };
 
-export const SITE_ORIGIN = "https://gleanit.plutokeating.beer";
+export const SITE_ORIGIN = "https://gleanit.causally.xyz";
 export const GITHUB_URL = "https://github.com/PlutoKeating/Project.GleanIt";
 /** 还没到用户手里的功能从哪一版开始有。新版安装包就位以后才合并官网，见 docs/RELEASE.md。 */
 export const NEXT = "4.3.0";
@@ -41,11 +42,20 @@ export function alternatePath(pathname: string, lang: Lang): string {
 
 type Chrome = {
   skip: string;
-  nav: { label: string; docs: string; download: string; language: string };
-  langName: Record<Lang, string>;
-  /** 导航栏触发器上的短名：窄屏放不下全称 */
+  nav: { label: string; how: string; features: string; faq: string; download: string; language: string };
   langShort: string;
-  footer: { license: string; label: string; source: string; feedback: string };
+  footer: {
+    label: string;
+    tagline: string;
+    docs: string;
+    feedback: string;
+    legal: string;
+    pages: Record<(typeof INFO_PAGES)[number], string>;
+    more: string;
+    family: [string, string][];
+    copyright: string;
+    quirk: string;
+  };
   copy: { idle: string; done: string };
   docs: {
     sections: { start: string; guide: string; advanced: string; reference: string };
@@ -62,10 +72,20 @@ type Chrome = {
 
 const zh: Chrome = {
   skip: "跳到正文",
-  nav: { label: "主导航", docs: "文档", download: "下载", language: "语言" },
-  langName: { zh: "中文", en: "English" },
-  langShort: "中文",
-  footer: { license: "MITNC-1.0", label: "页脚", source: "GitHub", feedback: "说说用得怎么样" },
+  nav: { label: "主导航", how: "怎么用", features: "能做什么", faq: "常见问题", download: "下载", language: "语言" },
+  langShort: "中",
+  footer: {
+    label: "条款与公司",
+    tagline: "让你常用的 AI 工具记住重要偏好，换个会话也能接着做事。",
+    docs: "文档",
+    feedback: "说说用得怎么样",
+    legal: "条款",
+    pages: { "/about": "关于我们", "/privacy": "隐私政策", "/terms": "条款与条件" },
+    more: "更多产品",
+    family: [["SayIt", "碎碎念理成笔记"], ["JellIt", "小事交给 Jennifer"], ["HailIt", "在飞书里指挥电脑上的 agent"]],
+    copyright: "© 2026 Causally Inc. · 以 MITNC 许可公开源码",
+    quirk: "说一次，下次用上。",
+  },
   copy: { idle: "复制", done: "已复制" },
   docs: {
     sections: { start: "开始", guide: "使用", advanced: "进阶", reference: "参考" },
@@ -88,10 +108,20 @@ const zh: Chrome = {
 
 const en: Chrome = {
   skip: "Skip to content",
-  nav: { label: "Main navigation", docs: "Docs", download: "Download", language: "Language" },
-  langName: { zh: "中文", en: "English" },
+  nav: { label: "Main navigation", how: "How it works", features: "Features", faq: "FAQ", download: "Download", language: "Language" },
   langShort: "EN",
-  footer: { license: "MITNC-1.0", label: "Footer", source: "GitHub", feedback: "Tell us how it feels" },
+  footer: {
+    label: "Legal and company",
+    tagline: "Let the AI tools you use remember what matters to you and pick up where you left off.",
+    docs: "Docs",
+    feedback: "Tell us how it feels",
+    legal: "Legal",
+    pages: { "/about": "About Us", "/privacy": "Privacy Policy", "/terms": "Terms & Conditions" },
+    more: "More products",
+    family: [["SayIt", "Ramble in. Clear notes out."], ["JellIt", "Hand small things to Jennifer"], ["HailIt", "Direct your agents from Feishu and Lark"]],
+    copyright: "© 2026 Causally Inc. · Source available under MITNC",
+    quirk: "Say it once, use it next time.",
+  },
   copy: { idle: "Copy", done: "Copied" },
   docs: {
     sections: { start: "Start", guide: "Use", advanced: "Advanced", reference: "Reference" },

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { downloadHref, formatBytes, manifestLinks, parseOffers, shortSha256, versionEndpoint } from "./releases";
 
-const ORIGIN = "https://gleanit.plutokeating.beer";
+const ORIGIN = "https://gleanit.causally.xyz";
 const SHA = "a".repeat(64);
 
 const offer = (overrides: Record<string, unknown> = {}) => ({
@@ -71,9 +71,10 @@ describe("parseOffers", () => {
 });
 
 describe("downloadHref", () => {
-  it("accepts only same-origin /dl/ files", () => {
+  it("accepts only /dl/ files of the site and links them on the current domain", () => {
     expect(downloadHref(`${ORIGIN}/dl/gleanit-2.3.4-linux-x64.tar.gz`, ORIGIN)).toBe(`${ORIGIN}/dl/gleanit-2.3.4-linux-x64.tar.gz`);
-    expect(downloadHref("/dl/gleanit-2.3.4-linux-x64.tar.gz", ORIGIN)).toBe("/dl/gleanit-2.3.4-linux-x64.tar.gz");
+    expect(downloadHref("/dl/gleanit-2.3.4-linux-x64.tar.gz", ORIGIN)).toBe(`${ORIGIN}/dl/gleanit-2.3.4-linux-x64.tar.gz`);
+    expect(downloadHref("https://gleanit.plutokeating.beer/dl/gleanit-2.3.4-linux-x64.tar.gz", ORIGIN)).toBe(`${ORIGIN}/dl/gleanit-2.3.4-linux-x64.tar.gz`);
     for (const url of [
       "https://evil.example/dl/gleanit-2.3.4-linux-x64.tar.gz",
       `${ORIGIN}.evil.example/dl/gleanit-2.3.4-linux-x64.tar.gz`,

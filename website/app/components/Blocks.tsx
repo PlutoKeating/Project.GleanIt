@@ -8,6 +8,11 @@ import { ArrowRight } from "./icons";
 
 const INLINE = /(`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
 
+/** 邮箱地址外面的注释让 Cloudflare 原样放行，否则它会改写成只有脚本才读得出的链接。 */
+function Mail({ href, label }: { href: string; label: string }) {
+  return <span dangerouslySetInnerHTML={{ __html: `<!--email_off--><a href="${href}">${label}</a><!--/email_off-->` }} />;
+}
+
 /** 极小的行内语法：`code` 与 [链接](地址)。站内链接按当前语言补前缀。 */
 export function Inline({ text, lang }: { text: string; lang: Lang }): ReactNode {
   const parts = text.split(INLINE).filter((part) => part.length > 0);
@@ -19,6 +24,7 @@ export function Inline({ text, lang }: { text: string; lang: Lang }): ReactNode 
         if (link) {
           const href = link[2] ?? "#";
           const label = link[1] ?? href;
+          if (href.startsWith("mailto:")) return <Mail key={i} href={href} label={label} />;
           return href.startsWith("http") ? (
             <a key={i} href={href} rel="noreferrer noopener">
               {label}
@@ -249,14 +255,14 @@ export function Blocks({ blocks, lang }: { blocks: Block[]; lang: Lang }) {
         if (!block) return null;
         if (block.kind === "figure") {
           return (
-            <div key={i} className="site-block">
+            <div key={i} className="site-docs-block">
               <FigureById id={block.id} lang={lang} />
             </div>
           );
         }
         if (block.kind === "rail") {
           return (
-            <div key={i} className="site-block">
+            <div key={i} className="site-docs-block">
               <Rail cols={block.cols} head={block.head} cells={block.cells} grid lang={lang} />
             </div>
           );

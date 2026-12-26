@@ -1,125 +1,97 @@
+import type { Feat } from "~/components/Family";
 import type { Lang } from "~/i18n/core";
-import type { RailCell } from "~/lib/content";
 
 export type DownloadMessages = {
   metaTitle: string;
   metaDescription: string;
-  /** 标题里品牌名前后的文字；品牌名本身用光谱字标 */
-  title: { before: string; after: string };
+  title: string;
   lead: string;
-  /** 命令条下面的一行说明。 */
-  under: string[];
-  steps: { title: string; lead: string; cells: RailCell[] };
+  install: { title: string; text: string; channel: string };
+  packages: { title: string; text: string };
+  steps: { title: string; cells: Feat[] };
   release: {
-    channelNote: string;
     stable: string;
     preview: string;
     fallback: string;
-    lead: string;
     loading: string;
     failed: string;
     retry: string;
-    signed: string;
     archive: string;
+    version: string;
     size: string;
     missing: string;
   };
-  close: { title: string; note: string; connect: string };
 };
 
 const zh: DownloadMessages = {
   metaTitle: "下载",
-  metaDescription: "选择 GleanIt 版本，在 Linux 上安装，再接入你常用的 AI 工具。稳定版与预览版分别提供安装命令。",
-  title: { before: "下载 ", after: "" },
-  lead: "在 Linux 上安装 GleanIt。3.0 与 2.3.x 无法互相同步。请升级全部设备，再运行 glit login 并重新配对。",
-  under: ["免费", "x64 与 arm64 自动识别", "先验签，后安装"],
+  metaDescription: "在 Linux 上安装 GleanIt，再接入你常用的 AI 工具。稳定版与预览版各有安装命令。免费，源码公开。",
+  title: "下载",
+  lead: "在 Linux 终端运行一行命令。安装器会识别 x64 或 arm64，先核对签名，再写入文件。免费，源码公开。",
+  install: {
+    title: "用一条命令安装",
+    text: "默认安装稳定版。想先试较新的改动，切换到预览版，下面的命令会随之变化。",
+    channel: "版本频道",
+  },
+  packages: {
+    title: "或者自己下载安装包",
+    text: "两个架构各一份，都附签名与校验值。多台设备请都升到同一个版本。",
+  },
   steps: {
-    title: "从安装到第一条记忆",
-    lead: "对话仍在 Claude Code、Codex、OpenCode 等工具里进行。",
+    title: "装好以后",
     cells: [
-      { num: "01", title: "选择版本", text: "默认选 stable。要试 preview 的更新，请先切换上方频道；下面的命令会随之变化。" },
-      { num: "02", title: "在终端安装", text: "复制上方命令，在 Linux 终端运行。安装器会识别 x64 或 arm64，并校验下载内容。", href: "/docs/start/install" },
-      {
-        num: "03",
-        tone: "ice",
-        title: "确认工具接入",
-        text: "按接入指南检查你常用的工具，完成它要求的信任确认，再开一个新会话。",
-        href: "/docs/start/connect",
-        accent: true,
-      },
+      { title: "确认工具接入", text: "本机上找得到的编程工具已经接好。后来又装了新工具，运行 `glit connect`。", link: { text: "接上你的工具", href: "/docs/start/connect" } },
+      { title: "说一句「记住」", text: "照常打开编程工具，说「记住：回答先给结论」。", link: { text: "在工具里怎么用", href: "/docs/guide/in-host" } },
+      { title: "新开会话问一问", text: "换个会话再问一次，看看这条偏好用上了没有。", link: { text: "完整的安装说明", href: "/docs/start/install" } },
     ],
   },
   release: {
-    channelNote: "默认安装 stable，不一定是最新发布。想试较新的 preview，请先切换频道；当前所选版本显示在下方。",
     stable: "稳定版（推荐）",
     preview: "预览版",
     fallback: "稳定版暂无该架构安装包，本次提供预览版",
-    lead: "仅列出已签名发布。发布不等于每台设备都已实测；安装后请确认后台运行与记忆读写，自动自启和工具接入也需在你的环境检查。详见[安装说明](/docs/start/install)。",
     loading: "正在读取版本信息",
     failed: "暂时无法验证发行信息，请稍后重试。",
     retry: "重试",
-    signed: "已签名",
     archive: "下载压缩包",
+    version: "版本",
     size: "大小",
     missing: "所选频道暂时没有这个架构的安装包。",
-  },
-  close: {
-    title: "试着让 AI 记住一件小事",
-    note: "接入后说“记住：回答先给结论”。新开会话再问一次，检查偏好是否被用上。",
-    connect: "查看工具接入步骤",
   },
 };
 
 const en: DownloadMessages = {
   metaTitle: "Download",
-  metaDescription:
-    "Choose a GleanIt release, install on Linux, then connect your usual AI tool. Stable and preview have separate install commands.",
-  title: { before: "Download ", after: "" },
-  lead: "Install GleanIt on Linux. Version 3.0 cannot sync with 2.3.x. Upgrade all devices, then run glit login and pair them again.",
-  under: ["Free", "x64 and arm64 detected for you", "verified before it installs"],
+  metaDescription: "Install GleanIt on Linux, then connect your usual AI tool. Stable and preview each have an install command. Free, with public source code.",
+  title: "Download",
+  lead: "Run one command in a Linux terminal. The installer detects x64 or arm64 and checks the signature before it writes anything. Free, with public source code.",
+  install: {
+    title: "Install with one command",
+    text: "The default installs the stable release. To try newer changes first, switch to preview and the command changes with it.",
+    channel: "Release channel",
+  },
+  packages: {
+    title: "Or download a package yourself",
+    text: "One for each architecture, with a signature and checksums. Keep all your devices on the same version.",
+  },
   steps: {
-    title: "From installation to your first memory",
-    lead: "Keep chatting in tools such as Claude Code, Codex and OpenCode.",
+    title: "Once it is installed",
     cells: [
-      {
-        num: "01",
-        title: "Choose a release",
-        text: "The default is stable. To try preview updates, switch the channel above first; the command changes with it.",
-      },
-      {
-        num: "02",
-        title: "Install in your terminal",
-        text: "Copy the command above and run it in a Linux terminal. The installer detects x64 or arm64 and verifies the download.",
-        href: "/docs/start/install",
-      },
-      {
-        num: "03",
-        tone: "ice",
-        title: "Check your tool connection",
-        text: "Follow the connection guide for your usual tool, complete any trust confirmation it requires, then start a new session.",
-        href: "/docs/start/connect",
-        accent: true,
-      },
+      { title: "Check your tool connection", text: "Coding tools found on your computer are already connected. If you install another later, run `glit connect`.", link: { text: "Connect your tool", href: "/docs/start/connect" } },
+      { title: "Say “remember”", text: "Open your coding tool as usual and say “Remember: lead with the conclusion.”", link: { text: "Using it in your tool", href: "/docs/guide/in-host" } },
+      { title: "Ask in a new session", text: "Start another session, ask again, and see whether the preference is used.", link: { text: "Full installation guide", href: "/docs/start/install" } },
     ],
   },
   release: {
-    channelNote: "The default installs stable, which may not be the newest release. Switch to preview to try newer updates. The selected version appears below.",
     stable: "Stable (recommended)",
     preview: "Preview",
     fallback: "No stable package for this architecture. Offering preview",
-    lead: "Only signed releases are listed. Publishing a release is not a test on every device. After installation, check background operation and memory reads and writes, plus autostart and tool connections in your environment. See the [installation guide](/docs/start/install).",
     loading: "Reading release information",
     failed: "Release information could not be verified. Please retry later.",
     retry: "Retry",
-    signed: "signed",
     archive: "Download the archive",
+    version: "Version",
     size: "Size",
     missing: "The selected channel has no package for this architecture yet.",
-  },
-  close: {
-    title: "Try one small thing to remember",
-    note: "Once connected, say “Remember: lead with the conclusion.” Ask again in a new session and check whether the preference is used.",
-    connect: "See tool connection steps",
   },
 };
 
