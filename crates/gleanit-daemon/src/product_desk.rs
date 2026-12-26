@@ -509,12 +509,14 @@ impl SharedDaemonCore {
                     let _ = shown.send(Ok(String::from(url)));
                 });
                 let Err(error) = done else { return };
+                let why = words(&error);
+                let why = String::from(why.strip_prefix("account ").unwrap_or(&why));
                 // 地址没给出去就断了的，按钮那边直接说；给出去以后没成的，留在这一行里。
-                if opened.send(Err(words(&error))).is_err()
+                if opened.send(Err(why.clone())).is_err()
                     && !login::interrupted(&error)
                     && let Some(core) = weak.upgrade()
                 {
-                    let _ = core.attempt(purpose, |attempt| attempt.problem = Some(words(&error)));
+                    let _ = core.attempt(purpose, |attempt| attempt.problem = Some(why));
                 }
             })
             .map_err(|_| denied("没有办法开始登录"))?;
