@@ -1,5 +1,5 @@
 // gleanit-api 的路由与两道边界：Host allowlist（请求能到哪个产品）与 CORS（哪些网页能读响应）。
-// 账号删除回调只校验 secevent+jwt；其余 /api 路由先验 CausallyID 访问令牌，再查 deleted_subs。
+// 账号删除回调只校验 secevent+jwt；其余 /api 路由先验 CausallyID 访问令牌，墓碑由账号自己的 Durable Object 查。
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
@@ -7,8 +7,6 @@ import type { JWTPayload } from "jose";
 import { authEvent } from "./auth-events";
 import {
   grantedScopes,
-  subHash,
-  isDeleted,
   verifyAccessToken,
 } from "./causally";
 import { csv, DEFAULTS, stunServers, type Env } from "./config";
@@ -57,7 +55,10 @@ function hostAllowed(host: string, appEnv: string | undefined, allowed: Set<stri
   return appEnv === "development" && LOCAL_HOSTS.has(host);
 }
 
-/** 校验 CausallyID 访问令牌，并在 deleted_subs 有墓碑时 410。 */
+/**
+ * 校验 CausallyID 访问令牌。注销的墓碑不在这里查：每条带账号的路由都要进这个账号自己的 Durable Object，
+ * 它在同一道串行门里先查墓碑再办事（410），一次请求只访问它一次。
+ */
 export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const header = c.req.header("Authorization");
   if (!header?.startsWith("Bearer ")) return c.json({ detail: "unauthorized" }, 401);
@@ -74,20 +75,6 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   }
 
   const sub = String(payload.sub);
-  // 绑定存在但表未建/查询失败同样 fail closed，避免把已删除账号放行。
-  if (!c.env.DB) return c.json({ detail: "deletion state unavailable" }, 503);
-  try {
-    if (await isDeleted(c.env.DB, sub)) return c.json({ detail: "account deleted" }, 410);
-    if (c.env.DEVICE_REGISTRY) {
-      const owner = await subHash(sub);
-      const gate = await c.env.DEVICE_REGISTRY.fetch(owner, new Request(`https://registry/${owner}/status`));
-      if (!gate.ok) return gate;
-    }
-  } catch (err) {
-    console.error("deleted_subs check failed", err);
-    return c.json({ detail: "deletion state unavailable" }, 503);
-  }
-
   c.set("auth", { sub, payload });
   await next();
 };

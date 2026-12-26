@@ -337,7 +337,7 @@ describe("设备登记与 /api/me", () => {
     const token = await fake.signAccess("user-noschema");
     const res = await callWith({ ...env(), DB: empty.d1 } as unknown as Env, token, "/api/devices");
     expect(res.status).toBe(503);
-    expect(await res.json()).toEqual({ detail: "deletion state unavailable" });
+    expect(await res.json()).toEqual({ detail: "registry unavailable" });
   });
 
   it("/api/me 返回 sha256(sub) 派生 ID 与状态，不返回原始 sub", async () => {
