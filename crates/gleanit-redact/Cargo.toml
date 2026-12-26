@@ -1,0 +1,18 @@
+[package]
+name = "gleanit-redact"
+description = "送往云端模型之前在本机抹去本人身份信息，回来再还原"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+regex = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

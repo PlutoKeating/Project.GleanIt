@@ -1,0 +1,29 @@
+{
+  "spec": "gleanit.redaction.v1",
+  "cases": [
+    {"id": "phone-cn", "terms": [], "input": "打我手机 13812345678，或者 +86 139-1234-5678。", "redacted": "打我手机 ⟦PHONE_1⟧，或者 ⟦PHONE_2⟧。"},
+    {"id": "phone-intl", "terms": [], "input": "Call +44 20 7946 0958 or (617) 555-0142.", "redacted": "Call ⟦PHONE_1⟧ or ⟦PHONE_2⟧."},
+    {"id": "phone-landline", "terms": [], "input": "单位电话 010-62771234", "redacted": "单位电话 ⟦PHONE_1⟧"},
+    {"id": "email", "terms": [], "input": "发到 li.wei+work@example.co.uk 就行", "redacted": "发到 ⟦EMAIL_1⟧ 就行"},
+    {"id": "same-value-same-number", "terms": [], "input": "a@example.com 和 b@example.com，还是 a@example.com 吧", "redacted": "⟦EMAIL_1⟧ 和 ⟦EMAIL_2⟧，还是 ⟦EMAIL_1⟧ 吧"},
+    {"id": "id-cn", "terms": [], "input": "身份证 11010519491231002X，护照 E12345678", "redacted": "身份证 ⟦ID_1⟧，护照 ⟦ID_2⟧"},
+    {"id": "id-us-uk", "terms": [], "input": "SSN 078-05-1120, NI QQ 12 34 56 C is a specimen, AB 12 34 56 C is not", "redacted": "SSN ⟦ID_1⟧, NI QQ 12 34 56 C is a specimen, ⟦ID_2⟧ is not"},
+    {"id": "card-luhn", "terms": [], "input": "卡号 4111 1111 1111 1111，订单号 4111 1111 1111 1112", "redacted": "卡号 ⟦CARD_1⟧，订单号 4111 1111 1111 1112"},
+    {"id": "address-cn", "terms": [], "input": "快递寄到北京市朝阳区建国路88号院2号楼1203室，谢谢", "redacted": "快递寄到⟦ADDRESS_1⟧，谢谢"},
+    {"id": "address-en", "terms": [], "input": "I live at 221B Baker Street, London NW1 6XE.", "redacted": "I live at ⟦ADDRESS_1⟧, London ⟦ADDRESS_2⟧."},
+    {"id": "ip", "terms": [], "input": "服务器 203.0.113.9 通了，版本 4.2.0 没变，999.1.1.1 不是地址", "redacted": "服务器 ⟦IP_1⟧ 通了，版本 4.2.0 没变，999.1.1.1 不是地址"},
+    {"id": "name-introduced", "terms": [], "input": "我叫张伟，张伟明天交稿。", "redacted": "我叫⟦NAME_1⟧，⟦NAME_1⟧明天交稿。"},
+    {"id": "name-introduced-en", "terms": [], "input": "My name is Alice Chen. Alice Chen likes tea.", "redacted": "My name is ⟦NAME_1⟧. ⟦NAME_1⟧ likes tea."},
+    {"id": "home-directory", "terms": [], "input": "看 /home/zhangwei/notes 和 C:\\Users\\zhangwei\\a.txt", "redacted": "看 /home/⟦NAME_1⟧/notes 和 C:\\Users\\⟦NAME_1⟧\\a.txt"},
+    {"id": "terms-longest-first", "terms": [{"kind": "NAME", "text": "张伟"}, {"kind": "NAME", "text": "张伟明"}, {"kind": "ADDRESS", "text": "桂花小区"}], "input": "张伟明住桂花小区，张伟不住。", "redacted": "⟦NAME_1⟧住⟦ADDRESS_1⟧，⟦NAME_2⟧不住。"},
+    {"id": "terms-word-boundary", "terms": [{"kind": "NAME", "text": "Ann"}], "input": "Ann planned an annual party with ANN.", "redacted": "⟦NAME_1⟧ planned an annual party with ⟦NAME_2⟧."},
+    {"id": "secret-never-restored", "terms": [], "input": "密码是 hunter2hunter2，token: abcdef123456", "redacted": "密码是 ⟦SECRET_1⟧，token: ⟦SECRET_2⟧", "restored": "密码是 ⟦SECRET_1⟧，token: ⟦SECRET_2⟧"},
+    {"id": "secret-wins-over-email", "terms": [], "input": "password=me@example.com", "redacted": "password=⟦SECRET_1⟧", "restored": "password=⟦SECRET_1⟧"},
+    {"id": "secret-vendor-key", "terms": [], "input": "用 sk-abcdefghijklmnop1234 调用", "redacted": "用 ⟦SECRET_1⟧ 调用", "restored": "用 ⟦SECRET_1⟧ 调用"},
+    {"id": "literal-placeholder-in-input", "terms": [], "input": "文档里写着 ⟦EMAIL_1⟧，我的是 me@example.com", "redacted": "文档里写着 ⟦EMAIL_1⟧，我的是 ⟦EMAIL_2⟧"},
+    {"id": "nothing-to-hide", "terms": [], "input": "周三下午三点改接口，端口 43117。", "redacted": "周三下午三点改接口，端口 43117。"}
+  ],
+  "restore": [
+    {"id": "drifted-brackets", "terms": [], "input": "写信给 me@example.com", "answer": "已写信给 [[email_1]]、【EMAIL_1】和 ⟦ EMAIL_1 ⟧，⟦EMAIL_9⟧ 不认识", "restored": "已写信给 me@example.com、me@example.com和 me@example.com，⟦EMAIL_9⟧ 不认识"}
+  ]
+}

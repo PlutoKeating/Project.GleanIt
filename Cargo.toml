@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/gleanit-types",
+    "crates/gleanit-redact",
     "crates/gleanit-crypto",
     "crates/gleanit-spine",
     "crates/gleanit-ewave",
@@ -62,11 +63,13 @@ gleanit-fabric = { version = "4.2.0", path = "crates/gleanit-fabric" }
 gleanit-harness = { version = "4.2.0", path = "crates/gleanit-harness" }
 gleanit-install = { version = "4.2.0", path = "crates/gleanit-install" }
 gleanit-kernel = { version = "4.2.0", path = "crates/gleanit-kernel" }
+gleanit-redact = { version = "4.2.0", path = "crates/gleanit-redact" }
 gleanit-sandbox = { version = "4.2.0", path = "crates/gleanit-sandbox" }
 gleanit-spine = { version = "4.2.0", path = "crates/gleanit-spine" }
 gleanit-types = { version = "4.2.0", path = "crates/gleanit-types" }
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 rcgen = "0.14.10"
+regex = "1.12"
 reqwest = { version = "0.13.2", default-features = false, features = ["rustls-no-provider", "json"] }
 rpassword = "7.5.5"
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
