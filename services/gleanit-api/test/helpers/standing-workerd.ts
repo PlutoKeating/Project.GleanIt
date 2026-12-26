@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { publishedKeys, SEED } from './standing-keys';
 
-export const ORIGIN = 'https://gleanit.plutokeating.beer';
+export const ORIGIN = 'https://gleanit.causally.xyz';
 export async function standingWorkerd(issuer: string, { seed = SEED, cache = true } = {}) {
   const bundle = await build({
     entryPoints: [fileURLToPath(new URL('../fixtures/standing-worker.ts', import.meta.url))], bundle: true, format: 'esm', platform: 'neutral',
@@ -15,7 +15,7 @@ export async function standingWorkerd(issuer: string, { seed = SEED, cache = tru
   const mf = new Miniflare(convertV4MiniflareOptions({
     modules: true, script: bundle.outputFiles![0]!.text, compatibilityDate: '2026-11-01', compatibilityFlags: ['nodejs_compat'], cache,
     d1Databases: { DB: 'standing' }, durableObjects: { DEVICE_REGISTRY: { className: 'DeviceRegistry', useSQLite: true } },
-    bindings: { DEVICE_METADATA_ENABLED: '1', APP_ENV: 'development', ALLOWED_HOSTS: 'gleanit.plutokeating.beer', CAUSALLY_ISSUER: issuer, CAUSALLY_CLIENT_IDS: 'gleanit-runtime', STANDING_SEED: seed },
+    bindings: { DEVICE_METADATA_ENABLED: '1', APP_ENV: 'development', ALLOWED_HOSTS: 'gleanit.causally.xyz', CAUSALLY_ISSUER: issuer, CAUSALLY_CLIENT_IDS: 'gleanit-runtime', STANDING_SEED: seed },
     outboundService: (request: { url: string; method: string }) => fetch(request.url, { method: request.method }) as never,
   }));
   const db = await mf.getD1Database('DB');

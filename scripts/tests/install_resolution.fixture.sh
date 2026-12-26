@@ -18,7 +18,7 @@ head_record preview x64 "$preview"
 # Keep production trust immutable. Replace just the known public key in a private copy
 # for this generated signer; a changed/missing embedded key will fail the positive cases.
 sed "s/^RELEASE_PUBKEY=\"QbWLzC1yhOWroLTHtHiAAvVWq1UtWDiQP--D9wHaLU8\"$/RELEASE_PUBKEY=\"$PUB\"/" "$INSTALLER" >"$WORK/signed-fixture-installer"
-export REAL_CURL=$(command -v curl) OFFICIAL=https://gleanit.plutokeating.beer BASE WORK
+export REAL_CURL=$(command -v curl) OFFICIAL=https://gleanit.causally.xyz BASE WORK
 cat >"$WORK/shims/curl" <<'SH'
 #!/usr/bin/env bash
 url=${!#}
@@ -84,7 +84,7 @@ check 'fallback is one latest request and one preview release' release_requests 
 check 'explicit preview (--mirror compatibility flag)' official_install "$p" x64 --channel preview --mirror
 check 'preview asks for the preview channel only' release_requests "$preview" x64 'dl/latest/linuxx64?channel=preview'
 check 'preview selection goes to stderr' expect_contains "$WORK/stderr" "preview channel selected $preview for linux-x64"
-check 'legacy explicit mirror origin is ignored for pins' official_install "$s" x64 --mirror https://gleanit.plutokeating.beer --version "v$stable"
+check 'legacy explicit mirror origin is ignored for pins' official_install "$s" x64 --mirror https://gleanit.causally.xyz --version "v$stable"
 check 'a pin never asks for latest' release_requests "$stable" x64
 mkdir "$WORK/no-userns"
 printf '#!/bin/sh\nexit 1\n' >"$WORK/no-userns/unshare"; chmod +x "$WORK/no-userns/unshare"
@@ -118,7 +118,7 @@ check 'unavailable pin stops without substituting another version' expect_nonzer
 check 'unavailable pin attempted only its manifest' exact_requests dl/gleanit-9.0.0.SHA256SUMS
 
 for location in /dl/gleanit-02.1.6-linux-arm64.tar.gz /dl/gleanit-2.1.6-linux-x64.tar.gz /dl/gleanit-2.1.7-rc.1-linux-arm64.tar.gz \
-  /dl/v2.1.6/gleanit-2.1.6-linux-arm64.tar.gz https://gleanit.plutokeating.beer/dl/gleanit-2.1.6-linux-arm64.tar.gz \
+  /dl/v2.1.6/gleanit-2.1.6-linux-arm64.tar.gz https://gleanit.causally.xyz/dl/gleanit-2.1.6-linux-arm64.tar.gz \
   /dl/gleanit-2.1.6-linux-arm64.tar.gz.sig /dl/gleanit-2.1.6-linux-arm64.zip; do
   printf '%s\n' "$location" >"$SRV/heads/stable/linuxarm64"
   check "reject malformed or foreign-arch latest redirect: $location" expect_nonzero official_install "$bad" arm64

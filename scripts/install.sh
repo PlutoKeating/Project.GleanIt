@@ -40,7 +40,7 @@
 set -u
 set -o pipefail
 
-SITE="https://gleanit.plutokeating.beer"
+SITE="https://gleanit.causally.xyz"
 ORIGIN=$SITE
 BRAND="gleanit"
 # Ed25519, raw 32 bytes, base64url. Public half of the release manifest key (release-kit.json signing.publicKey,
@@ -150,7 +150,7 @@ parse_args() {
         local mirror=''
         if [[ $1 = --mirror=* ]]; then mirror=${1#*=}
         elif [ $# -ge 2 ] && [[ $2 != -* ]]; then mirror=$2; shift; fi
-        case "${mirror%/}" in ''|"$SITE"|https://gleanit.plutokeating.beer) : ;; *) die 'custom --mirror URL is not supported' ;; esac
+        case "${mirror%/}" in ''|"$SITE"|https://gleanit.causally.xyz) : ;; *) die 'custom --mirror URL is not supported' ;; esac
         shift ;;
       --print-platform) PRINT_PLATFORM=1; shift ;;
       --help|-h) usage; exit 0 ;;

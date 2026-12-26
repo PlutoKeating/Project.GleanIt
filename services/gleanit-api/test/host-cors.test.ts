@@ -9,8 +9,8 @@ import { ownsWorkerPath } from "../src/dispatch";
 
 const production = {
   APP_ENV: "production",
-  ALLOWED_HOSTS: "gleanit.plutokeating.beer",
-  CORS_ORIGINS: "https://gleanit.plutokeating.beer",
+  ALLOWED_HOSTS: "gleanit.causally.xyz",
+  CORS_ORIGINS: "https://gleanit.causally.xyz",
 } as unknown as Env;
 
 const development = {
@@ -23,8 +23,8 @@ const call = (env: Env, url: string, init: RequestInit = {}) => makeApp(env).req
 
 describe("Host allowlist", () => {
   it("生产只接受白名单里的 Host", async () => {
-    expect((await call(production, "https://gleanit.plutokeating.beer/health")).status).toBe(200);
-    expect((await call(production, "https://other.plutokeating.beer/health")).status).toBe(403);
+    expect((await call(production, "https://gleanit.causally.xyz/health")).status).toBe(200);
+    expect((await call(production, "https://other.causally.xyz/health")).status).toBe(403);
   });
 
   it("生产拒绝 localhost / 127.0.0.1 与其他 Host", async () => {
@@ -32,8 +32,8 @@ describe("Host allowlist", () => {
       "http://localhost:8787/health",
       "http://127.0.0.1:8787/health",
       "https://evil.example/health",
-      "https://gleanit.plutokeating.beer.evil.example/health",
-      "https://staging.gleanit.plutokeating.beer/health",
+      "https://gleanit.causally.xyz.evil.example/health",
+      "https://staging.gleanit.causally.xyz/health",
     ]) {
       const res = await call(production, url);
       expect(res.status, url).toBe(403);
@@ -53,27 +53,27 @@ describe("Host allowlist", () => {
       expect((await call(env, "http://localhost:8787/health")).status).toBe(403);
       expect((await call(env, "http://127.0.0.1:8787/health")).status).toBe(403);
       // 显式白名单域名仍然可用。
-      expect((await call(env, "https://gleanit.plutokeating.beer/health")).status).toBe(200);
+      expect((await call(env, "https://gleanit.causally.xyz/health")).status).toBe(200);
     }
   });
 
   it("Host 头优先于 URL；host[:port] 精确解析，userinfo 与非法端口拒绝", async () => {
     expect(
-      (await call(production, "https://gleanit.plutokeating.beer/health", { headers: { Host: "evil.example" } })).status,
+      (await call(production, "https://gleanit.causally.xyz/health", { headers: { Host: "evil.example" } })).status,
     ).toBe(403);
     expect(
-      (await call(production, "https://gleanit.plutokeating.beer/health", {
-        headers: { Host: "gleanit.plutokeating.beer:443" },
+      (await call(production, "https://gleanit.causally.xyz/health", {
+        headers: { Host: "gleanit.causally.xyz:443" },
       })).status,
     ).toBe(200);
     expect(
-      (await call(production, "https://gleanit.plutokeating.beer/health", {
-        headers: { Host: "evil:80@gleanit.plutokeating.beer" },
+      (await call(production, "https://gleanit.causally.xyz/health", {
+        headers: { Host: "evil:80@gleanit.causally.xyz" },
       })).status,
     ).toBe(403);
     expect(
-      (await call(production, "https://gleanit.plutokeating.beer/health", {
-        headers: { Host: "gleanit.plutokeating.beer:99999" },
+      (await call(production, "https://gleanit.causally.xyz/health", {
+        headers: { Host: "gleanit.causally.xyz:99999" },
       })).status,
     ).toBe(403);
   });
@@ -88,7 +88,7 @@ describe("Host allowlist", () => {
 
 describe("CORS", () => {
   const preflight = (env: Env, origin: string) =>
-    call(env, "https://gleanit.plutokeating.beer/api/me", {
+    call(env, "https://gleanit.causally.xyz/api/me", {
       method: "OPTIONS",
       headers: {
         Origin: origin,
@@ -98,9 +98,9 @@ describe("CORS", () => {
     });
 
   it("放行配置的来源", async () => {
-    expect((await preflight(production, "https://other.plutokeating.beer")).headers.get("access-control-allow-origin")).toBeNull();
-    expect((await preflight(production, "https://gleanit.plutokeating.beer")).headers.get("access-control-allow-origin")).toBe(
-      "https://gleanit.plutokeating.beer",
+    expect((await preflight(production, "https://other.causally.xyz")).headers.get("access-control-allow-origin")).toBeNull();
+    expect((await preflight(production, "https://gleanit.causally.xyz")).headers.get("access-control-allow-origin")).toBe(
+      "https://gleanit.causally.xyz",
     );
   });
 
@@ -122,8 +122,8 @@ describe("wrangler 配置", () => {
     const config = readFileSync(fileURLToPath(new URL("../wrangler.jsonc", import.meta.url)), "utf8");
     expect(config).toMatch(/"compatibility_date":\s*"2026-11-01"/);
     expect(config).toMatch(/"APP_ENV":\s*"production"/);
-    expect(config).toMatch(/"ALLOWED_HOSTS":\s*"gleanit\.plutokeating\.beer"/);
-    expect(config).toMatch(/"CORS_ORIGINS":\s*"https:\/\/gleanit\.plutokeating\.beer"/);
+    expect(config).toMatch(/"ALLOWED_HOSTS":\s*"gleanit\.causally\.xyz"/);
+    expect(config).toMatch(/"CORS_ORIGINS":\s*"https:\/\/gleanit\.causally\.xyz"/);
     expect(config).toMatch(/"workers_dev":\s*false/);
     expect(config).toMatch(/"preview_urls":\s*false/);
     expect(config).toMatch(/"DEVICE_METADATA_ENABLED":\s*"0"/);
@@ -148,11 +148,11 @@ describe("wrangler 配置", () => {
       readFileSync(fileURLToPath(new URL("../wrangler.production.jsonc", import.meta.url)), "utf8"),
     ) as { routes: Array<{ pattern: string; zone_name: string }> };
     expect(manifest.routes).toEqual(
-      families.map((path) => ({ pattern: `${matrix.host}${path}*`, zone_name: "plutokeating.beer" })),
+      families.map((path) => ({ pattern: `${matrix.host}${path}*`, zone_name: "causally.xyz" })),
     );
     for (const path of families) {
       const pattern = `${matrix.host}${path}*`;
-      expect(manifest.routes).toContainEqual({ pattern, zone_name: "plutokeating.beer" });
+      expect(manifest.routes).toContainEqual({ pattern, zone_name: "causally.xyz" });
       for (const target of [`${matrix.host}${path}`, `${matrix.host}${path}?q=1`, `${matrix.host}${path}/`]) {
         expect(target.startsWith(pattern.slice(0, -1)), target).toBe(true);
       }
@@ -166,7 +166,7 @@ describe("wrangler 配置", () => {
     expect(matrix).toMatchObject({
       pagesProject: "gleanit-site",
       worker: "gleanit-api",
-      host: "gleanit.plutokeating.beer",
+      host: "gleanit.causally.xyz",
     });
   });
 

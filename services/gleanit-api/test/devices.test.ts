@@ -11,7 +11,7 @@ import { count, openEmptyD1, openMigratedD1, registryFor, type SqliteD1 } from "
 import { startFakeIssuer, type FakeIssuer } from "./helpers/causally";
 import { keyFor } from "./helpers/keys";
 
-const ORIGIN = "https://gleanit.plutokeating.beer";
+const ORIGIN = "https://gleanit.causally.xyz";
 const CLIENT_IDS = ["gleanit-runtime", "gleanit-web"];
 
 type CallInit = { method?: string; body?: unknown; rawBody?: string };
@@ -27,8 +27,8 @@ describe("设备登记与 /api/me", () => {
       DEVICE_METADATA_ENABLED: "1",
       CAUSALLY_ISSUER: fake.issuer,
       CAUSALLY_CLIENT_IDS: CLIENT_IDS.join(","),
-      ALLOWED_HOSTS: "gleanit.plutokeating.beer",
-      CORS_ORIGINS: "https://gleanit.plutokeating.beer",
+      ALLOWED_HOSTS: "gleanit.causally.xyz",
+      CORS_ORIGINS: "https://gleanit.causally.xyz",
       APP_ENV: "development", // Synthetic HTTP issuer is numeric loopback only.
     }) as unknown as Env;
 

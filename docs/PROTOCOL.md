@@ -96,7 +96,7 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
 
 ## 5. 云端端点
 
-`services/gleanit-api/src/app.ts` 挂载以下元数据路由。默认来源是 `https://gleanit.plutokeating.beer`，
+`services/gleanit-api/src/app.ts` 挂载以下元数据路由。默认来源是 `https://gleanit.causally.xyz`，
 账号签发方是 `https://id.causally.xyz`。
 
 | 方法 | 路径 | 用途 |

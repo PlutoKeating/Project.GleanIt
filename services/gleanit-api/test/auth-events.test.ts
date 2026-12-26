@@ -19,7 +19,7 @@ import { Registry } from '../src/registry';
 import { SqliteStorage } from '../src/node/storage';
 import type { MetaDb } from '../src/platform';
 
-const ORIGIN = "https://gleanit.plutokeating.beer";
+const ORIGIN = "https://gleanit.causally.xyz";
 const CLIENT_IDS = ["gleanit-runtime", "gleanit-web"];
 const sha256 = async (value: string): Promise<string> => {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
@@ -38,8 +38,8 @@ describe("POST /api/auth/events", () => {
       DEVICE_REGISTRY: { fetch: (owner: string, request: Request) => new Registry({ exclusive: fn => fn({ db: database as MetaDb, storage: new SqliteStorage(sqlite, owner) }) }).fetch(request) },
       CAUSALLY_ISSUER: fake.issuer,
       CAUSALLY_CLIENT_IDS: CLIENT_IDS.join(","),
-      ALLOWED_HOSTS: "gleanit.plutokeating.beer",
-      CORS_ORIGINS: "https://gleanit.plutokeating.beer",
+      ALLOWED_HOSTS: "gleanit.causally.xyz",
+      CORS_ORIGINS: "https://gleanit.causally.xyz",
       APP_ENV: "development", // Synthetic HTTP issuer is numeric loopback only.
     }) as unknown as Env;
 
@@ -281,7 +281,7 @@ describe("POST /api/auth/events", () => {
     expect(config).toMatch(/"database_id":\s*"681b6ae5-7874-4091-a39b-141efc817202"/);
     expect(config).toMatch(/"CAUSALLY_ISSUER":\s*"https:\/\/id\.causally\.xyz"/);
     expect(config).toMatch(/"CAUSALLY_CLIENT_IDS":\s*"gleanit-runtime,gleanit-web"/);
-    expect(config).toMatch(/"ALLOWED_HOSTS":\s*"gleanit\.plutokeating\.beer"/);
+    expect(config).toMatch(/"ALLOWED_HOSTS":\s*"gleanit\.causally\.xyz"/);
     expect(config).toMatch(/"workers_dev":\s*false/);
     expect(config).toMatch(/"preview_urls":\s*false/);
   });

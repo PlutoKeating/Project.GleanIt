@@ -18,7 +18,7 @@ fn official_and_custom_use_the_same_configuration_contract() -> Result<()> {
     let official = ControlPlaneConfig::official();
     assert_eq!(
         official.control_origin(),
-        "https://gleanit.plutokeating.beer"
+        "https://gleanit.causally.xyz"
     );
     assert_eq!(official.issuer(), "https://id.causally.xyz");
     assert_eq!(official.client_id(), "gleanit-runtime");
@@ -138,7 +138,7 @@ fn registry_urls_derive_only_from_the_selected_origin() -> Result<()> {
     );
     assert_eq!(
         ControlPlaneConfig::official().registry_agent_url(agent),
-        format!("https://gleanit.plutokeating.beer/api/agents/{agent}")
+        format!("https://gleanit.causally.xyz/api/agents/{agent}")
     );
     let slash = ControlPlaneConfig::custom(&format!("{ORIGIN}/"), ISSUER, CLIENT, &[])?;
     assert_eq!(
