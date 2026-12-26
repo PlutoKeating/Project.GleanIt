@@ -8,7 +8,7 @@
   "downloadPage": "/download",
   "stylesheet": "/release.css",
   "pageClass": "release-page",
-  "check": "node scripts/releases/check.mjs",
+  "check": "node scripts/releases/check.mjs && node scripts/releases/check-standing-keys.mjs",
   "sbom": {
     "locks": [
       {

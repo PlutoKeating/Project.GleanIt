@@ -11,9 +11,9 @@ import { Registry } from '../../src/registry';
 import { SqliteStorage } from '../../src/node/storage';
 export { SqliteD1 };
 
-export function registryFor(sqlite: DatabaseSync, db: MetaDb): RegistryBinding {
+export function registryFor(sqlite: DatabaseSync, db: MetaDb, seed?: string): RegistryBinding {
   sqlite.exec('CREATE TABLE IF NOT EXISTS node_kv (owner TEXT,key TEXT,value TEXT,PRIMARY KEY(owner,key)); CREATE TABLE IF NOT EXISTS node_alarms (owner TEXT PRIMARY KEY,at INTEGER)');
-  return { fetch: (owner, request) => new Registry({ exclusive: fn => fn({ db, storage: new SqliteStorage(sqlite, owner) }) }).fetch(request) };
+  return { fetch: (owner, request) => new Registry({ exclusive: fn => fn({ db, storage: new SqliteStorage(sqlite, owner), seed }) }).fetch(request) };
 }
 
 export const MIGRATIONS_DIR = new URL("../../migrations/", import.meta.url);

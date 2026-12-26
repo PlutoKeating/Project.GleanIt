@@ -45,7 +45,7 @@ export function evaluate(key: bigint, blinded: Point, random = randomScalar()) {
   const d = composite(pub, blinded.toRawBytes(), evaluated.toRawBytes());
   const m = blinded.multiply(d), z = m.multiply(key);
   const c = challenge([pub, m.toRawBytes(), z.toRawBytes(), RistrettoPoint.BASE.multiply(random).toRawBytes(), m.multiply(random).toRawBytes()]);
-  return { evaluated: evaluated.toRawBytes(), proof: concatBytes(scalarBytes(c), scalarBytes(mod(random - c * key))) };
+  return { pub, evaluated: evaluated.toRawBytes(), proof: concatBytes(scalarBytes(c), scalarBytes(mod(random - c * key))) };
 }
 const finish = (input: Uint8Array, point: Point) => sha512(concatBytes(framed(input), framed(point.toRawBytes()), utf8ToBytes('Finalize')));
 

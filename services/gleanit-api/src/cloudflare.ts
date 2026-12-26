@@ -44,7 +44,7 @@ export class DeviceRegistry {
         // An exception escaping blockConcurrencyWhile resets the DO and replaces our 503
         // with a platform 500. Carry the failure through the gate, then let Registry handle it.
         const outcome = await state.blockConcurrencyWhile(async () => {
-          try { return { ok: true as const, value: await fn({ db, storage: state.storage }) }; }
+          try { return { ok: true as const, value: await fn({ db, storage: state.storage, seed: env.STANDING_SEED }) }; }
           catch (error) { return { ok: false as const, error }; }
         });
         if (!outcome.ok) throw outcome.error;

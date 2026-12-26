@@ -55,7 +55,7 @@ export function nodeConfig(values: Record<string, string | undefined>): NodeConf
 }
 
 export async function createNodeService(config: NodeConfig) {
-  const platform = await openNodePlatform(config.home);
+  const platform = await openNodePlatform(config.home, config.env.STANDING_SEED);
   try {
     const pending = await platform.db.prepare("SELECT sub_hash FROM deletion_receipts WHERE state='pending' ORDER BY sub_hash LIMIT 64").all<{ sub_hash: string }>();
     for (const { sub_hash } of pending.results) {

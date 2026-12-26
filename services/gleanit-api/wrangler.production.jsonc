@@ -15,6 +15,7 @@
   "d1_databases": [{ "binding": "DB", "database_name": "gleanit", "database_id": "681b6ae5-7874-4091-a39b-141efc817202", "migrations_dir": "migrations" }],
   "durable_objects": { "bindings": [{ "name": "DEVICE_REGISTRY", "class_name": "DeviceRegistry" }] },
   "migrations": [{ "tag": "registry-v1", "new_sqlite_classes": ["DeviceRegistry"] }],
+  "ratelimits": [{ "name": "ANONYMOUS_LIMIT", "namespace_id": "4101", "simple": { "limit": 30, "period": 60 } }],
   "vars": {
     "DEVICE_METADATA_ENABLED": "1",
     "APP_ENV": "production",

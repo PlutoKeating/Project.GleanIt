@@ -10,7 +10,7 @@ import { resumeDeletion } from '../deletion';
 import { SqliteDb, SqlQueue, atomic } from './sqlite';
 import { SqliteStorage } from './storage';
 
-export async function openNodePlatform(home: string) {
+export async function openNodePlatform(home: string, seed?: string) {
   if (!home || !isAbsolute(home)) throw new Error('GLEANIT_HOME must be an explicit absolute path');
   mkdirSync(home, { recursive: true, mode: 0o700 });
   chmodSync(home, 0o700);
@@ -86,7 +86,7 @@ export async function openNodePlatform(home: string) {
     const db = new SqliteDb(connection, schedule);
     const runtime = (owner: string): RegistryRuntime => ({
       exclusive: (fn, durableSteps = false) => schedule(() => {
-        const run = () => fn({ db: SqliteDb.exclusive(connection), storage: new SqliteStorage(connection, owner) });
+        const run = () => fn({ db: SqliteDb.exclusive(connection), storage: new SqliteStorage(connection, owner), seed });
         return durableSteps ? run() : atomic(connection, run);
       }),
     });
