@@ -367,6 +367,25 @@ test.describe("九个视图的主路径", () => {
     await expect(page.locator('[data-host="dsh"]')).toContainText("未安装");
   });
 
+  test("接你的产品：点一下打开同意的那一页，回来核对六位数，接上、停用、断开都在这一格", async ({ page, context }) => {
+    await open(page, "hosts");
+    const jellit = page.locator('[data-product="jellit"]');
+    const [consent] = await Promise.all([
+      context.waitForEvent("page"),
+      jellit.getByRole("button", { name: "接上" }).click(),
+    ]);
+    await consent.waitForURL(/\/health$/);
+    await consent.close();
+    await expect(jellit.locator('[data-role="product-code"]')).toHaveText("052 039");
+    await jellit.getByRole("button", { name: "一样", exact: true }).click();
+    await expect(jellit).toContainText("已接上");
+    await jellit.getByRole("button", { name: "停用" }).click();
+    await expect(jellit).toContainText("停用着");
+    await jellit.getByRole("button", { name: "恢复" }).click();
+    await jellit.getByRole("button", { name: "断开" }).click();
+    await expect(jellit).toContainText("没接");
+  });
+
   test("设备：这台在最上；吊销要再次确认并输入口令", async ({ page }) => {
     await open(page, "devices");
     await expect(page.locator('[data-role="this-device"]')).toContainText("书房的台式机");

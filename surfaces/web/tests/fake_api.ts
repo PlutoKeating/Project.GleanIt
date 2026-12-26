@@ -23,6 +23,8 @@ import type {
   SeaSelf,
   SeaUs,
   SeaUser,
+  ProductAct,
+  ProductsView,
   StandingView,
 } from "../src/api/types.js";
 
@@ -288,6 +290,37 @@ export interface Call {
   params: unknown;
 }
 
+export const productsFixture = (): ProductsView => ({
+  products: [
+    {
+      product: "jellit",
+      name: "JellIt",
+      state: "没接",
+      connected: false,
+      note: "他记得的人和事，在 JellIt 里也问得到。",
+      code: null,
+      problem: null,
+      buttons: [{ act: "connect", label: "接上", url: null }],
+      waiting: false,
+    },
+    {
+      product: "sayit",
+      name: "SayIt",
+      state: "已接上",
+      connected: true,
+      note: "每几分钟去 SayIt 看一次。",
+      code: null,
+      problem: null,
+      buttons: [
+        { act: "pause", label: "停用", url: null },
+        { act: "disconnect", label: "断开", url: null },
+      ],
+      waiting: false,
+    },
+  ],
+  open: null,
+});
+
 export const standingFixture = (): StandingView => ({
   fetched_ms: null,
   enough: 20,
@@ -329,6 +362,9 @@ export const standingFixture = (): StandingView => ({
 
 export class FakeApi implements SeaApi {
   ratings: StandingView = standingFixture();
+  productRows: ProductsView = productsFixture();
+  /** 按了某个按钮之后变成什么样。 */
+  onProduct: (act: ProductAct) => void = () => undefined;
   data: Fixture;
   readonly calls: Call[] = [];
   /** 守护进程联系不上。 */
@@ -462,6 +498,17 @@ export class FakeApi implements SeaApi {
         items: this.data.audit.slice(offset, offset + limit),
         next_cursor: offset + limit < this.data.audit.length ? String(offset + limit) : null,
       };
+    });
+  }
+
+  products(): Promise<ProductsView> {
+    return this.#run("sea_products", null, () => ({ ...this.productRows, open: null }));
+  }
+
+  productAct(product: string, act: ProductAct): Promise<ProductsView> {
+    return this.#run("sea_product_act", { product, act }, () => {
+      this.onProduct(act);
+      return this.productRows;
     });
   }
 

@@ -267,6 +267,8 @@ export class GovernanceApp {
       devices: track(() => api.devices()),
       audit: track((query?: Parameters<SeaApi["audit"]>[0]) => api.audit(query)),
       privateTerms: track(() => api.privateTerms()),
+      products: track(() => api.products()),
+      productAct: track((...args: Parameters<SeaApi["productAct"]>) => api.productAct(...args)),
       standing: track((refresh: boolean) => api.standing(refresh)),
       agentRate: track((...args: Parameters<SeaApi["agentRate"]>) => api.agentRate(...args)),
       agentRateWithhold: track((agent: string) => api.agentRateWithhold(agent)),

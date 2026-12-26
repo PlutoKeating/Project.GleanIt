@@ -20,6 +20,8 @@ import type {
   SeaSelf,
   SeaUs,
   SeaUser,
+  ProductAct,
+  ProductsView,
   StandingView,
 } from "./types.js";
 
@@ -74,6 +76,8 @@ export interface SeaApi {
   devices(): Promise<DevicesView>;
   audit(query?: AuditQuery): Promise<AuditPage>;
   privateTerms(): Promise<PrivateTerms>;
+  products(): Promise<ProductsView>;
+  productAct(product: string, act: ProductAct): Promise<ProductsView>;
   standing(refresh: boolean): Promise<StandingView>;
   agentRate(agent: string, score: number, reasons: string[]): Promise<StandingView>;
   agentRateWithhold(agent: string): Promise<StandingView>;
@@ -97,6 +101,13 @@ export interface SeaClientOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+
+/** 改完就回整张表的几个写方法，答复用的是那张表的名字；其余与方法同名。 */
+export const ANSWERED_AS: Partial<Record<SeaMethod, SeaMethod>> = {
+  sea_product_act: "sea_products",
+  sea_agent_rate: "sea_standing",
+  sea_agent_rate_withhold: "sea_standing",
+};
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -177,6 +188,14 @@ export class SeaClient implements SeaApi {
 
   privateTerms(): Promise<PrivateTerms> {
     return this.call("sea_private_terms", null);
+  }
+
+  products(): Promise<ProductsView> {
+    return this.call("sea_products", null);
+  }
+
+  productAct(product: string, act: ProductAct): Promise<ProductsView> {
+    return this.call("sea_product_act", { product, act });
   }
 
   standing(refresh: boolean): Promise<StandingView> {
@@ -274,11 +293,12 @@ export class SeaClient implements SeaApi {
         response.status,
       );
     }
-    if (kind !== method) {
+    const wanted = ANSWERED_AS[method] ?? method;
+    if (kind !== wanted) {
       throw new SeaError(
         method,
         "UNEXPECTED_KIND",
-        `答复的 kind 是「${kind || "空"}」，应为「${method}」`,
+        `答复的 kind 是「${kind || "空"}」，应为「${wanted}」`,
         response.status,
       );
     }

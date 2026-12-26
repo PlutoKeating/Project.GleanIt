@@ -190,6 +190,21 @@ function excerpt(text, max = 20) {
   return chars.length <= max ? text : `${chars.slice(0, max).join("")}…`;
 }
 
+/** 与后台程序一致：这几个写方法回的是整张表，用那张表的名字作答。 */
+const ANSWERED_AS = { sea_product_act: "sea_products", sea_agent_rate: "sea_standing", sea_agent_rate_withhold: "sea_standing" };
+
+const PRODUCTS = ["JellIt", "SayIt"].map((name) => ({
+  product: name.toLowerCase(),
+  name,
+  state: "没接",
+  connected: false,
+  note: name === "JellIt" ? "他记得的人和事，在 JellIt 里也问得到。" : "你在 SayIt 里说过的，每条记录成为他的一条往事。",
+  code: null,
+  problem: null,
+  buttons: [{ act: "connect", label: "接上", url: null }],
+  waiting: false,
+}));
+
 const STANDING = {
   fetched_ms: null,
   enough: 20,
@@ -601,6 +616,7 @@ function buildFull(now) {
         },
       },
     ],
+    products: structuredClone(PRODUCTS),
     standing: structuredClone(STANDING),
     thisDevice,
     devices,
@@ -643,6 +659,7 @@ function buildFresh(now) {
     focus: { self_weight: 0.5, us_weight: 0.5, floor_self: 0.2, floor_locked: true },
     baseline: { directives: [], deployment: DEPLOYMENT },
     hosts: [],
+    products: structuredClone(PRODUCTS),
     standing: structuredClone(STANDING),
     thisDevice,
     devices: [{ ...thisDevice, last_seen_ms: now }],
@@ -850,6 +867,26 @@ const METHODS = {
     const page = state.audit.slice(offset, offset + limit);
     const next = offset + limit < state.audit.length ? String(offset + limit) : null;
     return { items: page.map((item) => ({ ...item })), next_cursor: next };
+  },
+
+  sea_products() {
+    return { products: structuredClone(state.products), open: null };
+  },
+
+  sea_product_act(params) {
+    const row = state.products.find((item) => item.product === params?.product);
+    if (!row) throw new RpcError("PERMISSION_DENIED", "没有这款产品");
+    const button = (act, label) => ({ act, label, url: null });
+    const on = { state: "已接上", connected: true, code: null, waiting: false, note: `每几分钟去 ${row.name} 看一次。`, buttons: [button("pause", "停用"), button("disconnect", "断开")] };
+    const next = {
+      connect: { state: "要核对", code: "052039", waiting: true, note: `${row.name} 上显示的数，和这里一样吗？`, buttons: [button("same", "一样"), button("different", "不一样")] },
+      same: on,
+      resume: on,
+      pause: { state: "停用着", connected: false, buttons: [button("resume", "恢复"), button("disconnect", "断开")] },
+    }[params.act] ?? { state: "没接", connected: false, code: null, waiting: false, buttons: [button("connect", "接上")] };
+    Object.assign(row, next);
+    const { port } = server.address();
+    return { products: structuredClone(state.products), open: params.act === "connect" ? `http://127.0.0.1:${port}/health` : null };
   },
 
   sea_standing(params) {
@@ -1125,7 +1162,7 @@ const server = createServer(async (req, res) => {
     }
     const method = typeof parsed?.method === "string" ? parsed.method : "";
     try {
-      sendJson(res, 200, { kind: method, data: dispatch(method, parsed?.params) });
+      sendJson(res, 200, { kind: ANSWERED_AS[method] ?? method, data: dispatch(method, parsed?.params) });
     } catch (error) {
       if (error instanceof RpcError) {
         sendJson(res, error.status, { kind: "error", data: { code: error.code, detail: error.detail } });

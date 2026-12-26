@@ -2372,6 +2372,15 @@ html[dir="rtl"] .gleanit-rail.is-grid > .gleanit-cell {
   gap: var(--gleanit-space-3);
 }
 
+.gleanit-cell > output {
+  display: block;
+  margin-top: var(--gleanit-space-4);
+}
+
+.gleanit-cell > .gleanit-actions {
+  margin-top: var(--gleanit-space-4);
+}
+
 /* Outline button at row scale */
 .gleanit-btn-outline.is-compact {
   padding: 0.36rem 0.8rem;
