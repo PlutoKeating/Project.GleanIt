@@ -435,14 +435,19 @@ pub struct RecalledMemory {
 /// 只看仍然成立的条目；提问里没有任何实词时返回空。全部是确定性计算。
 #[must_use]
 pub fn search_memories(conscience: &Conscience, query: &str, limit: usize) -> Vec<RecalledMemory> {
-    search_memories_as(conscience, &[query], limit)
+    search_memories_as(conscience, &[query], &BTreeMap::new(), limit)
 }
 
+/// 意思相近值多少分：最近的大约抵得上两个少见的共同词。
+const NEAR_WEIGHT: f64 = 6.0;
+
 /// 同一件事用几种问法一起查：每条往事取对得最好的那一种问法的分数。
+/// `near` 是意思相近的往事各有多近，由调用方算好；没有就只按字面找。
 #[must_use]
 pub fn search_memories_as(
     conscience: &Conscience,
     phrasings: &[&str],
+    near: &BTreeMap<String, f64>,
     limit: usize,
 ) -> Vec<RecalledMemory> {
     let phrasings: Vec<(String, RecallQuery)> = phrasings
@@ -483,9 +488,11 @@ pub fn search_memories_as(
                     .then(|| lexical.unwrap_or(0.0) + if whole { 2.0 } else { 0.0 })
             })
             .max_by(f64::total_cmp);
-        let Some(best) = best else {
+        let near = near.get(&memory.id).map(|near| near * NEAR_WEIGHT);
+        if best.is_none() && near.is_none() {
             continue;
-        };
+        }
+        let best = best.unwrap_or(0.0) + near.unwrap_or(0.0);
         found.push(RecalledMemory {
             id: memory.id.clone(),
             layer: String::from(memory.authority.as_str()),

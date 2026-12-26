@@ -132,6 +132,8 @@ pub struct AssemblyRequest {
     pub surface: InjectionSurface,
     /// 只带良知里有的往事；记忆图里另外的节点（例如从产品来的）不带。
     pub memories_only: bool,
+    /// 意思与提问相近的往事，各有多近（0 到 1）。由调用方算好；没有就只按字面找。
+    pub near: BTreeMap<String, f64>,
 }
 
 impl AssemblyRequest {
@@ -145,6 +147,7 @@ impl AssemblyRequest {
             incoming_messages: Vec::new(),
             surface: InjectionSurface::default(),
             memories_only: false,
+            near: BTreeMap::new(),
         }
     }
 }
@@ -592,7 +595,8 @@ impl ContextAssembler {
             if seen_recall_ids.contains(&mem.id) {
                 continue;
             }
-            // 三种命中：登记的触发词出现在提问里；提问整句出现在正文里；提问与正文有足够的共同词。
+            let near = request.near.get(&mem.id).copied();
+            // 四种命中：意思相近（由调用方给出）；登记的触发词出现在提问里；提问整句出现在正文里；提问与正文有足够的共同词。
             // 提问为空时哪一种都不成立——只有常驻记忆会被带上，绝不把整片海都送进去。
             let trigger_hit = !norm_query.is_empty()
                 && (mem.triggers.iter().any(|t| {
@@ -601,7 +605,7 @@ impl ContextAssembler {
                 }) || normalize_nfkc_lower_trim(&mem.content).contains(&norm_query));
             let lexical_score = lexical_index.relevance(&recall_query, &mem.id);
 
-            if mem.constant || trigger_hit || lexical_score.is_some() {
+            if mem.constant || trigger_hit || lexical_score.is_some() || near.is_some() {
                 seen_recall_ids.insert(mem.id.clone());
                 let age_days = request
                     .now_ms
@@ -611,7 +615,8 @@ impl ContextAssembler {
                 #[allow(clippy::cast_precision_loss)]
                 let recency = 1.0 / (1.0 + (age_days as f64) * 0.05);
                 let boost = if trigger_hit { 0.5 } else { 0.0 }
-                    + lexical_score.map_or(0.0, |score| score.min(6.0) * 0.15);
+                    + lexical_score.map_or(0.0, |score| score.min(6.0) * 0.15)
+                    + near.unwrap_or(0.0);
                 let prov_tag = if mem.untrusted {
                     " untrusted_source=true"
                 } else {
