@@ -4,5 +4,6 @@
 !spec/standing-keys.json
 !services/gleanit-api/package.json
 !services/gleanit-api/package-lock.json
+!services/gleanit-api/.npmrc
 !services/gleanit-api/src/**
 !services/gleanit-api/migrations/*.sql

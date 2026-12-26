@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
-import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { request } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -50,9 +50,9 @@ async function originOf(name) {
 try {
   await exec('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=GleanIt synthetic container issuer', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', `${directory}/synthetic-key.pem`, '-out', certificate]);
   chmodSync(certificate, 0o644);
-  const access = await generateKeyPair('RS256');
+  const access = await generateKeyPair('ES256');
   const event = await generateKeyPair('ES256');
-  const accessKeys = { keys: [{ ...await exportJWK(access.publicKey), kid: 'access', alg: 'RS256' }] };
+  const accessKeys = { keys: [{ ...await exportJWK(access.publicKey), kid: 'access', alg: 'ES256' }] };
   const eventKeys = { keys: [{ ...await exportJWK(event.publicKey), kid: 'event', alg: 'ES256' }] };
   let issuer;
   issuerServer = createServer({ key: readFileSync(`${directory}/synthetic-key.pem`), cert: readFileSync(certificate) }, (req, res) => {
@@ -64,7 +64,7 @@ try {
   await new Promise(resolve => issuerServer.listen(0, '127.0.0.1', resolve));
   issuer = `https://127.0.0.1:${issuerServer.address().port}`;
   console.log(`Building isolated image ${image}`);
-  console.log(await docker('build', '--file', 'Dockerfile', '--tag', image, '../..'));
+  console.log(await docker('build', '--secret', 'id=npm,env=NODE_AUTH_TOKEN', '--file', 'Dockerfile', '--tag', image, '../..'));
   imageBuilt = true;
   await docker('volume', 'create', '--label', `gleanit.qa=${id}`, volume);
   volumeCreated = true;
@@ -93,12 +93,12 @@ try {
   assert.notEqual(initial.uid, 0);
   assert.equal(initial.directory, 0o700);
   assert.equal(initial.file, 0o600);
-  assert.equal(initial.migrations.length, 4);
+  assert.deepEqual(initial.migrations.map(row => row.name), readdirSync(root + '/migrations').filter(name => name.endsWith('.sql')).sort());
   assert.deepEqual(initial.resources, initial.migrations.map(row => row.name));
-  check('non-root runtime, private volume/files, all four migration resources applied');
+  check('non-root runtime, private volume/files, every migration resource applied');
   assert.equal((await http(first.origin + '/health', { headers: { Host: 'attacker.example' } })).status, 403);
   assert.equal((await http(first.origin + '/api/devices')).status, 401);
-  const token = await new SignJWT({ sub: 'container-synthetic-owner', client_id: 'gleanit-runtime', scp: ['gleanit.devices.read', 'gleanit.devices.write'] }).setIssuer(issuer).setProtectedHeader({ alg: 'RS256', kid: 'access' }).setIssuedAt().setExpirationTime('10m').sign(access.privateKey);
+  const token = await new SignJWT({ sub: 'container-synthetic-owner', client_id: 'gleanit-runtime', scp: ['gleanit.devices.read', 'gleanit.devices.write'] }).setIssuer(issuer).setAudience(['gleanit-runtime']).setProtectedHeader({ alg: 'ES256', kid: 'access' }).setIssuedAt().setExpirationTime('10m').sign(access.privateKey);
   const auth = { Authorization: `Bearer ${token}` };
   const device = { device_id: 'container-synthetic-device', platform: 'linux', public_key: 'ab'.repeat(32), display_name: 'Synthetic container fixture' };
   const stored = await http(first.origin + '/api/devices', { method: 'POST', headers: auth, body: JSON.stringify(device) });

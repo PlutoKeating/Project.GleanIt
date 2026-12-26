@@ -3,6 +3,7 @@ services:
     build:
       context: ../..
       dockerfile: services/gleanit-api/Dockerfile
+      secrets: [npm]
     init: true
     restart: unless-stopped
     ports:
@@ -22,5 +23,8 @@ services:
     volumes:
       - metadata:/data
     stop_grace_period: 30s
+secrets:
+  npm:
+    environment: NODE_AUTH_TOKEN
 volumes:
   metadata:

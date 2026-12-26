@@ -196,7 +196,8 @@ npm run start:node
 - SIGTERM/SIGINT 先停止接收请求，等待已接受 HTTP 与 SQL 任务完成，再关闭数据库及实例锁。
 
 [Dockerfile](Dockerfile) 构建同一 Node bundle；[compose.yaml](compose.yaml) 只把端口暴露到本机，
-元数据使用独立持久卷。设置 issuer/client/Host/CORS 环境后可运行 `docker compose up --build -d`。
+元数据使用独立持久卷。构建时要从 GitHub Packages 取依赖，先设好能读的 `NODE_AUTH_TOKEN`，它只在取依赖那一步挂载，不进镜像。
+再设置 issuer/client/Host/CORS 环境后可运行 `docker compose up --build -d`。
 外部 HTTPS 由反向代理终止，保留原 Host；身份发现/JWKS 与删除事件入口都应使用受信 TLS。
 容器停止宽限须覆盖正在进行的请求，不在关机过程中删除卷。此容器不承载 P2P 数据：设备间数据只走直连，没有需要另行部署的中继或引导节点。
 
@@ -204,9 +205,9 @@ npm run start:node
 跨账号隔离、alarm、pending 删除恢复、Node build/spawn、双进程互斥与停机检查；
 `npm run typecheck && npm run build:node`，另运行 Worker dry-run。测试只使用合成临时 home 并清理数据库。
 
-`npm run test:container` 在 Linux Docker 上实际构建本目录镜像，以独立命名的容器/卷运行 production 入口。
-脚本生成临时 TLS 证书与合成 RSA/EC issuer，只向测试容器通过 `NODE_EXTRA_CA_CERTS` 提供该 CA，
-不关闭 TLS 校验。验证非 root、卷/文件权限、四个迁移资源、Host/JWT、写入后重建持久性、删除及 SIGTERM。
+`npm run test:container`（同样要 `NODE_AUTH_TOKEN`）在 Linux Docker 上实际构建本目录镜像，以独立命名的容器/卷运行 production 入口。
+脚本生成临时 TLS 证书与合成 issuer，只向测试容器通过 `NODE_EXTRA_CA_CERTS` 提供该 CA，
+不关闭 TLS 校验。验证非 root、卷/文件权限、全部迁移资源、Host/JWT、写入后重建持久性、删除及 SIGTERM。
 只清理该次创建的容器、卷、镜像、证书和数据，不执行全局 prune，不修改共享构建缓存。
 
 ```bash
