@@ -1,6 +1,8 @@
 services:
   metadata:
-    build: .
+    build:
+      context: ../..
+      dockerfile: services/gleanit-api/Dockerfile
     init: true
     restart: unless-stopped
     ports:

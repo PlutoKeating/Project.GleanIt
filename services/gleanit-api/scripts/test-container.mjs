@@ -64,7 +64,7 @@ try {
   await new Promise(resolve => issuerServer.listen(0, '127.0.0.1', resolve));
   issuer = `https://127.0.0.1:${issuerServer.address().port}`;
   console.log(`Building isolated image ${image}`);
-  console.log(await docker('build', '--tag', image, '.'));
+  console.log(await docker('build', '--file', 'Dockerfile', '--tag', image, '../..'));
   imageBuilt = true;
   await docker('volume', 'create', '--label', `gleanit.qa=${id}`, volume);
   volumeCreated = true;
