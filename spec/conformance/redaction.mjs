@@ -2,14 +2,18 @@
 // 没有依赖，只用语言自带的东西：浏览器、Service Worker、Cloudflare Workers、Node 都能直接用。
 
 /** 这份实现的版本，与同目录 package.json 一致。 */
-export const VERSION = "1.1.0";
+export const VERSION = "1.1.1";
 /** 对照表的版本标记。 */
 export const TABLE_VERSION = "gleanit.redaction.table.v1";
 
 const KINDS = ["SECRET", "NAME", "EMAIL", "ID", "CARD", "PHONE", "ADDRESS", "IP", "OTHER"];
 
 // 词表与规则表同 crates/gleanit-redact/src/rules.rs 逐条对应，改一处要改两处。
-const ADDRESS_LEADS = "在到于是往去寄住送址的";
+const ADDRESS_LEADS = /让胡路|从化|离石|住宅|看丹|(路过|经过|穿过|看房?|见面|碰面|集合|出发|[我你他她们]家|[在到于是往去寄住送址的从离搬租找给把被让陪跟了我你他她们])/g;
+const ADDRESS_BEFORE = /^(?:(?:上|下|这|本)?个?(?:周|星期|礼拜)[一二三四五六日天末]|[上下]个?(?:周|月)|月[底初]|[今明昨前后][天晚早年]|早上|上午|中午|下午|傍晚|晚上|夜里|凌晨|刚才|刚刚|现在|以后|之前|平时|每天|每周|[0-9]{1,2}月(?:[0-9]{1,2}[日号])?|(?:[0-9]{1,2}|[一二两三四五六七八九十]{1,3})点(?:半|钟|[0-9]{1,2}分?)?|约|见|看|帮|请)/;
+const ADDRESS_WHOLE = /(?:路|街|道|巷|胡同|弄|小区|花园|公寓|家园|新村|苑|大厦|校区|宿舍|公馆|山庄|村) ?[0-9A-Za-z].*(?:弄|号|室|房|户|单元|栋|幢|座|层|楼|期|[0-9])/;
+const ROAD_NAME = /^[东南西北中]?[一二三四五0-9]?(?:路|街|大街|道|大道|巷)/;
+const REGIONS = "北京 上海 天津 重庆 河北 山西 辽宁 吉林 黑龙江 江苏 浙江 安徽 福建 江西 山东 河南 湖北 湖南 广东 海南 四川 贵州 云南 陕西 甘肃 青海 台湾 内蒙古 广西 西藏 宁夏 新疆 香港 澳门 石家庄 太原 沈阳 大连 长春 哈尔滨 南京 苏州 无锡 常州 南通 徐州 扬州 杭州 宁波 温州 嘉兴 绍兴 金华 合肥 福州 厦门 泉州 南昌 济南 青岛 烟台 郑州 洛阳 武汉 长沙 广州 深圳 珠海 佛山 东莞 惠州 中山 南宁 桂林 海口 三亚 成都 贵阳 昆明 西安 兰州 西宁 银川 乌鲁木齐".split(" ");
 const NAME_STOPS = "的是在今住来和也就从了吗呢吧啊呀不很说给跟与及或把被让这那你我他她它个";
 const NAME_FOLLOWS = (
   "明天,昨天,后天,前天,现在,刚刚,刚才,正在,目前,以前,已经,一直,去年,明年,本人,同学,老师,先生,女士,经理,电话,手机,身份,邮箱,微信,地址,看过,看看"
@@ -200,6 +204,28 @@ const postcode = (found) => keepIf(found, !/(?:GB|TB|ND|RD|ST|TH)$/.test(found.v
 const chineseAddress = (found) =>
   keepIf(found, !NOT_ROADS.some((w) => found.value.split(w).slice(1).some((rest) => /^ *[0-9]/.test(rest))));
 
+/** 规则找到的一段里，住址本身从哪里到哪里。 */
+function addressSpan(found) {
+  let start = 0;
+  let end = found.length;
+  for (const lead of found.matchAll(ADDRESS_LEADS)) {
+    if (!lead[1]) continue;
+    const whole = ADDRESS_WHOLE.exec(found.slice(start, lead.index));
+    if (whole) {
+      end = start + whole.index + whole[0].length;
+      break;
+    }
+    start = lead.index + lead[0].length;
+  }
+  for (let word; (word = ADDRESS_BEFORE.exec(found.slice(start, end))); ) start += word[0].length;
+  const address = found.slice(start, end);
+  const [at, name] = REGIONS.map((region) => [address.indexOf(region), region])
+    .filter(([index]) => index >= 0)
+    .sort((a, b) => a[0] - b[0] || a[1].length - b[1].length)[0] ?? [0, ""];
+  if (name && !/[省市区县镇乡]/.test(address.slice(0, at)) && !ROAD_NAME.test(address.slice(at + name.length))) start += at;
+  return [start, end];
+}
+
 const isHan = (c) => c >= "\u4e00" && c <= "\u9fff";
 const surnameChars = (name) => (startsWithAny(name, DOUBLE_SURNAMES) ? 2 : Number(name !== "" && SURNAMES.includes(name[0])));
 /** 名字到哪里为止，以及是不是被后面的字截断的。 */
@@ -303,7 +329,7 @@ const PATTERNS = [
   rule("PHONE", String.raw`0(?:10|2[0-9]|[3-9][0-9]{2})[2-8][0-9]{6,7}`, 0, digit, whole),
   rule("PHONE", String.raw`07[0-9]{3}[ -]?[0-9]{3}[ -]?[0-9]{3}`, 0, digit, whole),
   rule("PHONE", String.raw`(?i:电话|手机|座机|联系方式|号码|phone|mobile|cell|tel)(?i:号码|号| number| no\.?)?[^0-9A-Za-z，。；\n]{0,4}(?i:is )?([0-9][0-9 -]{5,14}[0-9])`, 1, digit, toldPhone),
-  rule("ADDRESS", String.raw`[\x{4e00}-\x{9fff}0-9]{2,30}(?:路|街|道|巷|胡同|弄) ?[0-9]{1,5}(?:[-之][0-9]{1,4})? ?(?:弄|号)(?: ?[\x{4e00}-\x{9fff}0-9A-Za-z-]{0,20}? ?[0-9]{1,5} ?(?:室|房|户|单元|号楼|栋|幢|座|层|楼))*(?: ?[0-9]{3,5})?`, 0, digit, chineseAddress),
+  rule("ADDRESS", String.raw`[\x{4e00}-\x{9fff}0-9]{2,30}(?:路|街|道|巷|胡同|弄) ?[0-9]{1,5}(?:[-之][0-9]{1,4})? ?(?:弄|号)(?: ?[0-9]{1,5} ?号)?(?: ?[\x{4e00}-\x{9fff}0-9A-Za-z-]{0,20}? ?[0-9]{1,5} ?(?:室|房|户|单元|号楼|栋|幢|座|层|楼))*(?: ?[0-9]{3,5})?`, 0, digit, chineseAddress),
   rule("ADDRESS", String.raw`[\x{4e00}-\x{9fff}]{2,16}(?:小区|花园|公寓|家园|新村|苑|大厦|校区|宿舍|公馆|山庄|村) ?(?:[0-9]{1,3}-[0-9]{1,3}(?:-[0-9]{2,5})?|(?:[A-Za-z0-9]{1,4} ?(?:号楼|栋|幢|座|单元|号院|号|楼|期) ?){1,3}(?:[0-9]{2,5} ?(?:室|房|户)?)?)`, 0, digit, whole),
   rule("ADDRESS", String.raw`(?:(?:Flat|Apt|Unit) [0-9A-Z]{1,4}, )?[0-9]{1,5}[A-Za-z]? (?:(?:N|S|E|W)\.? )?(?:[A-Z][A-Za-z']+ ){1,3}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Drive|Dr|Boulevard|Blvd|Court|Ct|Square|Sq|Way|Close|Terrace|Place|Pl)(?:\.?,? (?:Apt|Apartment|Unit|Suite|Ste|Flat|Room)\.? ?[A-Za-z0-9-]{1,6})?`, 0, word, whole),
   rule("ADDRESS", String.raw`[0-9]{1,5}[a-z]? [a-z]{3,} (?:street|avenue|boulevard)`, 0, word, whole),
@@ -344,15 +370,11 @@ function hits(text, { kind, pattern, group, boundary, check }) {
   const found = [];
   pattern.lastIndex = 0;
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
-    const end = match.index + match[0].length - (group ? (match[group + 1] ?? "").length : 0);
+    let end = match.index + match[0].length - (group ? (match[group + 1] ?? "").length : 0);
     let start = end - match[group].length;
     if (kind === "ADDRESS") {
-      for (let i = end - 1; i >= start; i -= 1) {
-        if (ADDRESS_LEADS.includes(text[i]) && !text.startsWith("住宅", i)) {
-          start = i + 1;
-          break;
-        }
-      }
+      const span = addressSpan(match[group]);
+      [start, end] = [start + span[0], start + span[1]];
     }
     const kept = check({
       before: [...text.slice(Math.max(0, start - 2 * AROUND_CHARS), start)].slice(-AROUND_CHARS).join(""),
@@ -362,6 +384,7 @@ function hits(text, { kind, pattern, group, boundary, check }) {
     const stop = start + kept;
     const good = kept > 0 && !(start > 0 && boundary(text[start - 1])) && !(stop < text.length && boundary(text[stop]));
     if (good) found.push([start, stop]);
+    if (good && kind === "ADDRESS") pattern.lastIndex = stop; // 一段里可能还有下一个住址。
     if (!good && kind !== "CARD" && kind !== "EMAIL") pattern.lastIndex = match.index + 1;
   }
   return found;
