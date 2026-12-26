@@ -1,6 +1,6 @@
 # GleanIt 协议
 
-本文描述 4.2.0 跨进程、跨设备和跨语言使用的格式。实现位于 `crates/gleanit-spine`、`crates/gleanit-crypto`、
+本文描述 4.3.0 跨进程、跨设备和跨语言使用的格式。实现位于 `crates/gleanit-spine`、`crates/gleanit-crypto`、
 `crates/gleanit-ewave`、`crates/gleanit-fabric`、`crates/gleanit-daemon` 和 `services/gleanit-api`，
 测试向量位于 `spec/vectors/`。
 
