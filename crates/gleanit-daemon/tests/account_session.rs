@@ -1051,6 +1051,39 @@ async fn reopen_recovers_self_hosted_profile_revision_ca_and_pending_without_arg
 }
 
 #[test]
+fn a_login_at_the_retired_official_address_is_dropped_so_the_next_one_goes_to_the_new_one()
+-> TestResult {
+    let (home, device, agent) = (Home::new()?, device()?, AgentId::new_v4());
+    let official = ControlPlaneConfig::official();
+    let retired = ControlPlaneConfig::custom(
+        "https://gleanit.plutokeating.beer",
+        official.issuer(),
+        official.client_id(),
+        official.stun_servers(),
+    )?;
+    drop(AccountSession::open(
+        &home.0,
+        agent,
+        device.clone(),
+        retired,
+        1,
+        None,
+    )?);
+    assert!(AccountSession::reopen(&home.0, agent, device.clone())?.is_none());
+    drop(AccountSession::open(
+        &home.0,
+        agent,
+        device.clone(),
+        official.clone(),
+        1,
+        None,
+    )?);
+    let session = AccountSession::reopen(&home.0, agent, device)?.ok_or("missing profile")?;
+    assert_eq!(session.profile().config, official);
+    Ok(())
+}
+
+#[test]
 fn reopen_authenticates_configuration_before_any_login_and_refuses_explicit_changes() -> TestResult
 {
     let (home, server, device, agent) =

@@ -20,7 +20,7 @@ members = [
 ]
 
 [workspace.package]
-version = "4.3.0"
+version = "4.4.0"
 edition = "2024"
 rust-version = "1.99"
 license = "LicenseRef-MITNC-1.0"
@@ -69,18 +69,18 @@ str0m = { version = "=0.26.0", default-features = false, features = ["rust-crypt
 jiff = { version = "=1.1.0", default-features = false, features = ["tz-system", "tzdb-zoneinfo"] }
 ml-kem = { version = "0.2.3", features = ["deterministic", "zeroize"] }
 oauth2 = { version = "=5.0.0", default-features = false, features = ["timing-resistant-secret-traits"] }
-gleanit-crypto = { version = "4.3.0", path = "crates/gleanit-crypto" }
-gleanit-daemon = { version = "4.3.0", path = "crates/gleanit-daemon" }
-gleanit-ewave = { version = "4.3.0", path = "crates/gleanit-ewave" }
-gleanit-fabric = { version = "4.3.0", path = "crates/gleanit-fabric" }
-gleanit-harness = { version = "4.3.0", path = "crates/gleanit-harness" }
-gleanit-install = { version = "4.3.0", path = "crates/gleanit-install" }
-gleanit-kernel = { version = "4.3.0", path = "crates/gleanit-kernel" }
-gleanit-redact = { version = "4.3.0", path = "crates/gleanit-redact" }
-gleanit-sandbox = { version = "4.3.0", path = "crates/gleanit-sandbox" }
-gleanit-sense = { version = "4.3.0", path = "crates/gleanit-sense" }
-gleanit-spine = { version = "4.3.0", path = "crates/gleanit-spine" }
-gleanit-types = { version = "4.3.0", path = "crates/gleanit-types" }
+gleanit-crypto = { version = "4.4.0", path = "crates/gleanit-crypto" }
+gleanit-daemon = { version = "4.4.0", path = "crates/gleanit-daemon" }
+gleanit-ewave = { version = "4.4.0", path = "crates/gleanit-ewave" }
+gleanit-fabric = { version = "4.4.0", path = "crates/gleanit-fabric" }
+gleanit-harness = { version = "4.4.0", path = "crates/gleanit-harness" }
+gleanit-install = { version = "4.4.0", path = "crates/gleanit-install" }
+gleanit-kernel = { version = "4.4.0", path = "crates/gleanit-kernel" }
+gleanit-redact = { version = "4.4.0", path = "crates/gleanit-redact" }
+gleanit-sandbox = { version = "4.4.0", path = "crates/gleanit-sandbox" }
+gleanit-sense = { version = "4.4.0", path = "crates/gleanit-sense" }
+gleanit-spine = { version = "4.4.0", path = "crates/gleanit-spine" }
+gleanit-types = { version = "4.4.0", path = "crates/gleanit-types" }
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 rcgen = "0.14.10"
 regex = "1.12"

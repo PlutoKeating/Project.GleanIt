@@ -19,6 +19,11 @@ use std::{
     thread,
 };
 
+/// 这台设备以前登录并登记过，所以现在没登录是失效了，要重新登录。
+pub fn signed_in_before(home: &std::path::Path) -> bool {
+    home.join("fabric/enrollment.json").exists() || home.join("fabric/roster.json").exists()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Deployment {

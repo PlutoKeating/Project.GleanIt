@@ -290,7 +290,11 @@ impl SharedDaemonCore {
             return Ok(row);
         }
         if !self.product_signed_in() {
-            row.note.push_str("先在终端运行 glit login 登录账号。");
+            row.note.push_str(if crate::network_account::signed_in_before(&self.config.gleanit_home) {
+                "登录失效了，先在终端运行 glit login 重新登录。"
+            } else {
+                "先在终端运行 glit login 登录账号。"
+            });
             row.buttons.clear();
             return Ok(row);
         }

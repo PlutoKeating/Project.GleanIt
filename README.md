@@ -9,12 +9,12 @@ GleanIt 给你的 AI 一份属于他自己的记忆和性格，换工具、换�
 - **他自己长大。** 名字、自述、底线都由他自己写，你在管理页里看得到。
 - **不占你的窗口。** GleanIt 没有聊天框，想和他说话，打开你平时用的编程工具就行。
 
-当前版本 `4.3.0`，提供 Linux x64 和 arm64 安装包。命令叫 `glit`，后台程序叫 `gleanitd`，数据默认放在 `~/.gleanit`（可用 `GLEANIT_HOME` 改）。
+当前版本 `4.4.0`，提供 Linux x64 和 arm64 安装包。命令叫 `glit`，后台程序叫 `gleanitd`，数据默认放在 `~/.gleanit`（可用 `GLEANIT_HOME` 改）。
 
 ## 1. 安装
 
 ```bash
-curl -fsSL https://gleanit.plutokeating.beer/install | bash
+curl -fsSL https://gleanit.causally.xyz/install | bash
 ```
 
 安装脚本先核对签名和文件摘要，再写入文件。装完以后，后台程序和托盘已经启动，本机上找得到的编程工具也已经接好。

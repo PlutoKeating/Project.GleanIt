@@ -1431,7 +1431,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-crypto"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -1457,7 +1457,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-daemon"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -1494,7 +1494,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-desktop"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "gleanit-daemon",
  "gtk4",
@@ -1508,7 +1508,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-ewave"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "aho-corasick",
  "blake3",
@@ -1526,7 +1526,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-fabric"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -1560,7 +1560,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-harness"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "blake3",
  "gleanit-crypto",
@@ -1583,7 +1583,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-install"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -1598,7 +1598,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-kernel"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -1613,7 +1613,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-redact"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "regex",
  "serde",
@@ -1622,14 +1622,14 @@ dependencies = [
 
 [[package]]
 name = "gleanit-redact-c"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "gleanit-redact",
 ]
 
 [[package]]
 name = "gleanit-sandbox"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "blake3",
  "gleanit-crypto",
@@ -1644,7 +1644,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-sandbox-mxc"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "gleanit-sandbox",
  "mxc-sdk",
@@ -1653,7 +1653,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-sense"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "gleanit-redact",
  "ndarray",
@@ -1664,7 +1664,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-spine"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "blake3",
  "gleanit-crypto",
@@ -1679,7 +1679,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-tray"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "ksni",
  "native-windows-derive",
@@ -1689,7 +1689,7 @@ dependencies = [
 
 [[package]]
 name = "gleanit-types"
-version = "4.3.0"
+version = "4.4.0"
 dependencies = [
  "serde",
  "serde_json",

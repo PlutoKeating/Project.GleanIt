@@ -632,7 +632,7 @@ fn run_status(args: &[String]) -> Result<()> {
                 } else {
                     println!("在运行（进程 {}）", st.pid);
                     println!("记录: {} 条", st.spine_events_count);
-                    println!("账号: {}", account_words(&account.state));
+                    println!("账号: {}", account_words(&account.state, &glit_home));
                     println!("别的设备: {}", devices_words(&st.fabric));
                     let reflection = gleanit_daemon::reflection::reflection_health(&glit_home);
                     println!("回想: {}", reflection.detail);
@@ -654,8 +654,11 @@ fn run_status(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn account_words(state: &str) -> &str {
+fn account_words<'a>(state: &'a str, home: &Path) -> &'a str {
     match state {
+        "auth_required" if gleanit_daemon::network_account::signed_in_before(home) => {
+            "登录失效了。重新登录：glit login"
+        }
         "auth_required" => "没登录，只在这台设备上",
         "unavailable" => "连不上，稍后会自己再试",
         "root_unlock_required" => "等你输口令：glit login",

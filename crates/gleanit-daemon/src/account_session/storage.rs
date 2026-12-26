@@ -241,6 +241,39 @@ fn private_file(path: &Path) -> SessionResult<File> {
     Ok(file)
 }
 
+/// 4.4.0 之前官方服务的地址。那个服务已经不在了，登录凭证和设备名册都要在新地址上重新办。
+const RETIRED_ORIGIN: &str = "https://gleanit.plutokeating.beer";
+
+/// 登录还指着已经不在的官方地址时，把它收掉，这样下一次 `glit login` 去的是新地址。
+fn drop_retired_login(path: &Path) -> SessionResult<()> {
+    if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        return Ok(());
+    }
+    let origin: Option<String> = {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        db.query_row(
+            "SELECT json_extract(profile,'$.origin') FROM config WHERE id=1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or_default()
+    };
+    if origin.as_deref() != Some(RETIRED_ORIGIN) {
+        return Ok(());
+    }
+    for suffix in ["-wal", "-shm", ""] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        match fs::remove_file(&name) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(SessionError::Storage);
+            }
+            _ => (),
+        }
+    }
+    Ok(())
+}
+
 impl Store {
     pub(super) fn open(
         home: &Path,
@@ -294,6 +327,7 @@ impl Store {
         // WebRTC uses a different sealed profile. Keep v1 sessions and their
         // pins intact for rollback, but require a new login under the same lock.
         let path = dir.join("account-v2.sqlite");
+        drop_retired_login(&path)?;
         let exists = match fs::symlink_metadata(&path) {
             Ok(m) if m.is_file() && !m.file_type().is_symlink() => true,
             Ok(_) => return Err(SessionError::Storage),
