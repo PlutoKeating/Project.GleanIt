@@ -78,7 +78,7 @@ impl gleanit_fabric::FabricRpcHandler for Host {
         &self,
         sender: DeviceId,
         heads: Vec<(DeviceId, u64)>,
-    ) -> GResult<(Vec<gleanit_crypto::SealedPackfile>, u64)> {
+    ) -> GResult<(Vec<Vec<gleanit_crypto::SealedPackfile>>, u64)> {
         use gleanit_spine::MaterializedStore;
         let spine = self.0.lock().map_err(|_| GleanItError::StorageError {
             detail: "test lock".into(),
@@ -93,7 +93,7 @@ impl gleanit_fabric::FabricRpcHandler for Host {
             .filter(|p| p.aad.last_seq > heads.get(&p.aad.device_id).copied().unwrap_or(0))
             .collect();
         Ok((
-            packs,
+            vec![packs],
             spine.store().device_chain_head(sender)?.map_or(0, |h| h.0),
         ))
     }
@@ -127,7 +127,7 @@ impl gleanit_fabric::FabricRpcHandler for StalledHistory {
         &self,
         _: DeviceId,
         _: Vec<(DeviceId, u64)>,
-    ) -> GResult<(Vec<gleanit_crypto::SealedPackfile>, u64)> {
+    ) -> GResult<(Vec<Vec<gleanit_crypto::SealedPackfile>>, u64)> {
         self.started
             .store(true, std::sync::atomic::Ordering::SeqCst);
         let mut released = self
@@ -253,7 +253,6 @@ async fn stalled_first_history_peer_cannot_starve_a_later_complementary_peer() -
         .iter()
         .map(|node| Ok((node.device_id(), node.endpoint_addr()?)))
         .collect::<GResult<BTreeMap<_, _>>>()?;
-    let enabled = nodes[0].direct_objects_enabled();
     let outcome = tokio::time::timeout(
         Duration::from_secs(5),
         engines[0].sync_all(&nodes[0], &addresses, 300),
@@ -269,36 +268,27 @@ async fn stalled_first_history_peer_cannot_starve_a_later_complementary_peer() -
     );
     let round = outcome??;
     assert_eq!(round.peers.len(), 2);
-    if enabled {
-        assert!(
-            stalled.started.load(std::sync::atomic::Ordering::SeqCst),
-            "Members/Epochs must have completed before the stall"
-        );
-        assert!(matches!(
-            round.peers[&devices[1].device_id()],
-            Ok(PeerSyncState::WaitingDirect)
-        ));
-        assert!(matches!(
-            round.peers[&devices[2].device_id()],
-            Ok(PeerSyncState::Synced)
-        ));
-        assert_eq!(
-            hosts[0]
-                .0
-                .lock()
-                .map_err(|_| "host")?
-                .store()
-                .get_private_blob("sea.entry-key/memory/complement")?,
-            Some(key)
-        );
-    } else {
-        assert!(
-            round
-                .peers
-                .values()
-                .all(|s| matches!(s, Ok(PeerSyncState::WaitingDirect)))
-        );
-    }
+    assert!(
+        stalled.started.load(std::sync::atomic::Ordering::SeqCst),
+        "Members/Epochs must have completed before the stall"
+    );
+    assert!(matches!(
+        round.peers[&devices[1].device_id()],
+        Ok(PeerSyncState::WaitingDirect)
+    ));
+    assert!(matches!(
+        round.peers[&devices[2].device_id()],
+        Ok(PeerSyncState::Synced)
+    ));
+    assert_eq!(
+        hosts[0]
+            .0
+            .lock()
+            .map_err(|_| "host")?
+            .store()
+            .get_private_blob("sea.entry-key/memory/complement")?,
+        Some(key)
+    );
     Ok(())
 }
 
@@ -543,20 +533,6 @@ async fn registry_sync_scenario(bounded: bool) -> TestResult {
             .current_epoch_key()
             .is_some()
     );
-    if !bn.direct_objects_enabled() {
-        assert_eq!(state, PeerSyncState::WaitingDirect);
-        assert_eq!(
-            hb.0.lock()
-                .map_err(|_| "b")?
-                .store()
-                .spine_event_count_and_heads(0)?
-                .0,
-            0
-        );
-        an.shutdown().await;
-        bn.shutdown().await;
-        return Ok(());
-    }
     assert_eq!(
         state,
         PeerSyncState::KeysPending,
@@ -830,13 +806,8 @@ async fn authorized_missing_historical_epoch_stays_keys_pending_until_a_peer_sup
     let first = eb
         .sync_peer(&bn, an.endpoint_addr()?, ad.device_id(), 300)
         .await;
-    let expected = if bn.direct_objects_enabled() {
-        PeerSyncState::KeysPending
-    } else {
-        PeerSyncState::WaitingDirect
-    };
     assert!(
-        matches!(first, Ok(state) if state == expected),
+        matches!(first, Ok(PeerSyncState::KeysPending)),
         "authorized history key absent: {first:?}"
     );
     assert_eq!(
@@ -858,31 +829,29 @@ async fn authorized_missing_historical_epoch_stays_keys_pending_until_a_peer_sup
             .0,
         0
     );
-    if bn.direct_objects_enabled() {
-        ha.0.lock()
-            .map_err(|_| "a")?
-            .epoch_ring_mut()
-            .insert_epoch_key(Epoch::new(1), original_epoch1.clone())?;
-        assert_eq!(
-            eb.sync_peer(&bn, an.endpoint_addr()?, ad.device_id(), 300)
-                .await?,
-            PeerSyncState::Synced
-        );
-        assert!(
-            hb.0.lock()
-                .map_err(|_| "b")?
-                .epoch_ring()
-                .epoch_key(Epoch::new(1))
-                == Some(&original_epoch1)
-        );
-        assert!(
-            hb.0.lock()
-                .map_err(|_| "b")?
-                .store()
-                .get_private_blob("sea.entry-key/memory/old-epoch-body")?
-                .is_some()
-        );
-    }
+    ha.0.lock()
+        .map_err(|_| "a")?
+        .epoch_ring_mut()
+        .insert_epoch_key(Epoch::new(1), original_epoch1.clone())?;
+    assert_eq!(
+        eb.sync_peer(&bn, an.endpoint_addr()?, ad.device_id(), 300)
+            .await?,
+        PeerSyncState::Synced
+    );
+    assert!(
+        hb.0.lock()
+            .map_err(|_| "b")?
+            .epoch_ring()
+            .epoch_key(Epoch::new(1))
+            == Some(&original_epoch1)
+    );
+    assert!(
+        hb.0.lock()
+            .map_err(|_| "b")?
+            .store()
+            .get_private_blob("sea.entry-key/memory/old-epoch-body")?
+            .is_some()
+    );
     an.shutdown().await;
     bn.shutdown().await;
     Ok(())
@@ -1029,87 +998,77 @@ async fn mesh_case(size: usize) -> TestResult {
         .collect::<GResult<BTreeMap<_, _>>>()?;
     let first = engines[0].sync_all(&nodes[0], &addresses, 300).await?;
     assert_eq!(first.peers.len(), size - 1);
-    if nodes[0].direct_objects_enabled() {
-        assert_eq!(first.missing_keys, 0);
-        assert_eq!(
-            first
-                .peers
-                .values()
-                .filter(|r| matches!(r, Ok(PeerSyncState::KeysPending)))
-                .count(),
-            size - 2
-        );
-        assert_eq!(
-            first
-                .peers
-                .values()
-                .filter(|r| matches!(r, Ok(PeerSyncState::Synced | PeerSyncState::Syncing)))
-                .count(),
-            1
-        );
-        for index in 1..size {
-            for witness in &witnesses {
-                witness.refresh_roster().await?;
-            }
-            let round = engines[index]
-                .sync_all(&nodes[index], &addresses, 300)
-                .await?;
-            assert_eq!(round.peers.len(), size - 1);
-            // UUID ordering may put the peer holding complementary keys last.
-            // Earlier terminal pages must honestly retain KeysPending at that
-            // point. A subsequent full round must converge without new events.
-            assert!(
-                round.peers.values().all(|s| matches!(
-                    s,
-                    Ok(PeerSyncState::Synced | PeerSyncState::KeysPending | PeerSyncState::Syncing)
-                )),
-                "mesh {size}, device {index}: {:?}",
-                round.peers
-            );
-            // An authorized replica may now fill B's missing original-author
-            // history immediately; origin-only waiting is no longer required.
-            let keys = engines[index]
-                .sync_all(&nodes[index], &addresses, 300)
-                .await?;
-            assert_eq!(keys.missing_keys, 0);
-            assert!(
-                keys.peers
-                    .values()
-                    .all(|s| matches!(s, Ok(PeerSyncState::Synced | PeerSyncState::KeysPending)))
-            );
-            let settled = engines[index]
-                .sync_all(&nodes[index], &addresses, 300)
-                .await?;
-            assert_eq!(settled.peers.len(), size - 1);
-            assert!(
-                settled
-                    .peers
-                    .values()
-                    .all(|s| matches!(s, Ok(PeerSyncState::Synced))),
-                "settled mesh {size}, device {index}: {:?}",
-                settled.peers
-            );
+    assert_eq!(first.missing_keys, 0);
+    assert_eq!(
+        first
+            .peers
+            .values()
+            .filter(|r| matches!(r, Ok(PeerSyncState::KeysPending)))
+            .count(),
+        size - 2
+    );
+    assert_eq!(
+        first
+            .peers
+            .values()
+            .filter(|r| matches!(r, Ok(PeerSyncState::Synced | PeerSyncState::Syncing)))
+            .count(),
+        1
+    );
+    for index in 1..size {
+        for witness in &witnesses {
+            witness.refresh_roster().await?;
         }
-        for host in &hosts {
-            assert_eq!(
-                host.1
-                    .lock()
-                    .map_err(|_| "replay")?
-                    .as_ref()
-                    .ok_or("conscience")?
-                    .memories
-                    .len(),
-                size
-            );
-        }
-    } else {
+        let round = engines[index]
+            .sync_all(&nodes[index], &addresses, 300)
+            .await?;
+        assert_eq!(round.peers.len(), size - 1);
+        // UUID ordering may put the peer holding complementary keys last.
+        // Earlier terminal pages must honestly retain KeysPending at that
+        // point. A subsequent full round must converge without new events.
         assert!(
-            first
+            round.peers.values().all(|s| matches!(
+                s,
+                Ok(PeerSyncState::Synced | PeerSyncState::KeysPending | PeerSyncState::Syncing)
+            )),
+            "mesh {size}, device {index}: {:?}",
+            round.peers
+        );
+        // An authorized replica may now fill B's missing original-author
+        // history immediately; origin-only waiting is no longer required.
+        let keys = engines[index]
+            .sync_all(&nodes[index], &addresses, 300)
+            .await?;
+        assert_eq!(keys.missing_keys, 0);
+        assert!(
+            keys.peers
+                .values()
+                .all(|s| matches!(s, Ok(PeerSyncState::Synced | PeerSyncState::KeysPending)))
+        );
+        let settled = engines[index]
+            .sync_all(&nodes[index], &addresses, 300)
+            .await?;
+        assert_eq!(settled.peers.len(), size - 1);
+        assert!(
+            settled
                 .peers
                 .values()
-                .all(|r| matches!(r, Ok(PeerSyncState::WaitingDirect)))
+                .all(|s| matches!(s, Ok(PeerSyncState::Synced))),
+            "settled mesh {size}, device {index}: {:?}",
+            settled.peers
         );
-        assert_eq!(first.missing_keys, size - 1);
+    }
+    for host in &hosts {
+        assert_eq!(
+            host.1
+                .lock()
+                .map_err(|_| "replay")?
+                .as_ref()
+                .ok_or("conscience")?
+                .memories
+                .len(),
+            size
+        );
     }
     let disconnected = nodes[1].device_id();
     let stale_address = nodes[1].endpoint_addr()?;

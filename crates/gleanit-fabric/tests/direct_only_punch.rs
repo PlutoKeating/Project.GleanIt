@@ -31,9 +31,9 @@ impl FabricRpcHandler for Serve {
         &self,
         _: DeviceId,
         _: Vec<(DeviceId, u64)>,
-    ) -> gleanit_types::Result<(Vec<SealedPackfile>, u64)> {
+    ) -> gleanit_types::Result<(Vec<Vec<SealedPackfile>>, u64)> {
         self.served.fetch_add(1, Ordering::SeqCst);
-        Ok((vec![self.pack.clone()], 0))
+        Ok((vec![vec![self.pack.clone()]], 0))
     }
     fn handle_rpc(&self, _: DeviceId, _: FabricRpcRequest) -> FabricRpcResponse {
         FabricRpcResponse::Error {
@@ -117,7 +117,6 @@ async fn namespace_device() -> Result<(), Box<dyn Error>> {
         Some(seen.clone()),
     )
     .await?;
-    assert!(node.direct_objects_enabled());
     let remote_id = EndpointId::from_bytes(remote.ed25519_public_key())?;
     let candidate: SocketAddr = env::var("FABRIC_PEER")?.parse()?;
     let addr = EndpointAddr::new(remote_id).with_ip_addr(candidate);
@@ -136,9 +135,10 @@ async fn namespace_device() -> Result<(), Box<dyn Error>> {
     ))
     .await;
     let begin = Instant::now();
+    let mut packs = Vec::new();
     let reply = tokio::time::timeout(
         Duration::from_secs(12),
-        node.pull_history_page(addr, Vec::new(), &Default::default()),
+        node.pull_history_page(addr, Vec::new(), &mut packs, &Default::default()),
     )
     .await?;
     let elapsed = begin.elapsed().as_millis();
@@ -148,7 +148,7 @@ async fn namespace_device() -> Result<(), Box<dyn Error>> {
         assert_eq!(seen.served.load(Ordering::SeqCst), 0);
         println!("side={side} selected=none result=waiting_direct elapsed_ms={elapsed}");
     } else {
-        let (packs, _) = reply?;
+        reply?;
         let [pack] = &packs[..] else {
             return Err("expected exactly one pack".into());
         };

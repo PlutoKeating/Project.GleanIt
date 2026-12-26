@@ -34,7 +34,20 @@ const FIN: u8 = 1;
 const RST: u8 = 2;
 /// 单条消息的载荷上限；加上首字节后不超过各实现都接受的 16KiB。
 const CHUNK: usize = 16 * 1024 - 1;
+/// 在途与待发字节的上限，与 SCTP 默认的 1 MiB 接收窗口一致。
+const SCTP_BUFFER: usize = 1 << 20;
+/// 发送积压的范围。上限比 SCTP 的缓冲少两条消息，由我们先停手，测速才不会漏掉。
+const MAX_BACKLOG: usize = SCTP_BUFFER - 2 * CHUNK;
+const MIN_BACKLOG: usize = 64 << 10;
+const HORIZON: Duration = Duration::from_secs(1);
 const HASH: &str = "sha-256";
+
+/// 绑定一个收发端口，接收缓冲要装得下对端一整份积压；系统给得少时照样能用。
+pub(crate) async fn bind(at: SocketAddr) -> io::Result<UdpSocket> {
+    let socket = UdpSocket::bind(at).await?;
+    let _ = socket2::SockRef::from(&socket).set_recv_buffer_size(2 * SCTP_BUFFER);
+    Ok(socket)
+}
 
 fn lost(reason: &str) -> io::Error {
     io::Error::new(io::ErrorKind::ConnectionAborted, reason.to_owned())
@@ -235,12 +248,12 @@ impl Transport {
         let primary = ips
             .next()
             .ok_or_else(|| io::Error::new(io::ErrorKind::AddrNotAvailable, "no local address"))?;
-        let socket = UdpSocket::bind(SocketAddr::new(primary, addr.port())).await?;
+        let socket = bind(SocketAddr::new(primary, addr.port())).await?;
         let local = socket.local_addr()?;
         let mut extra = Vec::new();
         for ip in ips {
             // 某个地址绑不上（端口被占、网卡刚消失）时跳过它，其余地址照常可用。
-            if let Ok(socket) = UdpSocket::bind(SocketAddr::new(ip, local.port())).await
+            if let Ok(socket) = bind(SocketAddr::new(ip, local.port())).await
                 && let Ok(at) = socket.local_addr()
             {
                 extra.push((Arc::new(socket), at));
@@ -411,7 +424,7 @@ impl Transport {
         let mut sockets = Vec::new();
         for _ in 0..extra_sockets.min(256) {
             // 打不开更多端口（文件描述符上限等）时用已有的继续。
-            match UdpSocket::bind(SocketAddr::new(self.local.ip(), 0)).await {
+            match bind(SocketAddr::new(self.local.ip(), 0)).await {
                 Ok(socket) => sockets.push(Arc::new(socket)),
                 Err(_) => break,
             }
@@ -532,6 +545,7 @@ struct ConnInner {
     local_fingerprint: [u8; 32],
     remote_fingerprint: [u8; 32],
     admitting: tokio::sync::Mutex<()>,
+    heard: watch::Receiver<Instant>,
 }
 
 impl Connection {
@@ -543,6 +557,11 @@ impl Connection {
     /// 身份确认轮流做：几个调用者同时拿到这条连接时，后来的等前一个的结果。
     pub(super) async fn admitting(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.0.admitting.lock().await
+    }
+
+    /// 最近一次收到对端加密数据的时刻。连通检查不算：对端进程重启后它照样会来。
+    pub(super) fn heard(&self) -> Instant {
+        *self.0.heard.borrow()
     }
 
     /// 打开一条流。`label` 是协议标识，对端在接受时读到同一个值。
@@ -775,8 +794,45 @@ struct Chan {
     local: bool,
 }
 
+/// 发送积压：只放进线路一秒能送完的量。快线因此跑得满，慢线上新开的流也只需等一秒左右。
+struct Backlog {
+    limit: usize,
+    /// 累计交给 SCTP 的字节。
+    accepted: usize,
+    /// 积压到顶时开始计时：时刻，以及当时已送达的字节。
+    full_since: Option<(Instant, usize)>,
+}
+
+impl Backlog {
+    /// `queued` 是此刻在途与待发的字节。还能不能再放一条。
+    fn has_room(&mut self, queued: usize, now: Instant) -> bool {
+        let delivered = self.accepted.saturating_sub(queued);
+        if let Some((since, before)) = self.full_since {
+            let (sent, took) = (delivered.saturating_sub(before), now - since);
+            // 送完一整份就能算速度；一秒还没送完，说明线路变慢了，也要重算。
+            if sent >= self.limit || took >= HORIZON {
+                let fits = sent as f64 * HORIZON.as_secs_f64() / took.as_secs_f64();
+                self.limit = (fits as usize).clamp(MIN_BACKLOG, MAX_BACKLOG);
+                self.full_since = None;
+            }
+        }
+        if queued < self.limit {
+            return true;
+        }
+        self.full_since.get_or_insert((now, delivered));
+        false
+    }
+
+    /// 有通道关掉了，它没送完的字节不再算在途：这一次的测速作废。
+    fn channel_gone(&mut self) {
+        self.full_since = None;
+    }
+}
+
 struct Peer {
     serial: u64,
+    backlog: Backlog,
+    heard: watch::Sender<Instant>,
     rtc: Rtc,
     deadline: Instant,
     /// 连通前的截止时刻与等待者；连通后为 `None`。被动建连时没有等待者。
@@ -794,6 +850,19 @@ struct Peer {
     via: Option<Arc<UdpSocket>>,
     /// 主动方尚未发起握手：连通检查通过后发起并置为 `false`。
     handshake_pending: bool,
+}
+
+impl Peer {
+    fn input(&mut self, input: Input, from: SocketAddr, buf: &[u8]) {
+        if self.dialing.is_some() {
+            self.remote = Some(from);
+        }
+        // DTLS 应用数据：1.2 的内容类型 23，或 1.3 的统一头。
+        if matches!(buf.first(), Some(23 | 32..=63)) {
+            self.heard.send_replace(Instant::now());
+        }
+        let _ = self.rtc.handle_input(input);
+    }
 }
 
 struct Scatter {
@@ -934,7 +1003,18 @@ impl Driver {
             let mut failed = None;
             if let Some(peer) = self.peers.get_mut(&id) {
                 // 先重试被发送缓冲拒绝的写入，保持各通道内的顺序。
-                while let Some((chan, msg, reply)) = peer.writes.pop_front() {
+                while !peer.writes.is_empty() {
+                    let queued = peer
+                        .chans
+                        .keys()
+                        .filter_map(|chan| Some(peer.rtc.channel(*chan)?.buffered_amount()))
+                        .sum();
+                    if !peer.backlog.has_room(queued, Instant::now()) {
+                        break;
+                    }
+                    let Some((chan, msg, reply)) = peer.writes.pop_front() else {
+                        break;
+                    };
                     let accepted = match peer.rtc.channel(chan) {
                         Some(mut channel) => channel.write(true, &msg),
                         None => {
@@ -944,6 +1024,7 @@ impl Driver {
                     };
                     match accepted {
                         Ok(true) => {
+                            peer.backlog.accepted += msg.len();
                             let _ = reply.send(Ok(()));
                         }
                         Ok(false) => {
@@ -1029,6 +1110,7 @@ impl Driver {
             local_fingerprint: self.fingerprint,
             remote_fingerprint,
             admitting: tokio::sync::Mutex::new(()),
+            heard: peer.heard.subscribe(),
         }));
         // 没有任何一方收下句柄时，`conn` 在这里释放并触发关闭。
         let mut taken = false;
@@ -1102,6 +1184,7 @@ impl Driver {
                 {
                     // 接收方已放手：由本端关闭，读端看到的是重置。
                     peer.chans.remove(&data.id);
+                    peer.backlog.channel_gone();
                     peer.rtc.direct_api().close_data_channel(data.id);
                     return;
                 }
@@ -1128,6 +1211,7 @@ impl Driver {
             Event::ChannelClose(chan) => {
                 if let Some(peer) = self.peers.get_mut(&id) {
                     peer.chans.remove(&chan);
+                    peer.backlog.channel_gone();
                     if let Some(reply) = peer.opening.remove(&chan) {
                         let _ = reply.send(Err(lost("stream closed")));
                     }
@@ -1201,10 +1285,7 @@ impl Driver {
             if let Some(peer) = self.peers.get_mut(&peer)
                 && peer.rtc.accepts(&input)
             {
-                if peer.dialing.is_some() {
-                    peer.remote = Some(from);
-                }
-                let _ = peer.rtc.handle_input(input);
+                peer.input(input, from, buf);
             }
             return;
         }
@@ -1223,10 +1304,7 @@ impl Driver {
             }
         }
         if let Some(peer) = self.peers.values_mut().find(|p| p.rtc.accepts(&input)) {
-            if peer.dialing.is_some() {
-                peer.remote = Some(from);
-            }
-            let _ = peer.rtc.handle_input(input);
+            peer.input(input, from, buf);
         }
     }
 
@@ -1335,6 +1413,12 @@ impl Driver {
                 chans: HashMap::new(),
                 opening: HashMap::new(),
                 writes: VecDeque::new(),
+                heard: watch::Sender::new(Instant::now()),
+                backlog: Backlog {
+                    limit: MIN_BACKLOG,
+                    accepted: 0,
+                    full_since: None,
+                },
                 remote: None,
                 closing: None,
                 via,
@@ -1477,6 +1561,7 @@ impl Driver {
                 match peer.chans.get_mut(&chan) {
                     Some(held) if held.local => {
                         peer.chans.remove(&chan);
+                        peer.backlog.channel_gone();
                         peer.rtc.direct_api().close_data_channel(chan);
                     }
                     // 对端开的通道由对端关闭：请它关，本端在通道关闭事件到达时清理。
@@ -1534,6 +1619,7 @@ impl Driver {
         let mut rtc = RtcConfig::new()
             .set_crypto_provider(self.provider.clone())
             .set_dtls_cert(self.cert.clone())
+            .set_sctp_max_buffered_amount(SCTP_BUFFER)
             .set_local_ice_credentials(creds(&pairing.local_ice))
             // 这一层不预先比对指纹，见下方 `set_remote_fingerprint` 处的说明。
             .set_fingerprint_verification(false)
@@ -1647,6 +1733,43 @@ mod tests {
             b.connect(link(B, A, &a), WAIT)
         );
         Ok((a.clone(), b.clone(), ca?, cb?))
+    }
+
+    #[test]
+    fn the_backlog_follows_the_line_up_and_down() {
+        let mut now = Instant::now();
+        let mut backlog = Backlog {
+            limit: MIN_BACKLOG,
+            accepted: 0,
+            full_since: None,
+        };
+        // 每 10 毫秒按线路速度送走一些，再尽量补满。
+        let mut queued = 0;
+        let mut run = |backlog: &mut Backlog, queued: &mut usize, rate: usize, ticks: usize| {
+            for _ in 0..ticks {
+                now += Duration::from_millis(10);
+                *queued = queued.saturating_sub(rate / 100);
+                while backlog.has_room(*queued, now) {
+                    *queued += CHUNK;
+                    backlog.accepted += CHUNK;
+                }
+            }
+            now
+        };
+        run(&mut backlog, &mut queued, 10_000_000, 100);
+        assert_eq!(backlog.limit, MAX_BACKLOG);
+        run(&mut backlog, &mut queued, 200_000, 1000);
+        assert!(
+            (150_000..250_000).contains(&backlog.limit),
+            "{}",
+            backlog.limit
+        );
+        // 关掉的通道没送完的字节突然不算在途，不能当成送得快。
+        let at = run(&mut backlog, &mut queued, 200_000, 1);
+        let before = backlog.limit;
+        backlog.channel_gone();
+        backlog.has_room(0, at);
+        assert_eq!(backlog.limit, before);
     }
 
     #[tokio::test]

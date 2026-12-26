@@ -19,7 +19,7 @@ impl FabricRpcHandler for ReplicaRpc {
         &self,
         sender: DeviceId,
         heads: Vec<(DeviceId, u64)>,
-    ) -> GResult<(Vec<SealedPackfile>, u64)> {
+    ) -> GResult<(Vec<Vec<SealedPackfile>>, u64)> {
         if let Some(packs) = self
             .override_packs
             .lock()
@@ -28,7 +28,7 @@ impl FabricRpcHandler for ReplicaRpc {
             })?
             .as_ref()
         {
-            return Ok((packs.clone(), 0));
+            return Ok((vec![packs.clone()], 0));
         }
         self.host.history_page(sender, heads)
     }
@@ -165,16 +165,6 @@ async fn verified_replica_serves_offline_author_without_reauthoring_or_relaxing_
     )?);
     ec.install(&cn)?;
     et.install(&tn)?;
-    if !tn.direct_objects_enabled() {
-        assert_eq!(
-            et.sync_peer(&tn, cn.endpoint_addr()?, replica.device_id(), 300)
-                .await?,
-            PeerSyncState::WaitingDirect
-        );
-        ec.stop(&cn).await?;
-        et.stop(&tn).await?;
-        return Ok(());
-    }
     // The holder is authorized; malicious content still cannot borrow its TLS identity.
     let forged = DeviceIdentity::from_seeds(
         original.device_id(),

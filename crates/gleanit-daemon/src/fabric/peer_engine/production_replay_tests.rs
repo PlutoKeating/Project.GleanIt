@@ -78,7 +78,11 @@ fn actual_core_retries_memory_and_fts_erasure_after_key_was_already_deleted()
     Ok(())
 }
 
-struct Provider(std::sync::Mutex<gleanit_kernel::BlindKernel<gleanit_spine::RusqliteWalStore>>);
+struct Provider(
+    std::sync::Mutex<gleanit_kernel::BlindKernel<gleanit_spine::RusqliteWalStore>>,
+    /// 发完一组就断。
+    bool,
+);
 impl super::PeerSpine for Provider {
     fn with_spine(
         &self,
@@ -113,7 +117,7 @@ impl gleanit_fabric::FabricRpcHandler for Provider {
         &self,
         sender: DeviceId,
         heads: Vec<(DeviceId, u64)>,
-    ) -> gleanit_types::Result<(Vec<gleanit_crypto::SealedPackfile>, u64)> {
+    ) -> gleanit_types::Result<(Vec<Vec<gleanit_crypto::SealedPackfile>>, u64)> {
         let kernel = self.0.lock().map_err(|_| super::invalid("provider lock"))?;
         let spine = kernel.spine();
         let heads = heads
@@ -124,9 +128,18 @@ impl gleanit_fabric::FabricRpcHandler for Provider {
             .list_packfiles()?
             .into_iter()
             .filter(|p| p.aad.last_seq > heads.get(&p.aad.device_id).copied().unwrap_or(0))
-            .collect();
+            .collect::<Vec<_>>();
+        let mut groups = vec![packs];
+        if self.1 {
+            // 别的 Agent 的包，发送方到这里就停下，流没有正常结束。
+            let mut foreign = groups[0].clone();
+            for pack in &mut foreign {
+                pack.aad.agent_id = gleanit_types::AgentId::new_v4();
+            }
+            groups.push(foreign);
+        }
         Ok((
-            packs,
+            groups,
             spine.store().device_chain_head(sender)?.map_or(0, |h| h.0),
         ))
     }
@@ -142,51 +155,24 @@ impl gleanit_fabric::FabricRpcHandler for Provider {
     }
 }
 
-fn object_child(test: &str) -> Result<bool, Box<dyn Error>> {
-    if gleanit_fabric::FabricNode::direct_objects_configured() {
-        return Ok(false);
-    }
-    if std::env::var_os("GLEANIT_TOMBSTONE_TEST_CHILD").is_some() {
-        return Err("test requires compiled direct-objects".into());
-    }
-    let output = std::process::Command::new(std::env::current_exe()?)
-        .args([
-            "--exact",
-            &format!("fabric::peer_engine::production_replay_tests::{test}"),
-            "--nocapture",
-        ])
-        .env("GLEANIT_DIRECT_OBJECTS", "local-acceptance")
-        .env("GLEANIT_TOMBSTONE_TEST_CHILD", "1")
-        .output()?;
-    assert!(
-        output.status.success(),
-        "real-core child failed:\n{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"));
-    Ok(true)
-}
-
 #[test]
 fn last_budgeted_history_page_replays_tombstone_before_provider_goes_offline()
 -> Result<(), Box<dyn Error>> {
-    if object_child("last_budgeted_history_page_replays_tombstone_before_provider_goes_offline")? {
-        return Ok(());
-    }
-    budgeted_tombstone(false)
+    budgeted_tombstone(false, false)
 }
 
 #[test]
 fn failed_local_cleanup_retries_before_network_with_provider_offline() -> Result<(), Box<dyn Error>>
 {
-    if object_child("failed_local_cleanup_retries_before_network_with_provider_offline")? {
-        return Ok(());
-    }
-    budgeted_tombstone(true)
+    budgeted_tombstone(true, false)
 }
 
-fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
+#[test]
+fn a_history_page_cut_short_still_counts_for_what_arrived() -> Result<(), Box<dyn Error>> {
+    budgeted_tombstone(false, true)
+}
+
+fn budgeted_tombstone(fail_cleanup: bool, breaks_off: bool) -> Result<(), Box<dyn Error>> {
     use super::{PeerEngine, PeerSyncLimits, PeerSyncState};
     use gleanit_crypto::{
         EpochKeyRing,
@@ -319,10 +305,13 @@ fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
         now,
     )?;
     provider.seal_checkpoint(None, now)?;
-    let provider = Arc::new(Provider(Mutex::new(gleanit_kernel::BlindKernel::new(
-        provider,
-        gleanit_sandbox::SandboxManager::new(gleanit_sandbox::SandboxConfig::new(&home.0)),
-    ))));
+    let provider = Arc::new(Provider(
+        Mutex::new(gleanit_kernel::BlindKernel::new(
+            provider,
+            gleanit_sandbox::SandboxManager::new(gleanit_sandbox::SandboxConfig::new(&home.0)),
+        )),
+        breaks_off,
+    ));
     let db = rusqlite::Connection::open(home.0.join("spine/spine.sqlite"))?;
     if fail_cleanup {
         db.execute_batch(&format!("CREATE TRIGGER fail_budgeted_key_delete BEFORE DELETE ON private_blobs WHEN OLD.blob_key='{blob}' BEGIN SELECT RAISE(ABORT,'synthetic cleanup failure'); END;"))?;
@@ -356,6 +345,8 @@ fn budgeted_tombstone(fail_cleanup: bool) -> Result<(), Box<dyn Error>> {
             receiver.stop(&ln).await?;
             let retry = PeerEngine::new(home.0.clone(), core.clone(), scope, entries)?.with_sync_limits(PeerSyncLimits {request_timeout:Duration::from_millis(100), ..Default::default()})?;
             assert!(retry.sync_peer(&ln, address, remote.device_id(), now).await.is_err());
+        } else if breaks_off {
+            assert!(result.is_err(), "the interruption must be surfaced");
         } else {
             assert_eq!(result?, PeerSyncState::Syncing);
         }

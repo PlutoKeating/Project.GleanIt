@@ -1,6 +1,6 @@
 # GleanIt 协议
 
-本文描述 4.1.1 跨进程、跨设备和跨语言使用的格式。实现位于 `crates/gleanit-spine`、`crates/gleanit-crypto`、
+本文描述 4.2.0 跨进程、跨设备和跨语言使用的格式。实现位于 `crates/gleanit-spine`、`crates/gleanit-crypto`、
 `crates/gleanit-ewave`、`crates/gleanit-fabric`、`crates/gleanit-daemon` 和 `services/gleanit-api`，
 测试向量位于 `spec/vectors/`。
 
@@ -142,15 +142,23 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
 - **身份确认**：在 `/gleanit/transport/auth/1` 通道上，对双方设备公钥与证书指纹互签，域标签为 `gleanit/dtls-binding/v1`。
 - **局域网发现**：mDNS 服务 `_gleanit._udp.local.`，只公布设备公钥与数据端口。
 
-用户数据只走设备间直连。连接建立后使用三个协议：
+用户数据只走设备间直连。连接建立后使用两个协议：
 
 | 协议标识 | 内容 |
 | --- | --- |
-| `/gleanit/fabric/data/3` | `ping` 与 `pull_packfiles` |
-| `/gleanit/scoped-pack/3` | 按哈希和长度取回加密包 |
+| `/gleanit/fabric/data/4` | `ping` 与 `pull_packfiles` |
 | `/gleanit/fabric/keys/1` | 配对材料、成员公钥、纪元钥匙与条目钥匙 |
 
-`pull_packfiles` 携带 `known_heads`，即请求方已有的每台设备最后序号；响应 `history_page` 只含其后的 Packfile。
+`pull_packfiles` 携带 `known_heads`，即请求方已有的每台设备最后序号。应答先是 `history_page` 头，其后在同一条流上
+连续发送请求方还没有的 Packfile，直到流结束：
+
+- **一页**：装满约 4 MiB 就停，响应方自己写的历史排在最前。请求方入账后带着新的 `known_heads` 要下一页。
+- **一帧**：`长度(4 字节大端) | 标签(32) | postcard 编码的 Packfile 列表`。序号范围重叠的包必须一起验证，放在同一帧。
+  标签是以当前纪元钥匙为键的 BLAKE3，覆盖 `gleanit/history-frame/1`、Agent、纪元、收件设备公钥和帧内容。
+- **断线**：收完整的帧照样入账，下次从入账后的序号接着要，最多重传断开时正在传的那一帧。
+- **快慢**：发送方按实测的送达速度，只让线路一秒能送完的量排着队（64 KiB 到 1 MiB），在途部分再由 SCTP 拥塞控制
+  调节；慢上行时，同一连接上新开的流也只等一秒左右。5 秒没有新字节才算停住。
+  开流 3 秒未成且期间没有收到对端的加密数据，才断开整条连接。
 
 ## 7. 健康检查
 

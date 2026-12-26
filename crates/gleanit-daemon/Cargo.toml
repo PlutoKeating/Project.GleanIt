@@ -35,7 +35,7 @@ blake3.workspace = true
 hkdf.workspace = true
 gleanit-crypto.workspace = true
 gleanit-ewave.workspace = true
-gleanit-fabric = { workspace = true, features = ["direct-objects"] }
+gleanit-fabric.workspace = true
 gleanit-harness.workspace = true
 gleanit-install.workspace = true
 gleanit-kernel.workspace = true

@@ -1,24 +1,24 @@
 {
   "_note": "发行声明（release-kit 规范 §3，平台、文件名与包身份见 release-kit.json）：version 等于 Cargo.toml 的 workspace 版本，versionCode 为 主×10000+次×100+修订（scripts/releases/check.mjs 核对）；包的大小与摘要只在封存批次里。",
   "linuxx64": {
-    "version": "4.1.1",
-    "versionCode": 40101,
+    "version": "4.2.0",
+    "versionCode": 40200,
     "minSupportedCode": 20304,
     "date": "2026-12-26",
     "notes": [
-      "修好了两台不在同一个网络里的设备配不上对的问题；延迟高的线路也能一次配上。",
-      "网卡很多的机器不会再漏掉自己的公网地址。"
+      "新设备第一次同步快得多，断线后接着传。",
+      "同一个 Agent 的设备要一起升到这一版，版本不同的两台暂时不会同步。"
     ],
     "minGlibc": "2.35"
   },
   "linuxarm64": {
-    "version": "4.1.1",
-    "versionCode": 40101,
+    "version": "4.2.0",
+    "versionCode": 40200,
     "minSupportedCode": 20304,
     "date": "2026-12-26",
     "notes": [
-      "修好了两台不在同一个网络里的设备配不上对的问题；延迟高的线路也能一次配上。",
-      "网卡很多的机器不会再漏掉自己的公网地址。"
+      "新设备第一次同步快得多，断线后接着传。",
+      "同一个 Agent 的设备要一起升到这一版，版本不同的两台暂时不会同步。"
     ],
     "minGlibc": "2.35"
   }
