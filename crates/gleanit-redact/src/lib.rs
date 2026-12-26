@@ -271,6 +271,48 @@ fn apply_terms(text: &str, terms: &[Term], spans: &mut Vec<Span>) {
     }
 }
 
+/// 认出来的词里，还没被占下的几截。位置按折过的文字算。
+fn apply_finds(original: &str, folded: &Folded, finds: &[Term], spans: &mut Vec<Span>) {
+    for find in finds {
+        for (at, word) in original.match_indices(&find.text) {
+            let ends_in = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+            if (ends_in(word.chars().next()) && ends_in(original[..at].chars().next_back()))
+                || (ends_in(word.chars().next_back())
+                    && ends_in(original[at + word.len()..].chars().next()))
+            {
+                continue;
+            }
+            let mut from = folded.at.partition_point(|origin| *origin < at);
+            let end = folded
+                .at
+                .partition_point(|origin| *origin < at + word.len());
+            let taken: Vec<(usize, usize)> = spans
+                .iter()
+                .filter(|span| span.end > from && span.start < end)
+                .map(|span| (span.start, span.end))
+                .chain([(end, end)])
+                .collect();
+            for (start, next) in taken {
+                let piece = folded.text.get(from..start.max(from)).unwrap_or_default();
+                let left = piece.trim_start_matches(|c: char| !c.is_alphanumeric());
+                let kept = left.trim_end_matches(|c: char| !c.is_alphanumeric());
+                let start = from + piece.len() - left.len();
+                if kept.chars().count() >= MIN_TERM_CHARS {
+                    claim(
+                        spans,
+                        Span {
+                            start,
+                            end: start + kept.len(),
+                            kind: find.kind,
+                        },
+                    );
+                }
+                from = next;
+            }
+        }
+    }
+}
+
 fn found_names(text: &str) -> Vec<Term> {
     NAME_FINDERS
         .iter()
@@ -298,6 +340,8 @@ pub struct Table {
 #[derive(Default)]
 pub struct Redactor {
     terms: Vec<Term>,
+    /// 别处认出来的词，排在全部规则之后。
+    finds: Vec<Term>,
     /// 原来的字对应「类别_序号」。
     keys: BTreeMap<(Kind, String), String>,
     values: BTreeMap<String, String>,
@@ -305,6 +349,8 @@ pub struct Redactor {
     counters: BTreeMap<Kind, usize>,
     /// 每一类从这个数之后开始编号。
     after: usize,
+    /// 只抹凭据，别的照原样。
+    secrets_only: bool,
 }
 
 impl Redactor {
@@ -321,6 +367,15 @@ impl Redactor {
     pub fn starting_after(after: usize) -> Self {
         Self {
             after,
+            ..Self::default()
+        }
+    }
+
+    /// 只抹凭据：用户自己选了不抹身份时用。
+    #[must_use]
+    pub fn secrets_only() -> Self {
+        Self {
+            secrets_only: true,
             ..Self::default()
         }
     }
@@ -385,14 +440,33 @@ impl Redactor {
         self.terms.dedup();
     }
 
+    /// 添上别处认出来的词（例如本机小模型认出的人名与地点）。
+    ///
+    /// 与词表不同：它们排在全部规则之后，只抹规则没占下的部分，大小写要一致。
+    pub fn add_finds(&mut self, finds: impl IntoIterator<Item = Term>) {
+        self.finds.extend(
+            finds
+                .into_iter()
+                .filter(|find| find.text.chars().count() >= MIN_TERM_CHARS),
+        );
+        self.finds.sort_by(|a, b| {
+            let length = |term: &Term| term.text.chars().count();
+            length(b).cmp(&length(a)).then_with(|| a.cmp(b))
+        });
+        self.finds.dedup();
+    }
+
     /// 抹掉这段文字里的本人。
     pub fn redact(&mut self, text: &str) -> String {
         let folded = Folded::new(text);
         self.add_terms(found_names(&folded.text));
         let mut spans = Vec::new();
         apply_rules(&folded.text, &SECRETS, &mut spans);
-        apply_terms(&folded.text, &self.terms, &mut spans);
-        apply_rules(&folded.text, &PATTERNS, &mut spans);
+        if !self.secrets_only {
+            apply_terms(&folded.text, &self.terms, &mut spans);
+            apply_rules(&folded.text, &PATTERNS, &mut spans);
+            apply_finds(text, &folded, &self.finds, &mut spans);
+        }
         // 原文里本来就写着的占位不能占用，否则还原时会认错。
         let literal: BTreeSet<String> = PLACEHOLDER
             .as_ref()
