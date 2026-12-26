@@ -14,7 +14,7 @@ use gleanit_crypto::product_envelope::{
     product_public, product_public_text, seal_envelope,
 };
 use gleanit_ewave::{Conscience, MemoryEntry};
-use gleanit_fabric::sayit::{SayItClient, SayItContextItem, SayItContextOutcome};
+use gleanit_fabric::product_client::{ContextItem, ContextOutcome, ProductClient};
 use gleanit_redact::Kind;
 use gleanit_types::{AgentId, GleanItError, Result};
 use hmac::{Hmac, Mac};
@@ -25,15 +25,13 @@ use zeroize::Zeroizing;
 
 use crate::access::{HostAccess, access_of};
 use crate::daemon::{DaemonMutableState, SharedDaemonCore, now_unix_ms, write_private_file_atomic};
-use crate::product_connections::SayItContext;
+use crate::product_connections::{ProductContext, Purpose, product_id, product_name, slot};
 use crate::product_tokens::ProductTokenVault;
 use crate::sea_ops::{
     SEA_ACTOR_OWNER, SEA_ACTOR_OWNER_EVIDENCE, is_about_us, is_about_user, product_of,
 };
 use gleanit_spine::{AtomicPrivateBlobStore, MaterializedStore};
 
-pub(crate) const SAYIT: &str = "sayit";
-const STATE_FILE: &str = "sayit/giving.json";
 const MAX_ITEMS: usize = 40;
 const MAX_TEXT_CHARS: usize = 400;
 /// 十分钟内最多接三次：每多一次，云端就多一次猜中短码的机会。
@@ -222,33 +220,39 @@ struct GivingState {
     paused: bool,
 }
 
-fn load(glit_home: &Path) -> Result<GivingState> {
-    match fs::read(glit_home.join(STATE_FILE)) {
+fn state_file(product: &str) -> String {
+    format!("{product}/giving.json")
+}
+
+fn load(glit_home: &Path, product: &str) -> Result<GivingState> {
+    let file = state_file(product);
+    match fs::read(glit_home.join(&file)) {
         Ok(raw) => serde_json::from_slice(&raw).map_err(|_| GleanItError::IntegrityViolation {
-            detail: format!("{STATE_FILE} 读不懂，先不交回任何内容"),
+            detail: format!("{file} 读不懂，先不交回任何内容"),
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(GivingState::default()),
         Err(e) => Err(GleanItError::StorageError {
-            detail: format!("读不到 {STATE_FILE}: {e}"),
+            detail: format!("读不到 {file}: {e}"),
         }),
     }
 }
 
-fn save(glit_home: &Path, state: &GivingState) -> Result<()> {
+fn save(glit_home: &Path, product: &str, state: &GivingState) -> Result<()> {
     let bytes = serde_json::to_vec(state).map_err(|e| GleanItError::SerializationError {
         detail: e.to_string(),
     })?;
-    write_private_file_atomic(&glit_home.join(STATE_FILE), &bytes)
+    write_private_file_atomic(&glit_home.join(state_file(product)), &bytes)
 }
 
 /// 断开之后：交过什么不再记着，用户删过的编号还记着，重新接上也不送。
-pub(crate) fn start_over(glit_home: &Path) -> Result<()> {
-    if !glit_home.join(STATE_FILE).exists() {
+pub(crate) fn start_over(glit_home: &Path, product: &str) -> Result<()> {
+    if !glit_home.join(state_file(product)).exists() {
         return Ok(());
     }
-    let refused = load(glit_home)?.refused;
+    let refused = load(glit_home, product)?.refused;
     save(
         glit_home,
+        product,
         &GivingState {
             refused,
             ..GivingState::default()
@@ -452,21 +456,22 @@ pub struct GivingItem {
 }
 
 impl SharedDaemonCore {
-    pub(crate) fn sayit_giving(&self) -> Result<GivingView> {
+    pub(crate) fn product_giving(&self, purpose: Purpose) -> Result<GivingView> {
+        let product = product_id(purpose);
         let home = &self.config.gleanit_home;
         let mut state = self.state.lock().map_err(|_| unreadable())?;
         let mut view = GivingView {
-            product: String::from(SAYIT),
+            product: String::from(product),
             ..GivingView::default()
         };
         if !self
-            .sayit_context(&mut state)?
+            .product_context(&mut state, purpose)?
             .is_some_and(|context| context.gives_back())
         {
             return Ok(view);
         }
-        let progress = load(home)?;
-        let record = state.reader(SAYIT)?;
+        let progress = load(home, product)?;
+        let record = state.reader(product)?;
         view.allowed = true;
         view.paired = record.pin.is_some() && !record.stopped;
         view.stopped = record.stopped;
@@ -474,10 +479,10 @@ impl SharedDaemonCore {
             .linking
             .and_then(|linking| linking.shown)
             .map(|(_, code)| code);
-        view.items = choose(SAYIT, &state.conscience, &access_of(home, SAYIT))
+        view.items = choose(product, &state.conscience, &access_of(home, product))
             .into_iter()
             .map(|(source, item)| GivingItem {
-                refused: progress.refused.contains(&item_id(SAYIT, &source)),
+                refused: progress.refused.contains(&item_id(product, &source)),
                 kind: String::from(item.kind),
                 text: match item.subject {
                     Some(subject) => format!("{subject}：{}", item.text),
@@ -491,33 +496,34 @@ impl SharedDaemonCore {
         Ok(view)
     }
 
-    /// 用户在 SayIt 里删掉的几条，记下来不再送。
-    pub(crate) fn sayit_refused(&self, gone: Vec<(String, String)>) -> Result<()> {
+    /// 用户在产品里删掉的几条，记下来不再送。
+    pub(crate) fn product_refused(&self, product: &str, gone: Vec<(String, String)>) -> Result<()> {
         if gone.is_empty() {
             return Ok(());
         }
         let home = &self.config.gleanit_home;
-        let mut progress = load(home)?;
+        let mut progress = load(home, product)?;
         for (id, digest) in gone {
             progress.given.retain(|given| given.id != id);
             progress.refused.extend([id, digest]);
         }
-        save(home, &progress)
+        save(home, product, &progress)
     }
 
-    /// 接上 SayIt 的一步：先只亮出承诺，用户在 SayIt 里点开之后两边各显示六位数，
+    /// 接上的一步：先只亮出承诺，用户在产品里点开之后两边各显示六位数，
     /// 用户说一样才认那把库公钥。
-    pub(crate) fn sayit_link(&self, step: LinkStep) -> Result<GivingView> {
-        let _gate = self.product_operations[0]
+    pub(crate) fn product_link(&self, purpose: Purpose, step: LinkStep) -> Result<GivingView> {
+        let (product, name) = (product_id(purpose), product_name(purpose));
+        let _gate = self.product_operations[slot(purpose)]
             .try_lock()
-            .map_err(|_| denied("SayIt 正在处理别的操作，稍等再试"))?;
+            .map_err(|_| denied(&format!("{name} 正在处理别的操作，稍等再试")))?;
         let (context, mut record) = {
             let mut state = self.state.lock().map_err(|_| unreadable())?;
             let context = self
-                .sayit_context(&mut state)?
-                .filter(SayItContext::gives_back)
-                .ok_or_else(|| denied("接 SayIt 时没有选择交回，不用核对"))?;
-            let record = state.reader(SAYIT)?;
+                .product_context(&mut state, purpose)?
+                .filter(ProductContext::gives_back)
+                .ok_or_else(|| denied(&format!("没有接上 {name}，或接的时候没有选择交回")))?;
+            let record = state.reader(product)?;
             (context, record)
         };
         match step {
@@ -527,7 +533,9 @@ impl SharedDaemonCore {
                     .linking
                     .take()
                     .and_then(|linking| linking.shown)
-                    .ok_or_else(|| denied("屏幕上还没有六位数，先在 SayIt 里点开这个请求"))?;
+                    .ok_or_else(|| {
+                        denied(&format!("屏幕上还没有六位数，先在 {name} 里点开这个请求"))
+                    })?;
                 record.pin = Some(pin);
                 record.stopped = false;
             }
@@ -535,13 +543,17 @@ impl SharedDaemonCore {
         }
         {
             let mut state = self.state.lock().map_err(|_| unreadable())?;
-            self.sayit_fence(&mut state, &context)?;
-            state.save_reader(SAYIT, &record)?;
+            self.product_fence(&mut state, &context)?;
+            state.save_reader(product, &record)?;
         }
-        self.sayit_giving()
+        self.product_giving(purpose)
     }
 
-    fn ask_link(&self, context: &SayItContext, record: &mut ReaderRecord) -> Result<()> {
+    fn ask_link(&self, context: &ProductContext, record: &mut ReaderRecord) -> Result<()> {
+        let (product, name) = (
+            product_id(context.purpose()),
+            product_name(context.purpose()),
+        );
         if record
             .linking
             .as_ref()
@@ -567,33 +579,34 @@ impl SharedDaemonCore {
             });
             // 先记下这一次，再发出去。
             let mut state = self.state.lock().map_err(|_| unreadable())?;
-            self.sayit_fence(&mut state, context)?;
-            state.save_reader(SAYIT, record)?;
+            self.product_fence(&mut state, context)?;
+            state.save_reader(product, record)?;
         }
         let key = record.key()?;
         let linking = record.linking.as_mut().ok_or_else(unreadable)?;
         let a = bytes32(&linking.a)?;
         let commit = link_commitment(key.public(), &a);
         let rt = crate::sayit_pull::runtime()?;
-        let client = self.sayit_client(context.token.expose())?;
+        let client = self.product_client(context)?;
         let reply = self
-            .sayit_request(context, &rt, client.put_reader(&commit, None))?
-            .ok_or_else(|| denied("SayIt 还没开放交回，这次没有接上"))?;
+            .product_request(context, &rt, client.put_reader(&commit, None))?
+            .ok_or_else(|| denied(&format!("{name} 还没开放交回，这次没有接上")))?;
         let (Some(b), Some(generation), Some(library)) = (reply.b, reply.generation, reply.library)
         else {
             return Ok(());
         };
         let pin = LibraryPin {
             sub: record.sub.clone(),
-            product: String::from(SAYIT),
+            product: String::from(product),
             generation,
-            library: product_public(&library).ok_or_else(|| denied("SayIt 给的公钥不对"))?,
+            library: product_public(&library)
+                .ok_or_else(|| denied(&format!("{name} 给的公钥不对")))?,
         };
         let code = pin
             .short_code(key.public(), &a, &bytes32(&b)?)
             .ok_or_else(unreadable)?;
         let public = product_public_text(key.public());
-        self.sayit_request(
+        self.product_request(
             context,
             &rt,
             client.put_reader(&commit, Some((&public, &linking.a))),
@@ -602,18 +615,19 @@ impl SharedDaemonCore {
         Ok(())
     }
 
-    /// 与 SayIt 现在用的库公钥核对；换过代就凭旧一代的作证跟上。现在不能写时为 `None`。
+    /// 与产品现在用的库公钥核对；换过代就凭旧一代的作证跟上。现在不能写时为 `None`。
     fn follow_library(
         &self,
-        context: &SayItContext,
+        context: &ProductContext,
         rt: &tokio::runtime::Runtime,
-        client: &SayItClient,
+        client: &ProductClient,
         record: &mut ReaderRecord,
     ) -> Result<Option<LibraryPin>> {
+        let product = product_id(context.purpose());
         let Some(pin) = record.pin.clone().filter(|_| !record.stopped) else {
             return Ok(None);
         };
-        let Some(now) = self.sayit_request(context, rt, client.library())? else {
+        let Some(now) = self.product_request(context, rt, client.library())? else {
             return Ok(None);
         };
         let followed = pin.follow(
@@ -632,53 +646,57 @@ impl SharedDaemonCore {
         }
         {
             let mut state = self.state.lock().map_err(|_| unreadable())?;
-            self.sayit_fence(&mut state, context)?;
-            state.save_reader(SAYIT, record)?;
+            self.product_fence(&mut state, context)?;
+            state.save_reader(product, record)?;
         }
         followed
             .map(Some)
             .map_err(|_| GleanItError::IntegrityViolation {
-                detail: String::from("SayIt 换过钥匙，要重新接一下：glit sayit link"),
+                detail: format!(
+                    "{} 换过钥匙，要重新接一下：glit {product} link",
+                    product_name(context.purpose())
+                ),
             })
     }
 
     /// 跟在一次拉取后面：把现在该交的整份交过去。没有变化就不发请求。
-    pub(crate) fn give_back_to_sayit(
+    pub(crate) fn give_back(
         &self,
-        context: &SayItContext,
+        context: &ProductContext,
         rt: &tokio::runtime::Runtime,
-        client: &SayItClient,
+        client: &ProductClient,
     ) -> Result<()> {
         if !context.gives_back() {
             return Ok(());
         }
+        let product = product_id(context.purpose());
         let home = &self.config.gleanit_home;
         let mut record = {
             let mut state = self.state.lock().map_err(|_| unreadable())?;
-            state.reader(SAYIT)?
+            state.reader(product)?
         };
-        let mut progress = load(home)?;
+        let mut progress = load(home, product)?;
         // 写的那一刻对方恰好换了代，就重新取一次再封，只重来一次。
         for _ in 0..2 {
             let Some(pin) = self.follow_library(context, rt, client, &mut record)? else {
                 return Ok(());
             };
-            let (given, plain) = self.to_give(home, &record, &progress)?;
+            let (given, plain) = self.to_give(product, &record, &progress)?;
             if given == progress.given
                 && progress.generation == Some(pin.generation)
                 && !progress.paused
             {
                 return Ok(());
             }
-            let items = sealed_items(&given, &plain, &pin.library)?;
-            match self.sayit_request(context, rt, client.put_context(&items))? {
-                SayItContextOutcome::Moved => {}
-                SayItContextOutcome::NotOpen => return Ok(()),
-                SayItContextOutcome::Paused => {
+            let items = sealed_items(product, &given, &plain, &pin.library)?;
+            match self.product_request(context, rt, client.put_context(&items))? {
+                ContextOutcome::Moved => {}
+                ContextOutcome::NotOpen => return Ok(()),
+                ContextOutcome::Paused => {
                     progress.paused = true;
-                    return save(home, &progress);
+                    return save(home, product, &progress);
                 }
-                SayItContextOutcome::Stored(refused) => {
+                ContextOutcome::Stored(refused) => {
                     progress.given = given
                         .into_iter()
                         .filter(|item| !refused.contains(&item.id))
@@ -687,7 +705,7 @@ impl SharedDaemonCore {
                     progress.generation = Some(pin.generation);
                     progress.at_ms = Some(now_unix_ms());
                     progress.paused = false;
-                    return save(home, &progress);
+                    return save(home, product, &progress);
                 }
             }
         }
@@ -696,19 +714,20 @@ impl SharedDaemonCore {
 
     fn to_give(
         &self,
-        home: &Path,
+        product: &str,
         record: &ReaderRecord,
         progress: &GivingState,
     ) -> Result<(Vec<Given>, Vec<String>)> {
+        let home = &self.config.gleanit_home;
         let key = Zeroizing::new(bytes32(&record.digest)?);
         let chosen = {
             let state = self.state.lock().map_err(|_| unreadable())?;
-            choose(SAYIT, &state.conscience, &access_of(home, SAYIT))
+            choose(product, &state.conscience, &access_of(home, product))
         };
         let mut given = Vec::new();
         let mut plain = Vec::new();
         for (source, item) in chosen {
-            let id = item_id(SAYIT, &source);
+            let id = item_id(product, &source);
             let text = serde_json::to_string(&item).map_err(|_| unreadable())?;
             let digest = digest(&key[..], &text)?;
             if progress.refused.contains(&id) || progress.refused.contains(&digest) {
@@ -723,17 +742,18 @@ impl SharedDaemonCore {
 
 /// 卡的明文是 `{"d": <这一条>, "r": null}`，规范 JSON。
 fn sealed_items(
+    product: &str,
     given: &[Given],
     plain: &[String],
     library: &[u8; PRODUCT_PUBLIC_LEN],
-) -> Result<Vec<SayItContextItem>> {
+) -> Result<Vec<ContextItem>> {
     given
         .iter()
         .zip(plain)
         .map(|(given, text)| {
-            Ok(SayItContextItem {
+            Ok(ContextItem {
                 sealed: seal_envelope(
-                    &format!("{SAYIT}/card/{}/context", given.id),
+                    &format!("{product}/card/{}/context", given.id),
                     format!("{{\"d\":{text},\"r\":null}}").as_bytes(),
                     &[*library],
                 )

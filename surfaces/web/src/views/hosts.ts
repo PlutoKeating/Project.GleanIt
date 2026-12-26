@@ -139,7 +139,7 @@ export class HostsView extends BaseView<HostsPayload & { standing: StandingView 
       host.connected || host.access.origin === "chosen" ? this.#access(host) : null,
       // 没接上时四项都不通、原因相同：只说一句该做什么，不铺四格一样的「不通」。
       host.giving !== null
-        ? this.#giving(host.name, host.giving)
+        ? this.#giving(host.host, host.name, host.giving)
         : host.connected && host.checks.length === 0
         ? h(
             "p",
@@ -262,7 +262,7 @@ export class HostsView extends BaseView<HostsPayload & { standing: StandingView 
   }
 
   /** 会交回去的每一条原文，和还差的那一步。 */
-  #giving(name: string, giving: Giving): HTMLElement {
+  #giving(host: string, name: string, giving: Giving): HTMLElement {
     const items = giving.items.filter((item) => !item.refused);
     return h(
       "div",
@@ -274,7 +274,7 @@ export class HostsView extends BaseView<HostsPayload & { standing: StandingView 
             { class: "gleanit-sentence", "data-role": "giving-pair" },
             stateWord("amber", giving.stopped ? `${name} 换过钥匙，要重新接一下` : "还差一步"),
             "核对过六位数才开始送：在终端运行 ",
-            h("code", null, "glit sayit link"),
+            h("code", null, `glit ${host} link`),
             "。",
           ),
       giving.paused ? h("p", null, `你在 ${name} 里停用了，现在什么都不送。`) : null,

@@ -18,6 +18,7 @@ use crate::daemon::{DaemonMutableState, SEA_ACTOR_SYSTEM, SharedDaemonCore, now_
 use crate::host_sessions::agent_name_of;
 use crate::local_ipc::IpcResponse;
 use crate::origin::origin_of;
+use crate::product_connections::Purpose;
 use crate::sea_ops::{About, Note, SEA_ACTOR_OWNER, is_about_us, is_about_user};
 
 /// 本人口令的核对记录放在这里（只有派生值与盐）。
@@ -1252,10 +1253,13 @@ impl SharedDaemonCore {
                 connected: true,
                 checks: Vec::new(),
                 access: crate::access::access_of(home, &host),
-                giving: (host == crate::product_giving::SAYIT)
-                    .then(|| self.sayit_giving().ok())
-                    .flatten()
-                    .filter(|giving| giving.allowed),
+                giving: match host.as_str() {
+                    "sayit" => Some(Purpose::GleanItStructure),
+                    "jellit" => Some(Purpose::Behavior),
+                    _ => None,
+                }
+                .and_then(|purpose| self.product_giving(purpose).ok())
+                .filter(|giving| giving.allowed),
                 host,
             }
         }));

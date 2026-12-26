@@ -356,14 +356,25 @@ fn what_he_knows_goes_back_sealed_only_after_the_owner_agrees() -> TestResult {
     // 接口还没开：拉取照常，一条都不交。
     lock(&state)?.closed = true;
     pull(&client)?;
-    assert!(ask(&client, "say_it_link", json!({"step": "ask"})).is_err());
+    assert!(
+        ask(
+            &client,
+            "product_link",
+            json!({"purpose": "glean_it_structure", "step": "ask"})
+        )
+        .is_err()
+    );
     lock(&state)?.closed = false;
     lock(&state)?.asked.clear();
 
     // 还没核对：一条都不交；只先亮出承诺，公钥还不给。
     pull(&client)?;
     assert_eq!(lock(&state)?.puts, 0);
-    let view = ask(&client, "say_it_link", json!({"step": "ask"}))?;
+    let view = ask(
+        &client,
+        "product_link",
+        json!({"purpose": "glean_it_structure", "step": "ask"}),
+    )?;
     assert_eq!(
         (&view["paired"], &view["code"]),
         (&json!(false), &Value::Null)
@@ -383,7 +394,11 @@ fn what_he_knows_goes_back_sealed_only_after_the_owner_agrees() -> TestResult {
         fake.library = Some((1, product_public_text(library.public())));
         fake.opened = Some(URL_SAFE_NO_PAD.encode(b));
     }
-    let view = ask(&client, "say_it_link", json!({"step": "ask"}))?;
+    let view = ask(
+        &client,
+        "product_link",
+        json!({"purpose": "glean_it_structure", "step": "ask"}),
+    )?;
     let revealed = lock(&state)?.asked.last().cloned().ok_or("没有亮底")?;
     let reader = product_public(revealed["public"].as_str().unwrap_or_default())
         .ok_or("没有登记读者公钥")?;
@@ -403,7 +418,11 @@ fn what_he_knows_goes_back_sealed_only_after_the_owner_agrees() -> TestResult {
     // 没说一样之前仍然一条都不交。
     pull(&client)?;
     assert_eq!(lock(&state)?.puts, 0);
-    let view = ask(&client, "say_it_link", json!({"step": "same"}))?;
+    let view = ask(
+        &client,
+        "product_link",
+        json!({"purpose": "glean_it_structure", "step": "same"}),
+    )?;
     assert_eq!(view["paired"], true, "{view}");
 
     // 核对过之后：只交关于他的，且云端看不见原文。
@@ -511,7 +530,11 @@ fn what_he_knows_goes_back_sealed_only_after_the_owner_agrees() -> TestResult {
     pull(&client)?;
     assert_eq!(lock(&state)?.puts, puts);
     assert_eq!(
-        ask(&client, "say_it_giving", Value::Null)?["stopped"],
+        ask(
+            &client,
+            "product_giving",
+            json!({"purpose": "glean_it_structure"})
+        )?["stopped"],
         false
     );
 
@@ -536,19 +559,46 @@ fn what_he_knows_goes_back_sealed_only_after_the_owner_agrees() -> TestResult {
     )?;
     pull(&client)?;
     assert_eq!(lock(&state)?.puts, puts);
-    assert_eq!(ask(&client, "say_it_giving", Value::Null)?["stopped"], true);
-    let view = ask(&client, "say_it_link", json!({"step": "ask"}))?;
+    assert_eq!(
+        ask(
+            &client,
+            "product_giving",
+            json!({"purpose": "glean_it_structure"})
+        )?["stopped"],
+        true
+    );
+    let view = ask(
+        &client,
+        "product_link",
+        json!({"purpose": "glean_it_structure", "step": "ask"}),
+    )?;
     assert!(view["code"].is_string(), "{view}");
     let fresh = lock(&state)?.asked.last().cloned().ok_or("没有亮底")?;
     assert_ne!(fresh["public"], revealed["public"], "重新接要换新的钥匙");
-    ask(&client, "say_it_link", json!({"step": "same"}))?;
+    ask(
+        &client,
+        "product_link",
+        json!({"purpose": "glean_it_structure", "step": "same"}),
+    )?;
     pull(&client)?;
     assert_eq!(lock(&state)?.puts, puts + 1);
 
     // 十分钟里最多接三次。
-    ask(&client, "say_it_link", json!({"step": "ask"}))?;
-    ask(&client, "say_it_link", json!({"step": "stop"}))?;
-    let refused = ask(&client, "say_it_link", json!({"step": "ask"}));
+    ask(
+        &client,
+        "product_link",
+        json!({"purpose": "glean_it_structure", "step": "ask"}),
+    )?;
+    ask(
+        &client,
+        "product_link",
+        json!({"purpose": "glean_it_structure", "step": "stop"}),
+    )?;
+    let refused = ask(
+        &client,
+        "product_link",
+        json!({"purpose": "glean_it_structure", "step": "ask"}),
+    );
     assert!(refused.is_err(), "第四次应当拒绝：{refused:?}");
 
     // 钥匙与原文都不以明文落在文件里。
@@ -571,7 +621,11 @@ fn what_he_knows_goes_back_sealed_only_after_the_owner_agrees() -> TestResult {
     assert_eq!(giving["generation"], Value::Null);
     assert!(giving["refused"].as_array().is_some_and(|r| !r.is_empty()));
     product::connect_giving_back(&home, &daemon, &client);
-    let view = ask(&client, "say_it_giving", Value::Null)?;
+    let view = ask(
+        &client,
+        "product_giving",
+        json!({"purpose": "glean_it_structure"}),
+    )?;
     assert_eq!(
         (&view["paired"], &view["code"]),
         (&json!(false), &Value::Null)

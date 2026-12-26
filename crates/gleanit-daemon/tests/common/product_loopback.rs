@@ -124,6 +124,8 @@ impl Server {
                             "sayit.cursor.write",
                             "sayit.records.read",
                         ]
+                    } else if form.contains("code=jellit") {
+                        vec!["jellit.behavior.read", "jellit.context.write"]
                     } else {
                         vec!["sayit.cursor.write", "sayit.records.read"]
                     };
@@ -167,9 +169,12 @@ impl Server {
                         } else {
                             let mut value = if create {
                                 let input: Value = serde_json::from_slice(&body).unwrap();
+                                let jellit = input["purpose"] == "behavior_context";
                                 assert_eq!(
                                     input["scopes"],
-                                    if input["purpose"] == "gleanit_structure_context" {
+                                    if jellit {
+                                        json!(["jellit.behavior.read", "jellit.context.write"])
+                                    } else if input["purpose"] == "gleanit_structure_context" {
                                         json!([
                                             "sayit.context.write",
                                             "sayit.cursor.write",
@@ -180,16 +185,20 @@ impl Server {
                                     }
                                 );
                                 let id = uuid::Uuid::new_v4().to_string();
-                                let subhash = hex_encode(&Sha256::digest(format!(
-                                    "sayit-product-sub-v1\0{SUB}"
-                                )));
-                                let hash = hex_encode(&Sha256::digest(format!(
-                                    "sayit-gleanit-consumer-v1\0{subhash}\0{}\0{id}",
-                                    input["agent_id"].as_str().unwrap()
-                                )));
                                 remote.cursor = 0;
-                                // SayIt e97caf92 connections.ts::productResponse, exact nine fields.
-                                json!({"connection_id":id,"consumer_id":format!("gsi_{}", &hash[..40]),"agent_id":input["agent_id"],"resource_scope":input["resource_scope"],"generation":0,"purpose":input["purpose"],"scopes":input["scopes"]})
+                                if jellit {
+                                    json!({"connection_id":id,"generation":0,"purpose":input["purpose"],"scopes":input["scopes"]})
+                                } else {
+                                    let subhash = hex_encode(&Sha256::digest(format!(
+                                        "sayit-product-sub-v1\0{SUB}"
+                                    )));
+                                    let hash = hex_encode(&Sha256::digest(format!(
+                                        "sayit-gleanit-consumer-v1\0{subhash}\0{}\0{id}",
+                                        input["agent_id"].as_str().unwrap()
+                                    )));
+                                    // SayIt e97caf92 connections.ts::productResponse, exact nine fields.
+                                    json!({"connection_id":id,"consumer_id":format!("gsi_{}", &hash[..40]),"agent_id":input["agent_id"],"resource_scope":input["resource_scope"],"generation":0,"purpose":input["purpose"],"scopes":input["scopes"]})
+                                }
                             } else {
                                 remote.metadata.clone()
                             };
@@ -232,7 +241,9 @@ impl Server {
                             )
                         );
                     }
-                    if remote.revoked_there {
+                    if remote.revoked_there && remote.metadata["purpose"] == "behavior_context" {
+                        response(410, json!({"detail":"connection_gone"}))
+                    } else if remote.revoked_there {
                         response(
                             403,
                             json!({"error":"product_connection_forbidden","message":ERROR_CANARY}),
@@ -324,7 +335,13 @@ pub fn pin(home: &Path, daemon: &DaemonHandle) {
     .unwrap();
 }
 pub fn call(client: &IpcClient, command: Value) -> Value {
-    let request: IpcRequest = serde_json::from_value(json!({"method":"product_connection","params":{"purpose":"glean_it_structure","command":command}})).unwrap();
+    call_for(client, "glean_it_structure", command)
+}
+pub fn call_for(client: &IpcClient, purpose: &str, command: Value) -> Value {
+    let request: IpcRequest = serde_json::from_value(
+        json!({"method":"product_connection","params":{"purpose":purpose,"command":command}}),
+    )
+    .unwrap();
     serde_json::to_value(client.call(&request).unwrap()).unwrap()
 }
 pub fn begin(client: &IpcClient, kind: &str, scope: Option<Value>) -> Value {

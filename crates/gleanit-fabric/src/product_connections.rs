@@ -57,6 +57,8 @@ pub enum Purpose {
     /// 读结构，另可把用户同意的几条交回 SayIt。
     GleanItStructureContext,
     Behavior,
+    /// 读做成了什么，另可把用户同意的几条交给 JellIt。
+    BehaviorContext,
     Feedback,
 }
 
@@ -66,6 +68,7 @@ impl Purpose {
             Self::GleanItStructure => "gleanit_structure",
             Self::GleanItStructureContext => "gleanit_structure_context",
             Self::Behavior => "behavior",
+            Self::BehaviorContext => "behavior_context",
             Self::Feedback => "feedback",
         }
     }
@@ -78,6 +81,7 @@ impl Purpose {
                 "sayit.records.read",
             ],
             Self::Behavior => &["jellit.behavior.read"],
+            Self::BehaviorContext => &["jellit.behavior.read", "jellit.context.write"],
             Self::Feedback => &["jellit.feedback.write"],
         }
     }
@@ -863,6 +867,10 @@ mod tests {
                 ],
             ),
             Purpose::Behavior => ("behavior", vec!["jellit.behavior.read"]),
+            Purpose::BehaviorContext => (
+                "behavior_context",
+                vec!["jellit.behavior.read", "jellit.context.write"],
+            ),
             Purpose::Feedback => ("feedback", vec!["jellit.feedback.write"]),
         };
         let mut value = json!({"connection_id":ID,"generation":generation,"purpose":name,
@@ -974,6 +982,7 @@ mod tests {
             Purpose::GleanItStructure,
             Purpose::GleanItStructureContext,
             Purpose::Behavior,
+            Purpose::BehaviorContext,
             Purpose::Feedback,
         ] {
             let op = operation(purpose);
@@ -1033,6 +1042,7 @@ mod tests {
         for purpose in [
             Purpose::GleanItStructure,
             Purpose::Behavior,
+            Purpose::BehaviorContext,
             Purpose::Feedback,
         ] {
             let first = issued(
@@ -1105,6 +1115,7 @@ mod tests {
         for purpose in [
             Purpose::GleanItStructure,
             Purpose::Behavior,
+            Purpose::BehaviorContext,
             Purpose::Feedback,
         ] {
             let mut changes = vec![

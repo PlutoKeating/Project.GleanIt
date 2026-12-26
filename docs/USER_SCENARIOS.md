@@ -72,6 +72,8 @@
 
 用 SayIt 的话，运行 `glit sayit connect --all-projects`，或用 `--projects id,id` 选几个项目，之后自动读取，每条记录成为一条往事：在 SayIt 里改了跟着改，删了跟着删；`glit sayit pull` 立即读一次。断开用 `glit sayit disconnect`；SayIt 连不上时，加 `--local` 只清掉这台机器上的。
 
+用 JellIt 的话，先 `glit jellit connect`，再 `glit jellit link`：两边各亮出六位数，一样就在两边都点「一样」。之后在 JellIt 里问起他记得的人和事就答得出，你在 JellIt 里做完或放下的事也会成为往事。`glit jellit giving` 逐条列出会交过去的内容；不想给的，在 JellIt 里删掉那一条就不再送，或在那边停用。断开用 `glit jellit disconnect`，交过去的会一起清掉。
+
 ## 9. 备份和恢复
 
 `glit export sea.zip` 导出人能读的内容和加密的恢复包。第一次会请你设口令，至少 8 个字符。在新机器上运行 `glit import sea.zip`，输入口令就能恢复，之后 `glit login` 接回同步。恢复出来的是原来那台设备，所以只在旧机器已经不用了的时候这样做；旧机器还在，就用配对加一台新设备。

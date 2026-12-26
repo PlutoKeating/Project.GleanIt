@@ -2,7 +2,8 @@
 //! I/O run outside its state lock. Pending intent is device sealed before any I/O.
 use gleanit_crypto::{DeviceIdentity, hex_encode};
 use gleanit_fabric::{
-    jellit::{BehaviorClient, CodeProof, Consent, deletion_capability},
+    jellit::{BehaviorClient, CodeProof, Consent, JellItClient, deletion_capability},
+    product_client::ProductClient,
     product_connections as wire,
     sayit::SayItClient,
 };
@@ -21,7 +22,7 @@ use crate::{
 
 pub use crate::product_tokens::ProductTokenPurpose as Purpose;
 
-/// 交回 SayIt 与 JellIt 的连接都还没有可用的对端：正式版先只接 SayIt 的读取。
+/// 交回 SayIt、向 JellIt 写反馈都还没有可用的对端：正式版不新建这两种。
 const EVERYTHING_OPEN: bool = cfg!(feature = "product-test-support");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +53,7 @@ pub enum Command {
     Begin {
         kind: Kind,
         resource_scope: Option<wire::ResourceScope>,
-        /// 只用于新连接：同意把一部分交回 SayIt。
+        /// 只用于新连接：同意把一部分交过去。JellIt 只有这一种接法。
         #[serde(default)]
         give_back: bool,
     },
@@ -131,7 +132,7 @@ struct Record {
 /// Data progress binding only; never a credential or a source of authority.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct SayItBinding {
+pub(crate) struct ProductBinding {
     agent_id: AgentId,
     root: String,
     owner_hash: String,
@@ -139,20 +140,39 @@ pub(crate) struct SayItBinding {
 }
 
 /// Snapshot of the sealed management record plus an exact vault load. No Debug/serde.
-pub(crate) struct SayItContext {
+pub(crate) struct ProductContext {
     record: Record,
     pub(crate) token: ProductToken,
-    pub(crate) binding: SayItBinding,
+    pub(crate) binding: ProductBinding,
     pub(crate) connection_id: String,
-    pub(crate) consumer_id: String,
-    pub(crate) scope: wire::ResourceScope,
 }
 
-impl SayItContext {
+impl ProductContext {
     pub(crate) fn gives_back(&self) -> bool {
         self.record.give_back
     }
 
+    pub(crate) fn purpose(&self) -> Purpose {
+        self.record.purpose
+    }
+}
+
+/// SayIt 的连接另有自己的游标与项目范围。
+pub(crate) struct SayItContext {
+    product: ProductContext,
+    pub(crate) consumer_id: String,
+    pub(crate) scope: wire::ResourceScope,
+}
+
+impl std::ops::Deref for SayItContext {
+    type Target = ProductContext;
+
+    fn deref(&self) -> &ProductContext {
+        &self.product
+    }
+}
+
+impl SayItContext {
     pub(crate) fn check_me(&self, me: &gleanit_fabric::sayit::SayItAccount) -> Result<()> {
         let metadata = self.record.metadata.as_ref().ok_or_else(storage)?;
         if me.connection_id != metadata.id
@@ -197,10 +217,19 @@ fn transport(e: wire::TransportError) -> GleanItError {
     GleanItError::CredentialRejected { detail }
 }
 
-pub fn data_unavailable() -> Result<()> {
-    Err(denied(
-        "Product 数据拉取尚未接通；个人令牌和专用 reader 入口已停用，现有投影、账本和游标保持不变",
-    ))
+/// 这个用途连的是哪一款：本机文件与来源标记里的名字。
+pub(crate) fn product_id(p: Purpose) -> &'static str {
+    match p {
+        Purpose::GleanItStructure => "sayit",
+        Purpose::Behavior | Purpose::Feedback => "jellit",
+    }
+}
+/// 写给人看的名字。
+pub(crate) fn product_name(p: Purpose) -> &'static str {
+    match p {
+        Purpose::GleanItStructure => "SayIt",
+        Purpose::Behavior | Purpose::Feedback => "JellIt",
+    }
 }
 
 fn wire_purpose(p: Purpose) -> wire::Purpose {
@@ -212,13 +241,13 @@ fn wire_purpose(p: Purpose) -> wire::Purpose {
 }
 /// 这条连接实际向产品申请的用途。
 fn granted(record: &Record) -> wire::Purpose {
-    if record.give_back {
-        wire::Purpose::GleanItStructureContext
-    } else {
-        wire_purpose(record.purpose)
+    match record.purpose {
+        Purpose::GleanItStructure if record.give_back => wire::Purpose::GleanItStructureContext,
+        Purpose::Behavior if record.give_back => wire::Purpose::BehaviorContext,
+        purpose => wire_purpose(purpose),
     }
 }
-fn slot(p: Purpose) -> usize {
+pub(crate) fn slot(p: Purpose) -> usize {
     match p {
         Purpose::GleanItStructure => 0,
         Purpose::Behavior => 1,
@@ -303,10 +332,10 @@ fn view(purpose: Purpose, record: Option<&Record>) -> View {
         expires_at_ms: metadata.map(|m| m.expires_at_ms),
         consumer_id: metadata.and_then(|m| m.consumer_id.clone()),
         resource_scope: record.and_then(|r| r.resource_scope.clone()),
-        data_pull: if purpose == Purpose::GleanItStructure {
-            "available"
-        } else {
+        data_pull: if purpose == Purpose::Feedback {
             "not_connected"
+        } else {
+            "available"
         }
         .into(),
         target_attempt: record.map(|r| r.target_attempt),
@@ -328,7 +357,7 @@ fn contract(record: &Record, subject: &str) -> Result<wire::Contract> {
                 .map(<[String]>::to_vec),
             record.give_back,
         ),
-        _ => wire::Contract::jellit(wire_purpose(record.purpose)),
+        _ => wire::Contract::jellit(granted(record)),
     }
     .map_err(transport)
 }
@@ -395,16 +424,40 @@ impl SharedDaemonCore {
         &self,
         state: &mut DaemonMutableState,
     ) -> Result<Option<SayItContext>> {
-        let Some(record) = self.product_record(state, Purpose::GleanItStructure)? else {
+        let Some(product) = self.product_context(state, Purpose::GleanItStructure)? else {
             return Ok(None);
         };
+        let metadata = product.record.metadata.as_ref().ok_or_else(storage)?;
+        Ok(Some(SayItContext {
+            consumer_id: metadata.consumer_id.clone().ok_or_else(storage)?,
+            scope: product.record.resource_scope.clone().ok_or_else(storage)?,
+            product,
+        }))
+    }
+
+    pub(crate) fn product_context(
+        &self,
+        state: &mut DaemonMutableState,
+        purpose: Purpose,
+    ) -> Result<Option<ProductContext>> {
+        let Some(record) = self.product_record(state, purpose)? else {
+            return Ok(None);
+        };
+        let product = product_name(purpose);
+        if purpose != Purpose::GleanItStructure
+            && matches!(record.phase, Phase::Revoked | Phase::Cancelled)
+        {
+            return Ok(None);
+        }
         if record.phase != Phase::Active {
-            return Err(denied("SayIt Product 连接不可拉取；数据保持不变"));
+            return Err(denied(&format!(
+                "{product} Product 连接不可拉取；数据保持不变"
+            )));
         }
         let metadata = record.metadata.as_ref().ok_or_else(storage)?;
         if metadata.expires_at_ms <= now_unix_ms() {
             return Err(GleanItError::CredentialRejected {
-                detail: "SayIt Product 已过期，请重新授权".into(),
+                detail: format!("{product} Product 已过期，请重新授权"),
             });
         }
         let tuple = family(&record)?.at_generation(metadata.generation)?;
@@ -415,30 +468,25 @@ impl SharedDaemonCore {
             &device,
         )
         .load_expected(&tuple)?;
-        Ok(Some(SayItContext {
-            binding: SayItBinding {
+        Ok(Some(ProductContext {
+            binding: ProductBinding {
                 agent_id: record.binding.agent_id,
                 root: record.binding.root.clone(),
                 owner_hash: record.binding.owner_hash.clone(),
                 local_id: record.binding.local_id.clone(),
             },
             connection_id: metadata.id.clone(),
-            consumer_id: metadata.consumer_id.clone().ok_or_else(storage)?,
-            scope: record.resource_scope.clone().ok_or_else(storage)?,
             record,
             token,
         }))
     }
 
-    pub(crate) fn sayit_fence(
+    pub(crate) fn product_fence(
         &self,
         state: &mut DaemonMutableState,
-        context: &SayItContext,
+        context: &ProductContext,
     ) -> Result<()> {
-        if self
-            .product_record(state, Purpose::GleanItStructure)?
-            .as_ref()
-            != Some(&context.record)
+        if self.product_record(state, context.purpose())?.as_ref() != Some(&context.record)
             || context
                 .record
                 .metadata
@@ -447,22 +495,65 @@ impl SharedDaemonCore {
                 .expires_at_ms
                 <= now_unix_ms()
         {
-            return Err(denied("SayIt 拉取期间 Product 绑定发生变化，结果未发布"));
+            return Err(denied(&format!(
+                "{} 拉取期间 Product 绑定发生变化，结果未发布",
+                product_name(context.purpose())
+            )));
         }
         Ok(())
     }
 
-    pub(crate) fn sayit_rejected(
+    fn product_rejected(
         &self,
         state: &mut DaemonMutableState,
-        context: &SayItContext,
+        context: &ProductContext,
     ) -> Result<()> {
         // Old errors cannot poison a replacement generation or changed owner pin.
-        self.sayit_fence(state, context)?;
+        self.product_fence(state, context)?;
         let mut record = context.record.clone();
         record.phase = Phase::NeedsReauth;
         let device = state.kernel.spine().local_device().clone();
         save(state.kernel.spine_mut().store_mut(), &device, &record)
+    }
+
+    /// Every HTTP request is outside the daemon state lock, with a pin/record
+    /// fence before sending and after receiving. Authorization failures persist
+    /// only against the still-current generation.
+    pub(crate) fn product_request<T>(
+        &self,
+        context: &ProductContext,
+        rt: &tokio::runtime::Runtime,
+        request: impl std::future::Future<Output = Result<T>>,
+    ) -> Result<T> {
+        {
+            let mut state = self.state.lock().map_err(|_| storage())?;
+            self.product_fence(&mut state, context)?;
+        }
+        let result = rt.block_on(request);
+        let rejected = matches!(result, Err(GleanItError::CredentialRejected { .. }));
+        // 用户可能已经在 JellIt 那边断开：确认过就把这边也收拾干净，不留着让他重新授权。
+        let gone = rejected
+            && context.purpose() == Purpose::Behavior
+            && rt
+                .block_on(self.product_client(context)?.revoked())
+                .unwrap_or(false);
+        let mut state = self.state.lock().map_err(|_| storage())?;
+        self.product_fence(&mut state, context)?;
+        if gone {
+            let mut record = context.record.clone();
+            record.phase = Phase::Cleanup;
+            let device = state.kernel.spine().local_device().clone();
+            save(state.kernel.spine_mut().store_mut(), &device, &record)?;
+            self.cleanup_product(&mut state, &mut record)?;
+            return Err(denied(&format!(
+                "你已经在 {} 里断开了，这边也断开了",
+                product_name(context.purpose())
+            )));
+        }
+        if rejected {
+            self.product_rejected(&mut state, context)?;
+        }
+        result
     }
 
     fn product_pin(&self, state: &DaemonMutableState) -> Result<(AgentId, String, String)> {
@@ -500,9 +591,12 @@ impl SharedDaemonCore {
     }
 
     fn cleanup_product(&self, state: &mut DaemonMutableState, record: &mut Record) -> Result<()> {
-        if record.purpose == Purpose::GleanItStructure {
-            state.forget_reader(crate::product_giving::SAYIT)?;
-            crate::product_giving::start_over(&self.config.gleanit_home)?;
+        let home = &self.config.gleanit_home;
+        if record.purpose != Purpose::Feedback {
+            let product = product_id(record.purpose);
+            state.forget_reader(product)?;
+            crate::product_giving::start_over(home, product)?;
+            crate::access::forget_product(home, product)?;
         }
         let device = state.kernel.spine().local_device().clone();
         let store = state.kernel.spine_mut().store_mut();
@@ -565,12 +659,6 @@ impl SharedDaemonCore {
                     record.phase = Phase::Cancelled;
                     save(state.kernel.spine_mut().store_mut(), &device, &record)?;
                 }
-                if purpose == Purpose::GleanItStructure {
-                    crate::access::forget_product(
-                        &self.config.gleanit_home,
-                        crate::product_giving::SAYIT,
-                    )?;
-                }
                 Ok(view(purpose, Some(&record)))
             }
             Command::Begin {
@@ -579,13 +667,19 @@ impl SharedDaemonCore {
                 give_back,
             } => {
                 if kind == Kind::Connect && !EVERYTHING_OPEN {
-                    if purpose != Purpose::GleanItStructure {
-                        return Err(denied("JellIt 还没开放连接，等它开了再接"));
-                    }
-                    if give_back {
-                        return Err(denied(
-                            "现在只能读取 SayIt 的记录，把他记得的交回 SayIt 还没有开放",
-                        ));
+                    match (purpose, give_back) {
+                        (Purpose::GleanItStructure, false) | (Purpose::Behavior, true) => {}
+                        (Purpose::GleanItStructure, true) => {
+                            return Err(denied(
+                                "现在只能读取 SayIt 的记录，把他记得的交回 SayIt 还没有开放",
+                            ));
+                        }
+                        (Purpose::Behavior, false) => {
+                            return Err(denied("接 JellIt 要同时同意把他记得的交过去"));
+                        }
+                        (Purpose::Feedback, _) => {
+                            return Err(denied("向 JellIt 写反馈还没有开放"));
+                        }
                     }
                 }
                 let mut state = self.state.lock().map_err(|_| storage())?;
@@ -616,8 +710,8 @@ impl SharedDaemonCore {
                 if purpose != Purpose::GleanItStructure && resource_scope.is_some() {
                     return Err(denied("JellIt 不接受 SayIt 项目范围"));
                 }
-                if give_back && (purpose != Purpose::GleanItStructure || kind != Kind::Connect) {
-                    return Err(denied("只有新接 SayIt 时能选择交回；已经接上的先断开再接"));
+                if give_back && (purpose == Purpose::Feedback || kind != Kind::Connect) {
+                    return Err(denied("只有新接的时候能选择交回；已经接上的先断开再接"));
                 }
                 let scope = if kind == Kind::Connect {
                     resource_scope
@@ -711,7 +805,7 @@ impl SharedDaemonCore {
                 let oauth = self.product_oauth()?;
                 let http = self.product_http()?;
                 let first_attempt = record.target_attempt == TargetAttempt::NotAttempted;
-                let sayit = self.sayit_client_of(&record)?;
+                let product = self.product_client_of(&record)?;
                 let (result, subject) = rt.block_on(async {
                     let subject = oauth.owner_subject(&owner).await?;
                     if deletion_capability(&subject) != record.binding.owner_hash {
@@ -738,7 +832,7 @@ impl SharedDaemonCore {
                             record = attempting;
                         }
                     }
-                    if let Some(client) = sayit
+                    if let Some(client) = product
                         .as_ref()
                         .filter(|_| record.kind == Kind::Disconnect && record.give_back)
                     {
@@ -749,7 +843,7 @@ impl SharedDaemonCore {
                     if let (
                         Err(wire::TransportError::Stale | wire::TransportError::Conflict),
                         Some(client),
-                    ) = (&result, &sayit)
+                    ) = (&result, &product)
                         && client.revoked().await?
                     {
                         // 用户已经在产品那边断开过。
@@ -809,7 +903,7 @@ impl SharedDaemonCore {
                                 .collect::<Vec<_>>(),
                         )?;
                         if completed.give_back && record.kind == Kind::Connect {
-                            state.new_reader(crate::product_giving::SAYIT, &subject)?;
+                            state.new_reader(product_id(purpose), &subject)?;
                         }
                     }
                     Ok(wire::ConnectionReply::Revoked(_))
@@ -824,11 +918,8 @@ impl SharedDaemonCore {
                     }
                     Err(error) => return Err(transport(error)),
                 }
-                let home = &self.config.gleanit_home;
-                if completed.phase == Phase::Revoked {
-                    crate::access::forget_product(home, crate::product_giving::SAYIT)?;
-                } else if completed.give_back {
-                    crate::access::note_stranger(home, crate::product_giving::SAYIT)?;
+                if completed.phase != Phase::Revoked && completed.give_back {
+                    crate::access::note_stranger(&self.config.gleanit_home, product_id(purpose))?;
                 }
                 Ok(view(purpose, Some(&completed)))
             }
@@ -836,12 +927,12 @@ impl SharedDaemonCore {
         }
     }
 
-    /// 已有的 SayIt 连接，用它自己的凭据去清空、去问状态。
-    fn sayit_client_of(&self, record: &Record) -> Result<Option<SayItClient>> {
+    /// 已有的连接，用它自己的凭据去清空、去问状态。
+    fn product_client_of(&self, record: &Record) -> Result<Option<ProductClient>> {
         let Some(metadata) = record
             .prior_metadata
             .as_ref()
-            .filter(|_| record.purpose == Purpose::GleanItStructure)
+            .filter(|_| record.purpose != Purpose::Feedback)
         else {
             return Ok(None);
         };
@@ -856,7 +947,33 @@ impl SharedDaemonCore {
             )
             .load_expected(&tuple)?
         };
-        self.sayit_client(token.expose()).map(Some)
+        self.client_for(record.purpose, token.expose()).map(Some)
+    }
+
+    fn client_for(&self, purpose: Purpose, token: &str) -> Result<ProductClient> {
+        let target = if purpose == Purpose::GleanItStructure {
+            wire::Target::SayIt
+        } else {
+            wire::Target::JellIt
+        };
+        #[cfg(feature = "product-test-support")]
+        if let Some(addr) = self.config.product_test_origin {
+            return ProductClient::for_loopback(target, addr, token);
+        }
+        ProductClient::new(target, token)
+    }
+
+    /// 交回去用的接口两边相同，按这条连接连到哪一款来选。
+    pub(crate) fn product_client(&self, context: &ProductContext) -> Result<ProductClient> {
+        self.client_for(context.purpose(), context.token.expose())
+    }
+
+    pub(crate) fn jellit_client(&self, token: &str) -> Result<JellItClient> {
+        #[cfg(feature = "product-test-support")]
+        if let Some(addr) = self.config.product_test_origin {
+            return JellItClient::for_loopback(addr, token);
+        }
+        JellItClient::new(token)
     }
 
     pub(crate) fn sayit_client(&self, token: &str) -> Result<SayItClient> {

@@ -23,9 +23,9 @@ const MAX_OWN_LINES: usize = 4;
 
 /// 一个来源写到第几份、写过没有。来源删除后又回来时用下一份编号：抹掉的编号不能再用。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Mark {
-    serial: u32,
-    written: bool,
+pub(crate) struct Mark {
+    pub(crate) serial: u32,
+    pub(crate) written: bool,
 }
 
 /// 本机从 SayIt 写成过哪些往事。
@@ -81,7 +81,7 @@ fn base_id(key: &SayItSourceKey) -> String {
     )
 }
 
-fn entry_id(base: &str, serial: u32) -> String {
+pub(crate) fn entry_id(base: &str, serial: u32) -> String {
     if serial == 0 {
         String::from(base)
     } else {
@@ -103,7 +103,7 @@ fn is_own(node: &NodeSnapshot) -> bool {
         && said("voice").and_then(serde_json::Value::as_str) != Some("material")
 }
 
-fn squeeze(text: Option<&str>) -> String {
+pub(crate) fn squeeze(text: Option<&str>) -> String {
     text.unwrap_or_default()
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -152,18 +152,18 @@ fn compose(snapshot: &EwaveSnapshot, session_id: &str) -> Option<(String, String
     (!content.is_empty()).then_some((title, content))
 }
 
-fn remembered(
-    key: &SayItSourceKey,
+/// 从产品来的一条往事，跟着它的来源走。
+pub(crate) fn from_product(
     id: String,
-    (title, content): (String, String),
-    rev: u64,
-    snapshot_sha256: &str,
+    topic: Option<String>,
+    content: String,
     at_ms: u64,
+    dependency: SourceDependency,
 ) -> MemoryEntry {
     MemoryEntry {
         id,
         kind: MemoryKind::Fact,
-        topic: (!title.is_empty()).then_some(title),
+        topic,
         content,
         about: Vec::new(),
         salience: 0.6,
@@ -178,24 +178,41 @@ fn remembered(
         invalid_at_ms: None,
         triggers: Vec::new(),
         provenance: ProvenanceRecord {
-            written_by: String::from(WRITER),
+            written_by: dependency.product.clone(),
             at_ms,
-            source_event_ids: vec![format!("sayit:{}", key.session_id)],
+            source_event_ids: vec![format!("{}:{}", dependency.product, dependency.object_id)],
             model: None,
             supersedes: None,
-            dependencies: vec![SourceDependency {
-                product: String::from("sayit"),
-                account_hash: Some(key.user_hash.clone()),
-                object_id: key.session_id.clone(),
-                revision: rev,
-                snapshot_sha256: Some(String::from(snapshot_sha256)),
-            }],
+            dependencies: vec![dependency],
         },
     }
 }
 
+fn remembered(
+    key: &SayItSourceKey,
+    id: String,
+    (title, content): (String, String),
+    rev: u64,
+    snapshot_sha256: &str,
+    at_ms: u64,
+) -> MemoryEntry {
+    from_product(
+        id,
+        (!title.is_empty()).then_some(title),
+        content,
+        at_ms,
+        SourceDependency {
+            product: String::from(WRITER),
+            account_hash: Some(key.user_hash.clone()),
+            object_id: key.session_id.clone(),
+            revision: rev,
+            snapshot_sha256: Some(String::from(snapshot_sha256)),
+        },
+    )
+}
+
 /// 在往事里写好这一条；没有要改的返回假。
-fn place(
+pub(crate) fn place(
     memories: &mut Vec<MemoryEntry>,
     mark: &mut Mark,
     next: MemoryEntry,
@@ -204,7 +221,9 @@ fn place(
     if let Some(entry) = memories.iter_mut().find(|m| m.id == next.id) {
         mark.written = true;
         // 用户改过的那条已经被新的接替，来源再改也不盖回去。
-        if entry.invalid_at_ms.is_some() || entry.provenance.written_by != WRITER {
+        if entry.invalid_at_ms.is_some()
+            || entry.provenance.written_by != next.provenance.written_by
+        {
             return false;
         }
         let revision = |m: &MemoryEntry| m.provenance.dependencies.first().map(|d| d.revision);

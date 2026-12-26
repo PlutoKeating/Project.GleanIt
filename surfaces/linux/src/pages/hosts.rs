@@ -121,7 +121,7 @@ fn access_summary(host: &HostView) -> String {
 }
 
 /// 会交回去的每一条原文，和还差的那一步。
-fn giving_block(name: &str, giving: &GivingView) -> gtk::Box {
+fn giving_block(host: &str, name: &str, giving: &GivingView) -> gtk::Box {
     let block = vbox(8);
     block.set_widget_name("host-giving");
     let note = |words: &str| text(words, &["gleanit-section-note"]);
@@ -136,7 +136,9 @@ fn giving_block(name: &str, giving: &GivingView) -> gtk::Box {
                 String::from("还差一步")
             },
         ));
-        row.append(&note("核对过六位数才开始送：在终端运行 glit sayit link。"));
+        row.append(&note(&format!(
+            "核对过六位数才开始送：在终端运行 glit {host} link。"
+        )));
         block.append(&row);
     }
     if giving.paused {
@@ -716,7 +718,7 @@ impl HostsPage {
         }
         // 没接上时四项都不通、原因相同：只说一句该做什么，不铺四格一样的「不通」。
         if let Some(giving) = &host.giving {
-            group.append(&giving_block(&host.name, giving));
+            group.append(&giving_block(&host.host, &host.name, giving));
         } else if host.connected && host.checks.is_empty() {
             group.append(&text(
                 "它自己连上来的，不在 glit connect 的名单里，所以没有检查可看。",

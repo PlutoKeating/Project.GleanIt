@@ -68,7 +68,8 @@ Commands:
   nodes       List this Agent's devices and how each is connected
   sayit       Read your SayIt records: connect --projects id,id (or --all-projects) | reauthorize | status |
               disconnect (--local clears only this machine) | cancel | pull [--home DIR]
-  jellit      status | disconnect. JellIt is not open for new connections yet
+  jellit      Bring JellIt what he remembers, and read what got done: connect | link | giving | pull |
+              status | reauthorize | disconnect
 
 Host entry points (invoked by the attached host, not by people):
   hook        Host hook entry: reads the host event on stdin, never blocks the host
@@ -2072,14 +2073,12 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
     let usage = || {
         GleanItError::invalid_id(
             "Product",
-            "connect | reauthorize | status | disconnect（加 --local 只清掉这台机器上的）| cancel（仅取消尚未请求目标的新连接）；SayIt pull 仅接受可选 --home DIR；SayIt connect 必须 --projects id,id 或 --all-projects；JellIt 还没开放连接",
+            "connect | reauthorize | status | disconnect（加 --local 只清掉这台机器上的）| cancel（仅取消尚未请求目标的新连接）；SayIt pull 仅接受可选 --home DIR；SayIt connect 必须 --projects id,id 或 --all-projects",
         )
     };
     let action = args.first().map(String::as_str).ok_or_else(usage)?;
-    if action == "pull" && !sayit {
-        return gleanit_daemon::product_connections::data_unavailable();
-    }
-    let mut give_back = false;
+    // 接 JellIt 只有一种接法：读做成了什么，也把他记得的交过去。
+    let mut give_back = !sayit && action == "connect";
     let mut local = false;
     let (mut home, mut scope, mut purpose) = (
         None,
@@ -2128,12 +2127,25 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
         }
         i += 1;
     }
-    let purpose = purpose.ok_or_else(usage)?;
+    let purpose = purpose.unwrap_or(Purpose::Behavior);
     if sayit && action == "connect" && scope.is_none() {
         return Err(usage());
     }
     let client =
         require_daemon(&resolve_gleanit_home(home))?.with_timeout(Duration::from_secs(300));
+    if action == "pull" && !sayit {
+        return match client.call(&IpcRequest::JellItPull)? {
+            IpcResponse::JellItPull(report) => {
+                println!(
+                    "connected={} written={} erased={} unreadable={}",
+                    report.connected, report.written, report.erased, report.unreadable,
+                );
+                Ok(())
+            }
+            IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),
+            _ => Err(usage()),
+        };
+    }
     if action == "pull" {
         return match client.call(&IpcRequest::SayItPull)? {
             IpcResponse::SayItPull(report) => {
@@ -2154,11 +2166,16 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
             _ => Err(usage()),
         };
     }
-    if action == "giving" && sayit {
-        return show_giving(&client);
+    let product = if sayit {
+        ("SayIt", "sayit")
+    } else {
+        ("JellIt", "jellit")
+    };
+    if action == "giving" {
+        return show_giving(&client, purpose, product);
     }
-    if action == "link" && sayit {
-        return link_sayit(&client);
+    if action == "link" {
+        return link_product(&client, purpose, product);
     }
     let call = |command| -> Result<gleanit_daemon::product_connections::View> {
         match client.call(&IpcRequest::ProductConnection { purpose, command })? {
@@ -2194,24 +2211,26 @@ fn run_product(args: &[String], sayit: bool) -> Result<()> {
         return print_json(&started);
     }
     let operation = started.operation.ok_or_else(usage)?;
-    if sayit {
-        eprintln!("当前 Agent: {}", operation.agent_id);
-    } else {
-        eprintln!("当前 Agent: {}；数据拉取尚未接通。", operation.agent_id);
-    }
+    eprintln!("当前 Agent: {}", operation.agent_id);
     let consent = match purpose {
         Purpose::GleanItStructure if started.give_back => WirePurpose::GleanItStructureContext,
         Purpose::GleanItStructure => WirePurpose::GleanItStructure,
+        Purpose::Behavior if started.give_back => WirePurpose::BehaviorContext,
         Purpose::Behavior => WirePurpose::Behavior,
         Purpose::Feedback => WirePurpose::Feedback,
     };
     let owner = jellit_code(Consent::Owner, "确认本机所有者")?;
     let grant = jellit_code(Consent::Product(consent), "向同一账号授权此产品用途")?;
-    print_json(&call(ProductCommand::Authorize {
+    let done = call(ProductCommand::Authorize {
         operation,
         owner,
         grant,
-    })?)
+    })?;
+    print_json(&done)?;
+    if kind == Kind::Connect && done.give_back {
+        eprintln!("还差一步，核对过六位数才开始送：glit {} link", product.1);
+    }
+    Ok(())
 }
 
 fn giving_of(
@@ -2219,7 +2238,7 @@ fn giving_of(
     request: &IpcRequest,
 ) -> Result<gleanit_daemon::product_giving::GivingView> {
     match client.call(request)? {
-        IpcResponse::SayItGiving(view) => Ok(view),
+        IpcResponse::ProductGiving(view) => Ok(view),
         IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),
         other => Err(GleanItError::StorageError {
             detail: format!("未知的 IPC 响应: {other:?}"),
@@ -2227,43 +2246,57 @@ fn giving_of(
     }
 }
 
-/// `glit sayit giving`：逐条列出会交回 SayIt 的内容。
-fn show_giving(client: &IpcClient) -> Result<()> {
-    let view = giving_of(client, &IpcRequest::SayItGiving)?;
+/// `glit sayit giving`、`glit jellit giving`：逐条列出会交过去的内容。
+fn show_giving(
+    client: &IpcClient,
+    purpose: gleanit_daemon::product_connections::Purpose,
+    (name, command): (&str, &str),
+) -> Result<()> {
+    let view = giving_of(client, &IpcRequest::ProductGiving { purpose })?;
     if !view.allowed {
-        println!("现在没有东西交回 SayIt。");
+        println!("现在没有东西交给 {name}。");
         return Ok(());
     }
     for item in view.items.iter().filter(|item| !item.refused) {
         println!("{}", item.text);
     }
     println!(
-        "以上 {} 条会封好交给 SayIt，只有你的 SayIt 设备打得开。给哪几类在 glit open 的「工具」页拨。",
+        "以上 {} 条会封好交给 {name}，只有你的 {name} 设备打得开。给哪几类在 glit open 的「工具」页拨。",
         view.items.iter().filter(|item| !item.refused).count()
     );
     if view.refused > 0 {
-        println!("你在 SayIt 里删过的不会再送。");
+        println!("你在 {name} 里删过的不会再送。");
     }
     if view.paused {
-        println!("你在 SayIt 里停用了交回来的内容，现在什么都不送。");
+        println!("你在 {name} 里停用了交回来的内容，现在什么都不送。");
     }
     if view.stopped {
-        println!("SayIt 换过钥匙，要重新接一下：glit sayit link");
+        println!("{name} 换过钥匙，要重新接一下：glit {command} link");
     } else if !view.paired {
-        println!("还差一步，核对过才开始送：glit sayit link");
+        println!("还差一步，核对过才开始送：glit {command} link");
     }
     Ok(())
 }
 
-/// `glit sayit link`：两边各显示六位数，一样才接上。
-fn link_sayit(client: &IpcClient) -> Result<()> {
+/// `glit sayit link`、`glit jellit link`：两边各显示六位数，一样才接上。
+fn link_product(
+    client: &IpcClient,
+    purpose: gleanit_daemon::product_connections::Purpose,
+    (name, command): (&str, &str),
+) -> Result<()> {
     use gleanit_daemon::product_giving::LinkStep;
-    let step = |step| giving_of(client, &IpcRequest::SayItLink { step });
+    let step = |step| giving_of(client, &IpcRequest::ProductLink { purpose, step });
     let mut view = step(LinkStep::Ask)?;
     if view.code.is_none() {
-        eprintln!("在你的 SayIt 里点开「GleanIt 想接上」。");
+        if command == "jellit" {
+            eprintln!("打开 JellIt 的设置，进「GleanIt」，点「核对」。");
+        } else {
+            eprintln!("在你的 {name} 里点开「GleanIt 想接上」。");
+        }
     }
     let started = std::time::Instant::now();
+    // 等人点开要好几分钟，中间网络断一下不算数。
+    let mut missed = 0;
     while view.code.is_none() {
         if started.elapsed() > Duration::from_secs(600) {
             step(LinkStep::Stop)?;
@@ -2272,10 +2305,14 @@ fn link_sayit(client: &IpcClient) -> Result<()> {
             });
         }
         std::thread::sleep(Duration::from_secs(2));
-        view = step(LinkStep::Ask)?;
+        match step(LinkStep::Ask) {
+            Ok(now) => (view, missed) = (now, 0),
+            Err(GleanItError::StorageError { .. }) if missed < 5 => missed += 1,
+            Err(error) => return Err(error),
+        }
     }
     println!("{}", view.code.unwrap_or_default());
-    eprint!("SayIt 上显示的数和上面一样吗？一样输入 y：");
+    eprint!("{name} 上显示的数和上面一样吗？一样输入 y：");
     let mut answer = String::new();
     std::io::stdin()
         .read_line(&mut answer)
@@ -2284,7 +2321,30 @@ fn link_sayit(client: &IpcClient) -> Result<()> {
         })?;
     if answer.trim().eq_ignore_ascii_case("y") {
         step(LinkStep::Same)?;
-        println!("接上了。");
+        eprintln!("在 {name} 那边也点一下「一样」。");
+        // 那边点过之后才收；等一会儿，好让头一批马上到。
+        let pull = if command == "sayit" {
+            IpcRequest::SayItPull
+        } else {
+            IpcRequest::JellItPull
+        };
+        for _ in 0..30 {
+            if let IpcResponse::Error { code, detail } = client.call(&pull)? {
+                let error = map_ipc_error_code(&code, detail);
+                if !matches!(error, GleanItError::StorageError { .. }) {
+                    return Err(error);
+                }
+            }
+            if giving_of(client, &IpcRequest::ProductGiving { purpose })?
+                .last_given_ms
+                .is_some()
+            {
+                println!("接上了，头一批已经送到。");
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        println!("这边接上了。{name} 那边点过「一样」之后，几分钟内会自己送过去。");
     } else {
         step(LinkStep::Stop)?;
         println!("没有接上，什么都不会送。");

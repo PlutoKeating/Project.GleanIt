@@ -41,7 +41,7 @@ describe("看多少，你来拨", () => {
   });
 });
 
-describe("交回 SayIt 的", () => {
+describe("交给产品的", () => {
   it("逐条列出原文；没点同意时给出去 SayIt 的那一步；没有「它往这里写」的开关", async () => {
     const api = new FakeApi();
     api.data.hosts.hosts.push({

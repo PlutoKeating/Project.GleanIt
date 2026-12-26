@@ -229,7 +229,7 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
 
 `glit sayit pull` 使用本机封存的产品令牌读取 `/v1/changes` 和快照。核对范围与摘要后先保存图，再保存进度，最后上报游标。
 来源删除会移除对应的结构投影，并阻止旧修订再次写入。连接、授权与断开格式见
-[Product connections](contracts/product-connections.md)。JellIt 数据拉取在本版本未接通。
+[Product connections](contracts/product-connections.md)。JellIt 的读取与交付见 [JellIt 连接](contracts/jellit-consumer.md)。
 
 ## 11. 本地 IPC
 
@@ -246,7 +246,7 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
 | 后台任务 | `delegate_run`、`approvals`、`approval_decide` |
 | 回想 | `reflect_now`、`explore_now` |
 | 带入与带走 | `import_notes`、`import_before_pairing`、`import_undo`、`import_watch`、`export` |
-| 账号与产品 | `account`、`product_connection`、`say_it_pull`、`jellit_behavior` |
+| 账号与产品 | `account`、`product_connection`、`say_it_pull`、`jell_it_pull`、`product_giving`、`product_link` |
 | 管理页查看 | `sea_overview`、`sea_self`、`sea_user`、`sea_us`、`sea_memories`、`sea_memory`、`sea_baseline`、`sea_hosts`、`sea_devices`、`sea_audit`、`sea_private_terms` |
 | 管理页操作 | `sea_entry_add`、`sea_entry_update`、`sea_entry_mute`、`sea_entry_erase`、`sea_self_write`、`sea_host_access_set`、`sea_private_term_set`、`sea_focus_set`、`sea_rhythm_set`、`sea_device_revoke` |
 

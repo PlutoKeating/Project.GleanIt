@@ -200,6 +200,8 @@ mod lifecycle {
                             vec!["sayit.cursor.write", "sayit.records.read"]
                         } else if form.contains("code=feedback") {
                             vec!["jellit.feedback.write"]
+                        } else if form.contains("code=context") {
+                            vec!["jellit.behavior.read", "jellit.context.write"]
                         } else {
                             vec!["jellit.behavior.read"]
                         };
@@ -1067,10 +1069,10 @@ for deny in [True,False]:
     conn.close()
     u=urllib.parse.urlsplit(raw.decode()); q=urllib.parse.parse_qs(u.query)
     assert q['client_id']==['gleanit-runtime'] and q['redirect_uri']==['xyz.causally.gleanit://auth']
-    assert q['scope']==(['openid'] if handled==0 else ['jellit.behavior.read'])
+    assert q['scope']==(['openid'] if handled==0 else ['jellit.behavior.read jellit.context.write'])
     assert 'audience' not in q and 'offline_access' not in q['scope'][0]
     state=q['state'][0]; secrets.append(state.encode())
-    callback='xyz.causally.gleanit://auth?state='+state+('&error=access_denied' if deny else '&code='+('owner' if handled==0 else 'business'))
+    callback='xyz.causally.gleanit://auth?state='+state+('&error=access_denied' if deny else '&code='+('owner' if handled==0 else 'context'))
     handled+=1
    if master in ready:
     try: output+=os.read(master,65536)

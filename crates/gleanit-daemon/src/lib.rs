@@ -15,7 +15,7 @@ pub mod host_connect_opencode;
 pub mod host_hook;
 pub mod host_mcp;
 pub mod host_sessions;
-pub mod jellit_behavior;
+pub mod jellit_pull;
 mod leanings;
 pub mod local_ipc;
 pub mod naming;
