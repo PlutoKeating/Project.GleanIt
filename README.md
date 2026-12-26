@@ -37,7 +37,7 @@ glit doctor     # 看每个编程工具接得通不通
 
 升级就是重跑一次安装命令。有多台设备时，请都升到同一个版本。各版本的变化见 [CHANGELOG.md](CHANGELOG.md)。
 
-安装包里有命令行、后台程序、托盘和网页版管理页。Linux 桌面界面、macOS 和 Windows 界面只有源码，不在安装包里。
+安装包里有命令行、后台程序、托盘和网页版管理页。Linux 桌面界面只有源码，不在安装包里。Windows 与 macOS 的安装包能从源码构建，做法见[发版手册](docs/RELEASE.md)。
 
 ## 2. 支持的编程工具
 
@@ -210,6 +210,8 @@ bash scripts/tests/docs_links.test.sh
 | --- | --- |
 | [docs/USER_SCENARIOS.md](docs/USER_SCENARIOS.md) | 常见场景：怎么做、会发生什么、有哪些限制 |
 | [docs/GOVERNANCE_SURFACE.md](docs/GOVERNANCE_SURFACE.md) | 管理页的内容、交互和接口 |
+| [spec/README.md](spec/README.md) | 规范：别的 agent 与产品照着接上来，附一致性检查 |
+| [docs/GOVERNANCE.md](docs/GOVERNANCE.md) | 治理：规范由谁定、怎么提修改、担保名册怎么进出 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构与数据流 |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | 数据格式与网络协议 |
 | [docs/SECURITY.md](docs/SECURITY.md) | 威胁模型与安全边界 |

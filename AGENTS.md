@@ -17,7 +17,7 @@ GleanIt 属于 eWave 产品系列：读取 SayIt 的授权结构记录与 JellIt
 | `surfaces/` | 管理页：`web`（随包发布）、`linux`（GTK4）、`macos`（SwiftUI）、`windows`（WinUI 3） |
 | `services/` | `gleanit-api`：账号、设备名册、会合、STUN 清单与安装包下载 |
 | `website/` | 官网与安装脚本入口 |
-| `spec/` | 跨语言规范向量 |
+| `spec/` | 规范总文、各份规范、向量与一致性检查，治理见 `docs/GOVERNANCE.md` |
 | `scripts/` | 安装、发版与脚本测试 |
 | `docs/` | 架构、协议、安全、场景、发版与评测 |
 

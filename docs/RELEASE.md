@@ -37,6 +37,29 @@ GleanIt 的安装包用共用发行工具 `@plutokeating/release-kit`（规范 v
 
 `npx release-kit status` 显示写入端状态与验收情况。提交前的本地门禁见 `AGENTS.md`。
 
+### Windows 与 macOS 安装包
+
+两个安装包能构建，还没有列进 `release-kit.json`，所以 `release-kit release` 不会发它们。
+
+| 平台 | 构建 | 产物 | 内容 |
+|---|---|---|---|
+| Windows x64 | `RELEASE_VERSION=<版本> RELEASE_RUN_DIR=<目录> scripts/releases/windows.sh`，在 Linux 上用 mingw-w64 交叉编译，Inno Setup（固定版本，核对摘要）在 wine 里封包 | `target/release-kit/gleanit-setup-<版本>.exe` | 四个程序与管理页，装进 `%LOCALAPPDATA%\GleanIt.App`，不需要管理员；登记登录自启、加进用户 PATH、接上编程工具。卸载时全部撤下，记忆留着 |
+| macOS 14+ | 先在 `surfaces/web` 里 `npm ci && npm run build`，再在 Mac 上 `surfaces/macos/build.sh`（要 Xcode 与 rustup） | `target/release-kit/gleanit-<版本>-macos.dmg` | `GleanIt.app`（arm64 与 x86_64），第一次打开时登记登录自启、接上编程工具 |
+
+Windows 包用 `bash scripts/tests/windows_installer.test.sh <安装包>` 在一次性的 wine 目录里验收安装、升级、接入与卸载。两个包都没有平台证书签名：Windows 会提示「未知发布者」，macOS 第一次要在「系统设置 → 隐私与安全性」里允许打开。来源由签名清单证明。
+
+列进发行之前要在真机或虚拟机上各走一遍：装、重新登录后自启、真实的编程工具里收得到核心与往事、卸载。通过后在 `release-kit.json` 的 `platforms` 加这两项，`release.json` 加同名声明，并在官网 `website/shared/releases.ts` 的平台表里加上：
+
+```json
+"windows": { "format": "exe", "title": "Windows", "file": "gleanit-setup-{version}.exe", "arch": "x64", "package": "GleanIt",
+  "build": "scripts/releases/windows.sh", "output": "target/release-kit/gleanit-setup-{version}.exe" },
+"macos": { "format": "dmg", "title": "macOS", "file": "gleanit-{version}-macos.dmg", "arch": "universal", "package": "org.gleanit.mac",
+  "build": { "ssh": "macos", "prepare": "npm --prefix surfaces/web ci && npm --prefix surfaces/web run build", "ship": ["surfaces/web/dist"], "command": "surfaces/macos/build.sh" },
+  "output": "target/release-kit/gleanit-{version}-macos.dmg" }
+```
+
+release-kit 对 `exe` 的验收跑在 GitHub 的 Windows 运行器上，要仓库里有它的 `release-accept.yml`。仓库现行规定是不放 GitHub Actions，所以加 Windows 之前，维护者要先改这条规定，或者让 release-kit 改用 Windows 虚拟机验收。macOS 没有这一步。
+
 ## 4. Linux 安装脚本合同
 
 唯一来源为 `https://gleanit.plutokeating.beer`。平台键为 `linuxx64`、`linuxarm64`；版本为三段数字 `X.Y.Z`，标签为 `gleanit-X.Y.Z`。
