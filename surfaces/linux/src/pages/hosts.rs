@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use gleanit_daemon::access::{Category, HostAccess, Origin};
+use gleanit_daemon::product_giving::GivingView;
 use gleanit_daemon::sea_governance::{HostCheck, HostView, HostsView};
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -74,18 +75,33 @@ const fn allows(access: &HostAccess, category: Category) -> bool {
     }
 }
 
-/// 六个开关合起来的那句话。
-fn access_summary(access: &HostAccess) -> String {
+/// 产品的内容不必绕一圈送回去，产品也不往这里写，所以这两类没有开关。
+fn switches(host: &HostView) -> impl Iterator<Item = (Category, &'static str)> + use<> {
+    let product = host.giving.is_some();
+    SWITCHES.into_iter().filter(move |(category, _)| {
+        !(product && matches!(category, Category::Products | Category::Write))
+    })
+}
+
+/// 开关合起来的那句话。
+fn access_summary(host: &HostView) -> String {
+    let access = &host.access;
     let named = |wanted: bool| {
-        SWITCHES
-            .iter()
+        switches(host)
             .filter(|(category, _)| *category != Category::Write)
             .filter(|(category, _)| allows(access, *category) == wanted)
-            .map(|(_, label)| *label)
+            .map(|(_, label)| label)
             .collect::<Vec<_>>()
             .join("、")
     };
     let (seen, unseen) = (named(true), named(false));
+    if host.giving.is_some() {
+        return match (seen.is_empty(), unseen.is_empty()) {
+            (true, _) => String::from("什么都不交回去。"),
+            (false, true) => format!("交回去：{seen}。"),
+            (false, false) => format!("交回去：{seen}。不交：{unseen}。"),
+        };
+    }
     let mut summary = if seen.is_empty() {
         String::from("什么都看不到。")
     } else {
@@ -100,6 +116,54 @@ fn access_summary(access: &HostAccess) -> String {
         "不能记下新的。"
     });
     summary
+}
+
+/// 会交回去的每一条原文，和还差的那一步。
+fn giving_block(name: &str, giving: &GivingView) -> gtk::Box {
+    let block = vbox(8);
+    block.set_widget_name("host-giving");
+    let note = |words: &str| text(words, &["gleanit-section-note"]);
+    if let Some(url) = giving.pairing_url.clone() {
+        let row = actions();
+        row.append(&state_word(Tone::Amber, "还差一步"));
+        row.append(&note(&format!("在 {name} 里点同意之后才开始送。")));
+        let open = button_text(&format!("打开 {name}"));
+        open.set_widget_name("giving-pair");
+        open.connect_clicked(move |button| {
+            let window = button.root().and_downcast::<gtk::Window>();
+            gtk::UriLauncher::new(&url).launch(
+                window.as_ref(),
+                gtk::gio::Cancellable::NONE,
+                |_| {},
+            );
+        });
+        row.append(&open);
+        block.append(&row);
+    }
+    if giving.paused {
+        block.append(&note(&format!("你在 {name} 里停用了，现在什么都不送。")));
+    }
+    let items: Vec<&str> = giving
+        .items
+        .iter()
+        .filter(|item| !item.refused)
+        .map(|item| item.text.as_str())
+        .collect();
+    block.append(&note(&if items.is_empty() {
+        String::from("照现在的开关，没有要交回的。")
+    } else {
+        format!(
+            "照现在的开关，会交回这 {} 条。送之前在本机封好，只有你的 {name} 设备打得开。",
+            items.len()
+        )
+    }));
+    for item in items {
+        block.append(&text(item, &["gleanit-body"]));
+    }
+    if giving.refused > 0 {
+        block.append(&note(&format!("你在 {name} 里删过的不再送。")));
+    }
+    block
 }
 
 pub struct HostsPage {
@@ -180,17 +244,14 @@ impl HostsPage {
         let block = vbox(12);
         block.set_widget_name(&format!("access-{}", host.host));
         block.set_margin_bottom(20);
-        block.append(&text(
-            &access_summary(&host.access),
-            &["gleanit-section-note"],
-        ));
+        block.append(&text(&access_summary(host), &["gleanit-section-note"]));
         let row = gtk::FlowBox::new();
         row.set_selection_mode(gtk::SelectionMode::None);
         row.set_max_children_per_line(6);
         row.set_column_spacing(8);
         row.set_row_spacing(8);
         row.set_halign(gtk::Align::Start);
-        for (category, label) in SWITCHES {
+        for (category, label) in switches(host) {
             let on = allows(&host.access, category);
             let button = button_outline(label, true);
             button.set_widget_name(&format!("access-{}-{label}", host.host));
@@ -287,7 +348,9 @@ impl HostsPage {
             group.append(&self.access_block(host));
         }
         // 没接上时四项都不通、原因相同：只说一句该做什么，不铺四格一样的「不通」。
-        if host.connected && host.checks.is_empty() {
+        if let Some(giving) = &host.giving {
+            group.append(&giving_block(&host.name, giving));
+        } else if host.connected && host.checks.is_empty() {
             group.append(&text(
                 "它自己连上来的，不在 glit connect 的名单里，所以没有检查可看。",
                 &["gleanit-section-note"],

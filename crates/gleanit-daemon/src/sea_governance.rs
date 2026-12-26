@@ -322,6 +322,9 @@ pub struct HostView {
     pub checks: Vec<HostCheck>,
     /// 他在这个工具里看得到哪几类、能不能记。
     pub access: HostAccess,
+    /// 只有产品才有：会交回去的是哪几条、用户同意到哪一步。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub giving: Option<crate::product_giving::GivingView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1200,6 +1203,7 @@ impl SharedDaemonCore {
                     ),
                 ],
                 access: crate::access::access_of(home, host),
+                giving: None,
             };
         let mut views = vec![
             view(
@@ -1229,23 +1233,25 @@ impl SharedDaemonCore {
             ),
         ];
         // 自己连上来的工具：没有接入状态可查，但开关一样归你。
-        views.extend(
-            crate::access::other_hosts(home)
-                .into_iter()
-                .map(|host| HostView {
-                    name: match host.as_str() {
-                        "sayit" => String::from("SayIt"),
-                        "jellit" => String::from("JellIt"),
-                        _ => host.clone(),
-                    },
-                    installed: true,
-                    version: None,
-                    connected: true,
-                    checks: Vec::new(),
-                    access: crate::access::access_of(home, &host),
-                    host,
-                }),
-        );
+        views.extend(crate::access::other_hosts(home).into_iter().map(|host| {
+            HostView {
+                name: match host.as_str() {
+                    "sayit" => String::from("SayIt"),
+                    "jellit" => String::from("JellIt"),
+                    _ => host.clone(),
+                },
+                installed: true,
+                version: None,
+                connected: true,
+                checks: Vec::new(),
+                access: crate::access::access_of(home, &host),
+                giving: (host == crate::product_giving::SAYIT)
+                    .then(|| self.sayit_giving().ok())
+                    .flatten()
+                    .filter(|giving| giving.allowed),
+                host,
+            }
+        }));
         views
     }
 

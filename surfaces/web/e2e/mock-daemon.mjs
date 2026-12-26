@@ -537,6 +537,30 @@ function buildFull(now) {
         access: access("default"),
         checks: [],
       },
+      {
+        host: "sayit",
+        name: "SayIt",
+        installed: true,
+        version: null,
+        connected: true,
+        last_seen_ms: null,
+        access: access("default", { us: false, past: false, products: false, write: false }),
+        checks: [],
+        giving: {
+          product: "sayit",
+          allowed: true,
+          paired: false,
+          pairing_url: "https://sayit.example.invalid/app/now/gleanit#reader.note",
+          paused: false,
+          last_given_ms: null,
+          items: [
+            { kind: "alias", text: "用户说的「薛哥」指的是陈雪。", refused: false },
+            { kind: "preference", text: "写文档时不用感叹号。", refused: false },
+            { kind: "preference", text: "用户住在江边。", refused: true },
+          ],
+          refused: 1,
+        },
+      },
     ],
     thisDevice,
     devices,
@@ -762,7 +786,7 @@ const METHODS = {
 
   sea_hosts() {
     return {
-      hosts: state.hosts.map(({ host: key, name, installed, version, connected, checks, access: allowed }) => ({
+      hosts: state.hosts.map(({ host: key, name, installed, version, connected, checks, access: allowed, giving = null }) => ({
         host: key,
         name,
         installed,
@@ -770,6 +794,7 @@ const METHODS = {
         connected,
         checks: checks.map((check) => ({ ...check })),
         access: { ...allowed },
+        giving,
       })),
     };
   },

@@ -200,6 +200,18 @@ const hostView: Decoder<HostView> = obj<HostView>({
     obj({ key: oneOf(["core", "recall", "signal", "compaction"]), ok: bool, detail: str }),
   ),
   access,
+  giving: nullable(
+    obj({
+      product: str,
+      allowed: bool,
+      paired: bool,
+      pairing_url: nullable(str),
+      paused: bool,
+      last_given_ms: nullable(num),
+      items: arr(obj({ kind: str, text: str, refused: bool })),
+      refused: num,
+    }),
+  ),
 });
 
 const hosts: Decoder<HostsView> = obj<HostsView>({ hosts: arr(hostView) });

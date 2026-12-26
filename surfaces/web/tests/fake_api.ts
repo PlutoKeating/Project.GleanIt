@@ -204,9 +204,10 @@ export function fullFixture(): Fixture {
             { key: "compaction", ok: true, detail: "压缩之后重新送了一遍核心。" },
           ],
           access: access("carried_over", { products: true }),
+          giving: null,
         },
-        { host: "opencode", name: "OpenCode", installed: true, version: "2.4.1", connected: false, checks: [], access: access("default") },
-        { host: "dsh", name: "DeepSeek Harness", installed: false, version: null, connected: false, checks: [], access: access("default") },
+        { host: "opencode", name: "OpenCode", installed: true, version: "2.4.1", connected: false, checks: [], access: access("default"), giving: null },
+        { host: "dsh", name: "DeepSeek Harness", installed: false, version: null, connected: false, checks: [], access: access("default"), giving: null },
       ],
     },
     devices: {

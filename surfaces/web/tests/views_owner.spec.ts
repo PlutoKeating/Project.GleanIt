@@ -41,6 +41,43 @@ describe("看多少，你来拨", () => {
   });
 });
 
+describe("交回 SayIt 的", () => {
+  it("逐条列出原文；没点同意时给出去 SayIt 的那一步；没有「它往这里写」的开关", async () => {
+    const api = new FakeApi();
+    api.data.hosts.hosts.push({
+      host: "sayit",
+      name: "SayIt",
+      installed: true,
+      version: null,
+      connected: true,
+      checks: [],
+      access: { myself: true, about_you: true, us: false, past: false, products: false, write: false, origin: "default" },
+      giving: {
+        product: "sayit",
+        allowed: true,
+        paired: false,
+        pairing_url: "https://sayit.example/app/now/gleanit#a.b",
+        paused: false,
+        last_given_ms: null,
+        items: [
+          { kind: "alias", text: "「薛哥」指的是陈雪", refused: false },
+          { kind: "preference", text: "住在江边", refused: true },
+        ],
+        refused: 1,
+      },
+    });
+    const ui = await mount({ api, hash: "#/hosts" });
+    const sayit = ui.q('[data-host="sayit"]');
+    expect(sayit.querySelector('[data-role="access-summary"]')?.textContent).toBe(
+      "交回去：他是谁、关于你的。不交：你们之间的、往事。",
+    );
+    expect(sayit.querySelector('[data-access="write"]')).toBeNull();
+    expect(sayit.querySelector('[data-role="giving-items"]')?.textContent).toBe("「薛哥」指的是陈雪");
+    expect(sayit.querySelector("a")?.getAttribute("href")).toBe("https://sayit.example/app/now/gleanit#a.b");
+    expect(sayit.querySelector('[data-role="host-unlisted"]')).toBeNull();
+  });
+});
+
 describe("我们：亲手写一条", () => {
   it("写下以后就在列表里，选中着，来历写着是你写的", async () => {
     const ui = await mount({ hash: "#/us" });

@@ -1,6 +1,6 @@
 // 工具：每个工具先是六个开关（它看得到哪几类、能不能记），再是四格检查——送核心、送往事、收新事、压缩后不丢。
 // 状态都写成字：通的说一句现状，不通的说下一步怎么做。
-import type { AccessCategory, HostCheck, HostCheckKey, HostView, HostsView as HostsPayload } from "../api/types.js";
+import type { AccessCategory, Giving, HostCheck, HostCheckKey, HostView, HostsView as HostsPayload } from "../api/types.js";
 import { viewInfo } from "../shell/routes.js";
 import { byData, cls, h, redraw, uniqueId, type Child } from "../ui/dom.js";
 import { command, stateWord } from "../ui/marks.js";
@@ -30,6 +30,8 @@ const SEEN: readonly { key: AccessCategory; label: string }[] = [
   { key: "products", label: "SayIt 与 JellIt 来的" },
 ];
 const WRITE: { key: AccessCategory; label: string } = { key: "write", label: "记下新的" };
+/** 交回给产品的只有这几类：产品自己的内容不必绕一圈送回去，它也不往这里写。 */
+const GIVEN = SEEN.filter(({ key }) => key !== "products");
 
 interface Picked {
   host: string;
@@ -129,7 +131,9 @@ export class HostsView extends BaseView<HostsPayload> {
       ),
       host.connected || host.access.origin === "chosen" ? this.#access(host) : null,
       // 没接上时四项都不通、原因相同：只说一句该做什么，不铺四格一样的「不通」。
-      host.connected && host.checks.length === 0
+      host.giving !== null
+        ? this.#giving(host.name, host.giving)
+        : host.connected && host.checks.length === 0
         ? h(
             "p",
             { class: "gleanit-rail-group-note", "data-role": "host-unlisted" },
@@ -151,11 +155,46 @@ export class HostsView extends BaseView<HostsPayload> {
     );
   }
 
+  /** 会交回去的每一条原文，和还差的那一步。 */
+  #giving(name: string, giving: Giving): HTMLElement {
+    const items = giving.items.filter((item) => !item.refused);
+    return h(
+      "div",
+      { class: "gleanit-rail-group-note", "data-role": "host-giving" },
+      giving.pairing_url === null
+        ? null
+        : h(
+            "p",
+            { class: "gleanit-sentence", "data-role": "giving-pair" },
+            stateWord("amber", "还差一步"),
+            `在 ${name} 里点同意之后才开始送。`,
+            h(
+              "a",
+              { class: "gleanit-btn-text", href: giving.pairing_url, target: "_blank", rel: "noopener noreferrer" },
+              `打开 ${name}`,
+            ),
+          ),
+      giving.paused ? h("p", null, `你在 ${name} 里停用了，现在什么都不送。`) : null,
+      h(
+        "p",
+        null,
+        items.length === 0
+          ? "照现在的开关，没有要交回的。"
+          : `照现在的开关，会交回这 ${items.length} 条。送之前在本机封好，只有你的 ${name} 设备打得开。`,
+      ),
+      items.length === 0
+        ? null
+        : h("ul", { class: "gleanit-signals", "data-role": "giving-items" }, ...items.map((item) => h("li", null, item.text))),
+      giving.refused > 0 ? h("p", null, `你在 ${name} 里删过的不再送。`) : null,
+    );
+  }
+
   /** 六个开关，和它们合起来的那句话。状态写在字里，不只靠颜色。 */
   #access(host: HostView): HTMLElement {
-    const { access } = host;
-    const seen = SEEN.filter(({ key }) => access[key]).map(({ label }) => label);
-    const unseen = SEEN.filter(({ key }) => !access[key]).map(({ label }) => label);
+    const { access, giving } = host;
+    const kinds = giving === null ? SEEN : GIVEN;
+    const seen = kinds.filter(({ key }) => access[key]).map(({ label }) => label);
+    const unseen = kinds.filter(({ key }) => !access[key]).map(({ label }) => label);
     const labelId = uniqueId("access");
     return h(
       "div",
@@ -163,7 +202,12 @@ export class HostsView extends BaseView<HostsPayload> {
       h(
         "p",
         { id: labelId, "data-role": "access-summary" },
-        [
+        giving !== null
+          ? [
+              seen.length > 0 ? `交回去：${seen.join("、")}。` : "什么都不交回去。",
+              unseen.length > 0 ? `不交：${unseen.join("、")}。` : "",
+            ].join("")
+          : [
           seen.length > 0 ? `看得到：${seen.join("、")}。` : "什么都看不到。",
           unseen.length > 0 ? `看不到：${unseen.join("、")}。` : "",
           access.write ? "能记下新的。" : "不能记下新的。",
@@ -172,7 +216,7 @@ export class HostsView extends BaseView<HostsPayload> {
       h(
         "div",
         { class: "gleanit-actions", role: "group", "aria-labelledby": labelId },
-        ...[...SEEN, WRITE].map(({ key, label }) =>
+        ...(giving === null ? [...SEEN, WRITE] : GIVEN).map(({ key, label }) =>
           this.ctx.guard(
             h(
               "button",

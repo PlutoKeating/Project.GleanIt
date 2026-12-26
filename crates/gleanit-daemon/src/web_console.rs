@@ -51,7 +51,6 @@ const WEB_ALLOWED_METHODS: &[&str] = &[
     "sea_entry_add",
     "sea_self_write",
     "sea_host_access_set",
-    "say_it_giving",
     "sea_private_terms",
     "sea_private_term_set",
     "sea_focus_set",

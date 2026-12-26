@@ -203,6 +203,19 @@ export interface HostView {
   connected: boolean;
   checks: HostCheck[];
   access: HostAccess;
+  /** 只有产品才有：会交回去的是哪几条、用户同意到哪一步。 */
+  giving: Giving | null;
+}
+
+export interface Giving {
+  product: string;
+  allowed: boolean;
+  paired: boolean;
+  pairing_url: string | null;
+  paused: boolean;
+  last_given_ms: number | null;
+  items: { kind: string; text: string; refused: boolean }[];
+  refused: number;
 }
 
 export interface HostsView {

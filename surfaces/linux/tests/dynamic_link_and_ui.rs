@@ -1827,6 +1827,7 @@ fn contract_hosts(products: bool, origin: Origin) -> HostsView {
                     detail: String::from("压缩后核心仍在"),
                 },
             ],
+            giving: None,
         }],
     }
 }
