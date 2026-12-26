@@ -15,6 +15,11 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+mod rules;
+
+use rules::{ADDRESS_LEADS, Boundary, Found, NAME_FINDERS, PATTERNS, Rule, SECRETS};
+pub use rules::{is_generic_user, name_at_start};
+
 /// 被抹去的是哪一类。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
@@ -82,255 +87,21 @@ impl Term {
 
 /// 词表里的一项至少两个字符：单个字会误伤整篇文字。
 const MIN_TERM_CHARS: usize = 2;
-/// 自我介绍里，名字在这些字之前结束。
-const NAME_STOPS: &str = "，。的是在今住来和也就从，,";
-/// 住址从这些字之后开始。
-const ADDRESS_LEADS: &str = "在到于是往去寄";
-
-struct Rule {
-    kind: Kind,
-    pattern: Option<Regex>,
-    /// 命中的是第几组；0 是整段。
-    group: usize,
-    /// 前后紧挨着这些字符时不算。
-    boundary: Boundary,
-    check: fn(&str) -> bool,
-}
-
-#[derive(Clone, Copy)]
-enum Boundary {
-    None,
-    /// 前后不能是 ASCII 数字。
-    Digit,
-    /// 前后不能是 ASCII 字母、数字或下划线。
-    Word,
-}
-
-fn always(_: &str) -> bool {
-    true
-}
-
-fn luhn(text: &str) -> bool {
-    let digits: Vec<u32> = text.chars().filter_map(|c| c.to_digit(10)).collect();
-    if !(13..=19).contains(&digits.len()) {
-        return false;
-    }
-    let sum: u32 = digits
-        .iter()
-        .rev()
-        .enumerate()
-        .map(|(index, digit)| {
-            if index % 2 == 1 {
-                let doubled = digit * 2;
-                if doubled > 9 { doubled - 9 } else { doubled }
-            } else {
-                *digit
-            }
-        })
-        .sum();
-    sum.is_multiple_of(10)
-}
-
-fn octets(text: &str) -> bool {
-    text.split('.').all(|part| part.parse::<u8>().is_ok())
-}
-
-fn rule(
-    kind: Kind,
-    pattern: &str,
-    group: usize,
-    boundary: Boundary,
-    check: fn(&str) -> bool,
-) -> Rule {
-    Rule {
-        kind,
-        pattern: Regex::new(pattern).ok(),
-        group,
-        boundary,
-        check,
-    }
-}
-
-/// 自我介绍与家目录里的用户名：抓到以后，同一个名字在全文里都要抹。
-static NAME_FINDERS: LazyLock<Vec<Rule>> = LazyLock::new(|| {
-    vec![
-        rule(
-            Kind::Name,
-            r"(?:我叫|我的名字是|我的名字叫|本人姓名)[：:\s]*([\x{4e00}-\x{9fff}]{2,4})",
-            1,
-            Boundary::None,
-            always,
-        ),
-        rule(
-            Kind::Name,
-            r"(?i:my name is|i am called) +([A-Z][A-Za-z'-]+(?: [A-Z][A-Za-z'-]+){0,2})",
-            1,
-            Boundary::None,
-            always,
-        ),
-        rule(
-            Kind::Name,
-            r"(?:/home/|/Users/|\\Users\\)([A-Za-z0-9._-]{2,32})",
-            1,
-            Boundary::None,
-            always,
-        ),
-    ]
-});
-
-static SECRETS: LazyLock<Vec<Rule>> = LazyLock::new(|| {
-    vec![
-        rule(
-            Kind::Secret,
-            r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
-            0,
-            Boundary::None,
-            always,
-        ),
-        rule(
-            Kind::Secret,
-            r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
-            0,
-            Boundary::Word,
-            always,
-        ),
-        rule(
-            Kind::Secret,
-            r"(?:sk|pk|rk|ghp|gho|ghs|ghu|github_pat|glpat|xoxb|xoxp|xoxa|xoxs|AKIA|AIza)[-_]?[A-Za-z0-9_-]{16,}",
-            0,
-            Boundary::Word,
-            always,
-        ),
-        rule(
-            Kind::Secret,
-            r"(?i:password|passwd|secret|token|api[_ -]?key|密码|口令|密钥)\s*(?:[:=：]|是|为)\s*([!-~]{6,})",
-            1,
-            Boundary::None,
-            always,
-        ),
-    ]
-});
-
-static PATTERNS: LazyLock<Vec<Rule>> = LazyLock::new(|| {
-    vec![
-        rule(
-            Kind::Email,
-            r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}",
-            0,
-            Boundary::None,
-            always,
-        ),
-        rule(
-            Kind::Id,
-            r"[1-9][0-9]{5}(?:18|19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9]{3}[0-9Xx]",
-            0,
-            Boundary::Word,
-            always,
-        ),
-        rule(
-            Kind::Id,
-            r"[0-9]{3}-[0-9]{2}-[0-9]{4}",
-            0,
-            Boundary::Digit,
-            always,
-        ),
-        rule(
-            Kind::Id,
-            r"[A-CEGHJ-PR-TW-Z]{2} ?[0-9]{2} ?[0-9]{2} ?[0-9]{2} ?[A-D]",
-            0,
-            Boundary::Word,
-            always,
-        ),
-        rule(
-            Kind::Id,
-            r"(?i:护照|通行证|passport)[^A-Za-z0-9]{0,8}(?i:number |no\.? ?)?([A-Z]{0,2}[0-9]{7,9})",
-            1,
-            Boundary::Word,
-            always,
-        ),
-        rule(
-            Kind::Card,
-            r"[0-9](?:[ -]?[0-9]){12,18}",
-            0,
-            Boundary::Digit,
-            luhn,
-        ),
-        rule(
-            Kind::Phone,
-            r"(?:\+?86[- ]?)?1[3-9][0-9][- ]?[0-9]{4}[- ]?[0-9]{4}",
-            0,
-            Boundary::Digit,
-            always,
-        ),
-        rule(
-            Kind::Phone,
-            r"\+[1-9][0-9]{0,2}(?:[ .()-]{0,2}[0-9]){6,12}",
-            0,
-            Boundary::Digit,
-            always,
-        ),
-        rule(
-            Kind::Phone,
-            r"\(?[0-9]{3}\)?[-. ][0-9]{3}[-. ][0-9]{4}",
-            0,
-            Boundary::Digit,
-            always,
-        ),
-        rule(
-            Kind::Phone,
-            r"0[0-9]{2,3}[- ][0-9]{7,8}",
-            0,
-            Boundary::Digit,
-            always,
-        ),
-        rule(
-            Kind::Phone,
-            r"0[0-9]{2,4} [0-9]{3,4} [0-9]{3,4}",
-            0,
-            Boundary::Digit,
-            always,
-        ),
-        rule(
-            Kind::Address,
-            r"[\x{4e00}-\x{9fff}0-9]{2,30}(?:路|街|道|巷|胡同|弄)[0-9]{1,5}(?:弄|号)(?:[\x{4e00}-\x{9fff}0-9A-Za-z-]{0,20}?[0-9]{1,5}(?:室|房|户|单元|号楼|栋|幢))*",
-            0,
-            Boundary::None,
-            always,
-        ),
-        rule(
-            Kind::Address,
-            r"[0-9]{1,5}[A-Z]? (?:[A-Z][A-Za-z']+ ){1,3}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Drive|Dr|Boulevard|Blvd|Court|Ct|Square|Sq|Way|Close|Terrace)",
-            0,
-            Boundary::Word,
-            always,
-        ),
-        rule(
-            Kind::Address,
-            r"[A-Z]{1,2}[0-9][A-Z0-9]? [0-9][A-Z]{2}",
-            0,
-            Boundary::Word,
-            always,
-        ),
-        rule(
-            Kind::Ip,
-            r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}",
-            0,
-            Boundary::Word,
-            octets,
-        ),
-    ]
-});
-
-/// 占位的几种常见走样也认：换了括号、多了空格、大小写不同。
+/// 占位的几种常见走样也认：换了括号、多了空格、大小写不同、下划线写成空格。
 static PLACEHOLDER: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)(?:⟦|\[\[?|【)\s*(SECRET|NAME|EMAIL|ID|CARD|PHONE|ADDRESS|IP|OTHER)_([0-9]{1,4})\s*(?:⟧|\]\]?|】)",
+        r"(?i)(?:⟦|\[\[?|【|<)\s*(SECRET|NAME|EMAIL|ID|CARD|PHONE|ADDRESS|IP|OTHER)\s*[_ -]\s*([0-9]{1,4})\s*(?:⟧|\]\]?|】|>)",
     )
     .ok()
 });
 
-/// 逐字写成占位的样子。
-static LITERAL: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new("⟦[A-Z]+_[0-9]+⟧").ok());
+/// 连括号都丢了的占位，或只剩半边括号。
+static LEFTOVER: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"[⟦⟧]|(?:^|[^A-Za-z0-9_])(?:SECRET|NAME|EMAIL|ID|CARD|PHONE|ADDRESS|IP|OTHER)_[0-9]{1,4}(?:$|[^A-Za-z0-9_])",
+    )
+    .ok()
+});
 
 #[derive(Clone, Copy)]
 struct Span {
@@ -339,14 +110,112 @@ struct Span {
     kind: Kind,
 }
 
+/// 只为匹配而折一遍：全角数字、字母与几个符号写成半角，长短不一的连字符写成同一个。
+struct Folded {
+    text: String,
+    /// 折过的字节位置对应原文的哪个字节位置。
+    at: Vec<usize>,
+}
+
+fn fold(c: char) -> char {
+    match c {
+        '０'..='９'
+        | 'Ａ'..='Ｚ'
+        | 'ａ'..='ｚ'
+        | '＠'
+        | '．'
+        | '＋'
+        | '－'
+        | '＿'
+        | '／'
+        | '＝' => u32::from(c)
+            .checked_sub(0xfee0)
+            .and_then(char::from_u32)
+            .unwrap_or(c),
+        '\u{3000}' | '\u{a0}' => ' ',
+        '\u{2010}'..='\u{2013}' | '\u{2212}' => '-',
+        _ => c,
+    }
+}
+
+impl Folded {
+    fn new(original: &str) -> Self {
+        let mut text = String::with_capacity(original.len());
+        let mut at = Vec::with_capacity(original.len() + 1);
+        for (from, c) in original.char_indices() {
+            text.push(fold(c));
+            at.resize(text.len(), from);
+        }
+        at.push(original.len());
+        Self { text, at }
+    }
+}
+
 fn blocked(text: &str, start: usize, end: usize, boundary: Boundary) -> bool {
-    let bad = |c: char| match boundary {
-        Boundary::None => false,
-        Boundary::Digit => c.is_ascii_digit(),
-        Boundary::Word => c.is_ascii_alphanumeric() || c == '_',
-    };
+    let bad = |c: char| boundary.stops(c);
     text[..start].chars().next_back().is_some_and(bad)
         || text[end..].chars().next().is_some_and(bad)
+}
+
+/// 前后各给核对函数看这么多字。
+const AROUND_CHARS: usize = 12;
+
+fn around(text: &str, start: usize, end: usize) -> Found<'_> {
+    let from = text[..start]
+        .char_indices()
+        .rev()
+        .take(AROUND_CHARS)
+        .last()
+        .map_or(start, |(at, _)| at);
+    let to = text[end..]
+        .char_indices()
+        .nth(AROUND_CHARS)
+        .map_or(text.len(), |(at, _)| end + at);
+    Found {
+        before: &text[from..start],
+        value: &text[start..end],
+        after: &text[end..to],
+    }
+}
+
+/// 一条规则的全部命中。没过核对的从它的下一个字重新找；
+/// 卡号与邮箱除外，免得从中间截出半个来。
+fn hits(text: &str, rule: &Rule) -> Vec<(usize, usize)> {
+    let mut hits = Vec::new();
+    let Some(pattern) = &rule.pattern else {
+        return hits;
+    };
+    let mut from = 0;
+    while let Some(captures) = pattern.captures_at(text, from) {
+        let (Some(all), Some(found)) = (captures.get(0), captures.get(rule.group)) else {
+            break;
+        };
+        let mut start = found.start();
+        if rule.kind == Kind::Address
+            && let Some((at, lead)) = found.as_str().char_indices().rfind(|(at, c)| {
+                ADDRESS_LEADS.contains(*c) && !found.as_str()[*at..].starts_with("住宅")
+            })
+        {
+            start += at + lead.len_utf8();
+        }
+        let good = (rule.check)(&around(text, start, found.end()))
+            .map(|kept| (start, start + kept))
+            .filter(|(start, end)| start < end && !blocked(text, *start, *end, rule.boundary));
+        if let Some(hit) = good {
+            hits.push(hit);
+        }
+        let next_char = text[all.start()..].chars().next().map_or(1, char::len_utf8);
+        from = if good.is_some() || matches!(rule.kind, Kind::Card | Kind::Email) || all.is_empty()
+        {
+            all.end().max(all.start() + next_char)
+        } else {
+            all.start() + next_char
+        };
+        if from > text.len() {
+            break;
+        }
+    }
+    hits
 }
 
 /// 占下一段；与已经占下的重叠就不要。已占的区间按起点排好，互不重叠。
@@ -367,25 +236,7 @@ fn claim(spans: &mut Vec<Span>, span: Span) {
 
 fn apply_rules(text: &str, rules: &[Rule], spans: &mut Vec<Span>) {
     for rule in rules {
-        let Some(pattern) = &rule.pattern else {
-            continue;
-        };
-        for captures in pattern.captures_iter(text) {
-            let Some(found) = captures.get(rule.group) else {
-                continue;
-            };
-            let (mut start, end) = (found.start(), found.end());
-            if rule.kind == Kind::Address
-                && let Some((at, lead)) = found
-                    .as_str()
-                    .char_indices()
-                    .rfind(|(_, c)| ADDRESS_LEADS.contains(*c))
-            {
-                start += at + lead.len_utf8();
-            }
-            if blocked(text, start, end, rule.boundary) || !(rule.check)(&text[start..end]) {
-                continue;
-            }
+        for (start, end) in hits(text, rule) {
             claim(
                 spans,
                 Span {
@@ -421,23 +272,11 @@ fn apply_terms(text: &str, terms: &[Term], spans: &mut Vec<Span>) {
 }
 
 fn found_names(text: &str) -> Vec<Term> {
-    let mut names = Vec::new();
-    for rule in NAME_FINDERS.iter() {
-        let Some(pattern) = &rule.pattern else {
-            continue;
-        };
-        for captures in pattern.captures_iter(text) {
-            if let Some(found) = captures.get(rule.group) {
-                let name: String = found
-                    .as_str()
-                    .chars()
-                    .take_while(|c| !NAME_STOPS.contains(*c))
-                    .collect();
-                names.push(Term::name(name));
-            }
-        }
-    }
-    names
+    NAME_FINDERS
+        .iter()
+        .flat_map(|rule| hits(text, rule))
+        .map(|(start, end)| Term::name(&text[start..end]))
+        .collect()
 }
 
 /// 对照表的版本标记。
@@ -464,6 +303,8 @@ pub struct Redactor {
     values: BTreeMap<String, String>,
     secrets: BTreeMap<String, String>,
     counters: BTreeMap<Kind, usize>,
+    /// 每一类从这个数之后开始编号。
+    after: usize,
 }
 
 impl Redactor {
@@ -472,6 +313,16 @@ impl Redactor {
         let mut redactor = Self::default();
         redactor.add_terms(terms);
         redactor
+    }
+
+    /// 每一类从 `after` 之后开始编号。对照表只留在内存里、对方却可能还拿着旧占位时用：
+    /// 两张表的编号错开，旧占位就不会被换成别的字。
+    #[must_use]
+    pub fn starting_after(after: usize) -> Self {
+        Self {
+            after,
+            ..Self::default()
+        }
     }
 
     /// 接着一张已有的对照表用：换了设备，或结果隔了一阵才取回来。
@@ -503,9 +354,19 @@ impl Redactor {
         }
     }
 
-    fn add_terms(&mut self, terms: impl IntoIterator<Item = Term>) {
+    /// 先从这几段里认出名字，再逐段去抹：名字在后一段才自我介绍，前一段也要抹掉。
+    pub fn learn<'a>(&mut self, texts: impl IntoIterator<Item = &'a str>) {
+        for text in texts {
+            let folded = Folded::new(text);
+            self.add_terms(found_names(&folded.text));
+        }
+    }
+
+    /// 往词表里添几个词。
+    pub fn add_terms(&mut self, terms: impl IntoIterator<Item = Term>) {
         for term in terms {
-            let text = term.text.trim();
+            let folded: String = term.text.trim().chars().map(fold).collect();
+            let text = folded.as_str();
             if text.chars().count() >= MIN_TERM_CHARS {
                 self.terms.push(Term {
                     kind: term.kind,
@@ -526,40 +387,45 @@ impl Redactor {
 
     /// 抹掉这段文字里的本人。
     pub fn redact(&mut self, text: &str) -> String {
-        self.add_terms(found_names(text));
+        let folded = Folded::new(text);
+        self.add_terms(found_names(&folded.text));
         let mut spans = Vec::new();
-        apply_rules(text, &SECRETS, &mut spans);
-        apply_terms(text, &self.terms, &mut spans);
-        apply_rules(text, &PATTERNS, &mut spans);
+        apply_rules(&folded.text, &SECRETS, &mut spans);
+        apply_terms(&folded.text, &self.terms, &mut spans);
+        apply_rules(&folded.text, &PATTERNS, &mut spans);
         // 原文里本来就写着的占位不能占用，否则还原时会认错。
-        let literal: BTreeSet<&str> = LITERAL
+        let literal: BTreeSet<String> = PLACEHOLDER
             .as_ref()
-            .map(|pattern| pattern.find_iter(text).map(|m| m.as_str()).collect())
+            .map(|pattern| pattern.captures_iter(text).map(|c| key_of(&c)).collect())
             .unwrap_or_default();
         let mut out = String::with_capacity(text.len());
         let mut at = 0;
         for span in spans {
-            out.push_str(&text[at..span.start]);
-            out.push_str(&self.placeholder(&literal, span.kind, &text[span.start..span.end]));
-            at = span.end;
+            let (Some(&start), Some(&end)) = (folded.at.get(span.start), folded.at.get(span.end))
+            else {
+                continue;
+            };
+            out.push_str(&text[at..start]);
+            out.push_str(&self.placeholder(&literal, span.kind, &text[start..end]));
+            at = end;
         }
         out.push_str(&text[at..]);
         out
     }
 
-    fn placeholder(&mut self, literal: &BTreeSet<&str>, kind: Kind, value: &str) -> String {
+    fn placeholder(&mut self, literal: &BTreeSet<String>, kind: Kind, value: &str) -> String {
         if let Some(known) = self.keys.get(&(kind, String::from(value))) {
             return format!("⟦{known}⟧");
         }
-        let counter = self.counters.entry(kind).or_insert(0);
-        let (key, made) = loop {
+        let counter = self.counters.entry(kind).or_insert(self.after);
+        let key = loop {
             *counter += 1;
             let key = format!("{}_{counter}", kind.tag());
-            let made = format!("⟦{key}⟧");
-            if !literal.contains(made.as_str()) {
-                break (key, made);
+            if !literal.contains(&key) {
+                break key;
             }
         };
+        let made = format!("⟦{key}⟧");
         self.keys.insert((kind, String::from(value)), key.clone());
         let column = if kind == Kind::Secret {
             &mut self.secrets
@@ -591,7 +457,7 @@ impl Redactor {
         };
         pattern
             .replace_all(text, |captures: &regex::Captures<'_>| {
-                let key = format!("{}_{}", captures[1].to_ascii_uppercase(), &captures[2]);
+                let key = key_of(captures);
                 self.values
                     .get(&key)
                     .or_else(|| self.secrets.get(&key).filter(|_| secrets))
@@ -610,6 +476,25 @@ impl Redactor {
         }
         counts
     }
+}
+
+/// 占位里的「类别_序号」。
+fn key_of(captures: &regex::Captures<'_>) -> String {
+    format!(
+        "{}_{}",
+        captures[1].to_ascii_uppercase(),
+        captures[2].trim_start_matches('0')
+    )
+}
+
+/// 还原之后还剩着占位的样子：凭据、模型自己编的，或写走样到认不出的。这样的一条整条不要。
+#[must_use]
+pub fn has_placeholder(text: &str) -> bool {
+    [&PLACEHOLDER, &LEFTOVER].iter().any(|pattern| {
+        pattern
+            .as_ref()
+            .is_none_or(|pattern| pattern.is_match(text))
+    })
 }
 
 /// 把占位换成空格。逐个核对数字有没有丢之前先过一遍：占位里的序号不是原文的数字。
@@ -640,6 +525,9 @@ enum Call {
     WithoutPlaceholders {
         texts: Vec<String>,
     },
+    HasPlaceholder {
+        texts: Vec<String>,
+    },
 }
 
 /// 一段 JSON 进、一段 JSON 出，供别的语言调用；规格第 6 节。
@@ -658,6 +546,7 @@ pub fn call(request: &str) -> String {
                 Some(table) => Redactor::resume(terms, table),
                 None => Redactor::new(terms),
             };
+            redactor.learn(texts.iter().map(String::as_str));
             let texts: Vec<String> = texts.iter().map(|text| redactor.redact(text)).collect();
             serde_json::json!({ "texts": texts, "table": redactor.table() })
         }
@@ -683,6 +572,10 @@ pub fn call(request: &str) -> String {
                 .collect();
             serde_json::json!({ "texts": texts })
         }
+        Ok(Call::HasPlaceholder { texts }) => {
+            let found: Vec<bool> = texts.iter().map(|text| has_placeholder(text)).collect();
+            serde_json::json!({ "found": found })
+        }
         // 出错信息不带内容：里面可能有原文。
         Err(_) => serde_json::json!({ "error": "bad_request" }),
     };
@@ -691,7 +584,35 @@ pub fn call(request: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{LITERAL, NAME_FINDERS, PATTERNS, PLACEHOLDER, SECRETS};
+    use super::{LEFTOVER, NAME_FINDERS, PATTERNS, PLACEHOLDER, SECRETS};
+
+    /// 两份实现是同一张规则表。
+    #[test]
+    fn both_implementations_carry_the_same_rules() {
+        let script = include_str!("../../../spec/conformance/redaction.mjs");
+        let listed: Vec<&str> = script
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("rule(\""))
+            .collect();
+        let rules: Vec<_> = [&NAME_FINDERS, &SECRETS, &PATTERNS]
+            .into_iter()
+            .flat_map(|rules| rules.iter())
+            .collect();
+        assert_eq!(listed.len(), rules.len());
+        for (line, rule) in listed.iter().zip(rules) {
+            let pattern = rule
+                .pattern
+                .as_ref()
+                .map_or("", |p| p.as_str())
+                .replace('`', r"\x60");
+            let expected = format!(
+                "{}\", String.raw`{pattern}`, {}, ",
+                rule.kind.tag(),
+                rule.group
+            );
+            assert!(line.starts_with(&expected), "{line}\n应为 {expected}");
+        }
+    }
 
     /// 写坏一条规则不能悄悄变成「不抹」。
     #[test]
@@ -699,6 +620,6 @@ mod tests {
         for rules in [&NAME_FINDERS, &SECRETS, &PATTERNS] {
             assert!(rules.iter().all(|rule| rule.pattern.is_some()));
         }
-        assert!(PLACEHOLDER.is_some() && LITERAL.is_some());
+        assert!(PLACEHOLDER.is_some() && LEFTOVER.is_some());
     }
 }

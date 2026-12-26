@@ -24,7 +24,30 @@
     {"id": "nothing-to-hide", "terms": [], "input": "周三下午三点改接口，端口 43117。", "redacted": "周三下午三点改接口，端口 43117。"},
     {"id": "mixed-languages", "terms": [{"kind": "NAME", "text": "Alice Chen"}, {"kind": "NAME", "text": "陈晓"}], "input": "陈晓（Alice Chen）的 WeChat 是手机号13812345678，email是alice.chen@example.com，明天和Alice Chen开会。", "redacted": "⟦NAME_1⟧（⟦NAME_2⟧）的 WeChat 是手机号⟦PHONE_1⟧，email是⟦EMAIL_1⟧，明天和⟦NAME_2⟧开会。"},
     {"id": "same-name-200-times", "terms": [{"kind": "NAME", "text": "张伟"}], "repeat": 200, "input": "张伟说可以，问 Bob。", "redacted": "⟦NAME_1⟧说可以，问 Bob。"},
-    {"id": "one-long-recording", "terms": [{"kind": "NAME", "text": "林小满"}], "repeat": 1600, "input": "会上先看了三季度的数字，合计 1,284.50 元，比上次多了 3%。林小满说 13812345678 打不通，改发 lin@example.com。\n", "redacted": "会上先看了三季度的数字，合计 1,284.50 元，比上次多了 3%。⟦NAME_1⟧说 ⟦PHONE_1⟧ 打不通，改发 ⟦EMAIL_1⟧。\n"}
+    {"id": "one-long-recording", "terms": [{"kind": "NAME", "text": "林小满"}], "repeat": 1600, "input": "会上先看了三季度的数字，合计 1,284.50 元，比上次多了 3%。林小满说 13812345678 打不通，改发 lin@example.com。\n", "redacted": "会上先看了三季度的数字，合计 1,284.50 元，比上次多了 3%。⟦NAME_1⟧说 ⟦PHONE_1⟧ 打不通，改发 ⟦EMAIL_1⟧。\n"},
+    {"id": "fullwidth", "terms": [], "input": "电话 １３９０１２３４５６７，邮箱 ａ＠ｅｘａｍｐｌｅ．ｃｏｍ", "redacted": "电话 ⟦PHONE_1⟧，邮箱 ⟦EMAIL_1⟧"},
+    {"id": "phone-broken-line", "terms": [], "input": "号码 1391234\n5678，座机 02162345678，400 电话不算", "redacted": "号码 ⟦PHONE_1⟧，座机 ⟦PHONE_2⟧，400 电话不算"},
+    {"id": "phone-spoken", "terms": [], "input": "我的号是幺三九一二三四五六七八", "redacted": "我的号是⟦PHONE_1⟧"},
+    {"id": "numbers-that-are-not-phones", "terms": [], "input": "从 15 20 30 40 50 1 往上加，手机 2026-12-26 到货", "redacted": "从 15 20 30 40 50 1 往上加，手机 2026-12-26 到货"},
+    {"id": "id-15-and-split", "terms": [], "input": "旧证 330106920315441，新证 330106 1992 0315 4417", "redacted": "旧证 ⟦ID_1⟧，新证 ⟦ID_2⟧"},
+    {"id": "iban-stops-at-its-end", "terms": [], "input": "Pay GB29 NWBK 6016 1331 9268 19 OK, not GB29 NWBK 6016 1331 9268 18", "redacted": "Pay ⟦CARD_1⟧ OK, not GB29 NWBK 6016 1331 9268 18"},
+    {"id": "card-19-digits", "terms": [], "input": "卡号 6217 0032 1000 5567 890，过期了", "redacted": "卡号 ⟦CARD_1⟧，过期了"},
+    {"id": "plate-and-wechat", "terms": [], "input": "车牌浙A·8K6P2，微信号 linxm_88，微信小程序照旧，QQ 384756192", "redacted": "车牌⟦ID_1⟧，微信号 ⟦OTHER_1⟧，微信小程序照旧，QQ ⟦OTHER_2⟧"},
+    {"id": "address-estate", "terms": [], "input": "住在桂花园小区 12 栋 3 单元 501，知道5号交房租，这条思路 3 号方案更好", "redacted": "住在⟦ADDRESS_1⟧，知道5号交房租，这条思路 3 号方案更好"},
+    {"id": "address-unit", "terms": [], "input": "Send it to Flat 4, 12 Harrow Road, London NW10 5NR; Q3 2ND half, M3 2GB", "redacted": "Send it to ⟦ADDRESS_1⟧, London ⟦ADDRESS_2⟧; Q3 2ND half, M3 2GB"},
+    {"id": "name-with-stop-word-inside", "terms": [], "input": "我叫张和平明天去，张和平不在", "redacted": "我叫⟦NAME_1⟧明天去，⟦NAME_1⟧不在"},
+    {"id": "name-i-am", "terms": [], "input": "我是陈晓，不是说我是周末到，也不是我是高中老师", "redacted": "我是⟦NAME_1⟧，不是说我是周末到，也不是我是高中老师"},
+    {"id": "name-field", "terms": [], "input": "姓名：周启明，收件人 沈书宁", "redacted": "姓名：⟦NAME_1⟧，收件人 ⟦NAME_2⟧"},
+    {"id": "name-not-a-name", "terms": [], "input": "我叫外卖了，我叫他来，我叫车去", "redacted": "我叫外卖了，我叫他来，我叫车去"},
+    {"id": "name-en-loose", "terms": [], "input": "Hi, I'm Priya Raman. I'm American. my name is owen marsh and I bake.", "redacted": "Hi, I'm ⟦NAME_1⟧. I'm American. my name is ⟦NAME_2⟧ and I bake."},
+    {"id": "home-directory-generic", "terms": [], "input": "看 /home/ubuntu/app 和 /Users/shared，还有 /home/lintong.", "redacted": "看 /home/ubuntu/app 和 /Users/shared，还有 /home/⟦NAME_1⟧."},
+    {"id": "secret-json-and-env", "terms": [], "input": "\"password\": \"a1b2c3d4\", AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG", "redacted": "\"password\": \"⟦SECRET_1⟧\", AWS_SECRET_ACCESS_KEY=⟦SECRET_2⟧", "restored": "\"password\": \"⟦SECRET_1⟧\", AWS_SECRET_ACCESS_KEY=⟦SECRET_2⟧"},
+    {"id": "secret-loose", "terms": [], "input": "密码 hunter22，The password is swordfish9, the password is required", "redacted": "密码 ⟦SECRET_1⟧，The password is ⟦SECRET_2⟧, the password is required", "restored": "密码 ⟦SECRET_1⟧，The password is ⟦SECRET_2⟧, the password is required"},
+    {"id": "secret-in-url", "terms": [], "input": "postgres://lzy:Qw8xK2pp@db.example.com/app", "redacted": "postgres://lzy:⟦SECRET_1⟧@db.example.com/app", "restored": "postgres://lzy:⟦SECRET_1⟧@db.example.com/app"},
+    {"id": "secret-key-cut-off", "terms": [], "input": "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq", "redacted": "⟦SECRET_1⟧", "restored": "⟦SECRET_1⟧"},
+    {"id": "ip-nobody", "terms": [], "input": "127.0.0.1 与 192.168.1.20 不抹，版本 4.2.0.1 不抹，8.8.4.4 抹", "redacted": "127.0.0.1 与 192.168.1.20 不抹，版本 4.2.0.1 不抹，⟦IP_1⟧ 抹"},
+    {"id": "mail-that-is-not", "terms": [], "input": "图标 icon@2x.png，仓库 git@github.com:example/app.git", "redacted": "图标 icon@2x.png，仓库 git@github.com:example/app.git"},
+    {"id": "literal-loose-placeholder", "terms": [], "input": "文档里写着 [name 1]，我叫林晚", "redacted": "文档里写着 [name 1]，我叫⟦NAME_2⟧"}
   ],
   "restore": [
     {"id": "drifted-brackets", "terms": [], "input": "写信给 me@example.com", "answer": "已写信给 [[email_1]]、【EMAIL_1】和 ⟦ EMAIL_1 ⟧，⟦EMAIL_9⟧ 不认识", "restored": "已写信给 me@example.com、me@example.com和 me@example.com，⟦EMAIL_9⟧ 不认识"}
@@ -37,5 +60,12 @@
   ],
   "digits": [
     {"id": "placeholder-numbers-do-not-count", "input": "⟦NAME_1⟧ 周五 15:30 打 ⟦PHONE_2⟧，带 3 份合同，密码 [secret_4]", "without_placeholders": "  周五 15:30 打  ，带 3 份合同，密码  ", "numbers": ["15", "30", "3"]}
+  ],
+  "leftover": [
+    {"input": "他说 ⟦NAME_3⟧ 不来了", "has_placeholder": true},
+    {"input": "他说 [NAME_3] 不来了", "has_placeholder": true},
+    {"input": "他说 NAME_3 不来了", "has_placeholder": true},
+    {"input": "他说 ⟦NAME 不来了", "has_placeholder": true},
+    {"input": "变量叫 USERNAME_3，数组是 [3]", "has_placeholder": false}
   ]
 }

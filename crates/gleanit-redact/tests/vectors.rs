@@ -1,6 +1,10 @@
 //! 一致性向量：`spec/vectors/redaction_v1.json`。
 
-use gleanit_redact::{Redactor, Table, Term, call, without_placeholders};
+use std::collections::BTreeMap;
+
+use gleanit_redact::{
+    Redactor, Table, Term, call, has_placeholder, name_at_start, without_placeholders,
+};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -10,6 +14,34 @@ struct Vectors {
     secrets: Vec<Restore>,
     table: Vec<TableCase>,
     digits: Vec<Digits>,
+    leftover: Vec<Leftover>,
+}
+
+#[derive(Deserialize)]
+struct Leftover {
+    input: String,
+    has_placeholder: bool,
+}
+
+#[derive(Deserialize)]
+struct Corpus {
+    measured: BTreeMap<String, Measured>,
+    #[serde(flatten)]
+    groups: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+struct Measured {
+    sentences: usize,
+    items: usize,
+    missed: usize,
+    overdone: usize,
+}
+
+#[derive(Deserialize)]
+struct Sentence {
+    text: String,
+    hide: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -109,7 +141,94 @@ fn every_vector_is_redacted_and_restored_exactly() -> Result<(), Box<dyn std::er
             .collect();
         assert_eq!(numbers, case.numbers, "{}", case.id);
     }
+    for case in vectors.leftover {
+        assert_eq!(
+            has_placeholder(&case.input),
+            case.has_placeholder,
+            "{}",
+            case.input
+        );
+    }
     Ok(())
+}
+
+/// 固定语料里漏了几项、误抹了几句，要与写下的数字一致：变好变坏都看得见。
+#[test]
+fn the_corpus_misses_and_oversteps_exactly_as_recorded() -> Result<(), Box<dyn std::error::Error>> {
+    let mut corpus: Corpus = serde_json::from_str(include_str!(
+        "../../../spec/vectors/redaction_corpus_v1.json"
+    ))?;
+    assert_eq!(corpus.measured.len(), 4);
+    for (name, expected) in &corpus.measured {
+        let sentences: Vec<Sentence> =
+            serde_json::from_value(corpus.groups.remove(name).ok_or("语料少了一组")?)?;
+        let mut result = Measured::default();
+        for Sentence { text, hide } in sentences {
+            let mut redactor = Redactor::default();
+            let redacted = redactor.redact(&text);
+            let table = redactor.table();
+            let taken: Vec<&String> = table
+                .values
+                .values()
+                .chain(table.secrets.values())
+                .collect();
+            result.sentences += 1;
+            result.items += hide.len();
+            result.missed += hide
+                .iter()
+                .filter(|h| {
+                    redacted.contains(h.as_str()) || !taken.iter().any(|t| t.contains(h.as_str()))
+                })
+                .count();
+            result.overdone += usize::from(
+                taken
+                    .iter()
+                    .any(|t| !hide.iter().any(|h| h.contains(t.as_str()))),
+            );
+        }
+        assert_eq!(&result, expected, "{name}");
+    }
+    Ok(())
+}
+
+/// 名字在后一段才自我介绍，前一段也要抹掉。
+#[test]
+fn a_name_told_later_is_hidden_everywhere() -> Result<(), Box<dyn std::error::Error>> {
+    let texts = ["沈书宁上次说过", "我是沈书宁，你好"];
+    let mut redactor = Redactor::default();
+    redactor.learn(texts);
+    assert_eq!(redactor.redact(texts[0]), "⟦NAME_1⟧上次说过");
+    let answer: serde_json::Value = serde_json::from_str(&call(
+        &serde_json::json!({"op": "redact", "texts": texts}).to_string(),
+    ))?;
+    assert_eq!(answer["texts"][0], "⟦NAME_1⟧上次说过");
+    Ok(())
+}
+
+#[test]
+fn a_name_ends_where_it_ends() {
+    for (text, name) in [
+        ("沈书宁，做设计", Some("沈书宁")),
+        ("沈书宁明天到", Some("沈书宁")),
+        ("张和平的女儿", Some("张和平")),
+        ("阿卜杜·热合曼，来自喀什", Some("阿卜杜·热合曼")),
+        ("Clara Whitfield and she bakes", Some("Clara Whitfield")),
+        ("外卖来的", None),
+        ("not important", None),
+    ] {
+        assert_eq!(name_at_start(text), name, "{text}");
+    }
+}
+
+/// 旧占位的编号不会落在新表里。
+#[test]
+fn numbering_can_start_later() {
+    let mut redactor = Redactor::starting_after(400);
+    assert_eq!(redactor.redact("打 13812345678"), "打 ⟦PHONE_401⟧");
+    assert_eq!(
+        redactor.restore("⟦PHONE_401⟧ ⟦PHONE_1⟧"),
+        "13812345678 ⟦PHONE_1⟧"
+    );
 }
 
 #[test]
