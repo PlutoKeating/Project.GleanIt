@@ -1612,6 +1612,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gleanit-redact-c"
+version = "4.2.0"
+dependencies = [
+ "gleanit-redact",
+]
+
+[[package]]
 name = "gleanit-sandbox"
 version = "4.2.0"
 dependencies = [

@@ -1,7 +1,7 @@
 // 一致性检查：node spec/conformance/check.mjs [检查名…]
 // 不依赖仓库里的 Rust 代码，也不需要安装任何包。
 import { readFileSync } from "node:fs";
-import { Redactor } from "./redaction.mjs";
+import { Redactor, VERSION, withoutPlaceholders } from "./redaction.mjs";
 
 const vectors = (name) => JSON.parse(readFileSync(new URL(`../vectors/${name}.json`, import.meta.url), "utf8"));
 let failed = 0;
@@ -17,17 +17,33 @@ function same(id, actual, expected) {
 
 const checks = {
   redaction() {
-    const { cases, restore } = vectors("redaction_v1");
+    const { cases, restore, secrets, table, digits } = vectors("redaction_v1");
+    same("redaction/version", VERSION, JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version);
     for (const c of cases) {
       const redactor = new Redactor(c.terms);
-      const redacted = redactor.redact(c.input);
-      same(`redaction/${c.id}`, redacted, c.redacted);
-      same(`redaction/${c.id}/restore`, redactor.restore(redacted), c.restored ?? c.input);
+      const times = (text) => text.repeat(c.repeat ?? 1);
+      const redacted = redactor.redact(times(c.input));
+      same(`redaction/${c.id}`, redacted, times(c.redacted));
+      same(`redaction/${c.id}/restore`, redactor.restore(redacted), times(c.restored ?? c.input));
     }
-    for (const c of restore) {
+    for (const c of [...restore, ...secrets]) {
       const redactor = new Redactor(c.terms);
       redactor.redact(c.input);
       same(`redaction/${c.id}`, redactor.restore(c.answer), c.restored);
+      if (c.restored_with_secrets) {
+        same(`redaction/${c.id}/secrets`, redactor.restore(c.answer, { secrets: true }), c.restored_with_secrets);
+      }
+    }
+    for (const c of table) {
+      const redactor = new Redactor(c.terms);
+      redactor.redact(c.input);
+      same(`redaction/${c.id}`, redactor.toJSON(), c.table);
+      same(`redaction/${c.id}/then`, new Redactor([], c.table).redact(c.then_input), c.then_redacted);
+    }
+    for (const c of digits) {
+      const plain = withoutPlaceholders(c.input);
+      same(`redaction/${c.id}`, plain, c.without_placeholders);
+      same(`redaction/${c.id}/numbers`, plain.match(/[0-9]+/g), c.numbers);
     }
   },
 };

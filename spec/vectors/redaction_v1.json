@@ -17,13 +17,25 @@
     {"id": "home-directory", "terms": [], "input": "看 /home/zhangwei/notes 和 C:\\Users\\zhangwei\\a.txt", "redacted": "看 /home/⟦NAME_1⟧/notes 和 C:\\Users\\⟦NAME_1⟧\\a.txt"},
     {"id": "terms-longest-first", "terms": [{"kind": "NAME", "text": "张伟"}, {"kind": "NAME", "text": "张伟明"}, {"kind": "ADDRESS", "text": "桂花小区"}], "input": "张伟明住桂花小区，张伟不住。", "redacted": "⟦NAME_1⟧住⟦ADDRESS_1⟧，⟦NAME_2⟧不住。"},
     {"id": "terms-word-boundary", "terms": [{"kind": "NAME", "text": "Ann"}], "input": "Ann planned an annual party with ANN.", "redacted": "⟦NAME_1⟧ planned an annual party with ⟦NAME_2⟧."},
-    {"id": "secret-never-restored", "terms": [], "input": "密码是 hunter2hunter2，token: abcdef123456", "redacted": "密码是 ⟦SECRET_1⟧，token: ⟦SECRET_2⟧", "restored": "密码是 ⟦SECRET_1⟧，token: ⟦SECRET_2⟧"},
+    {"id": "secret-kept-back-by-default", "terms": [], "input": "密码是 hunter2hunter2，token: abcdef123456", "redacted": "密码是 ⟦SECRET_1⟧，token: ⟦SECRET_2⟧", "restored": "密码是 ⟦SECRET_1⟧，token: ⟦SECRET_2⟧"},
     {"id": "secret-wins-over-email", "terms": [], "input": "password=me@example.com", "redacted": "password=⟦SECRET_1⟧", "restored": "password=⟦SECRET_1⟧"},
     {"id": "secret-vendor-key", "terms": [], "input": "用 sk-abcdefghijklmnop1234 调用", "redacted": "用 ⟦SECRET_1⟧ 调用", "restored": "用 ⟦SECRET_1⟧ 调用"},
     {"id": "literal-placeholder-in-input", "terms": [], "input": "文档里写着 ⟦EMAIL_1⟧，我的是 me@example.com", "redacted": "文档里写着 ⟦EMAIL_1⟧，我的是 ⟦EMAIL_2⟧"},
-    {"id": "nothing-to-hide", "terms": [], "input": "周三下午三点改接口，端口 43117。", "redacted": "周三下午三点改接口，端口 43117。"}
+    {"id": "nothing-to-hide", "terms": [], "input": "周三下午三点改接口，端口 43117。", "redacted": "周三下午三点改接口，端口 43117。"},
+    {"id": "mixed-languages", "terms": [{"kind": "NAME", "text": "Alice Chen"}, {"kind": "NAME", "text": "陈晓"}], "input": "陈晓（Alice Chen）的 WeChat 是手机号13812345678，email是alice.chen@example.com，明天和Alice Chen开会。", "redacted": "⟦NAME_1⟧（⟦NAME_2⟧）的 WeChat 是手机号⟦PHONE_1⟧，email是⟦EMAIL_1⟧，明天和⟦NAME_2⟧开会。"},
+    {"id": "same-name-200-times", "terms": [{"kind": "NAME", "text": "张伟"}], "repeat": 200, "input": "张伟说可以，问 Bob。", "redacted": "⟦NAME_1⟧说可以，问 Bob。"},
+    {"id": "one-long-recording", "terms": [{"kind": "NAME", "text": "林小满"}], "repeat": 1600, "input": "会上先看了三季度的数字，合计 1,284.50 元，比上次多了 3%。林小满说 13812345678 打不通，改发 lin@example.com。\n", "redacted": "会上先看了三季度的数字，合计 1,284.50 元，比上次多了 3%。⟦NAME_1⟧说 ⟦PHONE_1⟧ 打不通，改发 ⟦EMAIL_1⟧。\n"}
   ],
   "restore": [
     {"id": "drifted-brackets", "terms": [], "input": "写信给 me@example.com", "answer": "已写信给 [[email_1]]、【EMAIL_1】和 ⟦ EMAIL_1 ⟧，⟦EMAIL_9⟧ 不认识", "restored": "已写信给 me@example.com、me@example.com和 me@example.com，⟦EMAIL_9⟧ 不认识"}
+  ],
+  "secrets": [
+    {"id": "owner-keeps-the-wifi-password", "terms": [], "input": "家里 wifi 密码是 sunny-day-2026，电话 13812345678", "answer": "家里 wifi 的密码：[SECRET_1]；电话：⟦PHONE_1⟧", "restored": "家里 wifi 的密码：[SECRET_1]；电话：13812345678", "restored_with_secrets": "家里 wifi 的密码：sunny-day-2026；电话：13812345678"}
+  ],
+  "table": [
+    {"id": "table-has-two-columns", "terms": [], "input": "密码是 hunter2hunter2，写信给 me@example.com 和 you@example.com", "table": {"v": "gleanit.redaction.table.v1", "values": {"EMAIL_1": "me@example.com", "EMAIL_2": "you@example.com"}, "secrets": {"SECRET_1": "hunter2hunter2"}}, "then_input": "再抄送 you@example.com 与 new@example.com", "then_redacted": "再抄送 ⟦EMAIL_2⟧ 与 ⟦EMAIL_3⟧"}
+  ],
+  "digits": [
+    {"id": "placeholder-numbers-do-not-count", "input": "⟦NAME_1⟧ 周五 15:30 打 ⟦PHONE_2⟧，带 3 份合同，密码 [secret_4]", "without_placeholders": "  周五 15:30 打  ，带 3 份合同，密码  ", "numbers": ["15", "30", "3"]}
   ]
 }

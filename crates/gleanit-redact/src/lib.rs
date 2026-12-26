@@ -1,12 +1,13 @@
 //! 先抹掉本人，再送去想。
 //!
 //! 任何内容离开本机、送往云端模型之前，先把认得出本人的部分换成占位（`⟦PHONE_1⟧`），
-//! 对照表只留在本机；模型的回答回来后再还原。凭据（`SECRET`）只抹不还。
+//! 模型的回答回来后再按对照表还原。凭据（`SECRET`）在对照表里单列一栏，默认不还原；
+//! 替用户保管内容的产品，在本人自己的设备上可以选择还原。
 //!
 //! 规则与次序由 `spec/redaction.md` 规定，`spec/vectors/redaction_v1.json` 是一致性向量；
 //! 两份不同语言的实现对着同一份向量。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -28,6 +29,22 @@ pub enum Kind {
 }
 
 impl Kind {
+    const ALL: [Self; 9] = [
+        Self::Secret,
+        Self::Name,
+        Self::Email,
+        Self::Id,
+        Self::Card,
+        Self::Phone,
+        Self::Address,
+        Self::Ip,
+        Self::Other,
+    ];
+
+    fn from_tag(tag: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.tag() == tag)
+    }
+
     #[must_use]
     pub const fn tag(self) -> &'static str {
         match self {
@@ -305,10 +322,13 @@ static PATTERNS: LazyLock<Vec<Rule>> = LazyLock::new(|| {
 /// 占位的几种常见走样也认：换了括号、多了空格、大小写不同。
 static PLACEHOLDER: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)(?:⟦|\[\[?|【)\s*(NAME|EMAIL|ID|CARD|PHONE|ADDRESS|IP|OTHER)_([0-9]{1,4})\s*(?:⟧|\]\]?|】)",
+        r"(?i)(?:⟦|\[\[?|【)\s*(SECRET|NAME|EMAIL|ID|CARD|PHONE|ADDRESS|IP|OTHER)_([0-9]{1,4})\s*(?:⟧|\]\]?|】)",
     )
     .ok()
 });
+
+/// 逐字写成占位的样子。
+static LITERAL: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new("⟦[A-Z]+_[0-9]+⟧").ok());
 
 #[derive(Clone, Copy)]
 struct Span {
@@ -327,14 +347,19 @@ fn blocked(text: &str, start: usize, end: usize, boundary: Boundary) -> bool {
         || text[end..].chars().next().is_some_and(bad)
 }
 
-/// 占下一段；与已经占下的重叠就不要。
+/// 占下一段；与已经占下的重叠就不要。已占的区间按起点排好，互不重叠。
 fn claim(spans: &mut Vec<Span>, span: Span) {
-    if span.start < span.end
-        && spans
-            .iter()
-            .all(|taken| span.end <= taken.start || span.start >= taken.end)
-    {
-        spans.push(span);
+    if span.start >= span.end {
+        return;
+    }
+    let at = spans.partition_point(|taken| taken.start < span.start);
+    let free_before = at
+        .checked_sub(1)
+        .and_then(|before| spans.get(before))
+        .is_none_or(|taken| taken.end <= span.start);
+    let free_after = spans.get(at).is_none_or(|taken| span.end <= taken.start);
+    if free_before && free_after {
+        spans.insert(at, span);
     }
 }
 
@@ -352,8 +377,7 @@ fn apply_rules(text: &str, rules: &[Rule], spans: &mut Vec<Span>) {
                 && let Some((at, lead)) = found
                     .as_str()
                     .char_indices()
-                    .filter(|(_, c)| ADDRESS_LEADS.contains(*c))
-                    .next_back()
+                    .rfind(|(_, c)| ADDRESS_LEADS.contains(*c))
             {
                 start += at + lead.len_utf8();
             }
@@ -414,12 +438,29 @@ fn found_names(text: &str) -> Vec<Term> {
     names
 }
 
-/// 一次往返里的对照表。同一个值始终对应同一个占位；只在本机内存里，用完即弃。
+/// 对照表的版本标记。
+pub const TABLE_VERSION: &str = "gleanit.redaction.table.v1";
+
+/// 能写成 JSON 的对照表：占位里「类别_序号」对应原来的字。
+///
+/// 里面全是抹掉的原文。只能留在本人的设备上，或封给本人自己的钥匙之后再存放、传送。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Table {
+    pub v: String,
+    /// 默认会还原的。
+    pub values: BTreeMap<String, String>,
+    /// 凭据，单列一栏：默认不还原。
+    pub secrets: BTreeMap<String, String>,
+}
+
+/// 一次往返。同一个值始终对应同一个占位。
 #[derive(Default)]
 pub struct Redactor {
     terms: Vec<Term>,
-    placeholders: BTreeMap<(Kind, String), String>,
-    originals: BTreeMap<String, String>,
+    /// 原来的字对应「类别_序号」。
+    keys: BTreeMap<(Kind, String), String>,
+    values: BTreeMap<String, String>,
+    secrets: BTreeMap<String, String>,
     counters: BTreeMap<Kind, usize>,
 }
 
@@ -429,6 +470,35 @@ impl Redactor {
         let mut redactor = Self::default();
         redactor.add_terms(terms);
         redactor
+    }
+
+    /// 接着一张已有的对照表用：换了设备，或结果隔了一阵才取回来。
+    #[must_use]
+    pub fn resume(terms: impl IntoIterator<Item = Term>, table: Table) -> Self {
+        let mut redactor = Self::new(terms);
+        for (key, value) in table.values.iter().chain(&table.secrets) {
+            let Some((kind, number)) = key.rsplit_once('_').and_then(|(tag, number)| {
+                Some((Kind::from_tag(tag)?, number.parse::<usize>().ok()?))
+            }) else {
+                continue;
+            };
+            let counter = redactor.counters.entry(kind).or_insert(0);
+            *counter = (*counter).max(number);
+            redactor.keys.insert((kind, value.clone()), key.clone());
+        }
+        redactor.values = table.values;
+        redactor.secrets = table.secrets;
+        redactor
+    }
+
+    /// 取出对照表。
+    #[must_use]
+    pub fn table(&self) -> Table {
+        Table {
+            v: String::from(TABLE_VERSION),
+            values: self.values.clone(),
+            secrets: self.secrets.clone(),
+        }
     }
 
     fn add_terms(&mut self, terms: impl IntoIterator<Item = Term>) {
@@ -459,53 +529,70 @@ impl Redactor {
         apply_rules(text, &SECRETS, &mut spans);
         apply_terms(text, &self.terms, &mut spans);
         apply_rules(text, &PATTERNS, &mut spans);
-        spans.sort_by_key(|span| span.start);
+        // 原文里本来就写着的占位不能占用，否则还原时会认错。
+        let literal: BTreeSet<&str> = LITERAL
+            .as_ref()
+            .map(|pattern| pattern.find_iter(text).map(|m| m.as_str()).collect())
+            .unwrap_or_default();
         let mut out = String::with_capacity(text.len());
         let mut at = 0;
         for span in spans {
             out.push_str(&text[at..span.start]);
-            out.push_str(&self.placeholder(text, span.kind, &text[span.start..span.end]));
+            out.push_str(&self.placeholder(&literal, span.kind, &text[span.start..span.end]));
             at = span.end;
         }
         out.push_str(&text[at..]);
         out
     }
 
-    fn placeholder(&mut self, text: &str, kind: Kind, value: &str) -> String {
-        if let Some(known) = self.placeholders.get(&(kind, String::from(value))) {
-            return known.clone();
+    fn placeholder(&mut self, literal: &BTreeSet<&str>, kind: Kind, value: &str) -> String {
+        if let Some(known) = self.keys.get(&(kind, String::from(value))) {
+            return format!("⟦{known}⟧");
         }
         let counter = self.counters.entry(kind).or_insert(0);
-        // 原文里本来就写着的占位不能占用，否则还原时会认错。
-        let made = loop {
+        let (key, made) = loop {
             *counter += 1;
-            let made = format!("⟦{}_{counter}⟧", kind.tag());
-            if !text.contains(&made) {
-                break made;
+            let key = format!("{}_{counter}", kind.tag());
+            let made = format!("⟦{key}⟧");
+            if !literal.contains(made.as_str()) {
+                break (key, made);
             }
         };
-        self.placeholders
-            .insert((kind, String::from(value)), made.clone());
-        if kind != Kind::Secret {
-            self.originals.insert(made.clone(), String::from(value));
-        }
+        self.keys.insert((kind, String::from(value)), key.clone());
+        let column = if kind == Kind::Secret {
+            &mut self.secrets
+        } else {
+            &mut self.values
+        };
+        column.insert(key, String::from(value));
         made
     }
 
     /// 把回答里的占位换回原来的内容。认不出的占位与凭据原样留着。
     #[must_use]
     pub fn restore(&self, text: &str) -> String {
+        self.put_back(text, false)
+    }
+
+    /// 连凭据也换回去。
+    ///
+    /// 只给替用户保管内容的产品、只在本人自己的设备上用：用户记下的 wifi 密码，
+    /// 整理之后还得是那个密码。
+    #[must_use]
+    pub fn restore_with_secrets(&self, text: &str) -> String {
+        self.put_back(text, true)
+    }
+
+    fn put_back(&self, text: &str, secrets: bool) -> String {
         let Some(pattern) = PLACEHOLDER.as_ref() else {
             return String::from(text);
         };
         pattern
             .replace_all(text, |captures: &regex::Captures<'_>| {
-                let tag = captures
-                    .get(1)
-                    .map_or_else(String::new, |m| m.as_str().to_ascii_uppercase());
-                let number = captures.get(2).map_or("", |m| m.as_str());
-                self.originals
-                    .get(&format!("⟦{tag}_{number}⟧"))
+                let key = format!("{}_{}", captures[1].to_ascii_uppercase(), &captures[2]);
+                self.values
+                    .get(&key)
+                    .or_else(|| self.secrets.get(&key).filter(|_| secrets))
                     .cloned()
                     .unwrap_or_else(|| captures[0].to_owned())
             })
@@ -516,16 +603,93 @@ impl Redactor {
     #[must_use]
     pub fn counts(&self) -> BTreeMap<Kind, usize> {
         let mut counts = BTreeMap::new();
-        for (kind, _) in self.placeholders.keys() {
+        for (kind, _) in self.keys.keys() {
             *counts.entry(*kind).or_insert(0) += 1;
         }
         counts
     }
 }
 
+/// 把占位换成空格。逐个核对数字有没有丢之前先过一遍：占位里的序号不是原文的数字。
+#[must_use]
+pub fn without_placeholders(text: &str) -> String {
+    PLACEHOLDER.as_ref().map_or_else(
+        || String::from(text),
+        |pattern| pattern.replace_all(text, " ").into_owned(),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Call {
+    Redact {
+        #[serde(default)]
+        terms: Vec<Term>,
+        texts: Vec<String>,
+        #[serde(default)]
+        table: Option<Table>,
+    },
+    Restore {
+        texts: Vec<String>,
+        table: Table,
+        #[serde(default)]
+        secrets: bool,
+    },
+    WithoutPlaceholders {
+        texts: Vec<String>,
+    },
+}
+
+/// 一段 JSON 进、一段 JSON 出，供别的语言调用；规格第 6 节。
+#[must_use]
+pub fn call(request: &str) -> String {
+    let answer = match serde_json::from_str::<Call>(request) {
+        Ok(Call::Redact {
+            terms,
+            texts,
+            table,
+        }) => {
+            let mut redactor = match table {
+                Some(table) if table.v != TABLE_VERSION => {
+                    return serde_json::json!({ "error": "unsupported_table" }).to_string();
+                }
+                Some(table) => Redactor::resume(terms, table),
+                None => Redactor::new(terms),
+            };
+            let texts: Vec<String> = texts.iter().map(|text| redactor.redact(text)).collect();
+            serde_json::json!({ "texts": texts, "table": redactor.table() })
+        }
+        Ok(Call::Restore { table, .. }) if table.v != TABLE_VERSION => {
+            serde_json::json!({ "error": "unsupported_table" })
+        }
+        Ok(Call::Restore {
+            texts,
+            table,
+            secrets,
+        }) => {
+            let redactor = Redactor::resume([], table);
+            let texts: Vec<String> = texts
+                .iter()
+                .map(|text| redactor.put_back(text, secrets))
+                .collect();
+            serde_json::json!({ "texts": texts })
+        }
+        Ok(Call::WithoutPlaceholders { texts }) => {
+            let texts: Vec<String> = texts
+                .iter()
+                .map(|text| without_placeholders(text))
+                .collect();
+            serde_json::json!({ "texts": texts })
+        }
+        // 出错信息不带内容：里面可能有原文。
+        Err(_) => serde_json::json!({ "error": "bad_request" }),
+    };
+    answer.to_string()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{NAME_FINDERS, PATTERNS, PLACEHOLDER, SECRETS};
+    use super::{LITERAL, NAME_FINDERS, PATTERNS, PLACEHOLDER, SECRETS};
 
     /// 写坏一条规则不能悄悄变成「不抹」。
     #[test]
@@ -533,6 +697,6 @@ mod tests {
         for rules in [&NAME_FINDERS, &SECRETS, &PATTERNS] {
             assert!(rules.iter().all(|rule| rule.pattern.is_some()));
         }
-        assert!(PLACEHOLDER.is_some());
+        assert!(PLACEHOLDER.is_some() && LITERAL.is_some());
     }
 }

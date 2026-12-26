@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/gleanit-types",
     "crates/gleanit-redact",
+    "crates/gleanit-redact-c",
     "crates/gleanit-crypto",
     "crates/gleanit-spine",
     "crates/gleanit-ewave",
