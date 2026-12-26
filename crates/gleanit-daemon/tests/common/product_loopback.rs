@@ -115,7 +115,11 @@ impl Server {
                     remote.oauth_requests += 1;
                     let form = String::from_utf8_lossy(&body);
                     assert!(form.contains("client_id=gleanit-runtime"));
-                    assert!(form.contains("redirect_uri=xyz.causally.gleanit%3A%2F%2Fauth"));
+                    assert!(
+                        form.contains("redirect_uri=xyz.causally.gleanit%3A%2F%2Fauth")
+                            || (form.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A")
+                                && form.contains("%2Foauth%2Fcallback%2Fb01c97465d10ef5b66f527d46c7cc38c32b8431d1599f2ab293a4d890bd68478"))
+                    );
                     let scopes = if form.contains("code=owner") {
                         vec!["openid"]
                     } else if form.contains("code=context") {

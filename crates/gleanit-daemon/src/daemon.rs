@@ -2572,7 +2572,13 @@ impl DaemonHandle {
         self.background.clear();
         crate::network_account::shutdown_elapsed("periodic_workers_join", stage);
         let stage = std::time::Instant::now();
-        self.core.take();
+        if let Some(core) = self.core.take() {
+            core.product_desk.stop();
+            // 正在向产品发的那一个请求答完再收，最多等五秒。
+            while Arc::strong_count(&core) > 1 && stage.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         crate::network_account::shutdown_elapsed("core_sqlite_drop", stage);
         let stage = std::time::Instant::now();
         if let Some(lifetime) = self.lifetime.take() {

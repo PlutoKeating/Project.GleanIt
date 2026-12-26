@@ -95,6 +95,17 @@ pub(crate) struct Attempt {
 #[derive(Default)]
 pub(crate) struct Desk([Mutex<Attempt>; 2]);
 
+impl Desk {
+    /// 停机：正在等的那几条线看到编号没了就收手。
+    pub(crate) fn stop(&self) {
+        for attempt in &self.0 {
+            if let Ok(mut attempt) = attempt.lock() {
+                *attempt = Attempt::default();
+            }
+        }
+    }
+}
+
 fn denied(detail: &str) -> GleanItError {
     GleanItError::PermissionDenied {
         detail: String::from(detail),
@@ -418,12 +429,19 @@ impl SharedDaemonCore {
                 self.attempt(purpose, |attempt| *attempt = Attempt::default())?;
                 let view = self.product_connection(purpose, Command::Status)?;
                 if let Some(operation) = view.operation.filter(|_| view.cancellable) {
-                    self.product_connection(purpose, Command::Cancel { operation })?;
+                    self.patiently(|| {
+                        self.product_connection(
+                            purpose,
+                            Command::Cancel {
+                                operation: operation.clone(),
+                            },
+                        )
+                    })?;
                 }
             }
             ProductAct::Forget => {
                 self.attempt(purpose, |attempt| *attempt = Attempt::default())?;
-                self.product_connection(purpose, Command::Forget)?;
+                self.patiently(|| self.product_connection(purpose, Command::Forget))?;
             }
             ProductAct::Open => {}
         }
@@ -480,14 +498,16 @@ impl SharedDaemonCore {
         } else {
             None
         };
-        let view = self.product_connection(
-            purpose,
-            Command::Begin {
-                kind,
-                resource_scope: scope,
-                give_back: fresh && purpose == Purpose::Behavior,
-            },
-        )?;
+        let view = self.patiently(|| {
+            self.product_connection(
+                purpose,
+                Command::Begin {
+                    kind,
+                    resource_scope: scope.clone(),
+                    give_back: fresh && purpose == Purpose::Behavior,
+                },
+            )
+        })?;
         if view.state == "revoked" {
             return Ok(None);
         }

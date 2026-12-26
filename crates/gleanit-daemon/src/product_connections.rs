@@ -655,7 +655,7 @@ impl SharedDaemonCore {
         }
         let _operation_gate = self.product_operations[slot(purpose)]
             .try_lock()
-            .map_err(|_| denied("此 Product 连接正在处理授权，请等待当前操作结束"))?;
+            .map_err(|_| denied("这个连接正在处理别的操作，稍等再试"))?;
         match command {
             Command::Cancel {
                 operation: expected,
