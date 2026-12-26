@@ -81,7 +81,7 @@ describe.each(['workerd', 'node'] as const)('%s metadata contract', adapter => {
       const service = await launch(origin);
       try {
         const headers = await auth('missing-origin');
-        for (const init of [{ headers }, { method: 'POST', headers, body: JSON.stringify(enrollment('missing-origin', authority('https://gleanit.plutokeating.beer'))) }]) {
+        for (const init of [{ headers }, { method: 'POST', headers, body: JSON.stringify(enrollment('missing-origin', authority('https://gleanit.causally.xyz'))) }]) {
           const response = await service.call('/api/agents/default', init);
           expect(response.status).toBe(500);
           expect(await response.json()).toEqual({ detail: 'server misconfigured' });

@@ -19,7 +19,7 @@ import { SEED } from "./helpers/standing-keys";
 
 vi.mock("../../../spec/standing-keys.json", async () => ({ default: (await import("./helpers/standing-keys")).publishedKeys() }));
 
-const ORIGIN = "https://gleanit.plutokeating.beer";
+const ORIGIN = "https://gleanit.causally.xyz";
 const DAY = 86_400_000;
 const little = (hex: string) => hexToBytes(hex).reduceRight((n, byte) => (n << 8n) | BigInt(byte), 0n);
 
@@ -64,7 +64,7 @@ describe("评分", () => {
     opened = openMigratedD1();
     env = {
       DB: opened.d1, DEVICE_REGISTRY: registryFor(opened.sqlite, opened.d1, SEED), DEVICE_METADATA_ENABLED: "1",
-      CAUSALLY_ISSUER: fake.issuer, CAUSALLY_CLIENT_IDS: "gleanit-runtime", ALLOWED_HOSTS: "gleanit.plutokeating.beer",
+      CAUSALLY_ISSUER: fake.issuer, CAUSALLY_CLIENT_IDS: "gleanit-runtime", ALLOWED_HOSTS: "gleanit.causally.xyz",
       APP_ENV: "development",
     };
   });

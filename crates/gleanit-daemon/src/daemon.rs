@@ -93,7 +93,7 @@ fn model_not_configured_error() -> GleanItError {
              ① 在本机登录 Claude Code（终端运行 `claude`，再输入 /login）；\
              ② 在本机登录 Codex（终端运行 `codex login`）；\
              ③ 设置环境变量 GLEANIT_UPSTREAM_BEARER_TOKEN（自建兼容网关可填任意占位值），\
-             然后重启 `glit up`。说明：https://gleanit.plutokeating.beer/docs/install",
+             然后重启 `glit up`。说明：https://gleanit.causally.xyz/docs/install",
         ),
     }
 }

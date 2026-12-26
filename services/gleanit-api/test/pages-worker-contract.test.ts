@@ -8,7 +8,7 @@ import { createTestHarness, type TestHarness } from "wrangler";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("..", import.meta.url).href);
-const host = "gleanit.plutokeating.beer";
+const host = "gleanit.causally.xyz";
 const digest = (body: Uint8Array | string) => createHash("sha256").update(body).digest("hex");
 let sandbox = "";
 let harness: TestHarness;
