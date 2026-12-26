@@ -29,6 +29,10 @@ printf '@echo off\r\necho %%*>> "%%USERPROFILE%%\\calls.txt"\r\necho 2.1.4 (Clau
 for round in 首次安装 升级; do
   timeout 240 wine "$setup" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART || fail "$round 没有成功"
   shows '在运行' "$glit" status || fail "$round 之后后台程序没有运行"
+  daemons=$(pgrep -f 'GleanIt.App.*gleanitd\.exe' || true)
+  [ "$(wc -w <<<"$daemons")" = 1 ] || fail "$round 之后应当只有一个后台程序：$daemons"
+  [ "$daemons" != "${before:-}" ] || fail "升级之后还是旧的后台程序在跑"
+  before=$daemons
 done
 shows 'gleanitd.exe' reg query "$run_key" || fail "没有登记登录自启"
 shows 'GleanIt.App' reg query 'HKCU\Environment' /v Path || fail "PATH 里没有 glit"

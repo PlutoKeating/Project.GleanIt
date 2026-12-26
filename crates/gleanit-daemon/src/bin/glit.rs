@@ -1696,6 +1696,11 @@ fn run_install(args: &[String]) -> Result<()> {
         let daemon = daemon.ok_or_else(|| GleanItError::StorageError {
             detail: String::from("--register 需要 --daemon <gleanitd>"),
         })?;
+        // 旧版还开着时，新版拿不到锁，就会一直是旧版在跑：先请它退出。
+        run_down(&[
+            String::from("--home"),
+            glit_home.to_string_lossy().into_owned(),
+        ])?;
         #[cfg(windows)]
         {
             let name = String::from("GleanIt Daemon");

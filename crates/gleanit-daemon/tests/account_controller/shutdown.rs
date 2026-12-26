@@ -7,9 +7,11 @@ use std::{
 
 // Closing the endpoint sends close notices to connected peers and then stops the
 // transport driver. Allow that drain plus local cancellation/cleanup; this is
-// not a speed claim.
-const DAEMON_CLOSE_BOUND: Duration = Duration::from_secs(4);
-const HTTP_CANCEL_BOUND: Duration = Duration::from_secs(1);
+// not a speed claim. Both clocks start before the `glit down` process does, so on a
+// busy machine most of the time is process start-up. The request itself would only
+// give up after 20 seconds: a close well before that is a cancellation.
+const DAEMON_CLOSE_BOUND: Duration = Duration::from_secs(8);
+const HTTP_CANCEL_BOUND: Duration = Duration::from_secs(5);
 
 pub(super) fn assert_drained(fixture: &Fixture, home: &Home, held_http: bool) -> TestResult {
     // Observe an actual outgoing address probe from the data port before shutdown.
