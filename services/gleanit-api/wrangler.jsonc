@@ -14,5 +14,5 @@
     "ALLOWED_HOSTS": "gleanit.plutokeating.beer",
     "CORS_ORIGINS": "https://gleanit.plutokeating.beer"
   },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
 }

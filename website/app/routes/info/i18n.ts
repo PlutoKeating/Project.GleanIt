@@ -32,12 +32,12 @@ export const messages: Record<(typeof FOOTER_PAGES)[number]["path"], Record<Lang
     zh: { title: "隐私政策", lead: "GleanIt 是 PlutoKeating 个人维护的项目。浏览本站无需登录，也无需提交你的助手记忆。", sections: [
       { title: "浏览官网", text: "Cloudflare 接收提供网页和下载所需的网络请求，包括 IP 地址和请求路径。浏览器在本地保存你选择的主题，清除本站数据即可移除。" },
       { title: "在设备上使用", text: "人格和记忆保存在你的设备上。你接入的 AI 工具会收到获准使用的上下文。工具和模型服务商如何处理这些内容，取决于你的配置和对应服务的隐私政策。", href: "/docs/guide/trust" },
-      { title: "连接多台设备", text: "启用设备同步后，协调服务处理账号标识、设备登记和连接信息。地址发现服务可看到公网 IP 和端口。记忆正文通过端到端加密的设备直连传输，协调服务不存储正文。", href: "/docs/guide/devices" },
+      { title: "连接多台设备", text: "启用设备同步后，协调服务处理账号标识、设备登记和连接信息。地址发现服务可看到公网 IP 和端口。记忆正文通过端到端加密的设备直连传输，协调服务不存储正文，也不保留每次请求的调用日志；出错时只记错误本身，不记 IP。", href: "/docs/guide/devices" },
     ], further: "参阅[带走与恢复](/docs/guide/export)，了解如何导出自己的数据。" },
     en: { title: "Privacy Policy", lead: "GleanIt is a personal project maintained by PlutoKeating. Browsing this site requires no sign-in or access to your assistant's memories.", sections: [
       { title: "Visiting this site", text: "Cloudflare receives the requests needed to deliver pages and downloads, including your IP address and requested path. Your browser saves your theme locally. Clear site data to remove it." },
       { title: "Using GleanIt on your device", text: "Identity and memories stay on your devices. Connected AI tools receive the context you authorize. Your settings and the privacy policies of those tools and their model providers govern how they handle that context.", href: "/docs/guide/trust" },
-      { title: "Connecting devices", text: "When you enable sync, the coordination service processes account identifiers, device registrations and connection details. Address discovery services can see your public IP address and port. Memory content travels directly between devices with end-to-end encryption. The coordination service does not store that content.", href: "/docs/guide/devices" },
+      { title: "Connecting devices", text: "When you enable sync, the coordination service processes account identifiers, device registrations and connection details. Address discovery services can see your public IP address and port. Memory content travels directly between devices with end-to-end encryption. The coordination service does not store that content and keeps no per-request invocation logs. When something fails it records the error itself, not your IP address.", href: "/docs/guide/devices" },
     ], further: "See [Export and restore](/docs/guide/export) to learn how to take a copy of your data." },
   },
 };

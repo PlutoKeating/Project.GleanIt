@@ -25,5 +25,5 @@
     "CONTROL_ORIGIN": "https://gleanit.plutokeating.beer",
     "CAUSALLY_CLIENT_IDS": "gleanit-runtime,gleanit-web"
   },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
 }

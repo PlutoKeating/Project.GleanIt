@@ -121,7 +121,6 @@ describe("wrangler 配置", () => {
   it("wrangler.jsonc 与 ADR-019 的 GleanIt 边界一致", () => {
     const config = readFileSync(fileURLToPath(new URL("../wrangler.jsonc", import.meta.url)), "utf8");
     expect(config).toMatch(/"compatibility_date":\s*"2026-11-01"/);
-    expect(config).toMatch(/"observability":\s*\{\s*"enabled":\s*true\s*\}/);
     expect(config).toMatch(/"APP_ENV":\s*"production"/);
     expect(config).toMatch(/"ALLOWED_HOSTS":\s*"gleanit\.plutokeating\.beer"/);
     expect(config).toMatch(/"CORS_ORIGINS":\s*"https:\/\/gleanit\.plutokeating\.beer"/);
@@ -129,6 +128,13 @@ describe("wrangler 配置", () => {
     expect(config).toMatch(/"preview_urls":\s*false/);
     expect(config).toMatch(/"DEVICE_METADATA_ENABLED":\s*"0"/);
     expect(config).not.toMatch(/"(?:d1_databases|durable_objects|migrations)"\s*:/);
+  });
+
+  it("三份配置都不留调用日志：调用日志里有请求者的 IP", () => {
+    for (const name of ["wrangler.jsonc", "wrangler.production.jsonc", "wrangler.devices.example.jsonc"]) {
+      const config = readFileSync(fileURLToPath(new URL(`../${name}`, import.meta.url)), "utf8");
+      expect(config, name).toMatch(/"observability":\s*\{[^}]*"logs":\s*\{[^}]*"invocation_logs":\s*false/);
+    }
   });
 
   it("test_route_matrix_covers_bare_query_and_trailing_slash", () => {
