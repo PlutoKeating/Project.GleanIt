@@ -27,6 +27,7 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 controls
+                YourProducts(palette: palette, ready: !busy)
                 BeforeSending(palette: palette, ready: !busy)
             }
             .padding(32)

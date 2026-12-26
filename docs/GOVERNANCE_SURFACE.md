@@ -88,6 +88,7 @@
 | `sea_devices` | 无 | `DevicesView` |
 | `sea_audit` | `{cursor?, limit?}` | `{items: AuditItem[], next_cursor: string \| null}` |
 | `sea_private_terms` | 无 | `{terms: string[]}` |
+| `sea_products` | 无 | `ProductsView` |
 | `sea_sent` | 无 | `{hide: boolean, last: {at_ms, hidden, text} \| null}`：回想前抹不抹，和上次送出去的样子 |
 
 `state` 取 `active`（默认）、`muted`、`expired`、`all`。「我」页两栏的每一条都是往事，所以 `sea_memory` 与三个写方法对它们同样适用。`limit` 默认 50，上限 200。
@@ -102,6 +103,7 @@
 | `sea_entry_add` | `{about: "user" \| "us" \| "world", text}` | `{id, audit_seq}` |
 | `sea_self_write` | `{about}` | `SeaSelf` |
 | `sea_host_access_set` | `{host, category?, allowed}` | `{hosts: HostView[]}` |
+| `sea_product_act` | `{product: "jellit" \| "sayit", act}` | `ProductsView` |
 | `sea_private_term_set` | `{text, keep}` | `{terms: string[]}` |
 | `sea_sent_hide_set` | `{hide}` | 同 `sea_sent` |
 | `sea_focus_set` | `{self_weight}` | `SeaUs` |
@@ -109,6 +111,8 @@
 | `sea_device_revoke` | `{device_id, passphrase}` | `DevicesView` |
 
 `sea_host_access_set` 不给 `category` 表示看过了、就这样。`sea_private_term_set` 的 `keep` 为假是去掉这个词。
+
+`ProductsView` 是 `{products: ProductRow[], open: string | null}`。每款产品一行：状态、一句说明、要核对的六位数、上一步没成的原因，以及此刻能按的按钮，都由后台程序写好，网页与各个桌面端照着画。`act` 取按钮上写的那个：`connect`、`renew`、`link`、`same`、`different`、`pause`、`resume`、`disconnect`、`cancel`、`forget`。`open` 不为空时，界面在浏览器里打开它：这是后台程序在本机开的一次性地址，用户在账号服务上同意之后回到这里，授权码和令牌都不经过界面。`waiting` 为真时隔两秒再读一次。`sea_product_act` 的答复以 `sea_products` 为 `kind`。
 
 写方法都由你在管理页上亲手触发，按你本人的意思处理。无参方法的请求体可以不带 `params`。
 

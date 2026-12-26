@@ -1258,10 +1258,13 @@ impl SharedDaemonCore {
                 connected: true,
                 checks: Vec::new(),
                 access: crate::access::access_of(home, &host),
-                giving: (host == crate::product_giving::SAYIT)
-                    .then(|| self.sayit_giving().ok())
-                    .flatten()
-                    .filter(|giving| giving.allowed),
+                giving: match host.as_str() {
+                    "sayit" => Some(crate::product_connections::Purpose::GleanItStructure),
+                    "jellit" => Some(crate::product_connections::Purpose::Behavior),
+                    _ => None,
+                }
+                .and_then(|purpose| self.product_giving(purpose).ok())
+                .filter(|giving| giving.allowed),
                 host,
             }
         }));

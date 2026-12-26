@@ -27,14 +27,13 @@ use crate::daemon::{
     DaemonMutableState, SharedDaemonCore, commit_graph_snapshot, now_unix_ms,
     write_private_file_atomic,
 };
-use crate::product_connections::{SayItBinding, SayItContext};
-use crate::product_giving::SAYIT;
+use crate::product_connections::{ProductBinding, SayItContext};
 use crate::sayit_memory::SayItMemories;
 
 const STATE_FILE: &str = "sayit/connection.json";
 const PAGE: u32 = 200;
 /// 构造 `SourceDependency` 时用的产品名；与 SayIt 来源标记一致。
-const SAYIT_PRODUCT: &str = "sayit";
+const SAYIT: &str = "sayit";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SayItProjectionState {
@@ -90,7 +89,7 @@ mod projections_serde {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SayItConnection {
-    binding: SayItBinding,
+    binding: ProductBinding,
     /// Last completely consumed target and scope; never selects a vault generation.
     connection_id: String,
     resource_scope: ResourceScope,
@@ -298,34 +297,6 @@ fn protocol_error(detail: impl Into<String>) -> GleanItError {
 }
 
 impl SharedDaemonCore {
-    /// Every HTTP request is outside the daemon state lock, with a pin/record
-    /// fence before sending and after receiving. Authorization failures persist
-    /// only against the still-current generation.
-    pub(crate) fn sayit_request<T>(
-        &self,
-        context: &SayItContext,
-        rt: &tokio::runtime::Runtime,
-        request: impl std::future::Future<Output = Result<T>>,
-    ) -> Result<T> {
-        {
-            let mut guard = self
-                .state
-                .lock()
-                .map_err(|_| protocol_error("状态锁中毒"))?;
-            self.sayit_fence(&mut guard, context)?;
-        }
-        let result = rt.block_on(request);
-        let mut guard = self
-            .state
-            .lock()
-            .map_err(|_| protocol_error("状态锁中毒"))?;
-        self.sayit_fence(&mut guard, context)?;
-        if matches!(result, Err(GleanItError::CredentialRejected { .. })) {
-            self.sayit_rejected(&mut guard, context)?;
-        }
-        result
-    }
-
     /// 拉一次：取到目标 head 为止，逐条合进海里，图与连接都落盘之后再上报游标。
     pub(crate) fn pull_sayit(&self) -> Result<SayItPullReport> {
         let _connection_gate =
@@ -352,6 +323,13 @@ impl SharedDaemonCore {
         let Some(context) = context else {
             return Ok(SayItPullReport::default());
         };
+        if crate::product_desk::paused(&home, crate::product_connections::Purpose::GleanItStructure)
+        {
+            return Ok(SayItPullReport {
+                connected: true,
+                ..SayItPullReport::default()
+            });
+        }
         let loaded = load(&home)?;
         let no_progress = loaded.is_none();
         let mut state = loaded.unwrap_or_else(|| SayItConnection {
@@ -372,7 +350,7 @@ impl SharedDaemonCore {
             connected: true,
             ..SayItPullReport::default()
         };
-        let me = self.sayit_request(&context, &rt, client.me())?;
+        let me = self.product_request(&context, &rt, client.me())?;
         context.check_me(&me)?;
         let mut target_head = me.head_rev;
         // fresh 连接或远端 head 落后于本地游标时从零重建，
@@ -383,7 +361,7 @@ impl SharedDaemonCore {
                 .state
                 .lock()
                 .map_err(|_| protocol_error("状态锁中毒"))?;
-            self.sayit_fence(&mut guard, &context)?;
+            self.product_fence(&mut guard, &context)?;
             // Graph commit precedes progress commit. An interrupted pull can leave
             // a real graph source absent from connection.json. Use the existing
             // persisted graph provenance contract so a later fresh scope rebuild
@@ -437,7 +415,7 @@ impl SharedDaemonCore {
         loop {
             // Preserve the explicit 410 variant while the outer Result carries
             // CredentialRejected through the same persistent rejection path.
-            let page = match self.sayit_request(&context, &rt, async {
+            let page = match self.product_request(&context, &rt, async {
                 match client.changes(after, PAGE).await {
                     Err(SayItReadError::Other(error)) => Err(error),
                     result => Ok(result),
@@ -501,7 +479,7 @@ impl SharedDaemonCore {
                 }
                 let previous = old_projections.get(key);
                 let dependency = SourceDependency {
-                    product: String::from(SAYIT_PRODUCT),
+                    product: String::from(SAYIT),
                     account_hash: Some(key.user_hash.clone()),
                     object_id: key.session_id.clone(),
                     // A complete authorized view omits this source; it does not
@@ -512,7 +490,7 @@ impl SharedDaemonCore {
                 let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
                     detail: String::from("后台程序状态锁中毒"),
                 })?;
-                self.sayit_fence(&mut guard, &context)?;
+                self.product_fence(&mut guard, &context)?;
                 let outcome = guard.erase_source_projection(
                     &home,
                     &dependency,
@@ -532,7 +510,7 @@ impl SharedDaemonCore {
             let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
                 detail: String::from("后台程序状态锁中毒"),
             })?;
-            self.sayit_fence(&mut guard, &context)?;
+            self.product_fence(&mut guard, &context)?;
             let existing: BTreeSet<String> = guard
                 .conscience
                 .memories
@@ -552,18 +530,18 @@ impl SharedDaemonCore {
                 .state
                 .lock()
                 .map_err(|_| protocol_error("状态锁中毒"))?;
-            self.sayit_fence(&mut guard, &context)?;
+            self.product_fence(&mut guard, &context)?;
             memories.save(&home)?;
-            self.sayit_refused(refused)?;
+            self.product_refused(SAYIT, refused)?;
             save(&home, &state)?;
         }
         // 图和连接文件都已成功落盘，才上报远端游标；失败留给下一次拉取重试。
-        self.sayit_request(
+        self.product_request(
             &context,
             &rt,
             client.put_cursor(&context.consumer_id, state.cursor),
         )?;
-        self.give_back_to_sayit(&context, &rt, &client)?;
+        self.give_back(&context, &rt, client.product())?;
         report.cursor = state.cursor;
         report.rebuilt = rebuilt;
         Ok(report)
@@ -612,7 +590,7 @@ impl SharedDaemonCore {
             SayItChange::Deleted { rev, .. } => {
                 let previous = staged_projections.get(key).cloned();
                 let dependency = SourceDependency {
-                    product: String::from(SAYIT_PRODUCT),
+                    product: String::from(SAYIT),
                     account_hash: Some(key.user_hash.clone()),
                     object_id: key.session_id.clone(),
                     revision: *rev,
@@ -623,7 +601,7 @@ impl SharedDaemonCore {
                 let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
                     detail: String::from("后台程序状态锁中毒"),
                 })?;
-                self.sayit_fence(&mut guard, context)?;
+                self.product_fence(&mut guard, context)?;
                 let outcome = guard.erase_source_projection(
                     home,
                     &dependency,
@@ -658,7 +636,7 @@ impl SharedDaemonCore {
         let mut after = after_rev;
         let mut latest: Option<SayItChange> = None;
         loop {
-            let page = self.sayit_request(context, rt, async {
+            let page = self.product_request(context, rt, async {
                 client.changes(after, PAGE).await.map_err(Into::into)
             })?;
             for change in page.changes {
@@ -715,7 +693,7 @@ impl SharedDaemonCore {
             let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
                 detail: String::from("后台程序状态锁中毒"),
             })?;
-            self.sayit_fence(&mut guard, binding)?;
+            self.product_fence(&mut guard, binding)?;
             if let Some(tombstone) = guard.graph.sayit_tombstone(key)
                 && tombstone.blocks_revision(rev)
             {
@@ -726,7 +704,7 @@ impl SharedDaemonCore {
             }
         }
 
-        let bytes = match self.sayit_request(binding, rt, async {
+        let bytes = match self.product_request(binding, rt, async {
             match client.snapshot(snapshot_sha256).await {
                 Err(SayItReadError::Other(error)) => Err(error),
                 result => Ok(result),
@@ -785,7 +763,7 @@ impl SharedDaemonCore {
         let mut guard = self.state.lock().map_err(|_| GleanItError::StorageError {
             detail: String::from("后台程序状态锁中毒"),
         })?;
-        self.sayit_fence(&mut guard, binding)?;
+        self.product_fence(&mut guard, binding)?;
         let DaemonMutableState {
             ref mut persisted,
             ref mut graph,

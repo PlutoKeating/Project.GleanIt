@@ -5,8 +5,8 @@
 `Zeroizing` Product token。典型用途是超时后保留同一操作，向目标取回同一 generation 的结果。
 
 管理入口已经接到 CLI → master IPC → 独立 owner/业务 PKCE → 目标 HTTP → 本设备 vault。
-SayIt Product 数据 pull 已接 CLI、现有后台调度与 master IPC。
-正式版只发布读取：交回与 JellIt 的新连接在代码里都有，由 `EVERYTHING_OPEN` 关着，对端开放以后再打开。
+SayIt 与 JellIt 的数据 pull 都已接 CLI、现有后台调度与 master IPC。
+正式版开放 SayIt 的读取与 JellIt 的读取加交付；交回 SayIt、向 JellIt 写反馈由 `EVERYTHING_OPEN` 关着，对端开放以后再打开。
 
 ```sh
 glit sayit connect --projects project-a,project-b # 或显式 --all-projects
@@ -15,14 +15,23 @@ glit sayit pull                             # 可选 --home DIR，只输出安�
 glit sayit reauthorize
 glit sayit disconnect                       # 加 --local 只清掉这台机器上的，不联系 SayIt
 glit sayit cancel                           # 取消没有在 SayIt 那边建成的新连接
-glit jellit status --purpose behavior        # 以前建立的可以查看、断开；还不能新建
-glit jellit disconnect --purpose behavior
+glit jellit connect                          # 读做成了什么，也把他记得的交过去
+glit jellit link                             # 核对六位数
+glit jellit status | giving | pull | reauthorize | disconnect | cancel
 ```
 
 后台程序 必须已经运行，当前 Agent/root 必须有唯一已确认 owner pin。命令不接收 Agent 切换参数、
 token 或 callback 参数。CLI 打开系统浏览器并从隐藏输入接收准确 callback；无浏览器则明确阻塞。
 交给平台启动器的 URL 只有一次性 loopback 地址；含 PKCE state 的授权 URL 经内存 redirect 发送，
 不进入 argv、stdout/stderr 或文件。没有安装系统 URI handler，授权者需要能取得该准确原生 callback。
+
+## 在界面上接
+
+管理页与桌面端的「工具」用 `sea_products` 与 `sea_product_act`（见[管理面](../GOVERNANCE_SURFACE.md)）走同一条路，由后台程序自己接回调：
+每次在 `127.0.0.1` 的随机端口上开一个一次性入口，先后送浏览器去所有者确认与产品用途两张授权单，各用新的 state 与 PKCE；
+回调用登录已登记的回环地址，端口之外逐字相同，十分钟没有同意就作废。界面只拿到入口地址，授权码与令牌留在后台程序里。
+
+「停用」只在这台机器上记一个标记：连接还在，后台不去读也不去送，恢复时马上读一次。断开与清掉连接时标记一起清掉。
 
 ## 本机管理状态
 
@@ -85,7 +94,7 @@ token 或 callback 参数。CLI 打开系统浏览器并从隐藏输入接收准
   `scopes:["sayit.cursor.write","sayit.records.read"]`，同意交回时 `purpose:"gleanit_structure_context"`、
   `scopes:["sayit.context.write","sayit.cursor.write","sayit.records.read"]`；另有 `agent_id`、`resource_scope:{project_ids:null|string[]}`。
   显式项目必须已按 ASCII 排序、唯一、1..=50 项；ID 使用目标的安全字符集。不会把省略字段当作 all-projects。
-- JellIt create 仅有 `schema_version,purpose,scopes`。`behavior` 仅 `jellit.behavior.read`；
+- JellIt create 仅有 `schema_version,purpose,scopes`。`behavior_context` 为 `jellit.behavior.read` 加 `jellit.context.write`；
   `feedback` 仅 `jellit.feedback.write`，各自独立创建；不能请求 handoff。
 - `ConnectionId` 为 1..=128 字节、首字符字母或数字、其余字母/数字/短横线/下划线。
   dot、百分号、斜杠、反斜杠、query/fragment 均不可进入路径。
@@ -95,7 +104,7 @@ token 或 callback 参数。CLI 打开系统浏览器并从隐藏输入接收准
 ## 预期上下文与返回值
 
 1. `Contract::sayit` 需要调用方已认证的 subject、Agent 和项目范围；只保留带域分隔的 subject SHA-256。
-   不从未验签 JWT 获取 subject。`Contract::jellit` 只允许 behavior / feedback。
+   不从未验签 JWT 获取 subject。`Contract::jellit` 只允许 behavior / behavior_context / feedback。
 2. create 预期 generation 1，首次 ID 由目标生成，响应必须为规范 UUID。之后的 rotate/revoke
    由 `ExistingConnection` 指定权威合同、ID 与当前 generation；可从调用方持久化记录重建。
    rotate 只接受前一代 +1，拒绝跳代、回退、0 或超出 JS safe integer 的预期代次。
@@ -202,11 +211,11 @@ cargo test -p gleanit-fabric --features product-test-support --test sayit_read_c
   `spec/vectors/product_envelope_v1.json`。
 - 变更流的 `rev` 逐条递增、不超过这一页的 `next`，否则整页不收。编号可以跳：范围外的变更不会出现。
 - 某个接口答 `403 product_operation_forbidden` 表示它还没开放，不影响拉取，也不算授权失效。
-- 交回（`product_giving.rs`，正式版关着）按读者配对的协议做：先只亮出承诺，用户在两边核对同一个六位数，才钉住库公钥；
+- 交付（`product_giving.rs`，正式版只对 JellIt 开）按读者配对的协议做：先只亮出承诺，用户在两边核对同一个六位数，才钉住库公钥；
   之后每次写之前核对代次，跟着作证换代，对不上就停写并落盘。断开时先送一份空清单，再删读者钥匙、口信秘密与库公钥，重新接要全部重来。
   挑哪几类由工具页的开关定，不含静音的、凭据、证件号、银行卡号。
 
 CLI `glit sayit pull [--home DIR]` 只向选定的已运行 后台程序 发送 SayItPull，不接收 token、origin 或项目参数。
 成功输出 connected/added/updated/erased/cursor/rebuilt/needs_confirmation 计数摘要；错误映射 IPC code，
 非零退出且不打印成功摘要。真实 glit 子进程测试覆盖显式 --home 优先于隔离环境、无 --home 使用环境、
-实际 graph/cursor/ack、四类接口的 401/403、needs_reauth 零追加请求、非法参数与 JellIt pull 零请求。
+实际 graph/cursor/ack、四类接口的 401/403、needs_reauth 零追加请求、非法参数零请求。

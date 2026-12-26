@@ -15,6 +15,11 @@ public sealed class LocalDaemonTests
         Assert.Equal(!before.Hide, (await daemon.SetHideAsync(!before.Hide)).Hide);
         Assert.Equal(before, await daemon.SetHideAsync(before.Hide));
 
+        var products = await daemon.ProductsAsync();
+        Assert.Equal(["jellit", "sayit"], products.Products.Select(row => row.Product));
+        Assert.Equal(products.Products, (await daemon.ProductsAsync()).Products);
+        await Assert.ThrowsAsync<LocalDaemonException>(() => daemon.ProductActAsync("tasteit", "link"));
+
         const string word = "合成代号乙";
         Assert.Contains(word, await daemon.SetPrivateTermAsync(word, keep: true));
         Assert.Contains(word, await daemon.PrivateTermsAsync());

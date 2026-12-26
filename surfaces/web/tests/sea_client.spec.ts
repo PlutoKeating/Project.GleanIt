@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { DaemonUnreachable, SeaClient, SeaError } from "../src/api/client.js";
-import { SEA_READ_METHODS, SEA_WRITE_METHODS } from "../src/api/types.js";
+import { ANSWERED_AS, DaemonUnreachable, SeaClient, SeaError } from "../src/api/client.js";
+import { SEA_READ_METHODS, SEA_WRITE_METHODS, type SeaMethod } from "../src/api/types.js";
 import { FakeApi, fullFixture, NOW, PASSPHRASE } from "./fake_api.js";
 
 const ORIGIN = "http://127.0.0.1:4317";
@@ -80,6 +80,13 @@ const PLAN: Step[] = [
     params: { limit: 20 },
     call: (client) => client.audit({ limit: 20 }),
     reply: (api) => api.audit({ limit: 20 }),
+  },
+  { method: "sea_products", call: (client) => client.products(), reply: (api) => api.products() },
+  {
+    method: "sea_product_act",
+    params: { product: "jellit", act: "connect" },
+    call: (client) => client.productAct("jellit", "connect"),
+    reply: (api) => api.productAct("jellit", "connect"),
   },
   { method: "sea_standing", params: { refresh: false }, call: (client) => client.standing(false), reply: (api) => api.standing(false) },
   {
@@ -165,10 +172,10 @@ const PLAN: Step[] = [
 ];
 
 describe("类型化客户端：每个方法的请求体与答复", () => {
-  it("契约恰好是十三个读方法和十三个写方法", () => {
-    expect(SEA_READ_METHODS).toHaveLength(13);
-    expect(SEA_WRITE_METHODS).toHaveLength(13);
-    expect(new Set([...SEA_READ_METHODS, ...SEA_WRITE_METHODS]).size).toBe(26);
+  it("契约恰好是十四个读方法和十四个写方法", () => {
+    expect(SEA_READ_METHODS).toHaveLength(14);
+    expect(SEA_WRITE_METHODS).toHaveLength(14);
+    expect(new Set([...SEA_READ_METHODS, ...SEA_WRITE_METHODS]).size).toBe(28);
   });
 
   it("每个方法都发出契约里的 method 与 params，并把 data 解码成类型化的结果", async () => {
@@ -180,7 +187,7 @@ describe("类型化客户端：每个方法的请求体与答复", () => {
     for (const step of PLAN) {
       replies.set(step.method, await step.reply(new FakeApi(fullFixture())));
     }
-    const net = scripted((body) => ok(body.method, replies.get(body.method)));
+    const net = scripted((body) => ok(ANSWERED_AS[body.method as SeaMethod] ?? body.method, replies.get(body.method)));
 
     const client = new SeaClient({ fetcher: net.fetcher, origin: ORIGIN });
     for (const step of PLAN) {
@@ -189,7 +196,7 @@ describe("类型化客户端：每个方法的请求体与答复", () => {
     }
 
     const sent = net.rpc();
-    expect(sent).toHaveLength(26);
+    expect(sent).toHaveLength(28);
     sent.forEach((request, index) => {
       const step = PLAN[index];
       expect(request.method).toBe("POST");

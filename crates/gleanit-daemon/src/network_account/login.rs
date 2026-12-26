@@ -199,7 +199,7 @@ fn check_pending(client: &IpcClient, deadline: Instant, next: &mut Instant) -> R
     *next = Instant::now() + Duration::from_millis(500);
     Ok(())
 }
-fn request(
+pub(crate) fn request(
     stream: &mut TcpStream,
     host: &str,
     deadline: Instant,

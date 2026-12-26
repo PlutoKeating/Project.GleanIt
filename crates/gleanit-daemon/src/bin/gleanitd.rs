@@ -114,6 +114,18 @@ fn parse_args(args: Vec<String>) -> Result<DaemonCli> {
     let glit_home = resolve_gleanit_home(home);
     let mut cfg = DaemonConfig::new(glit_home);
     cfg.desktop_notifications = std::env::var("GLEANIT_NOTIFY").map_or(true, |v| v != "0");
+    // 只在本机联调用的构建里有：登录与两款产品都换成这个回环地址。
+    #[cfg(feature = "product-test-support")]
+    if let Ok(origin) = std::env::var("GLEANIT_PRODUCT_TEST_ORIGIN") {
+        cfg.product_test_origin =
+            Some(
+                origin
+                    .parse::<SocketAddr>()
+                    .map_err(|e| GleanItError::StorageError {
+                        detail: format!("非法 GLEANIT_PRODUCT_TEST_ORIGIN: {e}"),
+                    })?,
+            );
+    }
     if let Some(ia) = ipc_addr {
         cfg.ipc_bind_addr = ia;
     }

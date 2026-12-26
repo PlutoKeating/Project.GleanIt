@@ -66,7 +66,7 @@ public struct LocalDaemon: Sendable {
     private struct Reply<T: Decodable>: Decodable { let data: T }
     private struct Refusal: Decodable { let code, detail: String }
 
-    private func call<T: Decodable>(_ method: String, _ params: [String: Any]? = nil) async throws -> T {
+    func call<T: Decodable>(_ method: String, _ params: [String: Any]? = nil) async throws -> T {
         let run = home.appendingPathComponent("run", isDirectory: true)
         guard
             let raw = try? Data(contentsOf: run.appendingPathComponent("daemon.json")),

@@ -1,6 +1,6 @@
 // 工具：每个工具先是六个开关（它看得到哪几类、能不能记），再是四格检查——送核心、送往事、收新事、压缩后不丢。
 // 状态都写成字：通的说一句现状，不通的说下一步怎么做。
-import type { AccessCategory, Giving, HostCheck, HostCheckKey, HostView, HostsView as HostsPayload, StandingView } from "../api/types.js";
+import type { AccessCategory, Giving, HostCheck, HostCheckKey, HostView, HostsView as HostsPayload, ProductAct, ProductRow, ProductsView, StandingView } from "../api/types.js";
 import { viewInfo } from "../shell/routes.js";
 import { byData, cls, h, redraw, uniqueId, type Child } from "../ui/dom.js";
 import { command, stateWord } from "../ui/marks.js";
@@ -35,29 +35,42 @@ const WRITE: { key: AccessCategory; label: string } = { key: "write", label: "�
 /** 交回给产品的只有这几类：产品自己的内容不必绕一圈送回去，它也不往这里写。 */
 const GIVEN = SEEN.filter(({ key }) => key !== "products");
 
+type Page = HostsPayload & ProductsView & { standing: StandingView };
+
+/** 按了就要去浏览器里同意的几个。 */
+const CONSENTS: readonly ProductAct[] = ["connect", "renew", "disconnect"];
+const POLL_MS = 2_000;
+
 interface Picked {
   host: string;
   key: HostCheckKey;
 }
 
-export class HostsView extends BaseView<HostsPayload & { standing: StandingView }> {
+export class HostsView extends BaseView<Page> {
   #picked: Picked | null = null;
   #failure: { host: string; text: string } | null = null;
   #draft: RatingDraft | null = null;
   #refreshProblem: string | null = null;
+  #productProblem: { product: string; text: string } | null = null;
+  #poll: ReturnType<typeof setTimeout> | null = null;
 
   constructor(ctx: ViewContext) {
     super(ctx, viewInfo("hosts"));
   }
 
-  protected async fetch(): Promise<HostsPayload & { standing: StandingView }> {
-    const [hosts, standing] = await Promise.all([this.ctx.api.hosts(), this.ctx.api.standing(false)]);
-    return { ...hosts, standing };
+  protected async fetch(): Promise<Page> {
+    const [hosts, products, standing] = await Promise.all([
+      this.ctx.api.hosts(),
+      this.ctx.api.products(),
+      this.ctx.api.standing(false),
+    ]);
+    return { ...hosts, ...products, standing };
   }
 
   protected render(): void {
     const data = this.data;
     if (!data) return;
+    this.#watch(data);
     if (data.hosts.length === 0) {
       this.setState(stateWord("amber", "还没有接上"));
       this.#picked = null;
@@ -75,6 +88,7 @@ export class HostsView extends BaseView<HostsPayload & { standing: StandingView 
           ],
           command: { label: "在终端接上这台机器的编程工具：", text: "glit connect" },
         }),
+        this.#products(data.products),
       ]);
       this.defaultProvenance();
       return;
@@ -89,6 +103,7 @@ export class HostsView extends BaseView<HostsPayload & { standing: StandingView 
       failing === 0 ? stateWord("ice", "每一步都通") : stateWord("amber", `${failing} 步不通`),
     );
     redraw(this.body, [
+      this.#products(data.products),
       ...data.hosts.map((host) => this.#host(host, data.standing)),
       this.#ratings(data.standing),
       h(
@@ -176,6 +191,114 @@ export class HostsView extends BaseView<HostsPayload & { standing: StandingView 
             agent,
           ),
     );
+  }
+
+  /** 从你的产品接：每款一行，点一下就去浏览器里同意，回来在这里核对。 */
+  #products(rows: ProductRow[]): HTMLElement {
+    return h(
+      "section",
+      { class: "gleanit-rail-group", "aria-labelledby": "sea-hosts-products", "data-role": "products" },
+      h(
+        "div",
+        { class: "gleanit-rail-head" },
+        h("h2", { class: "gleanit-rail-title", id: "sea-hosts-products" }, "接你的产品"),
+      ),
+      h("div", { class: "gleanit-rail is-grid" }, ...rows.map((row) => this.#product(row))),
+    );
+  }
+
+  #product(row: ProductRow): HTMLElement {
+    const problem = this.#productProblem?.product === row.product ? this.#productProblem.text : row.problem;
+    const tone = row.connected ? "ice" : row.state === "没接" ? "neutral" : "amber";
+    return h(
+      "div",
+      { class: "gleanit-cell", "data-product": row.product, "data-connected": String(row.connected) },
+      h(
+        "div",
+        { class: "gleanit-cell-head" },
+        h("h3", { class: "gleanit-cell-title" }, row.name),
+        stateWord(tone, row.state),
+      ),
+      h("p", { "data-role": "product-note" }, row.note),
+      row.code === null
+        ? null
+        : h(
+            "output",
+            { class: "gleanit-title", dir: "ltr", "data-role": "product-code" },
+            row.code.replace(/(\d{3})(?=\d)/u, "$1 "),
+          ),
+      problem === null ? null : h("p", { class: "gleanit-field-hint is-amber", "data-role": "product-problem" }, problem),
+      h(
+        "div",
+        { class: "gleanit-actions" },
+        ...row.buttons.map(({ act, label, url }) =>
+          act === "open"
+            ? h("a", { class: "gleanit-btn-text", href: url ?? "", target: "_blank", rel: "noopener", "data-act": act }, label)
+            : this.ctx.guard(
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    class: "gleanit-btn-outline is-compact",
+                    "data-act": act,
+                    "data-focus-key": `product:${row.product}:${act}`,
+                    onclick: () => void this.#act(row, act),
+                  },
+                  label,
+                ),
+              ),
+        ),
+      ),
+    );
+  }
+
+  async #act(row: ProductRow, act: ProductAct): Promise<void> {
+    // 先在点的当下开好一页，再填地址：等答复回来才开，浏览器会当成弹窗拦下。
+    const tab = CONSENTS.includes(act) ? window.open("", "_blank") : null;
+    if (tab) tab.opener = null;
+    try {
+      const view = await this.ctx.api.productAct(row.product, act);
+      if (view.open !== null && tab) tab.location.href = view.open;
+      else tab?.close();
+      this.#productProblem = null;
+      this.#take(view);
+      const now = view.products.find((item) => item.product === row.product);
+      if (now) this.ctx.say(`${now.name}：${now.state}。${now.note}`);
+    } catch (error) {
+      tab?.close();
+      this.#productProblem = { product: row.product, text: describeError(error) };
+      this.ctx.alert(this.#productProblem.text);
+      this.render();
+    }
+  }
+
+  #take(view: ProductsView): void {
+    if (!this.data) return;
+    this.data = { ...this.data, ...view };
+    this.render();
+  }
+
+  /** 在等你同意、等你核对的时候，隔两秒看一次；离开这一页就停。 */
+  #watch(data: Page): void {
+    if (this.#poll !== null) clearTimeout(this.#poll);
+    this.#poll = null;
+    if (!data.products.some((row) => row.waiting)) return;
+    this.#poll = setTimeout(() => {
+      this.#poll = null;
+      if (!this.element.isConnected) return;
+      const before = JSON.stringify(this.data?.products);
+      this.ctx.api.products().then(
+        (view) => {
+          if (!this.data) return;
+          if (JSON.stringify(view.products) === before) this.#watch(this.data);
+          else if (view.products.some((row) => row.waiting)) this.#take(view);
+          else this.reload();
+        },
+        () => {
+          if (this.data) this.#watch(this.data);
+        },
+      );
+    }, POLL_MS);
   }
 
   /** 评分只在点的时候去取。 */
@@ -273,9 +396,7 @@ export class HostsView extends BaseView<HostsPayload & { standing: StandingView 
             "p",
             { class: "gleanit-sentence", "data-role": "giving-pair" },
             stateWord("amber", giving.stopped ? `${name} 换过钥匙，要重新接一下` : "还差一步"),
-            "核对过六位数才开始送：在终端运行 ",
-            h("code", null, "glit sayit link"),
-            "。",
+            "核对过六位数才开始送，在上面点「核对六位数」。",
           ),
       giving.paused ? h("p", null, `你在 ${name} 里停用了，现在什么都不送。`) : null,
       h(

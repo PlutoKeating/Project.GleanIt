@@ -333,9 +333,43 @@ export interface AgentStanding {
   } | null;
 }
 
+export type ProductAct =
+  | "connect"
+  | "renew"
+  | "link"
+  | "same"
+  | "different"
+  | "pause"
+  | "resume"
+  | "disconnect"
+  | "cancel"
+  | "forget"
+  | "open";
+
+/** 能接的一款产品。现状和按钮都由后台程序写好，照着画。 */
+export interface ProductRow {
+  product: string;
+  name: string;
+  state: string;
+  connected: boolean;
+  note: string;
+  /** 要核对的六位数。 */
+  code: string | null;
+  problem: string | null;
+  buttons: { act: ProductAct; label: string; url: string | null }[];
+  /** 在等：隔两秒再问一次。 */
+  waiting: boolean;
+}
+
+export interface ProductsView {
+  products: ProductRow[];
+  /** 刚按下的按钮要在浏览器里打开的地址。 */
+  open: string | null;
+}
+
 export type EntryAbout = "user" | "us" | "world";
 
-/** 十三个读，其余是写。`params: null` 表示这个方法没有参数，请求体不带 `params`。 */
+/** 十四个读，其余是写。`params: null` 表示这个方法没有参数，请求体不带 `params`。 */
 export interface SeaMethods {
   sea_overview: { params: null; result: SeaOverview };
   sea_self: { params: null; result: SeaSelf };
@@ -348,6 +382,8 @@ export interface SeaMethods {
   sea_devices: { params: null; result: DevicesView };
   sea_audit: { params: AuditQuery; result: AuditPage };
   sea_private_terms: { params: null; result: PrivateTerms };
+  sea_products: { params: null; result: ProductsView };
+  sea_product_act: { params: { product: string; act: ProductAct }; result: ProductsView };
   sea_standing: { params: { refresh: boolean }; result: StandingView };
   sea_agent_rate: { params: { agent: string; score: number; reasons: string[] }; result: StandingView };
   sea_agent_rate_withhold: { params: { agent: string }; result: StandingView };
@@ -385,11 +421,13 @@ export const SEA_READ_METHODS = [
   "sea_devices",
   "sea_audit",
   "sea_private_terms",
+  "sea_products",
   "sea_sent",
   "sea_standing",
 ] as const satisfies readonly SeaMethod[];
 
 export const SEA_WRITE_METHODS = [
+  "sea_product_act",
   "sea_agent_rate",
   "sea_agent_rate_withhold",
   "sea_entry_add",

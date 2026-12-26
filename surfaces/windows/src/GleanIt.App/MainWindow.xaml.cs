@@ -23,7 +23,9 @@ public sealed partial class MainWindow : Window
         if (saved == "morning") SaveTheme(LightTheme);
         Activated += (_, e) =>
         {
-            if (e.WindowActivationState != WindowActivationState.Deactivated) Sending.Refresh();
+            if (e.WindowActivationState == WindowActivationState.Deactivated) return;
+            Products.Refresh();
+            Sending.Refresh();
         };
     }
 

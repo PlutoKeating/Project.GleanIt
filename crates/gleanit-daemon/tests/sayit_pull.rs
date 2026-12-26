@@ -1956,7 +1956,7 @@ fn real_cli_sayit_pull_rejects_all_credential_failures_and_needs_reauth_without_
 }
 
 #[test]
-fn real_cli_sayit_pull_invalid_arguments_and_jellit_pull_send_no_requests() -> TestResult {
+fn real_cli_pull_with_invalid_arguments_sends_no_requests() -> TestResult {
     let root = common::temp_root("sayit_cli_args")?;
     let home = root.join("h");
     let state = Arc::new(Mutex::new(FakeSayIt::default()));
@@ -1980,7 +1980,7 @@ fn real_cli_sayit_pull_invalid_arguments_and_jellit_pull_send_no_requests() -> T
             "ignored-again",
         ],
         vec!["sayit", "pull", "CLI_ARGUMENT_CANARY"],
-        vec!["jellit", "pull", "--purpose", "behavior"],
+        vec!["jellit", "pull", "--projects", "CLI_ARGUMENT_CANARY"],
     ] {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_glit"))
             .args(args)

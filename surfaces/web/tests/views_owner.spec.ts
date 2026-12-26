@@ -1,5 +1,5 @@
 // 归你的几处：每个工具的开关、「我们」里亲手写的一条、他的自述、不离开这台机器的词。
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FakeApi } from "./fake_api.js";
 import { mount, press, settle, submit, type } from "./harness.js";
 
@@ -41,7 +41,7 @@ describe("看多少，你来拨", () => {
   });
 });
 
-describe("交回 SayIt 的", () => {
+describe("交给产品的", () => {
   it("逐条列出原文；没点同意时给出去 SayIt 的那一步；没有「它往这里写」的开关", async () => {
     const api = new FakeApi();
     api.data.hosts.hosts.push({
@@ -73,8 +73,45 @@ describe("交回 SayIt 的", () => {
     );
     expect(sayit.querySelector('[data-access="write"]')).toBeNull();
     expect(sayit.querySelector('[data-role="giving-items"]')?.textContent).toBe("「薛哥」指的是陈雪");
-    expect(sayit.querySelector('[data-role="giving-pair"]')?.textContent).toContain("glit sayit link");
+    expect(sayit.querySelector('[data-role="giving-pair"]')?.textContent).toContain("核对六位数");
     expect(sayit.querySelector('[data-role="host-unlisted"]')).toBeNull();
+  });
+});
+
+describe("接你的产品", () => {
+  it("点一下就去浏览器同意；等着的时候自己看，六位数出来了能说一样", async () => {
+    const api = new FakeApi();
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    const [jellit] = api.productRows.products;
+    if (!jellit) throw new Error("没有 JellIt 这一行");
+    api.onProduct = (act) => {
+      if (act === "connect") {
+        Object.assign(jellit, { state: "等你同意", buttons: [{ act: "cancel", label: "不接了", url: null }], waiting: true });
+        api.productRows.open = "http://127.0.0.1:40000/start/x";
+      } else {
+        Object.assign(jellit, { state: "已接上", connected: true, code: null, buttons: [], waiting: false });
+        api.productRows.open = null;
+      }
+    };
+    const ui = await mount({ api, hash: "#/hosts" });
+    const act = (name: string) => ui.q<HTMLButtonElement>(`[data-product="jellit"] [data-act="${name}"]`);
+    act("connect").click();
+    await vi.waitFor(() => expect(tab.location.href).toBe("http://127.0.0.1:40000/start/x"));
+    expect(open).toHaveBeenCalledWith("", "_blank");
+
+    Object.assign(jellit, { state: "要核对", code: "052039", buttons: [{ act: "same", label: "一样", url: null }] });
+    await vi.waitFor(
+      () => expect(ui.q('[data-product="jellit"] [data-role="product-code"]').textContent).toBe("052 039"),
+      { timeout: 4_000 },
+    );
+    act("same").click();
+    await vi.waitFor(() => expect(ui.q('[data-product="jellit"]').dataset["connected"]).toBe("true"));
+    expect(api.calls.filter((call) => call.method === "sea_product_act").map((call) => call.params)).toEqual([
+      { product: "jellit", act: "connect" },
+      { product: "jellit", act: "same" },
+    ]);
+    open.mockRestore();
   });
 });
 

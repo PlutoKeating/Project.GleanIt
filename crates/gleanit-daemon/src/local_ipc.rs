@@ -105,19 +105,20 @@ pub enum IpcRequest {
     ExploreNow,
     /// 从 SayIt 拉一次（平时每隔几分钟自己拉）。
     SayItPull,
-    /// 交回 SayIt 的是哪几条、配对到哪一步。
-    SayItGiving,
-    /// 接上 SayIt 的一步：发起、核对短码、不接了。
-    SayItLink {
+    /// 从 JellIt 读一次，并把该交的交过去（平时每隔几分钟自己做）。
+    JellItPull,
+    /// 交给这款产品的是哪几条、配对到哪一步。
+    ProductGiving {
+        purpose: crate::product_connections::Purpose,
+    },
+    /// 接上的一步：发起、核对短码、不接了。
+    ProductLink {
+        purpose: crate::product_connections::Purpose,
         step: crate::product_giving::LinkStep,
     },
     ProductConnection {
         purpose: crate::product_connections::Purpose,
         command: crate::product_connections::Command,
-    },
-    JellitBehavior {
-        binding: crate::jellit_behavior::Binding,
-        command: crate::jellit_behavior::Command,
     },
     /// 等你拍板的事。
     Approvals,
@@ -198,6 +199,12 @@ pub enum IpcRequest {
         category: Option<crate::access::Category>,
         #[serde(default)]
         allowed: bool,
+    },
+    /// 能接的两款产品：各一句现状和能按的按钮。
+    SeaProducts,
+    SeaProductAct {
+        product: String,
+        act: crate::product_desk::ProductAct,
     },
     /// 送往云端模型前要抹掉的、本人自己加的词。
     /// 各个工具的担保与评分。`refresh` 为真才去云端取。
@@ -283,9 +290,9 @@ pub enum IpcResponse {
     HostStatusLine(HostStatusLineView),
     Reflection(crate::reflection::ReflectionReport),
     SayItPull(crate::sayit_pull::SayItPullReport),
-    SayItGiving(crate::product_giving::GivingView),
+    JellItPull(crate::jellit_pull::JellItPullReport),
+    ProductGiving(crate::product_giving::GivingView),
     ProductConnection(crate::product_connections::View),
-    JellitBehavior(String),
     Approvals(Vec<crate::approvals::ApprovalView>),
     ApprovalDecide(crate::approvals::ApprovalOutcome),
     ImportNotes(crate::notes_import::ImportReport),
@@ -308,6 +315,7 @@ pub enum IpcResponse {
     SeaSelfWrite(crate::sea_governance::SeaSelf),
     SeaHostAccessSet(crate::sea_governance::HostsView),
     SeaStanding(crate::standing::StandingView),
+    SeaProducts(crate::product_desk::ProductsView),
     SeaPrivateTerms {
         terms: Vec<String>,
     },
@@ -1051,13 +1059,10 @@ impl IpcClient {
         timeout: Duration,
     ) -> Result<IpcResponse> {
         let timeout = self.timeout.min(timeout);
-        if matches!(
-            req,
-            IpcRequest::JellitBehavior { .. } | IpcRequest::ProductConnection { .. }
-        ) && !self.http_addr.ip().is_loopback()
+        if matches!(req, IpcRequest::ProductConnection { .. }) && !self.http_addr.ip().is_loopback()
         {
             return Err(GleanItError::PermissionDenied {
-                detail: "JellIt 连接管理只允许本机 IPC".into(),
+                detail: "产品连接管理只允许本机 IPC".into(),
             });
         }
         let body = zeroize::Zeroizing::new(serde_json::to_vec(req).map_err(|_| {

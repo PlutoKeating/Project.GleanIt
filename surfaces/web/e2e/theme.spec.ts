@@ -179,6 +179,7 @@ test("辅助管理页只经回环 sea 接口读取且没有对话输入", async 
     "sea_devices",
     "sea_audit",
     "sea_private_terms",
+    "sea_products",
     "sea_sent",
     "sea_standing",
   ]);

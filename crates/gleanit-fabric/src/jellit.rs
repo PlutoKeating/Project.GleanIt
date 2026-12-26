@@ -1,8 +1,13 @@
-//! Narrow HTTP surface of the JellIt edge behavior contract. No mutation or `/now` method.
+//! 接 JellIt：授权码兑换，以及读它那边的事做成了没有。标题只以封给本机的密文出现。
 use gleanit_types::{GleanItError, Result};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use crate::product_client::{ProductClient, error_code};
+use crate::product_connections::Target;
+
 const MAX_BYTES: usize = 32 * 1024 * 1024;
+const V1: &str = "jellit.behavior.v1";
 
 pub struct BehaviorClient(
     reqwest::Client,
@@ -10,7 +15,6 @@ pub struct BehaviorClient(
 );
 
 pub const PRODUCT_CLIENT: &str = "gleanit-runtime";
-pub const READ_SCOPE: &str = "jellit.behavior.read";
 
 #[derive(Clone, Copy)]
 pub enum Consent {
@@ -32,6 +36,9 @@ const TOKEN: &str = "https://id.causally.xyz/oauth2/token";
 pub struct CodeProof {
     code: String,
     verifier: String,
+    /// 从哪个地址回来的；没有就是登记的应用地址。
+    #[serde(default)]
+    redirect: Option<String>,
 }
 impl std::fmt::Debug for CodeProof {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -39,7 +46,23 @@ impl std::fmt::Debug for CodeProof {
     }
 }
 
+/// 本机后台程序接回调的地址，与登录用同一条，端口由系统分配。
+#[must_use]
+pub fn loopback_callback(port: u16) -> String {
+    let issuer = gleanit_crypto::hex_encode(&Sha256::digest("https://id.causally.xyz/"));
+    format!("http://127.0.0.1:{port}/oauth/callback/{issuer}")
+}
+
 pub fn consent_url(consent: Consent, challenge: &str, state: &str) -> Result<String> {
+    consent_url_to(consent, challenge, state, CALLBACK)
+}
+
+pub fn consent_url_to(
+    consent: Consent,
+    challenge: &str,
+    state: &str,
+    redirect: &str,
+) -> Result<String> {
     let mut url = reqwest::Url::parse(AUTHORIZE).map_err(|_| failure("invalid issuer endpoint"))?;
     let scope = match consent {
         Consent::Owner => "openid".to_owned(),
@@ -51,7 +74,7 @@ pub fn consent_url(consent: Consent, challenge: &str, state: &str) -> Result<Str
     url.query_pairs_mut().extend_pairs([
         ("client_id", consent.client()),
         ("response_type", "code"),
-        ("redirect_uri", CALLBACK),
+        ("redirect_uri", redirect),
         ("scope", scope.as_str()),
         ("code_challenge_method", "S256"),
         ("code_challenge", challenge),
@@ -61,12 +84,21 @@ pub fn consent_url(consent: Consent, challenge: &str, state: &str) -> Result<Str
 }
 
 pub fn callback_proof(raw: &str, state: &str, verifier: String) -> Result<CodeProof> {
+    callback_proof_at(raw, CALLBACK, state, verifier)
+}
+
+pub fn callback_proof_at(
+    raw: &str,
+    redirect: &str,
+    state: &str,
+    verifier: String,
+) -> Result<CodeProof> {
     let mut verifier = zeroize::Zeroizing::new(verifier);
     let (base, _) = raw
         .split_once('?')
         .ok_or_else(|| failure("需要登记的完整回调地址"))?;
     let url = reqwest::Url::parse(raw).map_err(|_| failure("无效回调地址"))?;
-    if base != CALLBACK || url.fragment().is_some() {
+    if base != redirect || url.fragment().is_some() {
         return Err(failure("回调地址不匹配"));
     }
     let mut states = url
@@ -95,6 +127,7 @@ pub fn callback_proof(raw: &str, state: &str, verifier: String) -> Result<CodePr
     Ok(CodeProof {
         code: code.into_owned(),
         verifier: std::mem::take(&mut *verifier),
+        redirect: (redirect != CALLBACK).then(|| String::from(redirect)),
     })
 }
 
@@ -127,7 +160,10 @@ impl BehaviorClient {
         form.query_pairs_mut().extend_pairs([
             ("client_id", consent.client()),
             ("grant_type", "authorization_code"),
-            ("redirect_uri", CALLBACK),
+            (
+                "redirect_uri",
+                proof.redirect.as_deref().unwrap_or(CALLBACK),
+            ),
             ("code", &proof.code),
             ("code_verifier", &proof.verifier),
         ]);
@@ -190,7 +226,6 @@ impl BehaviorClient {
 fn secret_string<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<zeroize::Zeroizing<String>, D::Error> {
-    use serde::Deserialize;
     String::deserialize(d).map(zeroize::Zeroizing::new)
 }
 
@@ -212,26 +247,10 @@ async fn bounded_oauth_body(
     Ok(bytes)
 }
 
-pub enum Reply {
-    Json(Vec<u8>),
-    AuthRequired,
-    AccountGone,
-    CursorGone,
-    MissingReceipt,
-}
-
 fn failure(reason: &str) -> GleanItError {
     GleanItError::StorageError {
         detail: format!("JellIt: {reason}"),
     }
-}
-
-fn sensitive(token: &str) -> Result<reqwest::header::HeaderValue> {
-    let value = zeroize::Zeroizing::new(format!("Product {token}"));
-    let mut header = reqwest::header::HeaderValue::from_str(&value)
-        .map_err(|_| failure("invalid credential"))?;
-    header.set_sensitive(true);
-    Ok(header)
 }
 
 pub fn deletion_capability(verified_subject: &str) -> String {
@@ -253,62 +272,106 @@ impl BehaviorClient {
             None,
         ))
     }
+}
 
-    pub async fn snapshot(&self, token: &str) -> Result<Reply> {
-        self.get("snapshot", Some(token)).await
+/// 那边的一件事：现在怎样了；做完或放下之后，由用户的浏览器把标题封给本机。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct JellItItem {
+    pub item_id: String,
+    pub revision: u64,
+    pub status: String,
+    pub updated_at: String,
+    #[serde(default)]
+    pub sealed: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct JellItSnapshot {
+    schema_version: String,
+    pub head_cursor: u64,
+    pub items: Vec<JellItItem>,
+}
+
+/// 从某处往后发生的事。这里只用得上「删掉了哪件」。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct JellItEvents {
+    schema_version: String,
+    pub next_after: u64,
+    pub has_more: bool,
+    pub events: Vec<JellItEvent>,
+    /// 用户在 JellIt 里删掉的、本机交过去的几条。
+    #[serde(default)]
+    pub context: Vec<JellItRefused>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct JellItEvent {
+    pub aggregate_type: String,
+    pub aggregate_id: String,
+    pub tombstone: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct JellItRefused {
+    pub id: String,
+    pub digest: String,
+}
+
+/// 用这条连接的凭据读 JellIt；交过去的走 [`JellItClient::product`]。
+pub struct JellItClient(ProductClient);
+
+impl JellItClient {
+    pub fn new(token: &str) -> Result<Self> {
+        ProductClient::new(Target::JellIt, token).map(Self)
     }
 
-    pub async fn events(&self, token: &str, after: u64, limit: u64) -> Result<Reply> {
-        self.get(&format!("events?after={after}&limit={limit}"), Some(token))
+    #[cfg(feature = "product-test-support")]
+    pub fn for_loopback(addr: std::net::SocketAddr, token: &str) -> Result<Self> {
+        ProductClient::for_loopback(Target::JellIt, addr, token).map(Self)
+    }
+
+    pub fn product(&self) -> &ProductClient {
+        &self.0
+    }
+
+    pub async fn snapshot(&self) -> Result<JellItSnapshot> {
+        let raw = self
+            .0
+            .get_bytes("/v1/behavior/snapshot", MAX_BYTES)
             .await
+            .map_err(|e| self.0.unreadable(e))?;
+        serde_json::from_slice::<JellItSnapshot>(&raw.body)
+            .ok()
+            .filter(|snapshot| raw.status == 200 && snapshot.schema_version == V1)
+            .ok_or_else(|| self.0.failed("读取事项"))
     }
 
-    pub async fn deletion(&self, capability: &str) -> Result<Reply> {
-        if capability.len() != 64 || !capability.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return Err(failure("invalid deletion capability"));
-        }
-        self.get(&format!("deletion/{capability}"), None).await
-    }
-
-    async fn get(&self, path: &str, token: Option<&str>) -> Result<Reply> {
-        let edge = crate::product_connections::Target::JellIt
-            .origin()
-            .map_err(|_| failure("地址无效"))?;
-        #[cfg(feature = "product-test-support")]
-        let edge = self.1.map_or(edge, |addr| format!("http://{addr}"));
-        let mut request = self.0.get(format!("{edge}/v1/behavior/{path}"));
-        if let Some(token) = token {
-            request = request.header("authorization", sensitive(token)?);
-        }
-        // Never format request errors (URL can contain the deletion capability).
-        let mut response = request.send().await.map_err(|_| failure("read failed"))?;
-        let status = response.status().as_u16();
-        match status {
-            401 | 403 if token.is_some() => return Ok(Reply::AuthRequired),
-            404 if token.is_none() => return Ok(Reply::MissingReceipt),
-            200 | 410 => (),
-            _ => return Err(failure(&format!("HTTP {status}"))),
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
+    /// 那边已经不留这么早的变更时为 `None`，要从快照重新开始。
+    pub async fn events(&self, after: u64) -> Result<Option<JellItEvents>> {
+        let raw = self
+            .0
+            .get_bytes(
+                &format!("/v1/behavior/events?after={after}&limit=500"),
+                MAX_BYTES,
+            )
             .await
-            .map_err(|_| failure("incomplete response"))?
+            .map_err(|e| self.0.unreadable(e))?;
+        if matches!(raw.status, 409 | 410)
+            && matches!(
+                error_code(&raw.body).as_deref(),
+                Some("cursor_ahead" | "cursor_too_old")
+            )
         {
-            if chunk.len() > MAX_BYTES - bytes.len() {
-                return Err(failure("response too large"));
-            }
-            bytes.extend_from_slice(&chunk);
+            return Ok(None);
         }
-        if status == 200 {
-            return Ok(Reply::Json(bytes));
-        }
-        let value: serde_json::Value =
-            serde_json::from_slice(&bytes).map_err(|_| failure("unknown 410"))?;
-        match value.get("detail").and_then(|v| v.as_str()) {
-            Some("cursor too old") if path.starts_with("events?") => Ok(Reply::CursorGone),
-            Some("account deleted") if token.is_some() => Ok(Reply::AccountGone),
-            _ => Err(failure("unknown 410")),
-        }
+        serde_json::from_slice::<JellItEvents>(&raw.body)
+            .ok()
+            .filter(|page| {
+                raw.status == 200
+                    && page.schema_version == V1
+                    && (!page.has_more || page.next_after > after)
+            })
+            .map(Some)
+            .ok_or_else(|| self.0.failed("读取变更"))
     }
 }

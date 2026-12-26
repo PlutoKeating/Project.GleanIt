@@ -70,7 +70,11 @@
 
 `glit bring --watch ~/vault` 每五分钟重读一次目录：新的带进来，改过的接替旧的，连续两次都不在了才抹除。目录读不全或突然空了，先原样留着。
 
+接 SayIt 与 JellIt 都可以在管理页「工具」里点「接上」：浏览器打开同意页，同意之后回来；接上以后在同一处停用、恢复或断开。停用期间不去那边读，也不往那边送，恢复之后补上。在终端里也能做：
+
 用 SayIt 的话，运行 `glit sayit connect --all-projects`，或用 `--projects id,id` 选几个项目，之后自动读取，每条记录成为一条往事：在 SayIt 里改了跟着改，删了跟着删；`glit sayit pull` 立即读一次。断开用 `glit sayit disconnect`；SayIt 连不上时，加 `--local` 只清掉这台机器上的。
+
+用 JellIt 的话，先 `glit jellit connect`，再 `glit jellit link`：两边各亮出六位数，一样就在两边都点「一样」。之后在 JellIt 里问起他记得的人和事就答得出，你在 JellIt 里做完或放下的事也会成为往事。`glit jellit giving` 逐条列出会交过去的内容；不想给的，在 JellIt 里删掉那一条就不再送，或在那边停用。断开用 `glit jellit disconnect`，交过去的会一起清掉。
 
 ## 9. 备份和恢复
 

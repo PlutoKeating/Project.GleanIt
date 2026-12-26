@@ -24,6 +24,7 @@ import type {
   SeaSelf,
   SeaUs,
   SeaUser,
+  ProductsView,
   StandingView,
 } from "./types.js";
 
@@ -218,6 +219,41 @@ const hostView: Decoder<HostView> = obj<HostView>({
 
 const hosts: Decoder<HostsView> = obj<HostsView>({ hosts: arr(hostView) });
 
+const products: Decoder<ProductsView> = obj<ProductsView>({
+  products: arr(
+    obj({
+      product: str,
+      name: str,
+      state: str,
+      connected: bool,
+      note: str,
+      code: nullable(str),
+      problem: nullable(str),
+      buttons: arr(
+        obj({
+          act: oneOf([
+            "connect",
+            "renew",
+            "link",
+            "same",
+            "different",
+            "pause",
+            "resume",
+            "disconnect",
+            "cancel",
+            "forget",
+            "open",
+          ]),
+          label: str,
+          url: nullable(str),
+        }),
+      ),
+      waiting: bool,
+    }),
+  ),
+  open: nullable(str),
+});
+
 const device: Decoder<Device> = obj<Device>({
   id: str,
   name: str,
@@ -288,6 +324,8 @@ export const RESULT_DECODERS: { [M in SeaMethod]: Decoder<SeaMethods[M]["result"
   sea_devices: devices,
   sea_audit: audit,
   sea_private_terms: privateTerms,
+  sea_products: products,
+  sea_product_act: products,
   sea_sent: sentView,
   sea_standing: standing,
   sea_agent_rate: standing,

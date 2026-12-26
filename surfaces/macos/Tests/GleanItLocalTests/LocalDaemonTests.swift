@@ -13,6 +13,10 @@ func talksToARealDaemon() async throws {
     #expect(try await daemon.setHide(!before.hide).hide == !before.hide)
     #expect(try await daemon.setHide(before.hide) == before)
 
+    let products = try await daemon.products()
+    #expect(products.products.map(\.product) == ["jellit", "sayit"])
+    await #expect(throws: LocalDaemon.Failure.self) { try await daemon.productAct("tasteit", "link") }
+
     let word = "合成代号甲"
     #expect(try await daemon.setPrivateTerm(word, keep: true).contains(word))
     #expect(try await daemon.privateTerms().contains(word))
