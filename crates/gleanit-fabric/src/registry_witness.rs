@@ -24,6 +24,19 @@ fn denied(reason: &str) -> GleanItError {
         detail: reason.into(),
     }
 }
+/// 没问成的那一类原因。只写哪一类，不带地址与内容。
+fn unreachable_because(err: &reqwest::Error) -> GleanItError {
+    let why = if err.is_timeout() {
+        "timed out"
+    } else if err.is_connect() {
+        "could not connect"
+    } else {
+        "connection closed early"
+    };
+    GleanItError::StorageError {
+        detail: format!("registry unavailable: {why}"),
+    }
+}
 fn unavailable() -> GleanItError {
     GleanItError::StorageError {
         detail: "registry unavailable".into(),
@@ -91,6 +104,9 @@ impl VerifiedPeers {
     }
 }
 
+/// 一条连接歇多久就不再用。紧接着的几次请求仍走同一条。
+const IDLE_KEPT: Duration = Duration::from_secs(2);
+
 pub struct RegistryWitness {
     peers: VerifiedPeers,
     events: AtomicU64,
@@ -128,7 +144,10 @@ async fn metadata<T: DeserializeOwned>(
     request: reqwest::RequestBuilder,
     limit: usize,
 ) -> Result<T> {
-    let mut response = request.send().await.map_err(|_| unavailable())?;
+    let mut response = request
+        .send()
+        .await
+        .map_err(|err| unreachable_because(&err))?;
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
         return Err(GleanItError::CredentialRejected {
             detail: "registry access rejected".into(),
@@ -230,6 +249,8 @@ impl RegistryWitness {
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .no_proxy()
+            // 两次之间常隔几分钟，对面多半已经关了旧连接；歇过的不再用，免得正好撞上它关。
+            .pool_idle_timeout(IDLE_KEPT)
             .timeout(Duration::from_secs(5))
             .build()
             .map_err(|_| unavailable())?;
@@ -467,6 +488,7 @@ impl RegistryWitness {
 mod tests {
     mod deployment;
     mod discovery_client;
+    mod idle;
     mod refresh_append;
     mod shapes;
     mod tls;
