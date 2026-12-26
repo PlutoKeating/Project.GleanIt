@@ -2,7 +2,7 @@ namespace GleanIt.App;
 
 using Microsoft.UI.Xaml;
 
-/// <summary>应用入口：只创建一个说明窗口，没有对话、输入框或后台流。</summary>
+/// <summary>应用入口：只创建一个窗口，没有对话。</summary>
 public partial class App : Application
 {
     private MainWindow? _window;

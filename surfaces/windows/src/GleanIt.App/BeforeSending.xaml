@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="GleanIt.App.BeforeSending"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Visibility="Collapsed">
+    <StackPanel x:Name="Body" Spacing="12">
+        <Border Height="1" Background="{ThemeResource LineBrush}" Margin="0,8,0,4" />
+        <TextBlock
+            Text="送出去之前"
+            FontSize="15"
+            FontWeight="Medium"
+            AutomationProperties.HeadingLevel="Level2"
+            Foreground="{ThemeResource InkBrush}" />
+        <TextBlock
+            Text="他回想时要用云端模型。认得出的人名、单位、地点和号码先在这台机器上换成代号，回来再换回去；难免有漏的。密码一类始终抹掉。"
+            FontSize="12"
+            Foreground="{ThemeResource SubtleBrush}"
+            TextWrapping="Wrap" />
+        <StackPanel Orientation="Horizontal" Spacing="12">
+            <TextBlock Text="你说过的话" VerticalAlignment="Center" Foreground="{ThemeResource SubtleBrush}" />
+            <Border BorderBrush="{ThemeResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="3">
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                    <Button x:Name="HideOption" Content="先抹掉再送" Click="OnHide" />
+                    <Button x:Name="PlainOption" Content="照原样送" Click="OnPlain" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+        <TextBlock
+            x:Name="NothingSent"
+            Text="还没有送出去过。"
+            FontSize="12"
+            Foreground="{ThemeResource SubtleBrush}" />
+        <Button x:Name="OpenSent" Style="{StaticResource QuietButton}" Click="OnOpenSent" />
+        <TextBlock
+            x:Name="SentText"
+            Foreground="{ThemeResource InkBrush}"
+            IsTextSelectionEnabled="True"
+            TextWrapping="Wrap" />
+        <TextBlock
+            Text="不离开这台机器的词"
+            FontSize="15"
+            FontWeight="Medium"
+            Margin="0,12,0,0"
+            AutomationProperties.HeadingLevel="Level2"
+            Foreground="{ThemeResource InkBrush}" />
+        <TextBlock
+            Text="姓名、电话、邮箱、地址、证件号和密码会先抹掉。还有别的，写在这里。"
+            FontSize="12"
+            Foreground="{ThemeResource SubtleBrush}"
+            TextWrapping="Wrap" />
+        <StackPanel x:Name="Terms" Spacing="8" />
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox
+                x:Name="Word"
+                PlaceholderText="一个词，例如公司名、项目代号、街道名"
+                AutomationProperties.Name="一个词，例如公司名、项目代号、街道名"
+                CornerRadius="6"
+                KeyDown="OnWordKey" />
+            <Button
+                Grid.Column="1"
+                Content="加上"
+                VerticalAlignment="Center"
+                Style="{StaticResource QuietButton}"
+                Click="OnAdd" />
+        </Grid>
+        <TextBlock
+            x:Name="Said"
+            FontSize="12"
+            AutomationProperties.LiveSetting="Polite"
+            Foreground="{ThemeResource SubtleBrush}"
+            TextWrapping="Wrap" />
+    </StackPanel>
+</UserControl>
