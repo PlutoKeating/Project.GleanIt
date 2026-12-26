@@ -7,6 +7,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../common/scratch.rs"]
+// 有两个测试同时用到两套公共代码，各有一个根目录也无妨。
+#[allow(dead_code, clippy::duplicate_mod)]
+pub mod scratch;
+
 /// Fixed operation labels only; never include command arguments, identities or payloads.
 pub fn io_context<T>(operation: &'static str, result: std::io::Result<T>) -> std::io::Result<T> {
     result.map_err(|error| {
@@ -20,8 +25,8 @@ pub fn io_context<T>(operation: &'static str, result: std::io::Result<T>) -> std
 pub struct Home(pub PathBuf);
 impl Home {
     pub fn new() -> std::io::Result<Self> {
-        let path = PathBuf::from("/tmp/opencode")
-            .join(format!("account-controller-{}", uuid::Uuid::new_v4()));
+        let nonce = uuid::Uuid::new_v4().simple().to_string();
+        let path = io_context("scratch_root", scratch::root())?.join(&nonce[..12]);
         io_context("home_create_dir", fs::create_dir(&path))?;
         Ok(Self(path))
     }

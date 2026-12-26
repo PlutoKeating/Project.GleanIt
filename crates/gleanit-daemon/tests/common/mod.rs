@@ -5,7 +5,9 @@
 //! 守护进程会在 `GLEANIT_HOME` 下绑定 `run/daemon.sock`，而 Unix 域套接字路径受
 //! Linux `SUN_LEN`（108 字节，含结尾 NUL）硬限制。仓库位于深层目录或 `TMPDIR` 较长时，
 //! 普通测试目录名会让 socket 绑定以晦涩错误失败，因此这里统一使用极短的
-//! `<temp>/q<pid>-<tag>-<6hex>` 目录，并在创建时提前校验路径预算。
+//! `<临时根目录>/q<pid>-<tag>-<6hex>` 目录，并在创建时提前校验路径预算。
+
+pub mod scratch;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -78,7 +80,7 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 /// 若 `TMPDIR` 过长导致嵌套 socket 路径逼近 `SUN_LEN`，返回清晰错误而不是等到
 /// 绑定 socket 时才失败；目录由调用方守卫负责递归清理。
 pub fn temp_root(prefix: &str) -> std::io::Result<PathBuf> {
-    let base = std::env::temp_dir();
+    let base = scratch::root()?;
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -26,11 +26,14 @@ const REFRESH: &str = "account-test-refresh-secret";
 const ROTATED: &str = "account-test-rotated-secret";
 const SUB: &str = "account-test-private-subject";
 
+#[path = "common/scratch.rs"]
+#[allow(dead_code)]
+mod scratch;
+
 struct Home(PathBuf);
 impl Home {
     fn new() -> TestResult<Self> {
-        let path = PathBuf::from("/tmp/opencode")
-            .join(format!("account-session-{}", uuid::Uuid::new_v4()));
+        let path = scratch::root()?.join(format!("account-session-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&path)?;
         Ok(Self(path))
     }

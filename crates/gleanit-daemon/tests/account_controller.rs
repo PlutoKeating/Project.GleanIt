@@ -1,6 +1,9 @@
 //! Public CLI acceptance; all homes, issuers and browser processes are synthetic.
 #[path = "account_controller/common.rs"]
 mod common;
+#[cfg(target_os = "linux")]
+#[path = "account_controller/leftovers.rs"]
+mod leftovers;
 #[path = "account_controller/seams.rs"]
 mod seams;
 #[path = "account_controller/shutdown.rs"]

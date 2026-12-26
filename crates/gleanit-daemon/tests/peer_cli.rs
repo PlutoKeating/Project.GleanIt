@@ -86,8 +86,8 @@ fn write_diagnostic_records(
 }
 
 fn private_diagnostic_dir() -> io::Result<PathBuf> {
-    let path = PathBuf::from("/tmp/opencode")
-        .join(format!("peer-cli-diagnostics-{}", uuid::Uuid::new_v4()));
+    let path =
+        common::scratch::base().join(format!("peer-cli-diagnostics-{}", uuid::Uuid::new_v4()));
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {

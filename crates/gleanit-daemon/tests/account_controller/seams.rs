@@ -147,6 +147,10 @@ fn syscall_paused_shutdown_keeps_home_locked_through_sqlite_close_and_run_cleanu
         }
         cmd.args(["-f", "-yy", "-e", "trace=close,unlink,unlinkat", "-o"])
             .arg(log);
+        // 只记这三个文件：别的句柄由哪个线程关不一定，会让主线程的次数对不上。
+        for watched in ["spine/spine.sqlite", "run/daemon.json", "daemon.lock"] {
+            cmd.arg("-P").arg(home.0.join(watched));
+        }
         if let Some(injection) = injection {
             cmd.arg("-e").arg(injection);
         }
@@ -736,7 +740,7 @@ fn adoption_resume_before_initialization_preserves_device_account_and_missing_ep
     // after the real journal moved both directories, before target installation.
     if let Some(path) = std::env::var_os("GLEANIT_ACCOUNT_SEAM_WORKER") {
         let home = PathBuf::from(path);
-        assert!(home.starts_with("/tmp/opencode"));
+        assert!(home.starts_with(super::common::scratch::base()));
         let lock = fs::OpenOptions::new()
             .read(true)
             .write(true)
